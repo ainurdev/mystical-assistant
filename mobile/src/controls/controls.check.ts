@@ -9,7 +9,7 @@ import { createSessions } from "../../../shared/sessions/index.ts";
 import { shownRun } from "./mode.ts";
 import { needsWord, riskOf, type Pick, type Risk } from "./options.ts";
 import { createPhoneControls } from "./phone.ts";
-import { waitingIn, type QueueGuard, type QueueTarget } from "./queue.ts";
+import { ownEnded, waitingIn, type QueueGuard, type QueueTarget } from "./queue.ts";
 import { marked, readMessage } from "./search.ts";
 import { noPaths, sayControl, takes } from "./words.ts";
 import type { PickedFile } from "./tray.ts";
@@ -202,7 +202,7 @@ test("queue: first, stop, run again without its file, and into another chat", as
   await q.toChat(at("Two"), to);
   assert.deepEqual(texts(q), ["Three", "One"]);
   await q.stop(at("long"));
-  assert.match(q.get().note!.text, /What waits goes on/);
+  assert.match(q.get().note!.text, /What waits can start/);
   clock.step(400);
   await q.read();
   assert.equal(at("Three").status, "running", "a stop lets the next one start");
@@ -367,28 +367,52 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   assert.ok(loose.state !== "moved" && loose.ask && controls.modes.blocked(S, C));
 });
 
-test("queue: pausing leaves the turn running, and ended rows are cleared only where none are Mystical's", async () => {
-  const { controls, clock, desk, d, row, posts } = await setup();
-  const chat = await row(C), q = controls.queue(S, chat);
-  await controls.put({ nodeId: S, chat, text: "Over" });
+test("queue: pausing leaves the turn running, and only a person's own ended rows go, one by one", async () => {
+  const { controls, world, clock, desk, row, posts } = await setup();
+  const chat = await row(C), q = controls.queue(S, chat), all = () => q.get().list!.items;
+  const ended = async (...texts: string[]) => { for (const text of texts) { await controls.put({ nodeId: S, chat, text }); clock.step(60_000); } };
+  await ended("One", "Two", "Three");
+  desk.queue.add(C, "An update", [], true);
   clock.step(60_000);
   await controls.put({ nodeId: S, chat, text: "long" });
   await controls.put({ nodeId: S, chat, text: "Next" });
   await q.pause();
-  assert.deepEqual([q.get().list!.paused, q.get().list!.items.map((i) => i.status)], [true, ["done", "running", "queued"]]);
-  await q.clearEnded();
-  assert.deepEqual(q.get().list!.items.map((i) => i.text), ["long", "Next"]);
-  await q.stop(q.get().list!.items[0]!);
+  assert.deepEqual([q.get().list!.paused, all().map((i) => i.status)], [true, ["done", "done", "done", "done", "running", "queued"]]);
+  assert.deepEqual(ownEnded(q.get().list).map((i) => i.text), ["One", "Two", "Three"]);
+  assert.deepEqual(ownEnded({ ...q.get().list!, items: all().map(({ automatic, ...i }) => i as never) }), [], "one that doesn't say whose it is stays");
+  await q.remove({ ...all()[0]!, automatic: undefined } as never);
+  assert.equal(posts("queue/remove").length, 0, "nor does it go by itself");
+  const ids = all().map((i) => i.id); // whatever is asked for, only those go
+  world.lose("reply");
+  await q.clearOwn(ids);
+  assert.deepEqual([all().map((i) => i.text), posts("queue/remove").length], [["Two", "Three", "An update", "long", "Next"], 1], "a lost reply ends it");
+  await q.clearOwn(ids);
+  assert.deepEqual([all().map((i) => i.text), posts("queue/remove").length, posts("clear-done").length], [["An update", "long", "Next"], 3, 0]);
+});
+
+test("stop: goes whatever the folder, the mode or the queue say, once, and only where the desktop lets this phone", async () => {
+  const { controls, d, desk, clock, row, send, posts } = await setup({}, () => ({ state: "worktree" }));
+  const chat = await row(C), q = controls.queue(S, chat), sent = await send("long");
+  assert.ok(sent.ok && sent.value.state === "started");
+  desk.queue.add(C, "Queued there");
+  await controls.modes.raise(S, C, "test", null);
+  desk.lacks.add("queue");
+  await q.read();
+  assert.ok(q.get().problem && controls.modes.blocked(S, C));
+  assert.ok((await d.stop(sent.value.jobId)).ok);
+  assert.deepEqual([posts("/interrupt").length, posts("queue/").length], [1, 0], "and nothing was paused for it");
+  desk.lacks.clear();
   clock.step(400);
-  desk.queue.add(C, "An update", [], true);
-  await q.clearEnded(); // the list on screen is older than that row
-  assert.match(q.get().note!.text, /one by one/);
-  assert.equal(posts("clear-done").length, 1);
-  await q.remove(q.get().list!.items.find((i) => i.text === "long")!);
-  assert.deepEqual(q.get().list!.items.map((i) => i.text), ["Next", "An update"]);
-  await q.clearEnded();
-  assert.equal(posts("clear-done").length, 1);
-  assert.ok((await d.connect()).ok);
+  await q.read();
+  const row1 = q.get().list!.items[0]!;
+  assert.equal(row1.status, "running", "what waited started by itself");
+  await q.stop({ ...row1, automatic: true });
+  assert.match(q.get().note!.text, /Stop beside your message/);
+  assert.equal(posts("queue/cancel").length, 0, "an automatic row isn't cancelled");
+  await q.stop(row1);
+  assert.equal(posts("queue/cancel").length, 1);
+  desk.setLevel("run");
+  assert.equal((await d.stop(sent.value.jobId)).ok, false, "not this phone's chat");
 });
 
 test("search: every desktop in scope once, the ones left out named, and a hit leads to its message", async () => {

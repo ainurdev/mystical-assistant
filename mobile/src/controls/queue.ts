@@ -7,14 +7,15 @@
  *
  * A queued prompt doesn't say in which folder it belongs, so the desktop can run it in another
  * checkout than the person meant. What makes one run (queue it, send it now, resume, run again,
- * move it, and a stop that lets the next one start) therefore first asks the app's QueueGuard,
+ * move it) therefore first asks the app's QueueGuard,
  * right before the write, and is refused unless that says "exact". Nothing is sent elsewhere
- * instead. Reading, editing, ordering and removing stay.
+ * instead. Reading, editing, ordering, removing and pausing stay. So does stopping, always: the
+ * prompts that wait can then start by themselves, which the screen says beside it.
  */
 import { checkQueued, type Attachment, type Chat, type ControlProblem, type ControlResult, type QueueChat, type QueueItem, type QueueSnapshot, type SessionControls } from "../../../shared/node/index.ts";
 import type { QueueOutcome } from "../../../shared/sessions/index.ts";
 import { createStore, type Store } from "./store.ts";
-import { elsewhere, noPaths, sayControl, shutOut } from "./words.ts";
+import { elsewhere, folderWords, noPaths, sayControl, shutOut, takes } from "./words.ts";
 
 export interface QueueNote { tone: "plain" | "warn"; text: string }
 export interface QueueView {
@@ -22,11 +23,11 @@ export interface QueueView {
   list: QueueSnapshot | null;
   /** Why nothing here may be made to run now, or null. */
   held: string | null;
+  /** Whether a paused queue could be resumed from here, as far as its folder goes. */
+  resumes: "yes" | "no" | "maybe";
   /** Why the last read failed. `list` is then older than it looks. */
   problem: string | null;
   reading: boolean;
-  /** Mystical's own rows were in this list at some time, so nothing clears it as a whole. */
-  mixed: boolean;
   /** The row being changed. */
   busy: string | null;
   note: QueueNote | null;
@@ -34,6 +35,16 @@ export interface QueueView {
 /** Whether a prompt queued in a chat is sure to run in that chat's own folder. */
 export type QueueTarget = { state: "exact" } | { state: "worktree" | "unknown"; why?: string };
 export type QueueGuard = (nodeId: string, chat: Chat) => QueueTarget | Promise<QueueTarget>;
+/** What shared/projects' `Pins` has for this. Named here by its shape: that folder is another's. */
+export interface FolderPins { mayQueue(nodeId: string, chatId: string): Promise<{ ok: true; folder: string | null } | { ok: false; why: string }> }
+/** The guard over `pinWorktrees(link)`. The same `pins.link` has to be under the client: it refuses again by itself. */
+export function queueTargetFrom(pins: FolderPins): QueueGuard {
+  return async (nodeId, chat) => {
+    const t = await pins.mayQueue(nodeId, chat.id);
+    if (t.ok) return t.folder === null ? { state: "exact" } : { state: "worktree" };
+    return { state: t.why === "queue" || t.why === "gone" || t.why === "outside" ? "worktree" : "unknown", why: folderWords(t.why) };
+  };
+}
 
 export type Edited =
   | { state: "saved" }
@@ -54,11 +65,16 @@ export interface Queue extends Store<QueueView> {
   resume(): Promise<void>;
   /** Holds what waits, Mystical's own rows too. The running turn goes on. */
   pause(): Promise<void>;
-  /** Takes the ended rows off the list, unless Mystical's own are or were in it. */
-  clearEnded(): Promise<void>;
+  /** Asks the guard again, for a question that depends on it. */
+  recheck(): Promise<void>;
+  /**
+   * Takes these off the list, one write each, and stops at the first that doesn't go. Never the
+   * desktop's own "clear": that takes a Butler's rows along, and no route says which chat has one.
+   */
+  clearOwn(ids: readonly string[]): Promise<void>;
   /** The first of those that wait. */
   first(item: QueueItem): Promise<void>;
-  /** Stops the turn it became. What waits goes on after it. */
+  /** Stops the turn it became, whatever its folder or mode. What waits can start after it. */
   stop(item: QueueItem): Promise<void>;
   /** Once more. `withoutFiles`: the person said it may go without the files it had. */
   again(item: QueueItem, o: { withoutFiles: boolean }): Promise<void>;
@@ -69,7 +85,11 @@ export interface Queue extends Store<QueueView> {
   dismiss(): void;
 }
 
+const over = (i: QueueItem) => i.status === "done" || i.status === "failed";
+/** Ended, and surely a person's: a row that doesn't say so isn't. */
+export const ownEnded = (q: QueueSnapshot | null): QueueItem[] => q?.items.filter((i) => over(i) && i.automatic === false && takes(i, "remove")) ?? [];
 export const waitingIn = (q: QueueSnapshot | null): QueueItem[] => q?.items.filter((i) => i.status === "queued") ?? [];
+const GUARD_MS = 30_000;
 const has = (q: QueueSnapshot, id: string) => q.items.find((i) => i.id === id);
 
 export function createQueue(o: { controls: SessionControls; chat: QueueChat; desktop: () => string; row(chat: Chat): Promise<Chat | null>;
@@ -79,24 +99,23 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
   target(to?: Chat): QueueTarget | Promise<QueueTarget>;
 }): Queue {
   const { controls, chat } = o, name = o.desktop;
-  const store = createStore<QueueView>({ list: null, held: null, problem: null, reading: false, mixed: false, busy: null, note: null });
+  const store = createStore<QueueView>({ list: null, held: null, resumes: "yes", problem: null, reading: false, busy: null, note: null });
   /** Goes up with every write's start and end, and with every read. */
   let turn = 0;
-  const put = (part: Partial<QueueView>) => {
-    const now = { ...store.get(), ...part };
-    store.set({ ...now, mixed: now.mixed || !!now.list?.items.some((i) => i.automatic !== false) });
-  };
+  const put = (part: Partial<QueueView>) => store.set({ ...store.get(), ...part });
+  let asked = -Infinity, folder: QueueTarget = { state: "unknown" };
   const third = () => `This chat's work runs on another machine, so its queue can't be used from this phone.`;
 
   /** Null: sure. A guard that fails is no yes. */
-  async function whyHeld(to?: Chat): Promise<string | null> {
+  async function whyHeld(to?: Chat, fresh = true): Promise<string | null> {
+    let is = folder;
+    if (fresh) try { is = await o.target(to); } catch { is = { state: "unknown" }; }
+    if (!to && fresh) { asked = Date.now(); folder = is; put({ resumes: is.state === "exact" ? "yes" : is.state === "worktree" ? "no" : "maybe" }); }
     const off = o.blocked(to);
     if (off) return to ? "It has to be clear first which mode that chat is in. Open it and look." : off;
-    let is: QueueTarget;
-    try { is = await o.target(to); } catch { is = { state: "unknown" }; }
     if (is.state === "exact") return null;
-    const which = to ? "That chat" : "This chat";
-    return `${is.why ? noPaths(is.why) : is.state === "worktree" ? `${which} works in a worktree of its own.` : `It isn't known which folder ${to ? "that" : "this"} chat works in.`} A queued prompt doesn't carry its folder, so it could run in another one.`;
+    const which = to ? "That chat" : "This chat", why = is.why && (to ? is.why.replace(/^This chat/, "That chat") : is.why);
+    return `${why ? noPaths(why) : is.state === "worktree" ? `${which} works in a worktree of its own.` : `It isn't known which folder ${to ? "that" : "this"} chat works in.`} A queued prompt doesn't carry its folder, so it could run in another one.`;
   }
 
   async function fetch(): Promise<ControlResult<QueueSnapshot>> {
@@ -115,7 +134,7 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
     runs?: { to?: Chat }): Promise<ControlProblem | null | "busy"> {
     if (store.get().busy) return "busy";
     if (elsewhere(chat)) { put({ note: { tone: "warn", text: third() } }); return "busy"; }
-    if (item?.automatic) { put({ note: { tone: "warn", text: "Mystical queued that one itself, so it can only be read." } }); return "busy"; }
+    if (item?.automatic) { put({ note: { tone: "warn", text: "Mystical queued that one itself, so it can only be read. Stop beside your message still stops the turn that runs." } }); return "busy"; }
     turn++;
     put({ busy: item?.id ?? "queue", note: null, reading: false });
     if (runs) {
@@ -143,11 +162,13 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
     async read() {
       if (store.get().busy) return;
       if (elsewhere(chat)) return put({ list: null, problem: third() });
-      const held = await whyHeld();
+      // The guard may have to read a few things there. Every write asks it again anyway.
+      const held = await whyHeld(undefined, Date.now() - asked > GUARD_MS);
       if (store.get().busy) return;
       put({ held });
       await fetch();
     },
+    async recheck() { if (!elsewhere(chat)) put({ held: await whyHeld() }); },
     async edit(item, text) {
       const p = await write(item, () => controls.editQueued(chat, item, text), (list) => ({ list, note: null }),
         (q) => { const now = has(q, item.id); return !now ? "It's no longer in the queue." : now.text.trim() === text.trim() ? "The queue has your new words." : "The queue still has the old words. The change may yet arrive."; });
@@ -158,6 +179,7 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
       return { state: "no" };
     },
     async remove(item) {
+      if (over(item) && item.automatic !== false) return put({ note: { tone: "warn", text: `${name()} doesn't say that this one is yours, so it stays in the list.` } });
       await write(item, () => controls.removeQueued(chat, item),
         (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "It's still there. It may have started." } }),
         (q) => (has(q, item.id) ? "It's still in the queue. The removal may yet arrive." : "It's no longer in the queue."));
@@ -185,21 +207,24 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
       await write(null, () => controls.pauseQueue(chat), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "It isn't paused." } }),
         (q) => (q.paused ? "It's paused now." : "It isn't paused. That may yet change."));
     },
-    async clearEnded() {
-      const own = "Mystical's own updates are or were in this list, and they stay. Remove yours one by one.";
-      if (store.get().mixed) return put({ note: { tone: "warn", text: own } });
-      const p = await write(null, () => controls.clearFinished(chat), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "Some ended ones are still there." } }),
-        (q) => (q.items.some((i) => i.status === "done" || i.status === "failed") ? "The ended ones are still there. They may yet go." : "The ended ones are off the list."));
-      if (p !== null && p !== "busy" && p.kind === "queue" && p.why === "automatic") put({ note: { tone: "warn", text: own } });
+    async clearOwn(ids) {
+      for (const id of ids) {
+        // As the last answer has it: one that was run again meanwhile is no longer over.
+        const item = ownEnded(store.get().list).find((i) => i.id === id);
+        if (!item) continue;
+        const p = await write(item, () => controls.removeQueued(chat, item),
+          (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "One of them is still there, so the rest was left alone." } }),
+          (q) => (has(q, id) ? "One of them is still there. The rest was left alone." : "The last one is gone. The rest was left alone."));
+        if (p !== null || store.get().note) return;
+      }
     },
     async first(item) {
       await write(item, () => controls.bumpQueued(chat, item), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "It isn't the first. It may have started." } }),
         () => "This is the order now. The move may yet arrive.");
     },
     async stop(item) {
-      await write(item, () => controls.cancelQueued(chat, item), (v) => ({ list: v.queue, note: v.done ? { tone: "plain", text: "Asked to stop. What waits goes on when it has ended." } : { tone: "warn", text: "It wasn't stopped. It may not have been running." } }),
-        (q) => (has(q, item.id)?.status === "running" ? "It's still running. The stop may yet arrive." : "It isn't running now."),
-        !store.get().list?.paused && waitingIn(store.get().list).length ? {} : undefined);
+      await write(item, () => controls.cancelQueued(chat, item), (v) => ({ list: v.queue, note: v.done ? { tone: "plain", text: v.queue.paused || !waitingIn(v.queue).length ? "Asked to stop." : "Asked to stop. What waits can start when it has ended." } : { tone: "warn", text: "It wasn't stopped. It may not have been running." } }),
+        (q) => (has(q, item.id)?.status === "running" ? "It's still running. The stop may yet arrive." : "It isn't running now."));
     },
     async again(item, { withoutFiles }) {
       await write(item, () => controls.retryQueued(chat, item, { withoutFiles }), (v) => ({ list: v.queue, note: v.done ? null : { tone: "warn", text: "It didn't start again." } }),

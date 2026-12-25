@@ -11,12 +11,14 @@
      <MessageSheet … message={targetOf(at.ref)} words={at.ref.target?.q ?? ""} />  // over a chat a search opened
 
    Unpairing goes through `controls.app.forget`, which also drops staged files.
-   `queueTarget` (QueueGuard in queue.ts) says whether a chat's queued prompt is sure to run in that
+   `queueTarget` is queueTargetFrom(pins), with shared/projects' pinWorktrees(link) also under
+   `mystical`. It says whether a chat's queued prompt is sure to run in that
    chat's own folder. Unless it answers "exact", nothing that can make one run leaves the phone.
    Needs shared/node as of 73070bfb.
    `picker` is native's: FilePicker in tray.ts. Without one no attach button is drawn. */
 export { createPhoneControls, type PhoneControls } from "./phone.ts";
-export { chatExtras, ComposerControls } from "./ComposerControls";
+export { queueTargetFrom } from "./queue.ts";
+export { chatExtras, ComposerControls, StopNote } from "./ComposerControls";
 export type { ModeView, Modes } from "./mode.ts";
 export { targetOf, useTranscripts } from "./transcripts";
 export { FindInChat, MessageSheet, MessageView } from "./Find";
@@ -24,4 +26,4 @@ export { QueueSheet } from "./QueueSheet";
 export { RunSheet } from "./RunSheet";
 export { AttachSheet, SentFiles, StagedFiles } from "./Files";
 export type { FilePicker, PickedFile, StagedFile, Tray, Trays } from "./tray.ts";
-export type { Queue, QueueGuard, QueueTarget, QueueView } from "./queue.ts";
+export type { FolderPins, Queue, QueueGuard, QueueTarget, QueueView } from "./queue.ts";

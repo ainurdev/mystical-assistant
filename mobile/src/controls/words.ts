@@ -20,6 +20,8 @@ export function sayControl(p: ControlProblem, desktop: string): string {
       case "automatic": return "Mystical queued that one itself, so it can't be changed.";
       case "paused": return "The queue is paused, so nothing was sent.";
       case "busy": return "The running turn can't take a message now. It stays in the queue.";
+      case "folder_queue": case "folder_gone": case "folder_moved": case "folder_branch": case "folder_outside": case "folder_unverified":
+        return `${folderWords(p.why.slice(7))} Nothing was sent.`;
       case "unsaved": return `${desktop} couldn't save the change.`;
       default: return noPaths(p.message);
     }
@@ -38,4 +40,15 @@ export const takes = (item: QueueItem, op: RowOp): boolean => !item.automatic &&
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 export function sizeOf(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+/** Why a queued prompt isn't sure of its folder, by the names shared/projects gives. Its own sentences hold whole paths. */
+export function folderWords(why: string): string {
+  switch (why) {
+    case "queue": return "This chat works in a worktree of its own.";
+    case "gone": return "This chat's worktree is gone.";
+    case "moved": return "This chat works in another folder than before.";
+    case "branch": return "This chat's worktree is on another branch than before.";
+    case "outside": return "This chat works in a folder this phone may not use.";
+    default: return "It couldn't be checked which folder this chat works in.";
+  }
 }
