@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { createDesktops } from "../../mobile/src/data/desktops.ts";
 import { accessAt } from "../../mobile/src/shell/latest.ts";
 import { createMystical, type NodeLink } from "../../shared/node/index.ts";
-import { createTeamShares, nameGot, nameSent, sayRelation, sentOf, threadOf, type ListedChat, type Room } from "../../shared/teamShares/index.ts";
+import { createTeamShares, nameComing, nameGot, nameSent, sayRelation, sentOf, threadOf, type ListedChat, type Room } from "../../shared/teamShares/index.ts";
 import { themeOf } from "../../shared/themes/index.ts";
 import type { MockChat } from "../mock/desktop.ts";
 import { createDemoWorld, IDS } from "../mock/index.ts";
@@ -92,8 +92,17 @@ test("a chat of yours that came back: a job's name, an ordinary title only by th
   await read({}); assert.match(now().relation, /You have it on Studio, and this phone calls it “Invented lighthouse job”/);
   // Not listed any more, and back as an update: that it was sent from here, or that its chat began it, still says whose it is.
   sync(); await read({ relation: "update" }); assert.match(now().label, /^A chat of yours/);
-  studio.outbox = []; await read({ relation: "update" }); assert.match(now().label, /^A chat of yours/, "by the id of its chat");
+  // Paired anew, so nothing read before counts.
+  const anew = () => { shares.allow(S, null); sync(); }; studio.outbox = [];
+  anew(); await read({ relation: "update" }); assert.match(now().label, /^A chat of yours/, "by the id of its chat");
   await read({ relation: "update", yours: { id: "odd id", title: JOB_PROMPT } }); assert.match(now().label, /^A chat of yours/, "an id that can't be read is none");
+  // Said to be yours once: a list without Rivendell doesn't take that back.
+  const later = { relation: "update", version: 2, yours: { id: "e".repeat(32), title: JOB_PROMPT } } as const;
+  anew(); studio.outbox = [{ id: "o-9", kind: "session", title: JOB_PROMPT, note: null, meta: { thread: THREADS.own }, to: PEOPLE.sam, sentAt: null }]; await read(later); assert.match(now().label, /^A chat of yours/);
+  studio.cutOff = true; await read(later); assert.match(now().label, /^A chat of yours/); studio.cutOff = false;
+  // The known gap: nothing at all tells this one from a teammate's update to a chat you continued, which keeps its title.
+  studio.outbox = []; anew(); await read(later); assert.equal(now().label, JOB_PROMPT);
+  sync([at(S, C, NAME, "Rivendell jobs")]); await tick(); assert.equal(now().label, NAME, "the app's list tells it");
 });
 
 test("a returned chat goes by its own desktop's list only, and lost access or a new pairing leaves no name", async () => {
@@ -106,6 +115,16 @@ test("a returned chat goes by its own desktop's list only, and lost access or a 
   sync([], "work"); await tick(); assert.deepEqual([shares.room(S)!.list, shares.room(S)!.sources.size, shares.room(S)!.roots.size], [null, 0, 0]);
   shares.allow(S, null); assert.equal(shares.room(S), null);
   sync(); await shares.read(S); assert.match(came(shares.room(S)!, "s-back").label, /^A chat of yours/);
+});
+
+test("what is on its way has no title, and a received picture or file goes by its file", async () => {
+  const { shares, sync } = start(); sync([at(S, JOBS.sent, NAME, "Rivendell jobs")]); await shares.read(S);
+  const room = shares.room(S)!, { coming, inbox } = room.list!.value, names = nameGot(room.list!.value, room, "Studio");
+  assert.deepEqual(nameComing(coming), ["A share on its way (id ends in next)", "A share on its way (id ends in ob-2)"]); assert.equal(nameComing(coming.slice(0, 1))[0], "A share on its way");
+  assert.ok(!JSON.stringify(coming).includes(JOB_PROMPT) && !("title" in coming[0]!));
+  const files = inbox.filter((r) => r.kind !== "session").map((r) => names.get(r)!);
+  assert.deepEqual(files.map((x) => [x.label, x.why === null]), [["curve.png", false], ["totals.png", false], ["setup.sh", true]]);
+  assert.ok(!JSON.stringify([...names.values()]).includes(JOB_PROMPT));
 });
 
 test("a picture goes by the last part of its file's name, and by its chat's title never", () => {
@@ -129,6 +148,8 @@ test("in the app as it is wired now: no sent title is drawn or read out, the war
   for (const [row, why] of [[/A chat in shop, Chat to Sam Lee/, /can't tell which chat of Studio this is/], [/A chat \(id ends in 0001\)/, /can't tell which chat/], [/basket\.png/, /This is the file's name/]] as const) {
     await x.tap(row); await x.until(() => said(x).some((s) => why.test(s)), String(why)); clean(String(row)); await x.tap("Back"); await x.until(() => x.sees("You sent") && x.has("Read again"), "the list again");
   }
+  assert.ok(said(x).includes("A share on its way (id ends in ob-2), Being put in place, 95%, from Sam Lee (which one isn't said)"));
+  await x.tap(/^totals\.png, Picture from Sam Lee/); await x.until(() => x.sees("Sent to you"), "the received picture"); assert.ok(x.sees("totals.png") && !x.sees("basket.png")); clean("a received picture"); await x.tap("Back"); await x.until(() => x.has("Read again"), "the list again");
   for (const row of [/^Sent back, A chat of yours in shop \(id ends in back\)/, /^Sent back, A chat of yours in shop \(id ends in -job\)/]) {
     await x.tap(row); await x.until(() => x.has("Read the chat here"), "the returned one"); clean("its page"); assert.ok(said(x).some((s) => /whose title isn't shown here/.test(s))); assert.ok(!said(x).some((s) => /from-you/.test(s)));
     await x.tap("Read the chat here"); await x.until(() => said(x).some((s) => /And one of mine|Look at the totals again/.test(s)), "its text"); clean("the copy's title");

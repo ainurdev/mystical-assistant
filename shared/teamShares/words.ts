@@ -81,10 +81,7 @@ export interface SentName { label: string; why: string | null; facts: Facts }
  */
 export function nameSent(sent: readonly Sent[], sources: ReadonlyMap<string, Source>, desktop: string): ReadonlyMap<Sent, SentName> {
   const names = new Map(sent.map((s): [Sent, SentName] => {
-    if (s.kind !== "session") {
-      const label = s.facts.name ?? (s.kind === "picture" ? "A picture" : "A file");
-      return [s, { label, facts: s.facts, why: label === s.title ? null : `This is ${s.facts.name ? "the file's name" : "all this app can say of it"}. The title it went under can be a chat's, and so the first words of a job's prompt, so it isn't shown here. ${desktop} has it.` }];
-    }
+    if (s.kind !== "session") return [s, nameFile(s, desktop)];
     const from = s.facts.thread ? sources.get(s.facts.thread) : undefined;
     if (from && from.job === null) return [s, { label: s.title, why: null, facts: s.facts }];
     // A branch can be made from the title (team.continue_plan), so it isn't said either.
@@ -94,6 +91,11 @@ export function nameSent(sent: readonly Sent[], sources: ReadonlyMap<string, Sou
       why: `This app can't tell which chat of ${desktop} this is. The title it went under isn't shown, because it can be the first words of a job's prompt. ${desktop} has it.` }];
   }));
   return unalike(names);
+}
+/** A picture is sent under the title of the chat it is in, so it goes by its file's name, here and there. */
+function nameFile(x: Pick<Sent, "kind" | "title" | "facts">, desktop: string): SentName {
+  const label = x.facts.name ?? (x.kind === "picture" ? "A picture" : "A file");
+  return { label, facts: x.facts, why: label === x.title ? null : `This is ${x.facts.name ? "the file's name" : "all this app can say of it"}. The title it was sent under can be a chat's, and so the first words of a job's prompt, so it isn't shown here. ${desktop} has it.` };
 }
 /** Safe names that would read alike get the end of the share's id. */
 function unalike<S extends { id: string }, N extends SentName>(names: ReadonlyMap<S, N>): ReadonlyMap<S, N> {
@@ -108,13 +110,15 @@ export interface GotName extends SentName { own: { name: string; job: boolean } 
  * the desktop's own record names the very chat that began the thread, by its id, and that is an ordinary one in its list.
  * It can come back as an "update" too, from the second time on. What a teammate began keeps the title they gave it, until
  * you sent your own chat of it on: then nothing here tells whose it was first.
+ * shortcut: a second or later update to a chat you continued there keeps its title when nothing says it was yours. It nearly
+ * always is a teammate's, but a job's that isn't listed and whose sent row is gone reads the same. The owner chose so.
  */
-export function nameGot({ inbox, sent }: Overview, { sources, roots }: Pick<Room, "sources" | "roots">, desktop: string): ReadonlyMap<Received, GotName> {
-  const mine = new Set([...sent, ...inbox.filter((r) => r.relation === "back")].flatMap((x) => x.facts.thread ?? []));
+export function nameGot({ inbox }: Overview, { sources, roots, mine }: Pick<Room, "sources" | "roots" | "mine">, desktop: string): ReadonlyMap<Received, GotName> {
   return unalike(new Map(inbox.map((r): [Received, GotName] => {
+    if (r.kind !== "session") return [r, { ...nameFile(r, desktop), own: null }];
     const t = r.facts.thread, from = t ? sources.get(t) : undefined, root = r.own ? roots.get(r.own) : undefined, first = !!t && root === t;
     const own = first && from ? { name: from.job ?? r.yours!, job: from.job !== null } : null;
-    const returned = r.kind === "session" && (r.relation === "back" || !!from || first || (!!t && mine.has(t)) || (r.yours !== null && root === undefined));
+    const returned = r.relation === "back" || !!from || first || (!!t && mine.has(t)) || (r.yours !== null && root === undefined);
     if (!returned || (own && !own.job)) return [r, { label: r.title, why: null, facts: r.facts, own }];
     // A branch made for a share's code has the title in it (team.continue_plan).
     const facts = { ...r.facts, branch: null };
@@ -122,6 +126,8 @@ export function nameGot({ inbox, sent }: Overview, { sources, roots }: Pick<Room
       : { label: facts.project ? `A chat of yours in ${facts.project}` : "A chat of yours", facts, own, why: `This app can't tell whether it began as a job's chat. The title it came under isn't shown, because it can be the first words of a job's prompt. ${desktop} has it.` }];
   })));
 }
+/** What is on its way has no kind, thread or time in the desktop's answer. It is named once it has arrived and the list is read again. */
+export const nameComing = (all: readonly Coming[]): string[] => all.map((c) => (all.length > 1 ? `A share on its way (${endOf(c.id, all.map((x) => x.id))})` : "A share on its way"));
 /** Its row has a name and no id. */
 export const sayComing = (c: Coming, who: (p: Person) => string): string => `${c.stage === "filing" ? "Being put in place" : "Coming in"}, ${c.pct}%, from ${who({ id: "", name: c.from })}`;
 

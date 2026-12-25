@@ -45,7 +45,8 @@ export interface Sent {
   /** How many of this chat went to this person, of the ones the desktop lists. */
   sends: number;
 }
-export interface Coming { id: string; title: string; from: string; stage: "download" | "filing"; pct: number }
+/** On its way to the desktop. Its title is left behind: it can be a job's prompt, and nothing else in the row tells whose chat it is. */
+export interface Coming { id: string; from: string; stage: "download" | "filing"; pct: number }
 export interface Overview {
   inbox: Received[]; sent: Sent[]; coming: Coming[]; people: (Person & { on: boolean; seenAt: number | null })[];
   /** Why the desktop couldn't ask Rivendell. Then `people` and `sent` are not all there is. */
@@ -169,7 +170,7 @@ export function readOverview(b: unknown): Overview | null {
   return {
     inbox: clean, sent: fold(all(b.outbox, sent)),
     coming: all(Array.isArray(b.receiving) ? b.receiving : [], (x) => (isRow(x) && isShareId(x.id)
-      ? { id: x.id, title: line(x.title) || "Without a title", from: line(x.from, 80) || "Someone without a name", stage: x.stage === "filing" ? "filing" as const : "download" as const, pct: Math.min(100, count(x.pct) ?? 0) } : null)),
+      ? { id: x.id, from: line(x.from, 80) || "Someone without a name", stage: x.stage === "filing" ? "filing" as const : "download" as const, pct: Math.min(100, count(x.pct) ?? 0) } : null)),
     people: all(b.roster, (x) => { const p = person(x); return p && p.id && isRow(x) ? { ...p, on: x.online === true, seenAt: seconds(x.lastSeenAt) } : null; }),
     error: b.error === null || b.error === undefined ? null : line(b.error, 300) || "It gave no reason.", odd,
   };

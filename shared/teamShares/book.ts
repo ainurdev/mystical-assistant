@@ -64,6 +64,8 @@ export interface Room {
   sources: ReadonlyMap<string, Source>;
   /** The thread that a chat of yours in a received share began, by its id. An id that isn't in here isn't worked out yet. */
   roots: ReadonlyMap<string, string>;
+  /** Threads of yours: of what was sent, and what came "back", in any list read since this phone was let in. A later list can lack both. */
+  mine: ReadonlySet<string>;
   /** The last list that came, and when. It stays while another is asked for, and when that fails. */
   list: { value: Overview; at: number } | null;
   /** How the last ask for the list stands. Null: it came, or nobody asked. */
@@ -96,7 +98,7 @@ export interface TeamShares {
 }
 
 const TAIL = 5;
-const NONE = { sources: new Map<string, Source>() as ReadonlyMap<string, Source>, roots: new Map<string, string>() as ReadonlyMap<string, string> };
+const NONE = { sources: new Map<string, Source>() as ReadonlyMap<string, Source>, roots: new Map<string, string>() as ReadonlyMap<string, string>, mine: new Set<string>() as ReadonlySet<string> };
 /** The thread of a chat that wasn't continued from a share, by the desktop's own rule (team._thread_hash). */
 export const threadOf = async (chatId: string): Promise<string> => (await sha256(Uint8Array.from(`team-thread:${chatId}`, (c) => c.charCodeAt(0)))).slice(0, 16);
 /** Why this phone can't ask, or null. */
@@ -217,7 +219,8 @@ export function createTeamShares({ link, now = Date.now }: { link: NodeLink; now
       if (!value) return { asked: UNREADABLE };
       const was = r.copy && rowOf(r, r.copy.share), is = was && value.inbox.find((x) => x.id === was.id);
       // Replaced, taken away or run out: its text goes with it.
-      return { list: { value, at: now() }, asked: null, ...(r.copy && (!is || is.chat !== was?.chat || is.sent !== was.sent || is.from.id !== was.from.id || is.about !== was.about) ? { copy: null } : {}) };
+      const mine = new Set([...r.mine, ...[...value.sent, ...value.inbox.filter((x) => x.relation === "back")].flatMap((x) => x.facts.thread ?? [])]);
+      return { list: { value, at: now() }, mine, asked: null, ...(r.copy && (!is || is.chat !== was?.chat || is.sent !== was.sent || is.from.id !== was.from.id || is.about !== was.about) ? { copy: null } : {}) };
     }).then(() => place(id)),
     openCopy(id, share) {
       const row = rowOf(rooms.get(id), share);
