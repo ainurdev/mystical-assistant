@@ -95,7 +95,7 @@ class NodeLinkCheck {
 
   private fun port(name: String) = where!!.getJSONObject("desktops").getJSONObject(name).getInt("port")
   private fun ask(path: String) = JSONObject(URL("http://127.0.0.1:${where!!.getInt("control")}$path").readText())
-  private fun seen(name: String) = ask("/seen?of=$name").getJSONArray("seen").toList()
+  private fun seen(name: String) = ask("/seen?of=$name").getJSONArray("seen").let { a -> List(a.length()) { a.get(it) } } // no toList() on Android
 
   private fun paired(name: String = "good"): String {
     assumeTrue("run checks/run.sh", where != null)
@@ -301,7 +301,7 @@ class NodeLinkCheck {
     }
     link.move(id, CLOUDFLARE, address(route("album")), null)
     picture(id)
-    assertFalse(edgeReads("PNG"))
+    assertFalse(edgeReads("ABCDEFGHIJKLMNOP")) // in the picture; three letters would turn up in its cipher text by chance
     ask("/unpair?of=album")
     val r = link.bytes(id, "/node/api/attachment?path=%2Fup%2F1-plan.png", 1_000_000)
     assertEquals(listOf(401, "unpaired"), listOf(r.status, json(r).getString("why")))

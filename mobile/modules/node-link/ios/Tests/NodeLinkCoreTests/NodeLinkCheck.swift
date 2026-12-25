@@ -333,7 +333,7 @@ final class NodeLinkCheck: XCTestCase {
     }
     _ = try await link.move(id, network: "cloudflare", address: address(route("album")), port: nil)
     try await picture(id)
-    let reads = try await edgeReads("PNG")
+    let reads = try await edgeReads("ABCDEFGHIJKLMNOP")
     XCTAssertFalse(reads)
     _ = try await ask("/unpair?of=album")
     let r = try await link.bytes(id, path: "/node/api/attachment?path=%2Fup%2F1-plan.png", maxBytes: 1_000_000)

@@ -1,6 +1,6 @@
 // Drives the app on the running emulator over the sample desktops, finding things by what a
-// screen reader is told. Needs `android.sh install debug` with Metro serving the mock, freshly
-// started: it counts what has left the phone. Screenshots go to the folder given as the first
+// screen reader is told. Needs `android.sh install mock`, freshly started: it counts what has
+// left the phone. Screenshots go to the folder given as the first
 // argument, if any.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -52,7 +52,7 @@ for (const [desktop, chat] of [["Studio", /^Split the basket rules, /], ["Laptop
   const fold = screen().find((e) => e.says.startsWith("Show: "));
   if (fold) tap(/^Show: /);
   tap(chat);
-  see(/^Back to the sidebar$/); see(/^Read only in this build/);
+  see(/^Back to the sidebar$/); see(desktop === "Studio" ? /^Message to Studio$/ : /^Read only\. /);
   shot(`chat-${desktop.toLowerCase()}`);
   if (desktop === "Studio") back(); else tap(/^Back to the sidebar$/);
   see(/^New chat$/);
@@ -67,11 +67,10 @@ tap(/^Start on Studio$/);
 see(/^Send this to Studio\?$/); see(/Permissions: Bypass\. .*without asking you/s);
 shot("before-sending");
 tap(/^don't send$/i);
-see(/^Not sent\./); see(/^Say hello$/);
-step("the first message waits for a yes to the desktop and its mode, and a no keeps the draft");
+see(/Your message isn't sent yet\./); see(/^Say hello$/);
+step("the first message waits for a yes to the desktop and its mode, and a no opens the chat with the draft");
 
-tap(/^Start on Studio$/);
-tap(/^send$/i);
+tap(/^Send to Studio$/);
 see(/^You said: Say hello$/);
 back();
 tap(/^Settings$/);
