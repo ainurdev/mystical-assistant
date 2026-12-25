@@ -20,7 +20,7 @@
  */
 import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import type { Problem } from "./client.ts";
-import { PAST_ALL, startsHelpers } from "./helpers.ts";
+import { areCards, PAST_ALL, startsHelpers } from "./helpers.ts";
 import type { LinkBytes, Method } from "./link.ts";
 import type { Chat, ChatPage, ErrorBody, Run } from "./wire.ts";
 
@@ -310,7 +310,7 @@ export function createControls(wire: ControlWire): SessionControls {
     }
     if (id === null) return null;
     if (!isId(id)) return bad("not a turn id");
-    const run = await ask<Run>("GET", `run/${id}?cursor=${PAST_ALL}`, (b) => Array.isArray(b.pending), undefined, "");
+    const run = await ask<Run>("GET", `run/${id}?cursor=${PAST_ALL}`, (b) => areCards(b.pending), undefined, "");
     // A 404 is a turn that is over there: no card of it waits.
     if (!run.ok) return run.problem.kind === "not_found" ? null : run;
     return run.value.pending.some(startsHelpers) ? bad("a card that starts helpers waits in this chat, and this mode could allow it: answer that first") : null;

@@ -205,6 +205,10 @@ test("A09 a stale choice sends nothing", async () => {
   there.edit("p_free", { mode: "" });
   assert.equal((await c.apply(d, YES)).state, "stale", "its mode is gone, and the desktop's own would stand in unseen");
   there.edit("p_free", { mode: "bypassPermissions" });
+  // The case that once went out: a yes for a profile without a mode, and the desktop's own mode changed since.
+  const plain = await profile(c, "p_plain"), old = { ...d, change: { do: "default", to: plain }, after: plain } as Review;
+  desk.fallbackMode = "bypassPermissions";
+  assert.equal((await c.apply(old, YES)).state, "refused");
   const m = val(await c.reviewMove(CHAT, "p_codex"));
   there.edit("p_codex", { mode: "full-access" });
   assert.equal((await c.move(m, "whole", YES)).state, "stale", "the target's mode");

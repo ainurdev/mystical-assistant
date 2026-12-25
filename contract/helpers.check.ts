@@ -230,6 +230,18 @@ test("Mystical's other cards are answered after one look, only as they are now, 
   assert.deepEqual([...one.asked, ...ask.asked].map((r) => r.method), ["POST", "POST"]);
 });
 
+test("a list with something in it that is no card decides nothing: no write, and no throw", async () => {
+  const card: Card = { request_id: "gw-0000000000aa", kind: "permission", tool_name: "Bash", summary: "npm test", detail: "npm test", input: { command: "npm test" }, cmd: { complete: true, digest: "d" } };
+  const asks = asQuestion({ ...card, request_id: "gw-0000000000bb" });
+  for (const mine of [card, asks]) for (const odd of [null, 7, "card", [], {}, { request_id: null, kind: "permission" }, { request_id: mine.request_id }]) {
+    const { d, posts } = desk(() => [structuredClone(mine), odd]);
+    const got = mine.kind === "question" ? await d.answerQuestion(ref(mine), [{ header: "Basket", labels: ["Nothing"] }]) : await d.answerPermission(ref(mine), "allow");
+    assert.match(why(got), /^desktop/, JSON.stringify(odd));
+    assert.match(why(await d.controls.choose("a".repeat(32), { permissionMode: "bypassPermissions", confirmed: true, turn: "b".repeat(32) })), /^desktop/);
+    assert.equal(posts().length, 0);
+  }
+});
+
 type Clock = ReturnType<typeof manualClock>;
 /** A chat on the mock whose turn waits at a card. */
 async function asking(d: DesktopClient, clock: Clock, prompt: string): Promise<{ at: CardRef; id: string }> {

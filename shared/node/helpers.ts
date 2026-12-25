@@ -80,6 +80,10 @@ export const startsHelpers = (card: Card): boolean => card.kind === "permission"
   && (card.tool_name === HERE || card.tool_name === THERE || (card as { target?: unknown }).target != null
     || (/^gw-/.test(card.request_id) && SUMMARY.test(str(card.summary))));
 
+/** Whether a turn's `pending` is a list of cards. With anything else in it nobody can say what waits, so the whole answer counts as unreadable. */
+export const areCards = (x: unknown): x is Card[] => Array.isArray(x)
+  && x.every((c: unknown) => typeof c === "object" && c !== null && typeof (c as Card).request_id === "string" && typeof (c as Card).kind === "string");
+
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 /** Null when a line can be read two ways: a helper's name is the agent's to choose, "(read only): " too. */
 function tasksOf(text: string, writer: string): HelperTask[] | null {

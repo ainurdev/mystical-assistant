@@ -747,11 +747,13 @@ export function createSession(o: SessionDeps): ChatSession {
     if (!look.ok) { say("warn", `Nothing was sent. ${sayProblem(look.problem, name())}`); return after(look.problem); }
     // `gen` moved: the app was away or the picture was read anew, so this tap was for another one.
     if (g !== gen || closed) { busy = null; say("warn", "The chat was read again before your answer left. Nothing was sent."); return changed(); }
-    if (!look.value.pending.some((card) => sameCard({ ...ref, card }, ref))) {
+    const now = look.value.pending.filter((card) => card.request_id === ref.card.request_id); // two under one id: which one is meant can't be told
+    if (now.length !== 1 || !sameCard({ ...ref, card: now[0]! }, ref)) {
       say("warn", "The card changed or went away before your answer. Nothing was sent.");
       return after(null);
     }
-    const got = await act(ref);
+    // Whatever breaks here, the card is looked up afterwards and the chat is never left busy.
+    const got = await act(ref).catch(() => ({ ok: false, problem: { kind: "uncertain", message: "this app couldn't finish the answer" } }) as const);
     if (got.ok) return again(ref.jobId);
     const p = got.problem;
     if (p.kind !== "conflict" && p.kind !== "uncertain") {

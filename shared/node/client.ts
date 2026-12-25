@@ -13,7 +13,7 @@
 import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import { createControls, profileNeedsWord, type ControlProblem, type Profile, type SessionControls } from "./controls.ts";
 import { flowFields, flowStopped, isOpenFlow, refuseFlow, type FlowStart, type OpenFlow } from "./flow.ts";
-import { helperCard, PAST_ALL } from "./helpers.ts";
+import { areCards, helperCard, PAST_ALL } from "./helpers.ts";
 import { linkCode, type DialAddress, type NodeLink, type NodePairing, type PairedNode, type Method } from "./link.ts";
 import { MAX_WAIT_S, readProposed, type Feature, type ProposedInfo, type ProposedKeyLookup, type ProposedRunMark } from "./proposed.ts";
 import { sameCard } from "./recover.ts";
@@ -240,7 +240,7 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
   const readChat = (chatId: string, at: { cursor?: number; tail?: number; before?: number } = {}): Promise<Result<ChatPage>> =>
     api("GET", `sessions/${chatId}${query({ cursor: at.cursor, tail: at.tail, before: at.before })}`,
       (b) => isObject(b.session) && Array.isArray(b.turns) && Array.isArray(b.events) && typeof b.next_cursor === "number");
-  const isRun = (b: Record<string, unknown>) => typeof b.status === "string" && Array.isArray(b.pending) && Array.isArray(b.events) && typeof b.next_cursor === "number";
+  const isRun = (b: Record<string, unknown>) => typeof b.status === "string" && areCards(b.pending) && Array.isArray(b.events) && typeof b.next_cursor === "number";
   const query = (q: Record<string, string | number | undefined>) => {
     const parts = Object.entries(q).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
     return parts.length ? `?${parts.join("&")}` : "";

@@ -103,6 +103,33 @@ test("a card that changed or went is not answered", async () => {
   assert.notEqual(see(s).cards[0]?.key, card!.key);
 });
 
+test("a list with something in it that is no card, or the same card twice: nothing is sent, and the chat isn't left busy", async () => {
+  for (const [spoil, says] of [[(l: unknown[]) => [null, ...l], /can't read/], [(l: unknown[]) => [...l, ...l], /Nothing was sent/]] as const) {
+    const k = setup(), s = await opened(k), real = k.world.link.request.bind(k.world.link);
+    await say(k, s, "approve");
+    const [card] = see(s).cards;
+    let odd = true;
+    k.world.link.request = async (r) => {
+      const got = await real(r), b = got.body as { pending?: unknown[] };
+      return odd && r.path.includes("/run/") && b?.pending?.length ? { ...got, body: { ...b, pending: spoil(b.pending) } } : got;
+    };
+    void s.answerPermission(card!.key, "allow");
+    await k.clock.pass(0);
+    assert.equal(k.posts("/respond"), 0);
+    assert.match(see(s).notice?.text ?? "", says);
+    assert.equal(see(s).busy, null);
+    odd = false;
+    await s.recheck();
+    await k.clock.pass(8000);
+    const [again] = see(s).cards;
+    assert.equal(again?.state, "open");
+    void s.answerPermission(again!.key, "deny"); // and the chat goes on
+    await k.clock.pass(4000);
+    assert.equal(k.posts("/respond"), 1);
+    assert.equal(see(s).busy, null);
+  }
+});
+
 test("an answer without a reply: read, never repeated, and a new choice is asked for", async () => {
   const k = setup(), s = await opened(k);
   await say(k, s, "approve");
