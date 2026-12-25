@@ -197,6 +197,21 @@ test("a job's chat is grouped by the desktop's own rule, copies too, and is neve
   await p.end();
 });
 
+test("a job's name that holds a link with no scheme gives way to its kind, and an ordinary name stays", async () => {
+  const demo = createProjectsDemo({ paired: ["studio"], latencyMs: 0 }), secret = /sample|fake|192\.168|localhost/i;
+  const links = ["sample.example/path?item=fake", "Fix sample.example/path now", "Look (sample.example:8080/fake)", "sample.example?fake", "sample.example#fake", "Sample.Example./fake", "sample.example\\fake", "sample/path?item=fake",
+    "localhost:3000/fake", "192.168.0.9:8080", "git@sample.example:fake/app.git", "sample.example%2Ffake", "sam\u200bple.exa\u200bmple/fake", "ｓａｍｐｌｅ．ｅｘａｍｐｌｅ／ｆａｋｅ", `${"Long ".repeat(27)}sample.example/fake`];
+  const names = ["Fix the login redirect", "Bump next.js#12 and/or v1.2/v1.3", "Crash at src/app.ts:42", "What does README.md say?", "Q3/Q4 report: 50% done", "Réglages: écran d'accueil", "Use a=b & c", "@types/node 22.1"];
+  const all = [...links, ...names], ids = all.map((_, i) => `${"0".repeat(8 - String(i).length)}${i}-0000-4000-8000-000000000000`);
+  addRivendellJobs(demo.world, { [studio]: { chats: all.map((title, i) => ({ id: ids[i]!, on: "11111111", title, ago: 60 + i, job: { kind: "review", request: `r${i}`, outcome: "completed" } })) } });
+  const p = await phone(memory(), demo), prefs = { ...DEFAULT_PREFS, tab: "plugins" as const };
+  const rows = buildList({ data: p.desktops.data(), prefs, scope: { machine: null, workspace: null }, find: "" }).flatMap((i) => (i.t === "chat" ? [i] : []));
+  const shown = new Map(rows.map((r) => [r.chat.id, r.chat.title]));
+  assert.deepEqual(ids.map((id) => shown.get(id)), [...links.map(() => "Review"), ...names]);
+  assert.doesNotMatch(JSON.stringify(rows), secret, "nothing a row keeps, shows or reads out has it");
+  await p.end();
+});
+
 test("a tap on a job's row opens that very chat of that desktop, and its row says no address and none of the prompt", async () => {
   const demo = createProjectsDemo({ paired: ["studio", "laptop"], latencyMs: 0 }), id = JOBS.sent, says = "INVENTED PROMPT WORDS";
   const spec = (title: string, prompt?: string) => ({ chats: [{ id, on: "11111111", title, prompt, ago: 60, job: { kind: "review", request: "r1", outcome: "completed" } }] });
