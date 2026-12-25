@@ -6,6 +6,8 @@
  * something recent, and never that somebody is at it now. An entry of the desktop's own turn stands in its place, and a
  * chat gone on with there under another id has none. So no entry says nothing: neither that it is closed nor that it is safe.
  */
+import { sayMode } from "./mode.ts";
+import type { Snapshot } from "./session.ts";
 import { receivedChat, type Chat, type Running } from "../node/index.ts";
 
 export type EditorActivity = "working" | "recent";
@@ -38,4 +40,10 @@ export function editorActivity(status: Running["status"], chats: readonly Chat[]
 export function sayElsewhere(e: Elsewhere, desktop: string): string {
   if (e === "unread") return `${desktop} didn't say whether an editor or a terminal is at work in this chat. A message from here could run beside it.`;
   return `${e === "working" ? `An editor or a terminal on ${desktop} was at work in this chat` : `This chat was active in an editor or a terminal on ${desktop} within the 90 seconds`} before this phone last asked. A message from here could run beside work there, on the same files.`;
+}
+
+/** What a person says yes to before a message goes, or null when nothing needs one. A line that came up a moment before a tap may not have been read. */
+export function firstReview(now: Pick<Snapshot, "mode" | "elsewhere">, desktop: string): string | null {
+  const mode = sayMode(now.mode.id, desktop, now.mode), active = now.elsewhere ? sayElsewhere(now.elsewhere, desktop) : "";
+  return mode.tone === "unknown" || (now.mode.editor && active) ? [`${mode.label}. ${mode.text}`, active].filter(Boolean).join("\n\n") : null;
 }

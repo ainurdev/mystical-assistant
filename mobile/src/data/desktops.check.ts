@@ -7,6 +7,7 @@ import { addRivendellJobs, demoRivendellJobs, JOBS } from "../../../contract/riv
 import { createMystical } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
+import { buildList, DEFAULT_PREFS } from "../sidebar/model";
 import { createDesktops, type Confirm, type Question } from "./desktops";
 
 const { studio, laptop, attic } = IDS;
@@ -193,5 +194,27 @@ test("a job's chat is grouped by the desktop's own rule, copies too, and is neve
   assert.deepEqual(p.on(laptop).chats.filter((c) => c.plugin).map((c) => [c.id, c.machine, c.lane]), [[JOBS.laptop, laptop, undefined]], "at work the group is known, and who waits isn't");
   const asked = demo.world.traffic.length; demo.world.desktop(studio).setLevel("run"); await p.desktops.refresh();
   assert.deepEqual([p.on(studio).chats, demo.world.traffic.slice(asked).some((r) => r.nodeId === studio && /sessions|running|rivendell/.test(r.path))], [[], false]);
+  await p.end();
+});
+
+test("a tap on a job's row opens that very chat of that desktop, and its row says no address and none of the prompt", async () => {
+  const demo = createProjectsDemo({ paired: ["studio", "laptop"], latencyMs: 0 }), id = JOBS.sent, says = "INVENTED PROMPT WORDS";
+  const spec = (title: string, prompt?: string) => ({ chats: [{ id, on: "11111111", title, prompt, ago: 60, job: { kind: "review", request: "r1", outcome: "completed" } }] });
+  addRivendellJobs(demo.world, { [studio]: spec("Fix https://sample.example/a?token=invented and www.sample.example/b now"), [laptop]: spec("x", `${says} https://sample.example/c`) });
+  const p = await phone(memory(), demo), d = p.desktops.data(), { sessions } = p.desktops, prefs = { ...DEFAULT_PREFS, tab: "plugins" as const };
+  const rows = buildList({ data: d, prefs, scope: { machine: null, workspace: null }, find: "" }).flatMap((i) => (i.t === "chat" ? [i] : []));
+  assert.deepEqual(rows.map((r) => [r.chat.machine, r.chat.id, r.chat.title]), [[studio, id, "Fix [link] and [link] now"], [laptop, id, "Review"]]);
+  assert.doesNotMatch(JSON.stringify(rows), /sample\.example|invented|INVENTED/, "all that a row, and what it reads out, is made of");
+  const settle = () => new Promise((r) => setTimeout(r, 40)), tap = async (r: (typeof rows)[number]) => { const s = await sessions.session(r.chat.machine, r.chat.id); await settle(); return s; };
+  const [one, two] = [await tap(rows[0]!), await tap(rows[1]!)];
+  assert.deepEqual([one, two].map((s) => [s.nodeId, s.getSnapshot().chat?.id, s.getSnapshot().access]), [[studio, id, "drive"], [laptop, id, "read"]]);
+  assert.equal(demo.world.traffic.some((r) => r.path.includes("rivendell")), false, "the chat itself: no job is looked up");
+  sessions.release(one); sessions.release(two);
+  // The same rows, tapped after what this phone may do there changed.
+  demo.world.desktop(studio).setLevel("work"); demo.world.desktop(laptop).setLevel("run");
+  const [low, shut] = [await tap(rows[0]!), await tap(rows[1]!)]; low.setDraft("Go on"); assert.equal(await low.send(), false);
+  assert.deepEqual([low, shut].map((s) => [s.getSnapshot().access, s.getSnapshot().turn.state, s.getSnapshot().rows.length > 0]), [["read", "ended", true], ["none", "none", false]]);
+  sessions.release(low); demo.world.desktop(studio).removeDevice();
+  const out = await tap(rows[0]!); assert.deepEqual([out.getSnapshot().link, out.getSnapshot().rows.length, p.writes("run")], ["offline", 0, []]);
   await p.end();
 });

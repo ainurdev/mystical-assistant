@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMockWorld, demoDesktops, IDS } from "../../contract/mock/index.ts";
 import { createMystical, type Chat, type LinkResponse, type Running } from "../node/index.ts";
-import { activityIn, editorActivity, sayElsewhere } from "./elsewhere.ts";
+import { activityIn, editorActivity, firstReview, sayElsewhere } from "./elsewhere.ts";
 import { createSessions, type ChatSession, type KeyValue } from "./index.ts";
 
 const S = IDS.studio, L = IDS.laptop, E = IDS.editorChat;
@@ -79,6 +79,17 @@ test("a first message asks once more, and one that would pass an unseen change s
   assert.equal(await press(s, stale), false, "a press on the old screen"); assert.equal(k.count("/run"), 0);
   k.native.set(E, "working"); assert.equal(await press(s), true, "seen now, and pressed again"); assert.equal(k.count("/run"), 1);
   assert.equal(see(s).elsewhere, null);
+});
+
+test("activity the list brings a moment before a tap is asked about too, whatever the mode, and a yes to less sends nothing", async () => {
+  const k = setup(), s = await k.open(), d = createMystical(k.world).desktop(S);
+  assert.match(firstReview(see(s), "Studio")!, /^Mode not known\..*usually Bypass[^\n]*$/, "the mode's own question, as before");
+  assert.ok((await d.controls.choose(E, { permissionMode: "default" })).ok); void s.recheck(); await breathe();
+  assert.deepEqual([see(s).mode.id, firstReview(see(s), "Studio")], ["default", null]);
+  const before = see(s).mode.key; k.native.set(E, "live"); await k.row();
+  assert.match(firstReview(see(s), "Studio")!, /^Ask first\..*\n\nThis chat was active in an editor/s);
+  assert.equal(await press(s, before), false, "a yes from before it"); assert.equal(k.count("/run"), 0);
+  assert.equal(await press(s), true); assert.equal(k.count("/run"), 1);
 });
 
 test("what was warned of covers less, and nothing covers a desktop that doesn't say", async () => {

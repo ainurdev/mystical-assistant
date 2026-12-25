@@ -25,7 +25,7 @@ export type { Draft, KeyValue, OwnChat, Unsure } from "./shelf.ts";
 export type { NoteTone, Row, Step } from "./fold.ts";
 export { blocksOf, spansOf, type Block, type Span } from "./markdown.ts";
 export { asking, type Asking } from "./card.ts";
-export { sayElsewhere, type EditorActivity, type Elsewhere } from "./elsewhere.ts";
+export { firstReview, sayElsewhere, type EditorActivity, type Elsewhere } from "./elsewhere.ts";
 export { sayMode, type ModeWords } from "./mode.ts";
 export { receivedWords, sayProblem } from "./words.ts";
 

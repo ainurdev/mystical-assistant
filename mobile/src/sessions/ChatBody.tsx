@@ -3,15 +3,15 @@
 
    Every rule about what may be sent, and when, is in shared/sessions; this file only shows it. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
+import { Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { receivedWords, sayElsewhere, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
+import { firstReview, receivedWords, sayElsewhere, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import type { Picture, Place } from "../../../shared/gallery/index.ts";
 import { mix } from "../../../shared/themes";
 import { useSuggestBox, type SuggestBox } from "../composerSuggestions";
-import { linkHolds } from "../chatLinks/holds";
 import { guarded } from "../screenRecovery";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
+import { askFirst } from "./askFirst";
 import { CardDock as Dock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
@@ -147,12 +147,8 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
     setAsking(true);
     void extras.stop(now, plain).finally(() => setAsking(false));
   };
-  // A mode nobody can name needs its own yes, and not only a line above the field.
-  const send = () => {
-    if (mode.tone !== "unknown") return go();
-    const free = linkHolds.hold();
-    Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}${active ? `\n\n${active}` : ""}`, [{ text: "Don't send", style: "cancel", onPress: free }, { text: "Send anyway", onPress: () => { free(); go(); } }], { cancelable: true, onDismiss: free });
-  };
+  // A mode nobody can name needs its own yes, and so does an editor at the chat: not only a line above the field.
+  const send = () => { const words = firstReview(now, desktop); if (words) askFirst(desktop, words, go); else go(); };
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   const writable = now.busy !== "send" && now.busy !== "add" && !queueing;
   const field = (
