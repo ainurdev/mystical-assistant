@@ -30,6 +30,8 @@ export interface Unsure {
   keyed?: boolean;
   /** It was added to this running turn, which held `had` messages with the same words. */
   steer?: { turn: string; had: number };
+  /** It went to the desktop's queue, where this engine can't look. */
+  queue?: true;
 }
 export interface Draft {
   text: string;
@@ -47,6 +49,8 @@ export interface OwnChat {
   prompt: string;
   /** Epoch seconds. */
   updated: number;
+  /** Its permission mode when the desktop last said it. */
+  mode?: string | null;
 }
 interface Kept { v: 1; own: OwnChat[]; drafts: Record<string, Draft> }
 

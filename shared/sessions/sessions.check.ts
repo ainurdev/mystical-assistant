@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { createDemoWorld, IDS } from "../../contract/mock/index.ts";
 import { createMystical } from "../node/index.ts";
 import { foldTurn, joinLive } from "./fold.ts";
-import { asking, blocksOf, createSessions, type ChatSession, type KeyValue, type Snapshot } from "./index.ts";
+import { asking, blocksOf, createSessions, sayMode, type ChatSession, type KeyValue, type Snapshot } from "./index.ts";
 
 const breathe = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
 function handClock() {
@@ -257,8 +257,14 @@ test("at run: only this pairing's own chats, their newest turn, and nothing afte
   const going = k.sessions.start({ nodeId: IDS.attic, project: "/backups", text: "approve" });
   await k.clock.pass(3000);
   const made = await going;
-  assert.ok(made.ok && made.sent);
+  assert.ok(made.ok && !made.sent, "no mode was shown, so nothing went out");
   const chatId = made.ok ? made.chatId : "";
+  assert.equal(k.posts("/run"), 0);
+  const fresh = await opened(k, chatId, IDS.attic);
+  assert.equal(see(fresh).draft.text, "approve");
+  const first = fresh.send();
+  await k.clock.pass(3000);
+  assert.equal(await first, true);
   const list = await k.sessions.chats(IDS.attic);
   assert.deepEqual(list.ok && [list.value.lists, list.value.chats.map((c) => c.id), list.value.chats[0]?.lane], ["own", [chatId], "ask"]);
 
@@ -354,6 +360,62 @@ test("a card says all of what it asks, and when it can't", () => {
   const masked = card({ detail: "curl -H ***", input: { command: "curl -H token" }, cmd: { complete: true, digest: "d", masked: true } });
   assert.ok(masked.body === "curl -H ***" && masked.warn);
   assert.match(card({ tool_name: "Edit", summary: "a.ts", input: { file_path: "a.ts", new_string: "x" } }).body, /new_string/);
+});
+
+test("a first prompt goes out only in the mode that was shown", async () => {
+  const cases: [string | null, string | undefined, boolean][] = [["bypassPermissions", "bypassPermissions", true], ["bypassPermissions", "default", false],
+    ["bypassPermissions", undefined, false], [null, undefined, false], [null, "default", false]];
+  for (const [mode, shownMode, goes] of cases) for (const [nodeId, project] of [[IDS.studio, "/shop"], [IDS.attic, "/backups"]] as const) {
+    const k = setup({ paired: ["studio", "attic"] }), ask = k.world.link.request.bind(k.world.link);
+    k.world.link.request = async (r) => {
+      const got = await ask(r), row = (got.body as { session?: { permission_mode?: unknown } } | null)?.session;
+      if (row) row.permission_mode = mode;
+      return got;
+    };
+    const going = k.sessions.start({ nodeId, project, text: "Look at it", shownMode });
+    await k.clock.pass(3000);
+    const made = await going;
+    assert.ok(made.ok);
+    assert.deepEqual([made.sent, made.mode, k.posts("/run")], [goes, mode, goes ? 1 : 0]);
+    const s = await opened(k, made.chatId, nodeId);
+    assert.deepEqual([see(s).mode.id, see(s).draft.text], [mode, goes ? "" : "Look at it"]);
+  }
+  assert.deepEqual(["yolo", "default", "brand-new", null].map((m) => sayMode(m, "Studio").tone), ["careless", "asks", "unknown", "unknown"]);
+});
+
+test("the queue gets a prompt once, never in doubt, and never for a third machine", async () => {
+  const k = setup(), s = await opened(k), put: string[] = [];
+  await say(k, s, "long");
+  s.setDraft("Then the photos");
+  assert.equal(await s.queue(async (r) => { put.push(`${r.nodeId}/${r.chat.id}/${r.text}`); throw new Error("lost"); }), false);
+  assert.deepEqual(put, [`${IDS.studio}/${IDS.shortChat}/Then the photos`]);
+  assert.equal(see(s).draft.unsure?.queue, true);
+  const again = async () => { put.push("again"); return { state: "queued" as const }; };
+  assert.equal(await s.queue(again), false);
+  await s.suspend();
+  await s.open();
+  await k.clock.pass(500);
+  assert.equal(see(s).draft.unsure?.queue, true, "a return doesn't settle it, nor send it");
+  assert.equal(put.length, 1);
+  s.setDraft("Then the maps");
+  assert.equal(await s.queue(async () => ({ state: "refused", message: "Paused." })), false);
+  assert.deepEqual([see(s).draft.text, see(s).draft.unsure, see(s).notice?.text], ["Then the maps", undefined, "Paused."]);
+  assert.equal(await s.queue(async () => ({ state: "queued" })), true);
+  assert.equal(see(s).draft.text, "");
+
+  const ask = k.world.link.request.bind(k.world.link);
+  k.world.link.request = async (r) => {
+    const got = await ask(r), row = (got.body as { session?: { node?: unknown } } | null)?.session;
+    if (row) row.node = "9".repeat(32);
+    return got;
+  };
+  await s.open();
+  await k.clock.pass(500);
+  assert.equal(see(s).noQueue, "other_machine");
+  s.setDraft("Not there");
+  assert.equal(await s.queue(again), false);
+  assert.equal(put.length, 1);
+  assert.equal(see(await opened(k, IDS.mirrorChat)).noQueue, "other_machine");
 });
 
 test("nothing here reaches the mock, React or a platform", () => {

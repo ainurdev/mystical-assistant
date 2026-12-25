@@ -13,10 +13,14 @@ export const sidebarChat = (c: ListedChat, workspace = "default"): Chat => ({
 });
 
 /** SidebarShell's `onStart`. Once the chat exists it resolves, also when the message may not have
- *  arrived: the chat then opens with the text as its draft, and says so. */
-export const startWith = (sessions: Sessions) => async (r: StartRequest): Promise<ChatRef> => {
+ *  arrived: the chat then opens with the text as its draft, and says so.
+ *
+ *  `shownMode`: the permission mode the start sheet showed for this request, undefined when it
+ *  showed none or didn't know. Unless the new chat has that very mode its first prompt isn't
+ *  sent: the chat opens with it, and shows the mode above Send. */
+export const startWith = (sessions: Sessions, shownMode?: (r: StartRequest) => string | undefined) => async (r: StartRequest): Promise<ChatRef> => {
   if (r.worktree) throw new Error("This app can't make a worktree yet. Choose the main checkout.");
-  const got = await sessions.start({ nodeId: r.machine, project: r.project, text: r.text });
+  const got = await sessions.start({ nodeId: r.machine, project: r.project, text: r.text, shownMode: shownMode?.(r) });
   if (!got.ok) throw new Error(got.message);
   return { machine: r.machine, id: got.chatId };
 };

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { sayProblem, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+import { sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import { mix } from "../../../shared/themes";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { CardDock, Held } from "./Cards";
@@ -15,11 +15,12 @@ import { Transcript } from "./Transcript";
 
 /** What another part of the app adds to the composer. What isn't given isn't drawn. */
 export interface ChatExtras {
-  /** Model, permissions, attachments: at the left of the composer's bar. */
-  options?: (now: Snapshot) => ReactNode;
-  /** Put the draft in the desktop's queue, to run after this turn. Null when it is there; else why
-   *  not, in words to show. When its reply was lost it says so and never sends twice by itself. */
-  queue?: (now: Snapshot) => Promise<string | null>;
+  /** Model, permissions, attachments: at the left of the composer's bar, in place of the mode's
+   *  name. After a change call `session.open()`, which reads the chat again.
+   *  A change to Bypass while a turn runs also allows the cards that wait (`now.cards`): ask first. */
+  options?: (now: Snapshot, session: ChatSession) => ReactNode;
+  /** One write to the desktop's queue. The session guards it: see ChatSession.queue. */
+  queue?: QueuePut;
 }
 export interface OpenedChat { nodeId: string; chatId: string; project: string; title: string }
 export interface ChatBodyProps {
@@ -75,6 +76,7 @@ function ReadOnly({ now, desktop, bottom }: { now: Snapshot; desktop: string; bo
 /** What the draft's own state asks you to know before you send it. */
 function draftNote(now: Snapshot, desktop: string): string {
   const { draft, desktop: at } = now;
+  if (draft.unsure?.queue) return `${desktop} may have queued this. Look at its queue first. If you send it now, it could run twice.`;
   if (draft.unsure) return `This may not have been sent. Sending again looks for it on ${desktop} first.${at?.features.has("run_key") && !draft.unsure.steer ? "" : " If it still arrives later, it could run twice."}`;
   if (now.link !== "online" && now.link !== "opening" && draft.text.trim()) return "Your draft is only on this phone. It isn't sent until you send it.";
   return "";
@@ -82,32 +84,31 @@ function draftNote(now: Snapshot, desktop: string): string {
 
 function Composer({ session, now, desktop, bottom, extras }: { session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
   const { c, theme, face, scale } = useLook();
-  const [focus, setFocus] = useState(false), [queueing, setQueueing] = useState(false), [refused, setRefused] = useState("");
+  const [focus, setFocus] = useState(false);
   const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text;
-  const online = now.link === "online", docked = now.cards.length > 0, note = refused || draftNote(now, desktop);
-  const ready = online && !!text.trim() && !now.busy && !queueing && now.turn.state !== "unclear";
-  const queue = async () => {
-    if (!extras?.queue) return;
-    setQueueing(true);
-    const why = await extras.queue(now).catch(() => `It isn't known whether ${desktop} queued it. Look at its queue before you try again.`);
-    setQueueing(false);
-    setRefused(why ?? "");
-    if (why === null) session.setDraft("");
-  };
+  const online = now.link === "online", docked = now.cards.length > 0, note = draftNote(now, desktop);
+  const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
+  const queue = extras?.queue, queueing = now.busy === "queue";
   const edge = docked ? mix(c.ask, 0.55, c.line2) : focus ? c.acc : c.line2;
-  const how = [now.chat?.model, now.chat?.permission_mode].filter(Boolean).join(", ");
+  const mode = sayMode(now.mode.id, desktop), first = online && !!now.chat && now.turn.state === "none";
+  const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   return (
     <View style={{ paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
-      {!!note && !docked && <Txt size={13} lead={1.35} color={now.draft.unsure || refused ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{note}</Txt>}
+      {first && (
+        <Txt testID="first-mode" size={13} lead={1.4} color={mode.tone === "asks" ? c.txm : c.warn} style={{ paddingHorizontal: 4, paddingBottom: 8 }}>
+          {`${mode.label}. ${mode.text}${text.trim() && !now.draft.unsure && !now.busy ? " Your message isn't sent yet." : ""}`}
+        </Txt>
+      )}
+      {!!note && !docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{note}</Txt>}
       <View style={{ borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
-        {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure || refused ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
+        {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
         <TextInput testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
-          onChangeText={(t) => { setRefused(""); session.setDraft(t); }} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+          onChangeText={session.setDraft} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
           placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
           style={[{ minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
           <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 90, paddingLeft: extras?.options ? 0 : 10 }}>
-            {extras?.options ? extras.options(now) : !!how && <Txt mono size={12} color={c.txd} lines={1}>{how}</Txt>}
+            {extras?.options ? extras.options(now, session) : !!now.chat && <Txt mono size={12} color={c.txd} lines={1}>{how}</Txt>}
           </View>
           {live && (
             <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping} onPress={() => void session.stop()}
@@ -115,7 +116,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
               <Glyph name="square" size={15} color={c.err} /><Txt size={14} w="600" color={c.err}>{now.turn.stopping ? "Stopping…" : "Stop"}</Txt>
             </Tap>
           )}
-          {live && extras?.queue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready} onPress={() => void queue()} />}
+          {live && queue && !now.noQueue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready || !!now.draft.unsure} onPress={() => void session.queue(queue)} />}
           <Tap label={now.busy === "send" || now.busy === "add" ? `Sending to ${desktop}` : now.draft.unsure ? `Look for it on ${desktop}, then send` : adding ? `Add to the work on ${desktop}` : `Send to ${desktop}`}
             disabled={!ready} onPress={() => void (adding ? session.add() : session.send())} down={{ opacity: 0.8 }}
             style={{ width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m, borderWidth: ready ? 0 : 1, borderColor: c.line2, backgroundColor: ready ? c.acc : "transparent" }}>

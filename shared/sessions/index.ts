@@ -21,6 +21,7 @@ export type { Draft, KeyValue, OwnChat, Unsure } from "./shelf.ts";
 export type { NoteTone, Row, Step } from "./fold.ts";
 export { blocksOf, spansOf, type Block, type Span } from "./markdown.ts";
 export { asking, type Asking } from "./card.ts";
+export { sayMode, type ModeWords } from "./mode.ts";
 export { sayProblem } from "./words.ts";
 
 export interface ListedChat {
@@ -47,9 +48,17 @@ export interface ChatList {
   /** The desktop is still building its list. Ask again soon. */
   stale: boolean;
 }
-export interface StartInput { nodeId: string; project: string; text: string }
-/** `sent` false: the chat exists and holds the text as a draft, and its notice says why. */
-export type Started = { ok: true; chatId: string; sent: boolean } | { ok: false; message: string };
+export interface StartInput {
+  nodeId: string; project: string; text: string;
+  /** The permission mode the person had before them when they tapped Start. Leave it out when none was shown, or it wasn't known. */
+  shownMode?: string;
+}
+/**
+ * `sent` false: the chat exists and holds the text as a draft. Either the send failed, and its
+ * notice says how, or `mode` isn't the one that was shown: then nothing was tried, and the
+ * chat shows its mode for the person to send it there.
+ */
+export type Started = { ok: true; chatId: string; sent: boolean; mode: string | null } | { ok: false; message: string };
 
 export interface SessionsOptions {
   app: Mystical;
@@ -148,7 +157,7 @@ export function createSessions(o: SessionsOptions): Sessions {
       return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale,
         chats: got.value.sessions.filter((c) => !c.archived).map((c) => listed(nodeId, deviceId, rights, c, lane(c.id))) } };
     },
-    async start({ nodeId, project, text }) {
+    async start({ nodeId, project, text, shownMode }) {
       if (!text.trim()) return { ok: false, message: "Write what it should do first." };
       const client = app.desktop(nodeId), shelf = await shelfOf(nodeId);
       const name = (await app.machines()).find((m) => m.id === nodeId)?.name ?? "The desktop";
@@ -158,15 +167,17 @@ export function createSessions(o: SessionsOptions): Sessions {
           ? `No answer came back. ${name} may have made an empty chat, but your message wasn't sent.` : `Not started. ${sayProblem(made.problem, name)}` };
       }
       const chat = made.value;
-      shelf.putOwn({ id: chat.id, project: chat.project, title: chat.title, turn: null, prompt: "", updated: clock.now() / 1000 });
+      shelf.putOwn({ id: chat.id, project: chat.project, title: chat.title, turn: null, prompt: "", updated: clock.now() / 1000, mode: chat.permission_mode ?? null });
       for (const [key, x] of [...open]) if (!x.users) drop(key); // started, and never looked at
       const session = await make(nodeId, chat.id);
       session.setDraft(text);
       await settled(session);
-      const sent = await session.send();
+      // The desktop picks a new chat's mode, often one that asks nothing. Only a mode that was seen may run a prompt.
+      const mode = session.getSnapshot().mode.id ?? chat.permission_mode ?? null;
+      const sent = mode !== null && mode === shownMode && await session.send();
       const held = open.get(at(nodeId, chat.id));
       if (held) held.users--; // stays open for the screen that shows it next, with its notice
-      return { ok: true, chatId: chat.id, sent };
+      return { ok: true, chatId: chat.id, sent, mode };
     },
     async suspend() {
       away = true;

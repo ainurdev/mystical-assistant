@@ -77,11 +77,21 @@ export interface Snapshot {
   turn: TurnView;
   cards: CardView[];
   draft: Draft;
-  busy: null | "send" | "add" | "stop" | "answer";
+  busy: null | "send" | "add" | "queue" | "stop" | "answer";
+  /** The chat's permission mode; null when the desktop didn't say. `now` false: as it was when last said, since this phone can't read it again. */
+  mode: { id: string | null; now: boolean };
+  /** Why a prompt can't go to the desktop's queue from here, or null. other_machine: the chat's turns run on a third machine. */
+  noQueue: null | "level" | "other_machine" | "not_ready";
   /** The desktop thinks the prompt belongs in another chat. Nothing was started. */
   held: { reason: string; suggestedTitle: string } | null;
   notice: Notice | null;
 }
+
+/** What the queue's own client is given. `chat` is this chat on this desktop, never a copy from a third machine. */
+export interface QueueRequest { nodeId: string; chat: Chat; text: string }
+/** unsure: the reply was lost, or it can't be told. Say that rather than "refused"; a throw counts as unsure. */
+export type QueueOutcome = { state: "queued" } | { state: "refused"; message: string } | { state: "unsure"; message?: string };
+export type QueuePut = (req: QueueRequest) => Promise<QueueOutcome>;
 
 export interface ChatSession {
   readonly nodeId: string;
@@ -100,6 +110,8 @@ export interface ChatSession {
   send(o?: { force?: boolean }): Promise<boolean>;
   /** Add the draft to the running turn. */
   add(): Promise<boolean>;
+  /** Hand the draft to `put` once, for the desktop's queue. A draft in doubt is never queued. */
+  queue(put: QueuePut): Promise<boolean>;
   stop(): Promise<void>;
   /** One tap on the card shown under `key`. */
   answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope): Promise<void>;
@@ -266,7 +278,7 @@ export function createSession(o: SessionDeps): ChatSession {
     if (stored.length || !own) wipe(); // read with wider access than we have now
     if (!own) { access = "none"; return null; }
     access = "drive";
-    chat ??= { id: chatId, title: own.title, project: own.project, origin: `node:${deviceId}`, updated: own.updated, archived: 0 };
+    chat ??= { id: chatId, title: own.title, project: own.project, origin: `node:${deviceId}`, updated: own.updated, archived: 0, permission_mode: own.mode ?? null };
     if (!own.turn) { turn = IDLE; return null; }
     if (!turns.some((t) => t.id === own.turn)) turns = [...turns, { id: own.turn, seq: (turns.at(-1)?.seq ?? 0) + 1, prompt: own.prompt, status: "running", started: own.updated, elapsed: null, cost: null }];
     const run = await client.run(own.turn, 0);
@@ -291,7 +303,7 @@ export function createSession(o: SessionDeps): ChatSession {
     cursor = page.next_cursor;
     const newest = turns.at(-1);
     if (madeHere(page.session, deviceId)) {
-      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title, turn: newest?.id ?? null, prompt: (newest?.prompt ?? "").slice(0, 4000), updated: page.session.updated });
+      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title, turn: newest?.id ?? null, prompt: (newest?.prompt ?? "").slice(0, 4000), updated: page.session.updated, mode: page.session.permission_mode ?? null });
     } else shelf.dropOwn(chatId);
   }
 
@@ -352,10 +364,10 @@ export function createSession(o: SessionDeps): ChatSession {
       if (!got.ok) return retryable(got.problem) ? load() : lost(got.problem, g, 0);
       const newest = got.value.turns.at(-1);
       if (access === "drive" && newest && (newest.id !== turn.id || (newest.status === "running") !== (turn.state !== "ended"))) return load(true);
-      const before = `${cursor}/${turns.length}/${turn.state}/${chat?.title}`;
+      const before = `${cursor}/${turns.length}/${turn.state}/${chat?.title}/${chat?.permission_mode}`;
       take(got.value);
       if (access !== "drive") turn = newest ? { ...IDLE, id: newest.id, state: newest.status === "running" ? "live" : "ended", started: newest.started } : IDLE;
-      if (before === `${cursor}/${turns.length}/${turn.state}/${chat?.title}`) continue;
+      if (before === `${cursor}/${turns.length}/${turn.state}/${chat?.title}/${chat?.permission_mode}`) continue;
       draw();
       changed();
     }
@@ -420,7 +432,7 @@ export function createSession(o: SessionDeps): ChatSession {
     }
     const fate = await checkSend(client, { chatId, prompt: text, key: draft.key, keyed: u.keyed }, u.known);
     if (fate.state === "unknown") return "unknown";
-    if (fate.state === "not_seen") return "not_seen";
+    if (fate.state === "not_seen") return u.queue ? "unknown" : "not_seen"; // it may still wait in the queue
     began(fate.jobId, text);
     return "there";
   }
@@ -436,7 +448,7 @@ export function createSession(o: SessionDeps): ChatSession {
   }
 
   function setDraft(text: string): void {
-    if (busy === "send" || busy === "add" || text === draft.text) return;
+    if (busy === "send" || busy === "add" || busy === "queue" || text === draft.text) return;
     putDraft({ text, key: o.newKey() }); // other words are another prompt
     held = null;
     changed();
@@ -526,6 +538,39 @@ export function createSession(o: SessionDeps): ChatSession {
     return false;
   }
 
+  /** The desktop's queue takes prompts for a third machine's chat too. Not from here. */
+  function noQueue(): Snapshot["noQueue"] {
+    if (link !== "online" || access === "unknown" || !chat || !desktop) return "not_ready";
+    if (chat.node || access === "mirror") return "other_machine";
+    return desktop.rights.level === "admin" && access === "drive" ? null : "level";
+  }
+
+  async function queue(put: QueuePut): Promise<boolean> {
+    const text = draft.text;
+    if (!text.trim() || !ready()) return false;
+    const no = noQueue();
+    if (no || draft.unsure) {
+      say("warn", draft.unsure ? "Not queued. This message may already have arrived." : no === "other_machine" ? "Not queued. This chat's work runs on another machine." : `Not queued. This phone's access on ${name()} doesn't include the queue.`);
+      changed();
+      return false;
+    }
+    busy = "queue"; notice = null;
+    changed();
+    if (!(await mark({ at: clock.now(), known: knownTurns(), queue: true })) || noQueue() || closed) {
+      unmark(undefined);
+      busy = null;
+      changed();
+      return false;
+    }
+    const got = await put({ nodeId: client.nodeId, chat: chat!, text }).catch((): QueueOutcome => ({ state: "unsure" }));
+    busy = null;
+    if (got.state === "queued") { emptyDraft(); say("plain", `Queued on ${name()}.`); }
+    else if (got.state === "refused") { unmark(undefined); say("warn", got.message); }
+    else say("warn", got.message ?? `No answer came back, and it isn't known whether ${name()} queued it.`);
+    changed();
+    return got.state === "queued";
+  }
+
   /** Follow the same turn anew, so no read from before the write can put anything back. */
   function again(jobId: string): void {
     busy = null;
@@ -610,6 +655,7 @@ export function createSession(o: SessionDeps): ChatSession {
       title: chat?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? null, access,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, older, turn, cards, draft, busy, held, notice,
+      mode: { id: chat?.permission_mode ?? null, now: readsChats() || turn.state === "none" }, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     open: () => load(),
@@ -641,7 +687,7 @@ export function createSession(o: SessionDeps): ChatSession {
       }
       changed();
     },
-    setDraft, send, add, stop,
+    setDraft, send, add, queue, stop,
     answerPermission: (key, choice, scope) => answer(key, (ref) => client.answerPermission(ref, choice, scope ? { scope } : {})),
     answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers)),
     dismissHeld() { held = null; changed(); },
