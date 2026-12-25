@@ -115,9 +115,9 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
           </Tap>
         )}
         {!!chat && (
-          <Tap label={`${view.moving ? "Its profile or agent is being changed. " : look ? "Look at the mode first. " : ""}${label}, ${model}. Change how it runs`} onPress={() => setOpen("run")} style={{ flexShrink: 1, minWidth: 44, minHeight: TAP, justifyContent: "center", paddingHorizontal: 8, borderRadius: theme.radius.m }}>
+          <Tap label={`${view.unread ? "This phone can't confirm whether a change is pending. " : view.moving ? "Its profile or agent is being changed. " : look ? "Look at the mode first. " : ""}${label}, ${model}. Change how it runs`} onPress={() => setOpen("run")} style={{ flexShrink: 1, minWidth: 44, minHeight: TAP, justifyContent: "center", paddingHorizontal: 8, borderRadius: theme.radius.m }}>
             <Txt mono size={12.5} lead={1.25} color={mode.tone === "asks" && !look ? c.txm : c.warn} lines={2}>{label}</Txt>
-            {look && <Txt size={13} w="600" color={c.warn} accessibilityLiveRegion="polite">{view.moving ? "Being changed…" : "Look at this first"}</Txt>}
+            {look && <Txt size={13} w="600" color={c.warn} accessibilityLiveRegion="polite">{view.unread ? "Can't confirm" : view.moving ? "Being changed…" : "Look at this first"}</Txt>}
             {!narrow && <Txt mono size={12} lead={1.25} color={c.txd} lines={1}>{model}</Txt>}
           </Tap>
         )}

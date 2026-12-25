@@ -339,7 +339,7 @@ export function createPhoneControls(o: {
   async function changing<T>(to: { nodeId: string; chatId?: string }, act: () => Promise<T>, outcome: (got: T) => { outcome: "changed" | "unsure" | "unchanged"; modeSeen?: boolean }, off: (why: string) => T, after: (got: T | null) => void | Promise<void>): Promise<T> {
     await Promise.all([holds.ready, starts.ready].map((r) => r?.catch(() => {})));
     const { nodeId, chatId } = to, age = ageOf(nodeId);
-    if (holds.blocked(nodeId, chatId ?? "")?.state === "wait") return off(`Another change there isn't over yet. ${modes.blocked(nodeId, chatId ?? "")}`);
+    if (holds.blocked(nodeId, chatId ?? "")?.state === "wait") return off(`${holds.unread() ? "" : "Another change there isn't over yet. "}${modes.blocked(nodeId, chatId ?? "")}`);
     // A lost start would arrive under another agent, login or mode than its review said. Which chats a profile's change reaches nobody tells.
     const lost = chatId !== undefined ? startHeld(nodeId, chatId) : !starts.arriving(nodeId) ? null
       : `${starts.blocked(nodeId, "")?.state === "wait" ? "This phone can't read its note of the flows and reviews it started. One may still arrive on that desktop." : "A flow or review was started on that desktop and may still arrive."} Wait a few minutes before you change a profile there.`;

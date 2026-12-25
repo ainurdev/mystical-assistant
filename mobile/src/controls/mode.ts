@@ -34,10 +34,14 @@ export interface ModeView {
   touched: boolean;
   /** Its agent, login or profile is being changed from this phone right now. */
   moving: boolean;
+  /** Held like `moving`, but only because this phone couldn't read what an earlier run left: whether anything is pending isn't known. */
+  unread: boolean;
   /** No answer came back on such a change, and until then (epoch ms) it can still arrive. What is read before that settles nothing. */
   until: number | null;
 }
-const NONE: ModeView = { known: null, ask: null, touched: false, moving: false, until: null };
+const NONE: ModeView = { known: null, ask: null, touched: false, moving: false, unread: false, until: null };
+/** A new start reads it again. Stopping a turn needs none of it. */
+export const UNCONFIRMED = "This phone can't confirm whether a change to this chat is pending. If this stays, reopen the app.";
 const CHANGED = "This chat's agent, login or profile may have been changed from this phone.";
 /** What a review said the chat would run in. */
 export interface Expected { who: Who; mode: string | null }
@@ -76,11 +80,11 @@ export function createModes(controls: (nodeId: string) => Pick<SessionControls, 
   const waits = (nodeId: string, chatId: string) => holds.blocked(nodeId, chatId)?.state === "wait";
   /** The question a hold needs, where none is there yet. */
   function place(m: Live): void {
-    const b = holds.blocked(m.nodeId, m.chatId), v = m.get(), moving = b?.state === "wait" && b.until === null, until = b?.state === "wait" ? b.until : null;
+    const b = holds.blocked(m.nodeId, m.chatId), v = m.get(), moving = b?.state === "wait" && b.until === null, until = b?.state === "wait" ? b.until : null, unread = moving && holds.unread();
     let { ask } = v;
     if (b && !moving && ask?.who === undefined) ask = { why: ask?.why ?? CHANGED, state: "unread", who: null };
     if (b?.state === "wait" && ask?.state === "read") ask = { ...ask, state: "unread" };
-    if (moving !== v.moving || until !== v.until || ask !== v.ask) m.set({ ...v, moving, until, ask });
+    if (moving !== v.moving || unread !== v.unread || until !== v.until || ask !== v.ask) m.set({ ...v, moving, unread, until, ask });
   }
   async function read(nodeId: string, chatId: string, of: Chat | null = null): Promise<void> {
     const m = at(nodeId, chatId), mine = ++m.turn, { ask } = m.get();
@@ -136,7 +140,7 @@ export function createModes(controls: (nodeId: string) => Pick<SessionControls, 
     opened: (nodeId) => [...all.values()].filter((m) => m.nodeId === nodeId).map((m) => m.chatId),
     blocked(nodeId, chatId) {
       const b = holds.blocked(nodeId, chatId), ask = all.get(`${nodeId}/${chatId}`)?.get().ask ?? null;
-      if (b?.state === "wait" && b.until === null) return "This chat's profile or agent is being changed right now. Wait until that is done.";
+      if (b?.state === "wait" && b.until === null) return holds.unread() ? UNCONFIRMED : "This chat's profile or agent is being changed right now. Wait until that is done.";
       if (b?.state === "wait") return `A change to this chat's agent, login or profile may still arrive. Wait ${inMinutes(b.until! - clock())}, then open the mode beside your message and say how to go on.`;
       if (b && !ask) return "This chat may run on another agent or login now. Open the mode beside your message and say how to go on.";
       if (ask && ask.who !== undefined) return `This chat may run on another agent or login now. Open the mode beside your message ${ask.state === "read" ? "and say how to go on" : "to read it again"}.`;

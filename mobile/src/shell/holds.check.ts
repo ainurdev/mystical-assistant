@@ -12,9 +12,10 @@ import { addTeam, HELPERS, STUDIO } from "../../../contract/team/mock.ts";
 import type { Contact } from "../../../shared/deviceRuns/index.ts";
 import type { Ask } from "../../../shared/flows/index.ts";
 import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
-import { MAY_ARRIVE_MS, openHolds, STARTS_KEY, type ProfilesClient } from "../../../shared/profiles/index.ts";
+import { HOLDS_KEY, MAY_ARRIVE_MS, openHolds, STARTS_KEY, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createTeamClient, heldOf, type Ask as TeamAsk, type TeamClient, type TeamResult } from "../../../shared/team/index.ts";
+import { UNCONFIRMED } from "../controls/mode.ts";
 import { createPhoneControls } from "../controls/phone.ts";
 import { queueTargetFrom } from "../controls/queue.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
@@ -25,7 +26,8 @@ import { anyHold, folderCheck, pressStop } from "./team.ts";
 const S = IDS.studio, L = IDS.laptop, NOTES = IDS.shortChat, LIMITED = LIMIT_CHATS.asks, YES = { confirmed: true, free: true, plain: true } as const;
 const START: Ask = { do: "flow", flow: "fix", prompt: "Sort them once more", bold: false, preset: false, replaces: null };
 
-async function setup() {
+/** `blind`: neither the login record nor, at the start, the list of paired desktops can be read. The lists of the app come back later. */
+async function setup(blind = false) {
   const clock = manualClock(), specs = demoDesktops(), studio = specs.find((d) => d.id === S)!;
   studio.chats.push(...limitChats(clock.now() / 1000));
   specs.find((d) => d.id === L)!.chats[0]!.chat.id = NOTES; // one id on both desktops
@@ -36,9 +38,9 @@ async function setup() {
   world.desktop(L).experimental = true;
   const team = addTeam(world, { [S]: STUDIO, [L]: { on: true, chats: { [NOTES]: STUDIO.chats![NOTES]! } } }, clock);
   const stops = addLimits(world); stopLimitChats(stops, clock.now() / 1000);
-  const kept = new Map<string, string>(), storage = { getItem: async (k: string) => kept.get(k) ?? null, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); } };
+  const kept = new Map<string, string>(), storage = { getItem: async (k: string) => { if (blind && k === HOLDS_KEY) throw new Error("locked"); return kept.get(k) ?? null; }, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); } };
   const pins = pinWorktrees(withholdReceived(quietLink(world.link))), link = ruleless(pins.link), app = createMystical({ link, pairing: world.pairing });
-  const machines = async () => [S, L], holds = openHolds({ storage, machines, now: clock.now }), starts = openHolds({ storage, machines, now: clock.now, key: STARTS_KEY });
+  const machines = async () => { if (blind) throw new Error("locked"); return [S, L]; }, holds = openHolds({ storage, machines, now: clock.now }), starts = openHolds({ storage, machines, now: clock.now, key: STARTS_KEY });
   const controls = createPhoneControls({ app, holds, starts, queueTarget: queueTargetFrom(pins), stopRoute: (id, chatId) => teamOn(id).stopRoute({ chatId }), now: clock.now }), contacts = new Map<string, Contact>();
   for (const id of [S, L]) { const got = await controls.app.desktop(id).connect(); assert.ok(got.ok); contacts.set(id, { desktop: got.value, problem: null, readAt: 1 }); }
   const flows = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: world.pairing }).desktop(id), contact: (id) => contacts.get(id)!, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 });
@@ -48,7 +50,7 @@ async function setup() {
     if (!c) teams.set(id, c = createTeamClient({ link: pins.link, desktop: controls.app.desktop(id), guard: anyHold(controls.blocked, (n) => controls.blocked(n)), folder: folderCheck(pins, id), carry: (ids, act) => controls.carrying(id, ids, act) }));
     return c;
   };
-  await holds.ready; await starts.ready;
+  await holds.ready.catch(() => { assert.ok(blind); }); await starts.ready;
   /** A flow whose answer is lost on the way back. */
   const lose = async (chatId: string) => {
     const got = await flows.on(S).prepare({ chatId }, START); assert.ok(got.ok, got.ok ? "" : got.problem.message);
@@ -63,7 +65,7 @@ async function setup() {
   };
   /** Every request that sets a mode; a read of one goes by the same route. */
   const modes = () => world.traffic.filter((r) => /session\/settings$/.test(r.path) && "permission_mode" in (r.body as object)).length;
-  return { clock, world, controls, holds, starts, flows, limits, team, teamOn, lose, mode, modes };
+  return { clock, kept, world, controls, holds, starts, flows, limits, team, teamOn, lose, mode, modes };
 }
 
 test("a lost start keeps the mode it was reviewed with: only Plan can be picked, until a person has looked", async () => {
@@ -134,6 +136,29 @@ test("a plain Stop under a lost start is that one turn's and is no look at the c
   await pressStop(k.teamOn(S), { chatId: NOTES, job: next, helper: null }, stop, (ask) => led.push(ask));
   assert.deepEqual(led, [{ do: "stop", who: { id: NOTES, name: "main" }, job: next }]);
   assert.match(saidNo(await k.teamOn(S).prepare({ chatId: NOTES }, led[0] as TeamAsk)), /^Not stopped, because this can start work again\. .*flow or review/);
+});
+
+test("neither the login record nor the paired list read: it says that it can't confirm, holds on, and leaves the safe ways out", async () => {
+  const k = await setup(true), desk = k.world.desktop(S), d = k.controls.app.desktop(S), view = () => k.controls.modes.of(S, NOTES).get();
+  const said = async () => {
+    assert.equal(k.controls.blocked(S, NOTES), UNCONFIRMED); assert.deepEqual([view().moving, view().unread, view().until], [true, true, null], "locked as before, and said for what it is");
+    const got = await d.send({ chatId: NOTES, project: "/notes", prompt: "Go on", key: "words-0001" }); assert.equal(got.ok, false); assert.equal(got.ok ? "" : got.problem.message, UNCONFIRMED);
+    const pick = await k.mode(S, "plan"); assert.equal(pick.state === "refused" ? pick.message : "", `Nothing was sent. ${UNCONFIRMED}`);
+    const edit = await k.controls.holding({ nodeId: S, apply: async () => assert.fail("it left") } as unknown as ProfilesClient).apply({ change: { do: "edit" } } as Parameters<ProfilesClient["apply"]>[0], { confirmed: true } as Parameters<ProfilesClient["apply"]>[1]);
+    assert.equal(edit.state === "refused" ? edit.problem.message : "", UNCONFIRMED);
+  };
+  await said(); k.clock.step(MAY_ARRIVE_MS + 1); await said();
+  assert.equal(k.holds.agreed(S, NOTES, k.clock.now()), false, "no look lets it go before it is read");
+  const c = k.limits.at(S); assert.equal((await c.review(LIMITED, { do: "wait" })).ok, false);
+  const stay = await c.review(LIMITED, { do: "stay" }); assert.ok(stay.ok); assert.equal((await c.apply(stay.value, { confirmed: true })).state, "done");
+  desk.sendThere(NOTES, "Work on."); const led: unknown[] = [], job = desk.turnsOf(NOTES).at(-1)!.id, stop = async () => { assert.ok((await d.stop(job)).ok); };
+  await pressStop(k.teamOn(S), { chatId: NOTES, job, helper: null }, stop, (ask) => led.push(ask));
+  assert.deepEqual(led, [], "a Stop that sets nothing off goes at once");
+  desk.sendThere(NOTES, "Work on."); desk.queueThere(NOTES, "And then this."); const next = desk.turnsOf(NOTES).at(-1)!.id;
+  const no = saidNo(await k.teamOn(S).prepare({ chatId: NOTES }, { do: "stop", who: { id: NOTES, name: "main" }, job: next }));
+  assert.ok(no.startsWith(`Not stopped, because this can start work again. ${UNCONFIRMED}`), no);
+  assert.equal(k.kept.has(HOLDS_KEY), false, "and nothing was written over what is there");
+  assert.deepEqual(k.world.traffic.filter((r) => /api\/run$|profiles|notices$|interrupt/.test(r.path) && r.method === "POST").map((r) => r.path.split("/api/")[1]), ["notices", `run/${job}/interrupt`]);
 });
 
 test("no flow starts in a chat while words to its agents are on their way", async () => {
