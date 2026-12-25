@@ -1,0 +1,11 @@
+{"about": "Written by real_answers.py from the bridge at 89bc66d1, with made-up numbers.",
+"levels": {"GET run": true, "GET work": true, "GET admin": true, "POST run": false, "POST work": false, "POST admin": true},
+"answers": [
+{"name": "measured", "method": "GET", "path": "/node/api/sysinfo", "status": 200, "body": {"available": true, "host": "pretend-host", "cpu": 42, "mem_used": 9.4, "mem_total": 31.2, "mem_pct": 30, "net_up": 0.0, "net_down": 0.0, "load": 3.2, "procs": 321, "state": "NOMINAL"}},
+{"name": "busy", "method": "GET", "path": "/node/api/sysinfo", "status": 200, "body": {"available": true, "host": "pretend-host", "cpu": 97, "mem_used": 9.4, "mem_total": 31.2, "mem_pct": 30, "net_up": 0.0, "net_down": 0.0, "load": 3.2, "procs": 321, "state": "BUSY"}},
+{"name": "the processor at 0", "method": "GET", "path": "/node/api/sysinfo", "status": 200, "body": {"available": true, "host": "pretend-host", "cpu": 0, "mem_used": 9.4, "mem_total": 31.2, "mem_pct": 30, "net_up": 0.0, "net_down": 0.0, "load": 3.2, "procs": 321, "state": "NOMINAL"}},
+{"name": "the processor can't be measured", "method": "GET", "path": "/node/api/sysinfo", "status": 200, "body": {"available": true, "host": "pretend-host", "cpu": 0, "mem_used": 9.4, "mem_total": 31.2, "mem_pct": 30, "net_up": 0.0, "net_down": 0.0, "load": 3.2, "procs": 321, "state": "NOMINAL"}},
+{"name": "memory can't be measured", "method": "GET", "path": "/node/api/sysinfo", "status": 200, "body": {"available": true, "host": "pretend-host", "cpu": 42, "mem_used": 0.0, "mem_total": 0.0, "mem_pct": 0, "net_up": 0.0, "net_down": 0.0, "load": 3.2, "procs": 321, "state": "NOMINAL"}},
+{"name": "memory at 0 percent", "method": "GET", "path": "/node/api/sysinfo", "status": 200, "body": {"available": true, "host": "pretend-host", "cpu": 42, "mem_used": 0.1, "mem_total": 31.2, "mem_pct": 0, "net_up": 0.0, "net_down": 0.0, "load": 3.2, "procs": 321, "state": "NOMINAL"}},
+{"name": "no psutil", "method": "GET", "path": "/node/api/sysinfo", "status": 200, "body": {"available": false, "host": "pretend-host", "cpu": 0, "mem_used": 0.0, "mem_total": 0.0, "mem_pct": 0, "net_up": 0.0, "net_down": 0.0, "load": 0.0, "procs": 0, "state": "NOMINAL"}}
+]}
