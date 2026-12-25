@@ -6,9 +6,10 @@
  *    back. It is a tag, not a state of the work: no turn stops, no file or worktree goes, and only
  *    that chat changes. `archive` does the same but also hides the chat's helpers, and nothing puts
  *    those back. So this app sends `lifecycle` only, for "archive" too;
- *  - it asks nothing first. What would later wake a hidden chat (a wait, a check's result, a chat it
- *    spun off, its queue) is dropped or goes on unseen, without a word. So each of those is read
- *    first, and a chat that has one, or for which one couldn't be read, stays where it is;
+ *  - it asks nothing first, and the route itself only writes the chat's row. But the next status read
+ *    ends every wait of a hidden chat and every wait for it, for good, and wakes nobody. A check runs
+ *    on and its result is kept in the chat, but the agent isn't told. So each of those is read first,
+ *    and a chat that has one, or for which one couldn't be read, stays where it is;
  *  - `retitle` without a title asks a model for one. An empty title never leaves here. It cuts at 80
  *    characters, and overwrites whatever name is there by then;
  *  - neither route compares anything. A review is read again right before the one request, and one
@@ -18,7 +19,7 @@
  * A write leaves once, for one confirmed review. When its answer is lost the chat is read, never
  * written again: `done` when it shows the change, else `unsure`, and a person decides.
  */
-import { problemOf, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy } from "../node/index.ts";
+import { problemOf, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
 import type { Lifecycle, ManagedRow, StatusRow } from "./wire.ts";
 
 export type HideTag = Exclude<Lifecycle, "backlog">;
@@ -125,6 +126,33 @@ const DAY = 86_400;
 const QUIET = new Set(["idle", "asking"]);
 /** How many busy chats outside the list are looked at one by one. More than that counts as unread. */
 const MOST_LOOKS = 12;
+/** Past every event: a read from here on has the chat's row and its turns' rows, and nothing said in it. */
+const ROW_ONLY = { cursor: 1e12 };
+/** How long a chat that ended on a question counts as busy there, so that another can still start to wait for it. */
+const ASKS_FOR = 2 * 3600;
+/** A state in which its turn still runs. If it waits for another chat, it called that just now. */
+const MID_TURN = new Set(["working", "awaiting", "checking"]);
+/** With these, the desktop shows no wait for another chat because there is none. */
+const HIDES_NONE = new Set(["idle", "live", "waiting"]);
+/** When a turn ended, by that desktop's clock. */
+const endOf = (t: Turn): number => t.sum?.ended ?? t.started + (t.elapsed ?? 0);
+/** What is read of an event here. */
+type Event = { type: string; turn_id: string; at: number; seq: number; name?: unknown; summary?: unknown; result?: unknown; text?: unknown; id?: unknown; ms?: unknown };
+// Called by its own name, or through call_tool, whose summary names it.
+const called = (e: Event, name: string) => e.type === "tool" && (String(e.name).includes(name) || (String(e.name).endsWith("call_tool") && String(e.summary).includes(name)));
+/**
+ * Until when another chat can have begun a turn that still waits for this one, though nothing runs here. Null: none can.
+ * A turn that ends with an answer or an error wakes whoever waits for its chat. These don't: one that was stopped or cut
+ * by a restart, one that gave up at a limit, and one that ended to wait itself. And after a question others can still start to wait.
+ */
+function waitedForUntil(row: ManagedRow | undefined, t: Turn | undefined, asks: boolean, events: Event[]): number | null {
+  if (!t) return null;
+  const own = events.filter((e) => e.turn_id === t.id);
+  const words = String(own.filter((e) => e.type === "result" && e.result).at(-1)?.result ?? own.filter((e) => e.type === "text").at(-1)?.text ?? "");
+  if (own.some((e) => called(e, "WaitForSession")) || (t.status === "error" && !row?.ended)) return Infinity;
+  if (asks || words.trimEnd().endsWith("?")) return endOf(t) + ASKS_FOR;
+  return row?.ended === "interrupted" ? endOf(t) : null;
+}
 /** The chat a stored row was spun off from. There it is JSON in a string, in a list an object. */
 function spunFrom(c: ManagedRow): string | undefined {
   try {
@@ -195,8 +223,8 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
   }
 
   /** What would go on unseen, or be lost, if this chat were hidden now. */
-  async function holds(c: ManagedRow, page: ChatPage): Promise<Block[]> {
-    const id = c.id, out: Block[] = [], block = (why: BlockWhy, message: string) => { out.push({ why, message }); };
+  async function holds(c: ManagedRow, page: ChatPage): Promise<{ blocks: Block[]; notes: string[] }> {
+    const id = c.id, out: Block[] = [], notes: string[] = [], block = (why: BlockWhy, message: string) => { out.push({ why, message }); };
     const unread = (what: string) => block("unconfirmed", `${what} couldn't be read, so it isn't known what archiving this chat would cut off.`);
     if (c.parent_session) block("belongs", "This chat is a helper of another chat. Look after it there.");
     if (c.node) block("other_machine", "This chat's turns run on another machine, and what they do there can't be checked from here.");
@@ -224,6 +252,10 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
       else if (task.some((t) => !["done", "failed", "cancelled"].includes(t.state ?? ""))) block("belongs", "This chat does a task for a Butler, and that task isn't over. Close it on the Butler's board first.");
     }
 
+    // What the turns called tells of the waits and checks that no route tells of.
+    const lastTurn = page.turns.at(-1), last = lastTurn?.id;
+    const events = page.events as unknown as Event[];
+
     let asks = false;
     if (!running.ok || !Array.isArray(running.value.awaiting)) unread("What the desktop is busy with");
     else {
@@ -239,10 +271,21 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
       const spun = rows?.filter((r) => spunFrom(r) === id && status[r.id] && !QUIET.has(status[r.id]!.state)) ?? [];
       if (spun.length) block("dependent", `${spun.length === 1 ? "A chat" : `${spun.length} chats`} started from this one still ${spun.length === 1 ? "works" : "work"}. This chat wouldn't hear when that is done.`);
       // The list leaves out helpers, archived chats and old ones. A busy one of those may be this chat's: its own row says so.
-      const known = new Set(rows?.map((r) => r.id)), others = rows ? Object.keys(status).filter((x) => x !== id && !known.has(x) && !QUIET.has(status[x]!.state)) : [];
-      const looked = others.length > MOST_LOOKS ? null : await Promise.all(others.map((x) => desktop.chat(x, { tail: 1 })));
+      const until = waitedForUntil(row, lastTurn, asks, events);
+      const mayWait = (x: string) => { const s = status[x]!; return until !== null && !HIDES_NONE.has(s.state) && s.source !== "native"; };
+      const known = new Set(rows?.map((r) => r.id)), others = rows ? Object.keys(status).filter((x) => x !== id && !known.has(x) && (!QUIET.has(status[x]!.state) || mayWait(x))) : [];
+      const looked = others.length > MOST_LOOKS ? null : await Promise.all(others.map((x) => desktop.chat(x, ROW_ONLY)));
       if (!looked || looked.some((p) => !p.ok)) unread("A busy chat that the desktop's list leaves out");
       else if (looked.some((p) => { const r = p.ok ? (p.value.session as ManagedRow) : null; return r && (r.parent_session === id || spunFrom(r) === id); })) block("dependent", "A helper or another chat started from this one still works. This chat wouldn't hear when that is done.");
+      // The desktop shows one state for a chat, and most of them hide its wait for another. Only a chat whose newest turn began in time can have one for this.
+      const names = [
+        ...(rows ?? []).filter((r) => r.id !== id && status[r.id]).map((r) => ({ x: r.id, title: r.title || "Untitled", began: r.asked ?? 0 })),
+        ...(looked ?? []).flatMap((p, i) => (p.ok ? [{ x: others[i]!, title: p.value.session.title || "Untitled", began: p.value.turns.at(-1)?.started ?? 0 }] : [])),
+      ].filter((r) => mayWait(r.x) && r.began <= until!);
+      const over = names.filter((r) => !MID_TURN.has(status[r.x]!.state)), midTurn = names.filter((r) => MID_TURN.has(status[r.x]!.state));
+      const say = (l: typeof names) => `“${l[0]!.title}”${l.length > 1 ? ` and ${l.length - 1} more` : ""}`;
+      if (over.length) block("unconfirmed", `${say(over)} may be waiting for this chat, and the desktop can't show that now. Archiving this one would end such a wait, and that chat wouldn't be told. Answer or finish that chat first, then look again.`);
+      if (midTurn.length) notes.push(`${say(midTurn)} ${midTurn.length > 1 ? "are" : "is"} working. If one of its last steps was to wait for this chat, archiving ends that wait and it isn't told. To be sure, look again when it is done.`);
     }
 
     if (!queue.ok) unread("This chat's queue");
@@ -258,21 +301,29 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
       if (uses.length) block("automation", `The automation “${uses[0]!.name ?? "without a name"}” runs in this chat and would go on out of sight. Turn it off first.`);
     }
 
-    // No route tells of a wait for a time, a PR, a CI run or a port, or of a check that still runs. What the turns called does.
-    // Such a wait lasts a day at most, by the desktop's clock, and ends with the next turn, whoever starts it.
-    const since = page.now - DAY - 3600, last = page.turns.at(-1)?.id;
-    const calls = (page.events as { type: string; turn_id: string; at: number; name?: unknown; summary?: unknown }[]).filter((e) => e.type === "tool").map((e) => ({ late: e.at <= since, turn: e.turn_id, tool: String(e.name), of: String(e.summary) }));
-    // Called by its own name, or through call_tool, whose summary names it.
-    const called = (x: { tool: string; of: string }, name: string) => x.tool.includes(name) || (x.tool.endsWith("call_tool") && x.of.includes(name));
+    // No route tells of a wait for a time, a PR, a CI run or a port. It lasts a day at most, by the desktop's clock, and ends with the next turn, whoever starts it.
     // A chat that also ended on a question is "asking" there, whatever else it waits for: then its call is all there is, however old.
-    if (calls.some((x) => x.turn === last && ((called(x, "wait_for") && !x.late) || (asks && (called(x, "wait_for") || called(x, "WaitForSession")))))) block("unconfirmed", "This chat's last turn may have ended to wait for something, such as a time or a pull request's checks. Archived, it would never go on.");
-    const verdicts = new Set(page.events.filter((e) => e.type === "checks").map((e) => String((e as { id?: unknown }).id ?? e.seq))).size;
-    if (calls.filter((x) => !x.late && called(x, "run_checks")).length > verdicts) block("unconfirmed", "Checks this chat started may still be running, and it wouldn't get their result.");
+    const dayAgo = page.now - DAY - 3600;
+    if (events.some((e) => e.turn_id === last && ((called(e, "wait_for") && e.at > dayAgo) || (asks && (called(e, "wait_for") || called(e, "WaitForSession")))))) block("unconfirmed", "This chat's last turn may have ended to wait for something, such as a time or a pull request's checks. Archived, it would never go on.");
+
+    // Nor of a check that still runs. It is stopped after half an hour, but one of a Butler's task can first wait for its turn.
+    const since = row?.butler_of ? dayAgo : page.now - 3600;
+    const reaches = (p: ChatPage) => !p.has_older || (p.events[0] as Event | undefined ?? { at: 0 }).at <= since;
+    let all = events, seen = reaches(page);
+    if (!seen && page.oldest_seq != null) {
+      const more = await desktop.chat(id, { tail: 30, before: page.oldest_seq });
+      if (more.ok) { all = [...(more.value.events as unknown as Event[]), ...events]; seen = reaches(more.value); }
+    }
+    // An older check's result says nothing of a newer one, so a result counts by when its check began.
+    const results = new Set(all.filter((e) => e.type === "checks" && e.at - (Number(e.ms) || 0) / 1000 > since).map((e) => String(e.id ?? e.seq))).size;
+    const wait = row?.butler_of ? "a day" : "an hour";
+    if (all.filter((e) => e.at > since && called(e, "run_checks")).length > results) block("unconfirmed", `Checks this chat started may still be running. Archived, their result is still saved in the chat, but the agent isn't told and doesn't go on. Look again when the result shows, or ${wait} after they started.`);
+    else if (!seen) block("unconfirmed", `This chat had too many turns in the last ${row?.butler_of ? "day" : "hour"} to tell whether a check still runs. Look again later, or archive it on the desktop.`);
 
     if (!mine) block("phone", "This phone couldn't read what it keeps for this chat.");
     else if (mine.sending) block("phone", "This phone is still reading a file for this chat, or sending something to it.");
     else if (mine.unsure) block("phone", "A message or file from this phone may or may not have arrived in this chat. Settle that first.");
-    return out;
+    return { blocks: out, notes };
   }
 
   async function read(chatId: string, action: ChatAction): Promise<ManageResult<Facts>> {
@@ -287,7 +338,7 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
     const c = page.value.session as ManagedRow, name = who.value;
     if (c.id !== chatId) return no({ kind: "desktop", message: "it answered with another chat" });
     const chat = asChat(c, names), at = `on ${name}`;
-    let scope: string, notes: string[], blocks = notOurs(c, action);
+    let scope: string, notes: string[], blocks = notOurs(c, action), known: string[] = [];
     if (action.do === "rename") {
       const title = cleanTitle(action.title), why = badTitle(title);
       if (why) return bad(why);
@@ -297,10 +348,11 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
       notes = ["The desktop stops naming this chat by itself.", "Its messages, its branch and any running turn aren't touched."];
     } else if (action.do === "hide") {
       if (chat.hidden) return stale("This chat is archived already. Look at it again.");
-      if (!blocks.length) blocks = await holds(c, page.value);
+      if (!blocks.length) ({ blocks, notes: known } = await holds(c, page.value));
       if (closed) return ended();
       scope = `This one chat ${at}. It leaves the lists there and on every device that shows them, and is marked “${action.as === "done" ? "Done" : "Abandoned"}”.`;
       notes = [
+        ...known,
         "Nothing is deleted. Its messages, files, branch and worktree stay.",
         "Unsent words on this phone stay with it. So do files you attached, until the app is closed.",
         "Any tab it has open on the desktop closes. Reopening the chat doesn't bring the tab back.",
@@ -366,6 +418,7 @@ export function createChatManager({ link, desktop, deviceId, local }: ManagerOpt
         if (closed) return ended();
         if (was.era !== era) return stale("The app was away before this was sent. Look again first.");
         if (got.value.mark !== was.mark) return stale("Something about this chat changed since you looked. Nothing was sent. Look again first.");
+        if (got.value.review.notes.some((n) => !review.notes.includes(n))) return stale("There is something new to know before you archive this chat. Nothing was sent. Look again first.");
         const a = review.action;
         const sent = a.do === "rename"
           ? await ask<{ session: Chat }>("POST", `sessions/${chatId}/retitle`, (b) => b.ok === true && isObject(b.session) && b.session.id === chatId && b.session.title === a.title, { title: a.title })

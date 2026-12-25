@@ -18,6 +18,7 @@ import re
 import socket
 import sys
 import tempfile
+import time
 from contextlib import closing
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -187,6 +188,110 @@ experimental.enabled = lambda: True
 ask("automations", "GET", "automations")
 ask("automations at work", "GET", "automations", None, "work")
 ask("the board of a chat that is no Butler", "GET", f"butler?session={basket}")
+
+# ── what archiving does to a wait, and to a check that still runs ───────────
+# The bridge's own waits.py, check_waits.py, timed_waits.py and runner status. Stand-ins: the queue only writes
+# down what it is given, nobody is notified, and a finished turn is a Job that never had a process.
+from bridge import channel, check_waits, queue_manager, runner, timed_waits, waits  # noqa: E402
+
+kept, queued = len(log), []
+queue_manager.enqueue = lambda sid, **k: queued.append((sid, k["sent_by"])) or f"q{len(queued)}"
+runner.notify_woken = lambda *a, **k: None
+
+
+def ended(sid, result, ago=0.0):
+    """Its newest turn, over, with these last words."""
+    job = runner.Job(os.urandom(16).hex(), CHAT, sid)
+    job.status, job.result, job.elapsed = "done", result, 3
+    job.last_at = time.time() - ago
+    with runner._jobs_lock:
+        for j in [j for j, x in runner._jobs.items() if x.store_session_id == sid]:
+            del runner._jobs[j]
+        runner._jobs[job.id] = job
+    return job
+
+
+def status(sid):
+    return ask("", "GET", "running")["status"].get(sid) or {}
+
+
+def waiting_for(target, waiter):
+    busy, waits._busy = waits._busy, lambda chat: {target: {"state": "working", "label": "working"}}
+    assert waits.add(CHAT, waiter, target, "merge it").startswith("Waiting on")
+    waits._busy = busy
+
+
+def hide(sid, route, on=True):
+    ask("", "POST", f"sessions/{sid}/{route}", {"lifecycle": "done"} if route == "lifecycle" else {}) if on \
+        else ask("", "POST", f"sessions/{sid}/lifecycle", {"lifecycle": None})
+
+
+for route in ("lifecycle", "archive"):
+    target, waiter = make(f"Waited for, {route}", origin="dashboard"), make(f"Waits, {route}", origin="dashboard")
+    # Left alone, the end of the turn wakes the one that waits.
+    waiting_for(target, waiter)
+    waits.target_ended(ended(target, "All done."))
+    assert queued == [(waiter, "mystical:wait")] and not waits.get(waiter), queued
+    queued.clear()
+    # The route touches no wait. The next look at what is busy, by any screen, throws it away.
+    waiting_for(target, waiter)
+    assert status(waiter)["on"] == target
+    hide(target, route)
+    assert waits.get(waiter), "the route itself only writes the chat's row"
+    hide(target, route, on=False)
+    assert status(waiter)["on"] == target, "reopened before anybody looked: it still waits"
+    hide(target, route)
+    assert status(waiter) == {} and waits.get(waiter) is None
+    hide(target, route, on=False)
+    waits.target_ended(ended(target, "All done."))
+    assert waits.get(waiter) is None and queued == [], "reopening doesn't bring it back, and nobody is woken or told"
+    # A chat that ended on a question hides its own wait for two hours.
+    waiting_for(target, waiter)
+    ended(waiter, "Shall I also tidy up?")
+    assert status(waiter)["state"] == "asking" and "on" not in status(waiter)
+    ended(waiter, "Shall I also tidy up?", ago=2 * 3600 + 1)
+    assert status(waiter)["on"] == target
+    waits.drop(waiter)
+
+    # A check that outlives its call. Left alone, its verdict is the chat's next turn.
+    def check(sid, archived):
+        cid = check_waits.start(store.get_session(sid), "npm test")
+        check_waits.began(cid)
+        check_waits.defer(cid)
+        if archived:
+            hide(sid, route)
+        # What gateway_tools._run_checks does when the process is over: the card, then the verdict.
+        channel._journal(store.get_session(sid), {"type": "checks", "id": cid, "command": "npm test", "ok": False, "code": 1, "ms": 5000,
+                                                  "passed": 1, "failed": 1, "skipped": 0, "new": ["basket"], "known": [], "log": "", "tail": ""})
+        assert check_waits.finish(cid, "failed", "1 failed")
+        cards = [e for e in ask("", "GET", f"sessions/{sid}?tail=1")["events"] if e["type"] == "checks" and e["id"] == cid]
+        return check_waits._d["checks"][cid], cards
+
+    store.start_turn(target, os.urandom(16).hex(), "Run the tests", [])
+    rec, cards = check(target, False)
+    assert queued == [(target, "mystical:checks-failed")] and len(cards) == 1
+    queued.clear()
+    rec, cards = check(target, True)
+    assert queued == [], "archived: no message, no turn"
+    assert len(cards) == 1 and rec["text"] == "1 failed" and rec["state"] == "failed", "the result itself is in the chat"
+    hide(target, route, on=False)
+    check_waits.resume()                    # and a restart sends only what is marked unsent
+    assert rec["delivered"] and queued == [], "marked as delivered, so reopening doesn't send it either"
+
+    # What the phone reads of a busy chat that the list leaves out: rows, and nothing said in it.
+    bare = ask("", "GET", f"sessions/{target}?cursor=1000000000000")
+    assert bare["events"] == [] and bare["turns"][-1]["started"] and bare["session"]["id"] == target
+
+    # A wait for a time that has come: it is over, and nobody hears.
+    for archived in (False, True):
+        timed_waits._waits[target] = {"chat_id": CHAT, "kind": "time", "then": "look", "since": time.time() - 9, "at": time.time() - 1, "cwd": base}
+        if archived:
+            hide(target, route)
+        timed_waits._tick()
+        assert not timed_waits.pending(target) and queued == ([] if archived else [(target, "mystical:wait")])
+        queued.clear()
+del log[kept:]
+print("effects: either route ends another chat's wait at the next status read, and drops the message of a check; its card stays")
 
 # ── fixed ids, times and folders ────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}

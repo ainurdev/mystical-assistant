@@ -147,6 +147,15 @@ test("C05 what would be cut off or go on unseen keeps a chat in the lists", asyn
   const now = (d: Demo) => d.clock.now() / 1000;
   const tool = (name: string, summary = "") => (d: Demo) => d.there.event(CHAT, { type: "tool", name, summary }, now(d) - 60);
   const row = (x: object) => (d: Demo) => { d.there.extra.set(CHAT, x); };
+  /** The other chat is in this state, in a turn that began so many seconds from the end of this chat's. */
+  const other = (d: Demo, state: string, from: number) => {
+    const at = d.there.lastEnd(CHAT) + from;
+    d.there.status.set(IDS.longChat, { state });
+    d.there.extra.set(IDS.longChat, { asked: at });
+    d.there.lastBegan(IDS.longChat, at);
+  };
+  const ask = (d: Demo) => { d.there.status.set(CHAT, { state: "asking" }); d.there.event(CHAT, { type: "result", result: "Shall I go on?" }, now(d) - 60); };
+  const stopped = (d: Demo) => { d.there.extra.set(CHAT, { ended: "interrupted" }); d.there.event(CHAT, { type: "stopped" }, now(d) - 60); };
   const cases: [string, (d: Demo) => void, string[]][] = [
     ["a turn", (d) => { d.desk.sendThere(CHAT, "Go on"); }, ["busy"]],
     ["out of credits", (d) => { d.there.status.set(CHAT, { state: "credits" }); }, ["busy"]],
@@ -173,6 +182,14 @@ test("C05 what would be cut off or go on unseen keeps a chat in the lists", asyn
     ["a busy chat nobody can read", (d) => { d.there.status.set("gone", { state: "working" }); }, ["unconfirmed"]],
     ["not in the list", (d) => { d.there.unlisted.add(CHAT); }, ["unconfirmed"]],
     ["checks with no result", tool("mcp__mystical__run_checks", "npm test"), ["unconfirmed"]],
+    ["checks behind twelve newer turns", (d) => { tool("mcp__mystical__run_checks", "npm test")(d); d.there.turns(CHAT, 12, now(d) - 50); }, ["unconfirmed"]],
+    ["new checks, and an old one's result", (d) => { d.there.event(CHAT, { type: "checks", id: "chk-0", ok: true, ms: 5000 }, now(d) - 7200); tool("mcp__mystical__run_checks")(d); }, ["unconfirmed"]],
+    ["more turns in an hour than are read", (d) => { d.there.turns(CHAT, 60, now(d) - 600); }, ["unconfirmed"]],
+    ["checks of a Butler's task, in line for hours", (d) => { d.there.extra.set(CHAT, { butler_of: { butler: IDS.longChat } }); d.there.boards.set(IDS.longChat, [{ id: "t", session: CHAT, state: "done" }]); d.there.event(CHAT, { type: "tool", name: "mcp__mystical__run_checks", summary: "" }, now(d) - 5 * 3600); }, ["unconfirmed"]],
+    ["a question here, and one that ended on a question too", (d) => { ask(d); other(d, "asking", -60); }, ["unconfirmed"]],
+    ["the same hours later, no longer asking here", (d) => { d.there.event(CHAT, { type: "result", result: "Shall I go on?" }, now(d) - 3 * 3600); other(d, "asking", -2 * 3600); }, ["unconfirmed"]],
+    ["stopped here, and one with background tasks", (d) => { stopped(d); other(d, "background", -120); }, ["unconfirmed"]],
+    ["stopped here, and one the list leaves out", (d) => { stopped(d); other(d, "asking", -120); d.there.unlisted.add(IDS.longChat); }, ["unconfirmed"]],
     ["its turns run elsewhere", (d) => { d.there.chat(CHAT).node = "c".repeat(32); }, ["other_machine"]],
     ["another phone's", (d) => { d.there.chat(CHAT).origin = `node:${"c".repeat(32)}`; }, ["other_machine"]],
     ["a list from before", (d) => { d.there.staleList = true; }, ["unconfirmed"]],
@@ -196,9 +213,31 @@ test("C05 what would be cut off or go on unseen keeps a chat in the lists", asyn
     ["a command that only names it", tool("Bash", "grep wait_for run_checks")],
     ["a wait of two days ago", (d) => d.there.event(CHAT, { type: "tool", name: "mcp__mystical__wait_for", summary: "" }, now(d) - 2 * 86_400)],
     ["checks with their result", (d) => { tool("mcp__mystical__run_checks")(d); d.there.event(CHAT, { type: "checks", id: "chk-1", ok: true }, now(d)); }],
+    ["checks of two hours ago with no result", (d) => d.there.event(CHAT, { type: "tool", name: "mcp__mystical__run_checks", summary: "" }, now(d) - 7200)],
+    ["twelve turns since checks with their result", (d) => { tool("mcp__mystical__run_checks")(d); d.there.event(CHAT, { type: "checks", id: "chk-1", ok: true, ms: 5000 }, now(d) - 55); d.there.turns(CHAT, 12, now(d) - 50); }],
+    ["an answer here, and one that asks", (d) => { d.there.event(CHAT, { type: "result", result: "All done." }, now(d) - 60); other(d, "asking", -60); }],
+    ["stopped here, and one that began later", (d) => { stopped(d); other(d, "asking", 30); }],
+    ["a question here, and one that shows what it waits for", (d) => { ask(d); d.there.status.set(IDS.longChat, { state: "waiting", on: "x" }); }],
+    ["a question here, and a terminal elsewhere", (d) => { ask(d); d.there.status.set(IDS.longChat, { state: "working", source: "native" }); }],
     ["a task that is over", (d) => { row({ butler_of: { butler: IDS.longChat } })(d); d.there.boards.set(IDS.longChat, [{ id: "t", session: CHAT, state: "done" }]); }],
   ];
-  for (const [name, make] of fine) { const d = demo(); make(d); assert.equal(kind(await d.studio.review(CHAT, DONE)), "ok", name); }
+  for (const [name, make] of fine) { const d = demo(); make(d); const r = await d.studio.review(CHAT, DONE); assert.equal(kind(r), "ok", `${name}: ${JSON.stringify(r)}`); assert.ok(!val(r).notes.some((n) => n.includes("is working")), name); }
+
+  // One that works right now can have called for a wait a moment ago. That is said, not refused, and never new after the yes.
+  const d = demo();
+  ask(d);
+  const before = val(await d.studio.review(CHAT, DONE));
+  other(d, "working", -60);
+  assert.equal(kind(await d.studio.confirm(before, YES)), "stale");
+  const told = val(await d.studio.review(CHAT, DONE));
+  assert.match(told.notes[0]!, /is working\. If one of its last steps was to wait for this chat/);
+  assert.deepEqual(d.posts(), []);
+  // No other chat's words are read for any of this.
+  d.there.unlisted.add(IDS.longChat);
+  d.world.traffic.length = 0;
+  assert.equal(val(await d.studio.confirm(told, YES)).state, "done");
+  const reads = d.world.traffic.filter((r) => r.path.includes(`/sessions/${IDS.longChat}`)).map((r) => r.path.replace(/.*\?/, ""));
+  assert.deepEqual(reads, ["cursor=1000000000000"]);
 });
 
 test("C06 a turn between the look and the yes stops it, one right at the write is told", async () => {

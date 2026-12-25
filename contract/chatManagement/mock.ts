@@ -51,6 +51,17 @@ export class MockChatManagement {
     const c = this.chats.get(id)!;
     c.events.push({ ...e, seq: c.events.length, turn_id: c.turns.at(-1)!.id, at });
   }
+  /** So many more turns, each with an answer, a second apart from `at` on. */
+  turns(id: string, n: number, at: number): void {
+    const c = this.chats.get(id)!, from = c.turns.at(-1)!;
+    for (let i = 0; i < n; i++) {
+      c.turns.push({ ...from, id: `${i}`.padStart(32, "e"), seq: from.seq + 1 + i, prompt: "Go on", started: at + i, elapsed: 0 });
+      this.event(id, { type: "result", result: "All done." }, at + i);
+    }
+  }
+  /** When its newest turn left its last event, and a way to move the start of it. */
+  lastEnd(id: string): number { return this.chats.get(id)!.events.at(-1)!.at; }
+  lastBegan(id: string, at: number): void { this.chats.get(id)!.turns.at(-1)!.started = at; }
   /** One more chat, with a copy of another's turns. */
   add(from: MockChat, { lifecycle, ...chat }: Partial<ManagedRow> & { id: string }): void {
     this.chats.set(chat.id, { chat: { ...from.chat, ...chat }, turns: from.turns.map((t) => ({ ...t })), events: [...from.events] });

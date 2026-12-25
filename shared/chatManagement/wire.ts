@@ -26,10 +26,12 @@ export interface ManagedRow extends Chat {
   /** A Rivendell job it works for. */
   job?: unknown;
   goal?: { state?: string } | null;
+  /** How its newest turn ended, when that wasn't with an answer: "failed", or "interrupted" for a stop and a restart. */
+  ended?: string | null;
   parent_session?: string | null;
 }
 /** A row of GET running's `status`. `on`: the chat it waits for. Its label and `then` hold a chat's own words, so nothing here shows them. */
-export interface StatusRow { state: string; on?: string }
+export interface StatusRow { state: string; on?: string; source?: string }
 
 /** The routes in here and the lowest level each needs: node_peer.py ALLOW, checked by contract/chatManagement. */
 export const MANAGE_ROUTES: readonly { method: "GET" | "POST"; path: string; level: Level }[] = [

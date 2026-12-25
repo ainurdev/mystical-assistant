@@ -23,7 +23,8 @@ The desktop asks nothing before it archives, and then drops what would have woke
 - an automation that runs in it;
 - a Butler, a Butler's open task, a part of split work, a job, a helper;
 - a copy from another machine, a teammate's chat, a chat of another device, one whose turns run elsewhere;
-- a last turn that called `wait_for`, or `run_checks` with no result yet. No route tells of those waits, only the call does;
+- a last turn that called `wait_for`, or a `run_checks` of the last hour with no result yet. No route tells of those, only the call does;
+- another chat that may wait for it, while the desktop shows something else of that one;
 - a message of this phone that is on its way or may have arrived;
 - a chat the desktop doesn't list any more (older than 30 days).
 
@@ -41,7 +42,20 @@ Archiving and reopening touch neither. The words are on the shelf of `sessions`,
 - **A wait for another chat, or for checks,** is `waiting` there. When the chat also ended on a question the desktop says `asking` and hides the wait. Then the last turn's own `WaitForSession` or `wait_for` call blocks, however old.
 - **A wait for a time, a PR, a run or a port** is in no route. The last turn's `wait_for` call blocks for 25 hours by the desktop's clock, one hour over its longest wait. The call can't be told from one that was refused, so some chats are kept without need.
 - **A chat missing from the list, or a list from before a restart,** is refused. A busy chat that the list leaves out is read by itself, to see whether it is a helper of this one or was spun off from it.
-- **Not seen at all:** another chat that waits for this one while it ended on a question itself, and a check started more than ten turns ago with no result. Archiving ends that wait, or drops that result.
+- **Another chat's wait for this one** is hidden while that chat asks a question, has background tasks, is paused, or is in a turn. It can only be there when this chat's last turn was stopped, cut by a restart, gave up at a limit, ended to wait itself, or ended on a question: any other end wakes whoever waits. Then a chat whose newest turn began in time holds this one back, by its name and state in the list. One that is in a turn right now doesn't: the review says so instead, and a yes given before that was said doesn't count.
+- **A check with no result** counts for an hour, twice what a check may run, or 25 hours for a Butler's task, whose checks can wait for their turn. When ten turns don't go back that far, 30 more of this chat are read, and after those it is refused.
+
+### What archiving really does to a wait and a check
+
+`real_answers.py` runs the desktop's own `waits.py`, `check_waits.py`, `timed_waits.py` and status code for this, with a queue that only writes down. `lifecycle` and `archive` do the same here; `archive` also takes the helpers along.
+
+| | The route itself | After it | Reopening |
+| --- | --- | --- | --- |
+| Another chat waits for this one | changes nothing | the next status read ends that wait for good. Nobody is woken or told | keeps the wait only when no status was read in between |
+| A check runs | doesn't stop it | the result is saved in the chat. No message, no turn | the result is there. The agent still isn't told |
+| A wait for a time, a PR, a run, a port | changes nothing | it ends when its time comes, with no trace but the call | doesn't bring it back once it ended |
+
+None of it starts work.
 
 The desktop's routes compare nothing, so something can start between the last read and the request. The chat is read once more after it, and the page says when a turn started meanwhile. That turn runs on, and Reopen brings the chat back.
 
