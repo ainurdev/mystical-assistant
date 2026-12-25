@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockCopyMove", "Label the greenhouse shelves", "MockChatManagement", "Sort the seed packets", "MockReports", "Reports, kept and not", "MockDocs", "Tidy the docs", "Sample shop", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule", "withEvents", "Records of every kind", "createButlerDemo", "withButlers", "attachButlers", "MockButler", "Harbor release", "the-desktop-itself", "withButlerActivity", "Butler with nothing to tell", "addBackground", "MockBackground", "invented-watch", "MockDeviceRuns", "createFilesDemo", "MockProjectFiles", "Studio, wt/checkout", "createGitDemo", "MockGit", "git/checked", "Check the basket on a real screen", "withEndings", "Turns that ended every way", "MockNamedFiles", "Files it named", "MockAppearance", "MockDesignSystems", "Market kit", "MockBoards", "addBoards", "Checkout ideas", "MockNextSteps", "Invented step of another folder"];
+/** Of the renderer harness and its probes. Nothing imports those, so they are in no development build either. */
+const NEVER = ["createFabric", "ZQX-"];
 const REAL = "Pair a desktop to start";
 
 function bundles(platform, ...more) {
@@ -22,7 +24,7 @@ function bundles(platform, ...more) {
     rmSync(out, { recursive: true, force: true });
   }
 }
-const has = (code) => MOCK.filter((w) => code.includes(w));
+const has = (code) => [...MOCK, ...NEVER].filter((w) => code.includes(w));
 const wrong = [];
 
 const release = bundles("all", "--clear");

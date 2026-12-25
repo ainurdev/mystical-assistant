@@ -33,6 +33,7 @@ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDeskto
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
 import { AppearanceProvider, ProjectAppearance, ProjectMark } from "../projectAppearance";
+import { AppRecovery, lookOf, ScreenRecovery } from "../screenRecovery";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
@@ -48,6 +49,7 @@ import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { Settings } from "./Settings";
 import { shield } from "./shield";
+import type { Theme } from "../../../shared/themes";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
@@ -165,6 +167,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   // Android builds the screen anew when the text size changes, and this outlives it.
   let last: NavState = HOME, picks = 0;
   const start: KeptStart = {};
+  /** What it wore last, and whether that is the standard look because the picked one failed. */
+  let dressed: Theme | null = null, standard = false;
   places.subscribe(() => { picks++; });
   const pairing = createPairing({ app, forgetAll: node.forgetAll, onPaired: (n) => fresh(n.id), onMoved: desktops.retry, onForgotten: fresh });
 
@@ -184,9 +188,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     return [value, useCallback((next: T) => { setValue(next); void keep.save(key, next); }, [key])];
   }
 
-  return function App() {
+  function App() {
     const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook);
-    const light = useColorScheme() === "light", theme = worn(look ?? toLook(null), light);
+    const light = useColorScheme() === "light", theme = worn((standard ? null : look) ?? toLook(null), light);
+    dressed = theme;
     const fonts = useFonts(theme), nav = useSidebarNav(last, (now) => { last = now; });
     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
     useSyncExternalStore(places.subscribe, () => picks);
@@ -267,16 +272,21 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
             onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
             over={<>
-              {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
-                onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
-              {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
-              {managing && paired(managing.nodeId) && <ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />}
-              {copying && paired(copying.nodeId) && <CopyMovePage key={`${copying.nodeId}/${copying.chatId}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
+              {agent && paired(agent.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[agent.nodeId, "agent", agent.chatId]} open={agent.on} look={lookOf({ theme })} desktop={nameAt(agent.nodeId)}
+                back={{ label: "Close", onPress: () => setAgent({ ...agent, on: false }) }} draw={() => (<AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
+                onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />)} />}
+              {profiles && paired(profiles.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[profiles.nodeId, "profiles"]} open={profiles.on} look={lookOf({ theme })} desktop={nameAt(profiles.nodeId)}
+                back={{ label: "Close", onPress: () => setProfiles({ ...profiles, on: false }) }} draw={() => (<ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />)} />}
+              {managing && paired(managing.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[managing.nodeId, "manage", managing.chatId]} look={lookOf({ theme })} desktop={nameAt(managing.nodeId)}
+                back={{ label: "Close", onPress: () => setManaging(null) }} draw={() => (<ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />)} />}
+              {copying && paired(copying.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[copying.nodeId, "copy", copying.chatId]} look={lookOf({ theme })} desktop={nameAt(copying.nodeId)}
+                back={{ label: "Close", onPress: () => setCopying(null) }} draw={() => (<CopyMovePage key={`${copying.nodeId}/${copying.chatId}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
                 onBack={() => { setManaging(copying); setCopying(null); }} onClose={() => setCopying(null)}
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
-                onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
-              {next && paired(next.nodeId) && <NextStepsPage client={suggestionsOn(next.nodeId)} project={next} desktop={nameAt(next.nodeId)} level={levelNow(next.nodeId)} online={data.machines.some((m) => m.id === next.nodeId && m.state === "online")}
+                onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />)} />}
+              {next && paired(next.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[next.nodeId, "next", next.id]} open={next.on} look={lookOf({ theme })} desktop={nameAt(next.nodeId)}
+                back={{ label: "Close", onPress: () => setNext({ ...next, on: false }) }} draw={() => (<NextStepsPage client={suggestionsOn(next.nodeId)} project={next} desktop={nameAt(next.nodeId)} level={levelNow(next.nodeId)} online={data.machines.some((m) => m.id === next.nodeId && m.state === "online")}
                 listed={data.projects.some((p) => p.machine === next.nodeId && p.id === next.id)} open={next.on} onClose={() => setNext({ ...next, on: false })}
                 onWrite={(r) => {
                   const { nodeId: machine, project } = r.board, no = blocked(r, desktops.data(), levelNow(machine), start);
@@ -285,8 +295,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                   setNext({ ...next, on: false });
                   nav.closeSheets(); nav.openSheet({ k: "new", machine, project, words: r.words });
                   return null;
-                }} />}
-              {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
+                }} />)} />}
+              {archived && <ScreenRecovery kind="page" shape="cover" at={["archived"]} look={lookOf({ theme })} back={{ label: "Close", onPress: () => setArchived(false) }} draw={() => (<ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />)} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={(id) => { marks.retry(id); desktops.retry(id); }}
             refreshing={pulled} onRefresh={() => { setPulled(true); for (const m of data.machines) marks.retry(m.id); void desktops.refresh().finally(() => setPulled(false)); }}
@@ -340,7 +350,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                   : link;
               },
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
-              settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
+              settings: () => <Settings look={look} onLook={(l) => { standard = false; setLook(l); }} tools={tools?.()}
                 archived={data.machines.some((m) => m.state === "online") && <Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>}
                 profiles={data.machines.some((m) => m.state === "online") && (
                   <>
@@ -356,6 +366,15 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
         </ButlersProvider></SessionsProvider>
         </TileCtx.Provider></AppearanceProvider>
       </SafeAreaProvider>
+    );
+  }
+
+  /** Drawn anew after a fault, App finds its place, drafts and sends where they always are: out here. */
+  return function Root() {
+    return (
+      <AppRecovery draw={() => <App />} look={() => lookOf(dressed && { theme: dressed })}
+        atHome={() => !last.chat && !last.sheets.length} onHome={() => { last = HOME; }} onPlainLook={() => { standard = true; }}
+        onAppState={(now) => { if (now === "active") sessions.resume(); else { void sessions.suspend(); void node.disconnect?.().catch(() => {}); } }} />
     );
   };
 }

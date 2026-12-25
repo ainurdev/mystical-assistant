@@ -7,13 +7,17 @@ import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstan
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import { mix } from "../../../shared/themes";
+import { guarded } from "../screenRecovery";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
-import { CardDock, Held } from "./Cards";
+import { CardDock as Dock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
 import { ActivityGone, useActivity, type ActivityFrom } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
 import { Transcript } from "./Transcript";
+
+/** A card that can't be drawn is said to be there, and the next one is drawn anew. */
+const CardDock = guarded("card", Dock, (p) => [p.now.nodeId, p.now.chatId, p.now.cards[0]?.key], (p) => p.desktop);
 
 /** What another part of the app adds to the composer. What isn't given isn't drawn. */
 export interface ChatExtras {
