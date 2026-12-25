@@ -7,10 +7,11 @@
  * of worktrees, both read after a press.
  *
  * Why not `POST chat/file-refs`, which the dashboard asks (bridge/chat_files.py at 89bc66d1)? It
- * needs admin, and when the chat's folder doesn't have the file it goes on in the project's main checkout,
- * then in any folder with that name at its end, then in other projects. For a chat in a worktree its yes
- * can be another branch's file, and it doesn't say so. Nor does `files/read`, which is why #72
- * holds each read to a place.
+ * needs admin. It answers with paths and never with what is in a file, but when the chat's folder doesn't have
+ * the file it goes on in the project's main checkout, then with the one file there whose path ends like that. For
+ * a chat in a worktree the path can be another branch's file, with nothing that says so. (A whole path in
+ * another project does come back marked, as `elsewhere`.) `files/read` does give contents, and for
+ * a branch without a worktree those of the main checkout, unsaid. That is why #72 holds each read to a place.
  *
  *  1. `look`, on a press: this phone's access, the chat's row, the project's worktrees. The answer names
  *     every checkout the words can mean. That is one, or two when the agent's shell moved on to another
@@ -68,7 +69,7 @@ const no = (why: Why): { ok: false; why: Why } => ({ ok: false, why });
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const isFolder = (x: unknown): x is string => typeof x === "string" && /^(?:\/[^/\0]+)+$/.test(x) && !/\/\.\.?(?:\/|$)/.test(x);
 
-/** Who makes chats on a desktop itself (store.create_session at 89bc66d1; "bridge" is an editor's chat it took over). A copy ("mirror:…"), a team's, a hosted run's and one that isn't known here aren't among them. */
+/** Who makes chats on a desktop itself (store.create_session at 89bc66d1; "bridge" is an editor's chat it took over). A copy ("mirror:…"), a team's, a hosted run's and one that isn't known here aren't among them. Nor is one with a run's details (`device`), whatever its origin says. */
 const OWN = /^(?:dashboard|bridge|miniapp|telegram|bot|vscode|terminal|automation|butler|helper|work|ticket|ticket-merge|node:[\w-]+)$/;
 /** The machine a chat's turns run on: an id in a list, JSON text in the chat's own row, "" or null for this one. */
 function runsElsewhere(node: unknown): boolean {
@@ -78,11 +79,11 @@ function runsElsewhere(node: unknown): boolean {
 }
 
 /** From the open chat's Snapshot. Null until the desktop has said both who this phone is there and what the chat is. */
-export function gateOf(o: { access: "unknown" | "drive" | "read" | "mirror" | "none"; level: Level | null | undefined; chat: { project: string; origin?: string | null; mirror?: unknown; node?: string | null; cwd?: string | null } | null }): Gate | null {
+export function gateOf(o: { access: "unknown" | "drive" | "read" | "mirror" | "none"; level: Level | null | undefined; chat: { project: string; origin?: string | null; mirror?: unknown; node?: string | null; cwd?: string | null; device?: unknown } | null }): Gate | null {
   if (!o.level || !o.chat || o.access === "unknown" || o.access === "none") return null;
-  const { project, origin, mirror, node, cwd } = o.chat;
+  const { project, origin, mirror, node, cwd, device } = o.chat;
   return {
-    files: o.level === "run" ? "level" : o.access === "mirror" || mirror || runsElsewhere(node) ? "other_machine" : !OWN.test(origin ?? "") ? "origin" : !isFolder(cwd) ? "no_folder" : "yes",
+    files: o.level === "run" ? "level" : o.access === "mirror" || mirror || runsElsewhere(node) ? "other_machine" : device || !OWN.test(origin ?? "") ? "origin" : !isFolder(cwd) ? "no_folder" : "yes",
     project, folder: cwd ?? null,
   };
 }
@@ -144,7 +145,7 @@ export function createFileReferences({ link }: { link: Pick<NodeLink, "request">
     const row = page.value.session;
     if (!isObject(row) || row.id !== chatId || typeof row.project !== "string" || !row.project.startsWith("/")) return no("unread");
     if (row.mirror || (typeof row.origin === "string" && row.origin.startsWith("mirror:")) || runsElsewhere(row.node)) return no("other_machine");
-    if (typeof row.origin !== "string" || !OWN.test(row.origin)) return no("origin");
+    if (row.device || typeof row.origin !== "string" || !OWN.test(row.origin)) return no("origin");
     if (!isFolder(row.cwd)) return no("no_folder");
     if (row.project !== seen.project || row.cwd !== seen.folder) return no("moved");
     const { project, cwd } = row, went = row.work_cwd;

@@ -93,9 +93,10 @@ export function FileReferencesHost({ refs, nodeId, chatId, desktop, project, gat
   );
 }
 
-/** Under one answer of the chat's own agent. Nothing where no host stands round it, so any other text stays inert. */
-export const NamedFiles = memo(function NamedFiles({ text }: { text: string }) {
-  const { c } = useLook(), room = useContext(Ctx), on = !!room?.on, prose = !!room?.prose;
+/** Under one answer of the chat's own agent. Nothing where no host stands round it, so any other text stays inert.
+    `answer`: the row's own, true only where the desktop's record says so (shared/fileReferences/answered.ts). */
+export const NamedFiles = memo(function NamedFiles({ text, answer }: { text: string; answer: boolean | undefined }) {
+  const { c } = useLook(), room = useContext(Ctx), on = !!room?.on && answer === true, prose = !!room?.prose;
   const names = useMemo(() => (on ? mentionsIn(blocksOf(text), { prose }) : []), [text, on, prose]);
   if (!room || !names.length) return null;
   const one = names.length === 1;

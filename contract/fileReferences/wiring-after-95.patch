@@ -67,7 +67,7 @@ index c77b2df..9993344 100644
          <PickRow kind="switch" label="Queue a Butler update at Studio, in the reading list" on={false} onPress={act(() => { studio.queueThere(IDS.shortChat, "A helper finished", true); })} />
          {(["work", "run"] as const).map((to) => (
 diff --git a/mobile/src/sessions/rows.tsx b/mobile/src/sessions/rows.tsx
-index c4b510b..57d8fe7 100644
+index c4b510b..d342e8c 100644
 --- a/mobile/src/sessions/rows.tsx
 +++ b/mobile/src/sessions/rows.tsx
 @@ -4,6 +4,7 @@ import { View } from "react-native";
@@ -83,12 +83,12 @@ index c4b510b..57d8fe7 100644
      case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
      case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
 -    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /></View>;
-+    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} /></View>;
++    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /></View>;
      case "event": return <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} />;
      case "work": return <Work row={row} open={open} onOpen={onOpen} />;
      case "note": {
 diff --git a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
-index bba20b4..d314ddf 100644
+index bba20b4..a206f0f 100644
 --- a/mobile/src/shell/App.tsx
 +++ b/mobile/src/shell/App.tsx
 @@ -4,6 +4,7 @@ import { addNetworkStateListener } from "expo-network";
@@ -172,12 +172,12 @@ index bba20b4..d314ddf 100644
                  ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                      workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
 +                : tab === "files" ? <FilesTab at={at} client={filesOn(at.ref.machine)} edits={edits} file={named?.machine === at.ref.machine && named.id === at.ref.id ? named.file : null}
-+                    onFileClosed={() => { setNamed(null); nav.back(); }} />
++                    onFileClosed={() => { setNamed(null); nav.back(); }} onFileGone={(file) => setNamed((n) => (n?.file === file ? null : n))} />
                  : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
                runOptions: (m, p) => {
                  const level = m && desktops.level(m.id);
 diff --git a/mobile/src/shell/Chat.tsx b/mobile/src/shell/Chat.tsx
-index b91f5f3..f2cfa16 100644
+index b91f5f3..a3b593f 100644
 --- a/mobile/src/shell/Chat.tsx
 +++ b/mobile/src/shell/Chat.tsx
 @@ -1,8 +1,10 @@
@@ -187,7 +187,7 @@ index b91f5f3..f2cfa16 100644
 -import { ChatReports, gateOf, type RenderText, type Reports } from "../chatReports";
 +import { ChatReports, gateOf as reportGate, type RenderText, type Reports } from "../chatReports";
  import { MessageSheet, targetOf, type PhoneControls } from "../controls";
-+import { FileReferencesHost, gateOf, type FileReferences, type FileTarget } from "../fileReferences";
++import { FileReferencesHost, gateOf, useHandedFile, type FileReferences, type FileTarget } from "../fileReferences";
 +import { FilesDetail } from "../files";
  import { ProjectDetail } from "../projects";
  import { useChatSession } from "../sessions";
@@ -200,7 +200,7 @@ index b91f5f3..f2cfa16 100644
  
  /** Over its chat until it is closed. Another hit in the same chat opens it again. */
  export function FoundMessage({ controls, at, desktop }: { controls: PhoneControls; at: ChatContext; desktop: string }) {
-@@ -21,10 +24,24 @@ export function FoundMessage({ controls, at, desktop }: { controls: PhoneControl
+@@ -21,10 +24,25 @@ export function FoundMessage({ controls, at, desktop }: { controls: PhoneControl
  /** Round a chat: its reports and plans open here, by what its desktop said last. */
  export function WithReports({ reports, at, desktop, renderText, children }: { reports: Reports; at: ChatContext; desktop: string; renderText: RenderText; children: ReactNode }) {
    const open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null;
@@ -217,12 +217,65 @@ index b91f5f3..f2cfa16 100644
 +}
 +
 +/** The Files tab (#72), in the folder the desktop names for the open chat. */
-+export function FilesTab({ at, client, edits, file, onFileClosed }: { at: ChatContext; client: FilesClient; edits: Edits; file: FileTarget | null; onFileClosed: () => void }) {
++export function FilesTab({ at, client, edits, file, onFileClosed, onFileGone }: { at: ChatContext; client: FilesClient; edits: Edits; file: FileTarget | null; onFileClosed: () => void; onFileGone: (file: FileTarget) => void }) {
 +  const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
++  const folder = useHandedFile({ file, folder: chat?.cwd ?? null, shown: !!at.machine && !!at.project, onGone: onFileGone });
 +  if (!at.machine || !at.project) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
-+  return <FilesDetail client={client} edits={edits} machine={at.machine} project={at.project} folder={chat?.cwd ?? null} openFile={file} onFileClosed={onFileClosed} />;
++  return <FilesDetail client={client} edits={edits} machine={at.machine} project={at.project} folder={folder} openFile={file} onFileClosed={onFileClosed} />;
 +}
 +
  /** What the phone knows of the folder. For a chat it was never told of, such as one just made, the desktop is asked once. */
  async function folderOf(pins: Pins, nodeId: string, chatId: string): Promise<Pin | null> {
    const p = await pins.known(nodeId, chatId);
+diff --git a/shared/sessions/fold.ts b/shared/sessions/fold.ts
+index 4869bd0..2ff28ef 100644
+--- a/shared/sessions/fold.ts
++++ b/shared/sessions/fold.ts
+@@ -10,6 +10,7 @@
+  */
+ import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
+ import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
++import { answersIn } from "../fileReferences/answered.ts";
+ 
+ export interface Step {
+   key: string;
+@@ -31,7 +32,8 @@ export type Row =
+   /** Added to a running turn. */
+   | { k: "added"; key: string; turn: string; text: string; auto: boolean }
+   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
+-  | { k: "text"; key: string; turn: string; text: string }
++  /** `answer`: said by the agent in a turn that is on record as not failed. Left out when nobody knows. */
++  | { k: "text"; key: string; turn: string; text: string; answer?: true }
+   | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
+   /** Plans, checks, reports and the rest: shared/eventRows. */
+   | { k: "event"; key: string; turn: string; row: EventRow };
+@@ -78,6 +80,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
+   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
+   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
+   let said = "";
++  const sure = answersIn(events) ? { answer: true as const } : {};
+   const work = (key: string): Extract<Row, { k: "work" }> => {
+     const last = rows.at(-1);
+     if (last?.k === "work") return last;
+@@ -96,7 +99,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
+       case "text":
+         if (!e.text.trim()) return;
+         said = e.text.trim();
+-        rows.push({ k: "text", key, turn: turn.id, text: e.text });
++        rows.push({ k: "text", key, turn: turn.id, text: e.text, ...sure });
+         return;
+       case "result":
+         // The last thing said comes a second time as the result.
+diff --git a/shared/sessions/sessions.check.ts b/shared/sessions/sessions.check.ts
+index 44ea57b..2227577 100644
+--- a/shared/sessions/sessions.check.ts
++++ b/shared/sessions/sessions.check.ts
+@@ -453,7 +453,7 @@ test("the queue gets a prompt once, never in doubt, and never for a third machin
+ test("nothing here reaches the mock, React or a platform", () => {
+   const dir = new URL("./", import.meta.url);
+   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
+-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/eventRows\/index\.ts$/, f);
++    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/eventRows\/index\.ts$|^\.\.\/fileReferences\/answered\.ts$/, f);
+   }
+ });
+ 

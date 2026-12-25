@@ -1,7 +1,7 @@
 /** node --test contract/fileReferences/fileReferences.check.ts. Invented desktops, chats and paths. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createFileReferences, doubtOf, factsOf, gateOf, mentionsIn, pathIn, readMention, sayWhy, written, type Found, type Gate, type Got, type Mention } from "../../shared/fileReferences/index.ts";
+import { answersIn, createFileReferences, doubtOf, factsOf, gateOf, mentionsIn, pathIn, readMention, sayWhy, written, type Found, type Gate, type Got, type Mention } from "../../shared/fileReferences/index.ts";
 import { createDemoWorld, IDS, manualClock } from "../mock/index.ts";
 import { MockNamedFiles, treeAt } from "./mock.ts";
 
@@ -36,6 +36,12 @@ test("only whole paths in the agent's own paragraphs and lists are names", () =>
   for (const s of ["and/or", "console.log", "process.env", "Node.js", "npm test", "--x.ts", "a.ts:0", "me@x.md", "origin/feat/x", "src/lib/", "*.ts", "a/‮b.ts", "a.ts\n", `${"a/".repeat(260)}a.ts`]) assert.equal(readMention(s), null, s);
   assert.deepEqual(["a/b.ts:12-20", "a/b.ts:12:5"].map((s) => name(s).line), [12, 12]);
   assert.equal(names(p(...Array.from({ length: 90 }, (_, i): [string, string] => (i % 2 ? ["text", " "] : ["code", `a/${i}.ts`])))).length, 20);
+});
+
+test("only a turn whose every result says it didn't fail holds an answer", () => {
+  const text = { type: "text", text: "Can't read `src/a.ts`" }, result = (is_error?: unknown) => ({ type: "result", result: text.text, ...(is_error === undefined ? {} : { is_error }) });
+  assert.ok(answersIn([text, result(false)])); assert.ok(answersIn([result(false), text, result(false)]));
+  for (const events of [[], [text], [text, result()], [text, result(true)], [text, result(null)], [text, result(0)], [text, result("false")], [text, result(false), result()], [text, result(false), result(true)], [text, result(false), { type: "error" }], [text, { type: "stopped" }, result(false)]]) assert.ok(!answersIn(events), JSON.stringify(events));
 });
 
 test("odd paths are said and never repaired, and one checkout inside another isn't ours", async () => {
@@ -105,14 +111,14 @@ test("access, origin and other machines", async () => {
   const chat = { project: "/shop", origin: "dashboard", node: "", cwd: A.path };
   const files = (o: object, access: "drive" | "read" | "mirror" = "read", level: "run" | "work" | "admin" = "work") => gateOf({ access, level, chat: { ...chat, ...o } })?.files;
   assert.deepEqual([files({}), files({}, "drive", "admin"), files({}, "drive", "run"), files({}, "mirror"), files({ node: "n1" }), files({ node: '{"id":""}' })], ["yes", "yes", "level", "other_machine", "other_machine", "yes"]);
-  assert.deepEqual([files({ origin: null }), files({ origin: "team:x" }), files({ origin: "device-run:x" }), files({ cwd: null }), files({ cwd: "shop" })], ["origin", "origin", "origin", "no_folder", "no_folder"]);
+  assert.deepEqual([files({ origin: null }), files({ origin: "team:x" }), files({ origin: "device-run:x" }), files({ device: "{}" }), files({ cwd: null }), files({ cwd: "shop" })], ["origin", "origin", "origin", "origin", "no_folder", "no_folder"]);
   assert.equal(gateOf({ access: "unknown", level: "work", chat }), null);
   const d = demo(), f = await d.found(), n = d.world.traffic.length;
   assert.equal(why(await d.look("a/b.ts", { ...d.seen, files: "level" })), "level"); assert.equal(d.world.traffic.length, n);
   d.world.desktop(IDS.studio).setLevel("run");
   assert.equal(why(await d.refs.target(f, f.choices[0]!)), "level", "lowered since the look");
   d.world.desktop(IDS.studio).setLevel("work");
-  for (const [o, w] of [[{ origin: "mirror:9" }, "other_machine"], [{ node: '{"id":"n2"}' }, "other_machine"], [{ origin: "somewhere" }, "origin"], [{ origin: 5 }, "origin"], [{ cwd: "" }, "no_folder"], [{ id: "x" }, "unread"], [{ work_cwd: 5 }, "unread"]] as const) {
+  for (const [o, w] of [[{ origin: "mirror:9" }, "other_machine"], [{ node: '{"id":"n2"}' }, "other_machine"], [{ origin: "somewhere" }, "origin"], [{ origin: 5 }, "origin"], [{ origin: "device-run:x" }, "origin"], [{ device: "{}" }, "origin"], [{ cwd: "" }, "no_folder"], [{ id: "x" }, "unread"], [{ work_cwd: 5 }, "unread"]] as const) {
     d.studio.rows.set(d.chatId, { cwd: A.path, ...o }); assert.equal(why(await d.look()), w, JSON.stringify(o));
   }
 });

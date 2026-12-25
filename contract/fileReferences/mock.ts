@@ -43,8 +43,8 @@ export class MockNamedFiles {
   }
 }
 
-/** Two chats with the same answer, for the demo's Studio: one in the main checkout, one to be put in a worktree. */
-export const NAMED = { main: "f11e0001".padEnd(32, "a"), tree: "f11e0002".padEnd(32, "b") } as const;
+/** Two chats with the same answer, for the demo's Studio: one in the main checkout, one to be put in a worktree. `old`: a failure as a desktop before 9e6a2f92 stored it, without a flag. */
+export const NAMED = { main: "f11e0001".padEnd(32, "a"), tree: "f11e0002".padEnd(32, "b"), old: "f11e0004".padEnd(32, "d") } as const;
 const ANSWER = [
   "I moved the sum to `src/basket.ts:12`. `src/rules/round.ts` is as it was.",
   "",
@@ -55,9 +55,9 @@ const ANSWER = [
   "> `src/quoted.ts` in a quote is left alone, and so is [a link](docs/a.md)",
 ].join("\n");
 export function namedChats(now: number, project = "/shop"): MockChat[] {
-  return ([[NAMED.main, "Files it named", ANSWER], [NAMED.tree, "Files it named, in a worktree", ANSWER], ["f11e0003".padEnd(32, "c"), "One file it named", "The sum is in `src/basket.ts:12`."]] as const).map(([id, title, text], i) => {
+  return ([[NAMED.main, "Files it named", ANSWER], [NAMED.tree, "Files it named, in a worktree", ANSWER], ["f11e0003".padEnd(32, "c"), "One file it named", "The sum is in `src/basket.ts:12`."], [NAMED.old, "An old error that named a file", "Error: can't read `src/basket.ts:12`"]] as const).map(([id, title, text], i) => {
     const turn: Turn = { id: `${id.slice(0, 31)}f`, seq: 0, prompt: "Where is the sum made?", status: "done", started: now - 600 - i, elapsed: 9, cost: 0, sent_by: null, attachments: [] };
-    const events: StoredEvent[] = [{ type: "text", text, seq: 0, turn_id: turn.id, at: now - 595 }, { type: "result", result: text, cost: 0, elapsed: 9, is_error: false, seq: 1, turn_id: turn.id, at: now - 591 }];
+    const events: StoredEvent[] = [{ type: "text", text, seq: 0, turn_id: turn.id, at: now - 595 }, { type: "result", result: text, cost: 0, elapsed: 9, ...(id === NAMED.old ? {} : { is_error: false }), seq: 1, turn_id: turn.id, at: now - 591 }];
     return { chat: { id, title, project, origin: "dashboard", created: now - 600, updated: now - 590 - i, asked: now - 600, archived: 0, branch: "main", agent: "claude", account: "", profile_id: null, node: "", missing: false, model: null, permission_mode: "auto", effort: null, overrides: [] }, turns: [turn], events };
   });
 }
