@@ -10,7 +10,7 @@ import type { DesktopSpec } from "../mock/desktop.ts";
 import { IDS } from "../mock/fixtures.ts";
 import { SCRIPTS } from "../mock/scripts.ts";
 
-const id = (n: number) => n.toString(16).padStart(32, "e");
+const id = (n: number) => n.toString(16).padStart(32, "f");
 export const ENDING_CHATS = { every: id(1), signIn: id(2), phone: id(3), odd: id(4) } as const;
 export const PRIVATE = "PRIVATE-WORDS /home/kim/shop --token=abc";
 

@@ -12,7 +12,7 @@ import type { MockChat, MockDesktop, Reply } from "../mock/desktop.ts";
 import { IDS } from "../mock/fixtures.ts";
 import type { MockWorld } from "../mock/world.ts";
 
-const id = (n: number): string => n.toString(16).padStart(32, "e");
+const id = (n: number): string => (0x70 + n).toString(16).padStart(32, "e");
 /** `asked`: an ordinary chat that asked for runs. The others hosted one. `copy`: listed on Laptop, run on Studio. */
 export const RUNS = { asked: id(1), going: id(2), done: id(3), failed: id(4), stopped: id(5), cancelled: id(6), copy: id(7) } as const;
 /** In what must never be drawn. A check looks for it in every word that is. */
@@ -56,11 +56,12 @@ export class MockDeviceRuns {
   private put(chatId: string, origin: string, title: string, at: number, turns: { prompt: string; by: string | null; live: boolean; events: RunEvent[] }[], more: Partial<Row>): void {
     const rows: Turn[] = [], events: StoredEvent[] = [];
     turns.forEach((t, i) => {
-      const turn = `${chatId.slice(0, 28)}${String(i).padStart(4, "0")}`, when = at + i * 900;
+      const turn = `${chatId.slice(4)}${String(i).padStart(4, "0")}`, when = at + i * 900;
       rows.push({ id: turn, seq: i, prompt: t.prompt, status: t.live ? "running" : "done", started: when, elapsed: t.live ? null : 30, cost: 0, sent_by: t.by, attachments: t.by ? [`/home/you/uploads/${PRIVATE}.png`] : [] });
       for (const e of t.events) events.push({ ...e, seq: events.length, turn_id: turn, at: when + 1 });
     });
     const chat: Row = { id: chatId, title, project: this.desktop.spec.projects[0] ?? "/", origin, created: at, updated: at, asked: at, archived: 0, branch: "", agent: "claude", account: "", profile_id: null, node: "", missing: false, model: null, permission_mode: "auto", effort: null, overrides: [], ...more };
+    if (this.chats.has(chatId)) throw new Error(`two sample chats are called ${chatId}`);
     this.chats.set(chatId, { chat, turns: rows, events });
   }
 

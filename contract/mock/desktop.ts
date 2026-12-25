@@ -127,7 +127,8 @@ export class MockDesktop {
         return !!j && this.steerInto(j, it.text, it.images, { ...(it.sentBy ? { sent_by: it.sentBy } : {}), said_at: it.created });
       },
     });
-    for (const c of spec.chats) this.chats.set(c.chat.id, { chat: { ...c.chat }, turns: c.turns.map((t) => ({ ...t })), events: [...c.events] });
+    // Several folders add chats to one desktop. One that took another's id would hide it.
+    for (const c of spec.chats) if (this.chats.has(c.chat.id)) throw new Error(`two sample chats are called ${c.chat.id}`); else this.chats.set(c.chat.id, { chat: { ...c.chat }, turns: c.turns.map((t) => ({ ...t })), events: [...c.events] });
   }
 
   // ── At the desktop ─────────────────────────────────────────────────────────
