@@ -80,9 +80,11 @@ export interface PickInput {
   bind: DesktopClient["controls"]["chooseProfile"];
   /** For a pick that `needsWord`: what its warning said. Without it such a pick is refused. */
   shown?: Risk;
+  /** Asked in the very moment of the write, after all that was read for it: why it may not leave any more, or null. */
+  last(): Picked | null;
 }
 
-export async function pickSetting({ client, chat, desktop, pick, reads, was, read, identity, bind, shown }: PickInput): Promise<Picked> {
+export async function pickSetting({ client, chat, desktop, pick, reads, was, read, identity, bind, shown, last }: PickInput): Promise<Picked> {
   const { controls } = client, risky = needsWord(pick);
   const not = (why: string): Picked => ({ state: "refused", message: `Nothing was sent. ${why}`, kept: null, ask: null });
   // Only the warning's own button may confirm, whatever came in.
@@ -102,6 +104,8 @@ export async function pickSetting({ client, chat, desktop, pick, reads, was, rea
   if (look === "moved") return { state: "moved" };
   if (look !== "same") return not(look.why(desktop));
   const word = risky ? { confirmed: true } : {};
+  const off = last();
+  if (off) return off;
   if ("profile" in pick) {
     const got = await bind(chat, pick.profile, word);
     if (!got.ok) return failed(got.problem);

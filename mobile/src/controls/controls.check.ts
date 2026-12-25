@@ -29,7 +29,7 @@ async function setup(o: Parameters<typeof createDemoWorld>[0] = {}, queueTarget:
   const row = async (id: string): Promise<Chat> => { const got = await d.chats(); assert.ok(got.ok); return got.value.sessions.find((c) => c.id === id)!; };
   const posts = (path = "") => world.traffic.filter((r) => r.method === "POST" && r.path.includes(path));
   const send = (prompt: string, key = "draft-0001") => d.send({ chatId: C, project: "/notes", prompt, key });
-  return { clock, world, raw: app.desktop(S), desk: world.desktop(S), controls, d, row, posts, send, tray: () => controls.trays.of(S, C).get() };
+  return { clock, world, app, raw: app.desktop(S), desk: world.desktop(S), controls, d, row, posts, send, tray: () => controls.trays.of(S, C).get() };
 }
 /** `settings` asks the same route without a pick. */
 const changes = (posts: (path?: string) => { body?: unknown }[]) => posts("session/settings").filter((r) => "pick" in (r.body as object)).length;
@@ -250,7 +250,7 @@ test("Bypass: only with its warning, and only while what the warning said still 
   const sent = await send("approve");
   assert.ok(sent.ok && sent.value.state === "started");
   const turn = sent.value.jobId;
-  const go = (shown?: Risk) => controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { permissionMode: "bypassPermissions", confirmed: true }, ...(shown ? { shown } : {}) });
+  const go = (shown?: Risk) => controls.pick(S, chat, { still: () => true, desktop: "Studio", was: WAS, pick: { permissionMode: "bypassPermissions", confirmed: true }, ...(shown ? { shown } : {}) });
   assert.equal((await go()).state, "refused", "a caller can't confirm for the person");
   const early: Risk = { turn, live: true, cards: [], approvals: 0 };
   clock.step(5000);
@@ -269,8 +269,9 @@ test("Bypass: only with its warning, and only while what the warning said still 
 });
 
 test("Bypass is never picked over a card that starts helpers, nor where nobody can say what runs", async () => {
-  const { controls, d, clock, desk, row, send, posts } = await setup(), chat = await row(C);
-  const go = (shown: Risk) => controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { permissionMode: "bypassPermissions" }, shown });
+  // Made by this phone: at `run` it may still change such a chat.
+  const { controls, d, clock, desk, row, send, posts, app } = await setup(), chat = { ...await row(C), origin: `node:${(await app.device()).deviceId}` };
+  const go = (shown: Risk) => controls.pick(S, chat, { still: () => true, desktop: "Studio", was: WAS, pick: { permissionMode: "bypassPermissions" }, shown });
   const sent = await send("spawn");
   assert.ok(sent.ok && sent.value.state === "started");
   const turn = sent.value.jobId;
@@ -299,7 +300,7 @@ test("settings and profiles: warned where the mode isn't known, and read back wh
   const page = await d.chat(C, { tail: 1 });
   assert.ok(page.ok);
   const shown = { ...none, turn: page.value.turns.at(-1)?.id ?? null };
-  const go = (pick: Pick, more: { shown?: Risk; was?: typeof WAS | { model: null; mode: string; effort: null; profile: string } } = {}) => controls.pick(S, chat, { desktop: "Studio", was: WAS, pick, ...more });
+  const go = (pick: Pick, more: { shown?: Risk; was?: typeof WAS | { model: null; mode: string; effort: null; profile: string } } = {}) => controls.pick(S, chat, { still: () => true, desktop: "Studio", was: WAS, pick, ...more });
   world.lose("reply");
   const lost = await go({ model: "claude-haiku-5-5" });
   assert.ok(lost.state === "unsure" && lost.kept?.model === "claude-haiku-5-5");
@@ -333,7 +334,7 @@ test("mode: a mode picked by hand outlives ordinary messages, on a profile that 
   const chat = await row(C), got = await d.controls.profiles();
   assert.ok(got.ok);
   assert.ok((await d.controls.chooseProfile(chat, got.value.profiles.find((p) => p.mode === "bypassPermissions")!, { confirmed: true })).ok);
-  assert.equal((await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { permissionMode: "default" } })).state, "set");
+  assert.equal((await controls.pick(S, chat, { still: () => true, desktop: "Studio", was: WAS, pick: { permissionMode: "default" } })).state, "set");
   for (const key of ["draft-0001", "draft-0002"]) { assert.ok((await send("Hello", key)).ok); clock.step(60_000); }
   assert.deepEqual(posts("run").map((r) => (r.body as { pick_once?: boolean }).pick_once), [true, true]);
   const now = await d.controls.settings(C);
@@ -380,11 +381,11 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   // Its reads go through, its one write loses the answer.
   const choose = raw.controls.chooseProfile;
   raw.controls.chooseProfile = (...a) => { world.lose("reply"); return choose(...a); };
-  const lost = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: free }, shown });
+  const lost = await controls.pick(S, chat, { still: () => true, desktop: "Studio", was: WAS, pick: { profile: free }, shown });
   raw.controls.chooseProfile = choose;
   assert.ok(lost.state === "unsure" && lost.ask);
   assert.deepEqual([m.get().known?.mode, m.get().ask?.state, m.get().until], ["bypassPermissions", "unread", clock.now() + MAY_ARRIVE_MS]);
-  assert.equal((await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } })).state, "refused", "the lost one may still arrive");
+  assert.equal((await controls.pick(S, chat, { still: () => true, desktop: "Studio", was: WAS, pick: { profile: careful } })).state, "refused", "the lost one may still arrive");
   clock.step(MAY_ARRIVE_MS);
   controls.modes.sync(S, C);
   assert.ok(!(await send("Hello")).ok);
@@ -397,14 +398,14 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   assert.equal(shownRun({ chat, mode: { id: null, now: true, failed: false, editor: true, who: null, key: null } }, calm, chat).mode, null, "an editor's chat isn't in the mode its settings name");
   assert.ok(!(await send("Hello")).ok);
   d.controls.settings = settings;
-  const safe = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
+  const safe = await controls.pick(S, chat, { still: () => true, desktop: "Studio", was: WAS, pick: { profile: careful } });
   assert.ok(safe.state === "set" && !safe.ask && m.get().ask?.state === "read", "who runs it is still to be agreed to");
   await controls.modes.accept(S, C, "default", m.get().ask?.who);
   assert.equal(m.get().ask, null);
   // Loosened between the last look and the change.
   raw.controls.chooseProfile = (...a) => { desk.spec.profiles = desk.spec.profiles!.map((p) => (p.id === careful.id ? { ...p, mode: "bypassPermissions" } : p)); return choose(...a); };
   await d.controls.choose(C, { permissionMode: "plan" });
-  const loose = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
+  const loose = await controls.pick(S, chat, { still: () => true, desktop: "Studio", was: WAS, pick: { profile: careful } });
   assert.ok(loose.state !== "moved" && loose.state !== "review" && loose.ask && controls.modes.blocked(S, C));
 });
 

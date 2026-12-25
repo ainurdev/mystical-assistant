@@ -30,7 +30,7 @@ async function setup(storage = memory(), before?: { clock: ReturnType<typeof man
     const chat = await row(id), page = await d.chat(id, { tail: 1 }), profile: Profile | null = to ? there.get(to)! : null, p = { profile };
     assert.ok(page.ok);
     const shown = riskOf({ turn: { id: page.value.turns.at(-1)?.id ?? null, state: "ended" }, cards: [] } as never);
-    return controls.pick(S, chat, { desktop: "Studio", pick: p, was: { model: null, mode: null, effort: null, profile: chat.profile_id ?? null }, ...(needsWord(p) ? { shown } : {}) });
+    return controls.pick(S, chat, { still: () => true, desktop: "Studio", pick: p, was: { model: null, mode: null, effort: null, profile: chat.profile_id ?? null }, ...(needsWord(p) ? { shown } : {}) });
   };
   const send = (id: string, key: string, more: object = {}) => d.send({ chatId: id, project: "/notes", prompt: "Hello", key, ...more });
   const move = async (id: string, to: string) => {
@@ -98,7 +98,7 @@ test("what the screen remembers doesn't count: the desktop is asked again, and n
   assert.equal(chat.agent, "claude");
   put(C, "p_codex"); // since that list was read
   const careful = there.get("p_careful")!;
-  assert.equal((await controls.pick(S, chat, { desktop: "Studio", pick: { profile: careful }, was })).state, "review");
+  assert.equal((await controls.pick(S, chat, { still: () => true, desktop: "Studio", pick: { profile: careful }, was })).state, "review");
   for (const to of [careful, null]) {
     const got = await d.controls.chooseProfile(chat, to, { confirmed: true });
     assert.ok(!got.ok && /Change agent/.test(got.problem.message));
@@ -110,7 +110,7 @@ test("what the screen remembers doesn't count: the desktop is asked again, and n
   const { history } = d.controls;
   for (const rows of [(await history({ archived: true })), { ok: false, problem: { kind: "desktop", message: "no" } }] as Awaited<ReturnType<typeof history>>[]) {
     d.controls.history = async () => (rows.ok ? { ok: true, value: rows.value.map(({ agent, ...c }) => c) } : rows);
-    assert.equal((await controls.pick(S, chat, { desktop: "Studio", pick: { profile: there.get("p_careful")! }, was })).state, "refused");
+    assert.equal((await controls.pick(S, chat, { still: () => true, desktop: "Studio", pick: { profile: there.get("p_careful")! }, was })).state, "refused");
     assert.ok(!(await send(C, "draft-0002", { profile: careful })).ok);
   }
   d.controls.history = history;
@@ -118,7 +118,7 @@ test("what the screen remembers doesn't count: the desktop is asked again, and n
   // Moved in the very moment of the write: no compare there, so it is asked about after.
   const raw = app.desktop(S).controls, choose = raw.chooseProfile;
   raw.chooseProfile = async (...a) => { const got = await choose(...a); put(C, "p_codex"); return got; };
-  const late = await controls.pick(S, chat, { desktop: "Studio", pick: { profile: careful }, was });
+  const late = await controls.pick(S, chat, { still: () => true, desktop: "Studio", pick: { profile: careful }, was });
   assert.ok(late.state === "other" && /another agent/.test(late.ask!) && controls.modes.blocked(S, C));
 });
 
@@ -220,7 +220,7 @@ test("a yes to a mode isn't one for the same mode elsewhere", async () => {
   put(C, "p_two"); // only the login, right under the yes
   await controls.modes.accept(S, C, "ask", first);
   assert.deepEqual([m.get().ask?.why, m.get().ask?.who?.account], ["The agent or login changed again.", "2"]);
-  assert.equal((await controls.pick(S, desk["chats"].get(C)!.chat, { desktop: "Studio", pick: { permissionMode: "plan" }, was: { model: null, mode: "ask", effort: null, profile: "p_two" } })).state, "set");
+  assert.equal((await controls.pick(S, desk["chats"].get(C)!.chat, { still: () => true, desktop: "Studio", pick: { permissionMode: "plan" }, was: { model: null, mode: "ask", effort: null, profile: "p_two" } })).state, "set");
   assert.ok(m.get().ask && !(await send(C, "draft-0001")).ok, "nor does picking a mode answer who runs it");
   await controls.modes.accept(S, C, "plan", m.get().ask?.who);
   assert.ok((await send(C, "draft-0001")).ok);
@@ -246,7 +246,7 @@ test("a move under way holds its chat with no page open: refused or stale lets g
   await q.resume();
   const raw = await controls.app.desktop(S).controls.resumeQueue(chat);
   assert.ok(!raw.ok, "nor past the queue's own look");
-  assert.equal((await controls.pick(S, chat, { desktop: "Studio", pick: { profile: there.get("p_careful")! }, was: { model: null, mode: null, effort: null, profile: "p_careful" } })).state, "refused");
+  assert.equal((await controls.pick(S, chat, { still: () => true, desktop: "Studio", pick: { profile: there.get("p_careful")! }, was: { model: null, mode: null, effort: null, profile: "p_careful" } })).state, "refused");
   assert.equal((await slow.move(plan.value, "whole", YES)).state, "refused", "nor a second one");
   assert.deepEqual([posts("run"), posts("queue/"), posts("session/profile"), controls.trays.of(S, C).get().files.length], [0, 0, 0, 1]);
   assert.equal(controls.modes.blocked(S, IDS.longChat), null, "only this chat");

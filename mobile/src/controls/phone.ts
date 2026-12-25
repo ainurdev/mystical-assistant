@@ -19,6 +19,7 @@ import { createTrays, withFiles, type FilePicker, type Trays } from "./tray.ts";
 import { createModes, type Expected, type Modes } from "./mode.ts";
 import { agentChange, goesTo, loginOf, NO_AGENT, OTHER_AGENT, whoRuns, type Who } from "./agent.ts";
 import { pickSetting, type Identity, type Kept, type Picked, type PickInput } from "./options.ts";
+import { barredBy } from "./press.ts";
 import { createQueue, type Queue, type QueueGuard } from "./queue.ts";
 import { createStore, type Store } from "./store.ts";
 import { elsewhere, noPaths } from "./words.ts";
@@ -39,8 +40,17 @@ export interface PhoneControls {
   read(nodeId: string, chat: Pick<Chat, "id" | "project">): Promise<Chat | null>;
   /** What each chat runs in, and whether that has to be looked at before more is sent. */
   modes: Modes;
-  /** Changes how a chat runs: options.ts. What came of it is in `modes` when this returns. */
-  pick(nodeId: string, chat: Chat, o: Omit<PickInput, "client" | "chat" | "reads" | "read" | "identity" | "bind">): Promise<Picked>;
+  /** What a desktop last said of itself and of this phone's access, from whichever read heard it first. Null: not yet, or not any more. */
+  deskOf(nodeId: string): Store<Desktop | null>;
+  /** Why this phone may not change how that chat runs, as far as it knows by now, or null. */
+  barred(nodeId: string, chat: Chat | null, desk?: Desktop | null): string | null;
+  /**
+   * Changes how a chat runs: options.ts. What came of it is in `modes` when this returns. One at a
+   * time for each chat, and none where this phone knows that it may not.
+   * `still`: whether what was pressed is still what is known of the chat (press.ts). Asked at once and
+   * again right before the write; on a no nothing is sent and it says "moved".
+   */
+  pick(nodeId: string, chat: Chat, o: Omit<PickInput, "client" | "chat" | "reads" | "read" | "identity" | "bind" | "last"> & { still(): boolean }): Promise<Picked>;
   /**
    * A chat's agent, login or profile may have changed outside of `pick`, for sure or not. What was
    * known of it here goes at once, and nothing is sent or queued there until the agent and the mode
@@ -99,14 +109,25 @@ export function createPhoneControls(o: {
     leaving.set(key, (leaving.get(key) ?? 0) + 1);
     try { return await act(); } finally { const n = leaving.get(key)! - 1; if (n) leaving.set(key, n); else leaving.delete(key); }
   }
+  /** Chats with a pick on its way. */
+  const picking = new Set<string>();
+  /** This phone's own id, which marks the chats it made. */
+  let me: string | null = null;
+  const self = async () => (me ??= (await o.app.device().catch(() => null))?.deviceId ?? null);
   const clients = new Map<string, { of: DesktopClient; client: ReturnType<typeof withFiles> }>();
-  const desks = new Map<string, Desktop>(), rows = new Map<string, Store<Chat | null> & { set(v: Chat | null): void }>(), queues = new Map<string, Queue>();
+  const desks = new Map<string, Desktop>(), said = new Map<string, Store<Desktop | null> & { set(v: Desktop | null): void }>(), rows = new Map<string, Store<Chat | null> & { set(v: Chat | null): void }>(), queues = new Map<string, Queue>();
   /** Lists asked for before a chat's last move say nothing about it any more. */
   const movedAt = new Map<string, number>();
   let asked = 0;
   const at = (nodeId: string, chatId: string) => `${nodeId}/${chatId}`;
   const name = (nodeId: string) => desks.get(nodeId)?.info.name ?? "The desktop";
 
+  const deskAt = (nodeId: string) => { let s = said.get(nodeId); if (!s) said.set(nodeId, s = createStore<Desktop | null>(desks.get(nodeId) ?? null)); return s; };
+  const heard = (nodeId: string, desk: Desktop | null) => { if (desk) desks.set(nodeId, desk); else desks.delete(nodeId); said.get(nodeId)?.set(desk); };
+  const barredNow: PhoneControls["barred"] = (nodeId, chat, desk = desks.get(nodeId) ?? null) => {
+    const row = chat && rowAt(nodeId, chat.id).get(); // a page's chat leaves `mirror` out
+    return barredBy(desk, chat && { ...chat, origin: chat.origin ?? row?.origin, mirror: chat.mirror ?? row?.mirror }, me, name(nodeId));
+  };
   const rowAt = (nodeId: string, chatId: string) => {
     const key = at(nodeId, chatId);
     let r = rows.get(key);
@@ -147,7 +168,7 @@ export function createPhoneControls(o: {
     ages.set(nodeId, ageOf(nodeId) + 1);
     trays.forget(nodeId);
     modes.forget(nodeId);
-    desks.delete(nodeId);
+    heard(nodeId, null);
     for (const [key, r] of rows) if (key.startsWith(`${nodeId}/`)) r.set(null);
     for (const key of [...movedAt.keys()]) if (key.startsWith(`${nodeId}/`)) movedAt.delete(key);
     for (const key of [...queues.keys()]) if (key.startsWith(`${nodeId}/`)) queues.delete(key);
@@ -174,7 +195,7 @@ export function createPhoneControls(o: {
       } },
       async connect() {
         const got = await base.connect();
-        if (got.ok) desks.set(nodeId, got.value);
+        if (got.ok) { await self(); heard(nodeId, got.value); }
         else if (removedThere(got.problem)) drop(nodeId);
         return got;
       },
@@ -218,14 +239,14 @@ export function createPhoneControls(o: {
     return q;
   };
 
-  async function change(nodeId: string, chat: Chat, more: Parameters<PhoneControls["pick"]>[2]): Promise<Picked> {
+  async function change(nodeId: string, chat: Chat, { still: _, ...more }: Parameters<PhoneControls["pick"]>[2], last: PickInput["last"]): Promise<Picked> {
     const c = client(nodeId), reads = !!desks.get(nodeId)?.rights.readChats;
     const now = async (): Promise<Kept | null> => {
       const [got, row, is] = await Promise.all([c.controls.settings(chat.id), reads ? read(nodeId, chat) : null, "profile" in more.pick ? identity(nodeId, chat.id) : null]);
       // Without its row, which profile it is on isn't known here. Only a phone that sees rows can change it.
       return got.ok && (row || !reads) ? { model: got.value.model, mode: got.value.permissionMode, effort: got.value.effort, profile: is?.who ? is.who.profile : row ? row.profile_id ?? null : more.was.profile, ...(is ? { who: is.who } : {}) } : null;
     };
-    const got = await pickSetting({ ...more, client: c, chat, reads, read: now, identity: () => identity(nodeId, chat.id), bind: o.app.desktop(nodeId).controls.chooseProfile });
+    const got = await pickSetting({ ...more, client: c, chat, reads, read: now, identity: () => identity(nodeId, chat.id), bind: o.app.desktop(nodeId).controls.chooseProfile, last });
     return got;
   }
   /** Takes in what came of a pick, once its hold is over. */
@@ -257,7 +278,7 @@ export function createPhoneControls(o: {
     if (holds.ready) await holds.ready.catch(() => {});
     const { nodeId, chatId } = to, age = ageOf(nodeId);
     if (holds.blocked(nodeId, chatId ?? "")?.state === "wait") return off(`Another change there isn't over yet. ${modes.blocked(nodeId, chatId ?? "")}`);
-    if (chatId === undefined ? [...leaving.keys()].some((k) => k.startsWith(`${nodeId}/`)) : leaving.has(at(nodeId, chatId))) return off("A message is on its way there. Wait until it has arrived.");
+    if (chatId === undefined ? [...leaving.keys()].some((k) => k.startsWith(`${nodeId}/`)) : leaving.has(at(nodeId, chatId))) return off("A message or another change is on its way there. Wait until it has arrived.");
     holds.start(to);
     modes.sync(nodeId, chatId);
     const end = (how: ReturnType<typeof outcome>) => { if (age === ageOf(nodeId)) { holds.end({ ...to, ...how }); modes.sync(nodeId, chatId); } };
@@ -283,13 +304,30 @@ export function createPhoneControls(o: {
       const got = await client(nodeId).connect();
       return got.ok ? got.value.rights.level : null;
     } }),
-    rowOf: rowAt, read,
+    rowOf: rowAt, deskOf: deskAt, barred: barredNow, read,
     async pick(nodeId, chat, more) {
       const not = (why: string): Picked => ({ state: "refused", message: `Nothing was sent. ${why}`, kept: null, ask: null });
+      const key = at(nodeId, chat.id), age = ageOf(nodeId), profile = "profile" in more.pick;
       if (holds.blocked(nodeId, chat.id)?.state === "wait") return not(modes.blocked(nodeId, chat.id)!);
-      const go = () => change(nodeId, chat, more), after = (got: Picked | null) => (got ? settle(nodeId, chat, more.pick, got) : doubt(nodeId, chat.id, null, null));
-      if (!("profile" in more.pick)) { const got = await go(); await after(got); return got; }
-      return changing({ nodeId, chatId: chat.id }, go, (got) => (got.state === "unsure" ? { outcome: "unsure" } : got.state === "set" || got.state === "other" || (got.state === "refused" && got.ask) ? { outcome: "changed", modeSeen: got.state === "set" && !got.ask } : { outcome: "unchanged" }), not, after);
+      if (picking.has(key)) return not("Another change of this chat is on its way.");
+      /** `own`: a change of profile holds the chat itself while it is written. */
+      const last = (own = profile): Picked | null => {
+        if (age !== ageOf(nodeId)) return not("That desktop was removed from this phone or paired anew.");
+        const why = barredNow(nodeId, chat) ?? (!own && holds.blocked(nodeId, chat.id)?.state === "wait" ? modes.blocked(nodeId, chat.id) : null);
+        return why ? not(why) : more.still() ? null : { state: "moved" };
+      };
+      picking.add(key);
+      try {
+        await self();
+        const off = last(false);
+        if (off) return off;
+        return await run();
+      } finally { picking.delete(key); }
+      async function run(): Promise<Picked> {
+        const go = () => change(nodeId, chat, more, last), after = (got: Picked | null) => (got ? settle(nodeId, chat, more.pick, got) : doubt(nodeId, chat.id, null, null));
+        if (!profile) { const got = await carry1(nodeId, chat.id, go); await after(got); return got; }
+        return changing({ nodeId, chatId: chat.id }, go, (got) => (got.state === "unsure" ? { outcome: "unsure" } : got.state === "set" || got.state === "other" || (got.state === "refused" && got.ask) ? { outcome: "changed", modeSeen: got.state === "set" && !got.ask } : { outcome: "unchanged" }), not, after);
+      }
     },
     moved, born,
     clear(nodeId) { drop(nodeId); clients.delete(nodeId); },

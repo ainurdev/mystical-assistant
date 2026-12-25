@@ -1,6 +1,6 @@
 /* How a chat runs: permissions, model and effort, for the agent that runs it. A pick is one tap
    and one write, except one after which commands may run without asking: that one first says what it lets through. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { controlRights, type Choices, type Option, type Profile, type Profiles } from "../../../shared/node/index.ts";
 import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
@@ -9,6 +9,7 @@ import { needsWord, riskOf, sameRisk, type Kept, type Pick, type Risk } from "./
 import { LinkRow, Note, Sheet, useStore } from "./parts";
 import { inMinutes, shownRun } from "./mode.ts";
 import type { PhoneControls } from "./phone.ts";
+import { createPress, standOf, type Ticket } from "./press.ts";
 import { waitingIn, type Queue } from "./queue.ts";
 import { agentChange, goesTo, sayLogin, whoRuns } from "./agent.ts";
 import { FindInChat } from "./Find";
@@ -46,14 +47,20 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   const { c } = useLook();
   const { nodeId, chatId, chat } = now, client = controls.app.desktop(nodeId);
   const [step, setStep] = useState<Step>("all"), [lists, setLists] = useState<Lists | null>(null);
-  const [busy, setBusy] = useState(false), [said, setSaid] = useState<{ tone: "plain" | "warn"; text: string } | null>(null);
+  /** The visit whose pick is on its way, and how many are over: each makes the rows new. */
+  const [picking, setPicking] = useState<object | null>(null), [round, setRound] = useState(0), [said, setSaid] = useState<{ tone: "plain" | "warn"; text: string } | null>(null);
   const [risk, setRisk] = useState<{ pick: Pick; is: Risk } | null>(null);
   const latest = useRef(now);
   useEffect(() => { latest.current = now; });
   const row = useStore(controls.rowOf(nodeId, chatId)), view = useStore(controls.modes.of(nodeId, chatId)), agent = row?.agent, account = row?.account;
+  // What the desktop last said of this phone's access, from whichever read heard it first: the chat itself may hear it later.
+  const desk = useStore(controls.deskOf(nodeId)), rights = desk && controlRights(desk.rights.level);
+  /** One opening of this sheet on one chat. */
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const visit = useMemo(() => ({}), [open, nodeId, chatId]), busy = picking === visit;
   const of = `${nodeId}/${chatId}/${agent ?? ""}/${account ?? ""}`, ready = !!chat;
   // The list brings every profile's rules along, so it is only asked for where one can be picked.
-  const reviews = !!now.desktop && controlRights(now.desktop.rights.level).profile;
+  const reviews = !!rights?.profile;
 
   useEffect(() => {
     if (!open || !ready) return;
@@ -80,9 +87,13 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
     return claude || !label ? own : { ...own, label };
   };
   const waits = riskOf(now), mode = modeWords(is.mode);
-  const why = view.moving && !busy ? "This chat's profile or agent is being changed right now. Wait until that is done." : now.access !== "drive" ? (now.access === "unknown" ? `Connecting to ${desktop}…` : "This phone may only read this chat, so it can't change how it runs.")
-    : now.link !== "online" ? `${desktop} isn't connected. Nothing can be changed now.` : now.busy ? "Something is being sent. Wait for it first." : null;
-  const locked = !!why || busy;
+  const stand = standOf(now, row, view, controls.barred(nodeId, chat, desk), desktop), why = busy ? null : stand.why, locked = !!stand.why || busy;
+  /** The same, asked of the stores in the moment of a press: they know more than this drawing. */
+  const standNow = () => { const s = session.getSnapshot(); return standOf(s, controls.rowOf(nodeId, chatId).get(), controls.modes.of(nodeId, chatId).get(), controls.barred(nodeId, s.chat), desktop); };
+  // Every handler below belongs to this drawing's ticket, and says nothing once another one is on screen.
+  const [press] = useState(createPress);
+  const ticket = useMemo((): Ticket => ({ key: stand.key }), [visit, stand.key, round]), at = useRef(visit);
+  useLayoutEffect(() => { at.current = visit; press.show(open && !locked ? ticket : null); return () => press.show(null); }, [press, visit, open, locked, ticket]);
 
   // The warning describes one moment. When that has passed it has to be read, and chosen, anew.
   const moved = step === "sure" && !!risk && !sameRisk(risk.is, waits);
@@ -97,15 +108,18 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   const agentLabel = (id: string) => mine?.profiles?.providers?.find((a) => a.id === id)?.label ?? AGENT[id] ?? id;
   // Only for what the list offers. The desktop is asked again before anything is written.
   const who = ask?.who === undefined ? whoRuns(row, mine?.profiles?.profiles) : ask.who;
-  const review = (to?: string | null) => { close(); onReviewAgent?.({ nodeId, chatId, ...(to !== undefined ? { to } : {}) }); };
+  const review = (to?: string | null) => { if (!press.take(ticket, standNow())) return; close(); onReviewAgent?.({ nodeId, chatId, ...(to !== undefined ? { to } : {}) }); };
   const pick = async (p: Pick, shown?: Risk) => {
-    if (locked || !chat) return;
-    setBusy(true);
+    if (!chat || !press.take(ticket, standNow())) return;
+    setPicking(visit);
     setSaid(null);
-    const got = await controls.pick(nodeId, chat, { desktop, pick: p, was: { model: is.model, mode: is.mode, effort: is.effort, profile: is.profile }, shown });
-    setBusy(false);
+    const got = await controls.pick(nodeId, chat, { desktop, pick: p, was: { model: is.model, mode: is.mode, effort: is.effort, profile: is.profile }, shown, still: () => standNow().key === ticket.key });
+    setPicking((v) => (v === visit ? null : v));
+    setRound((n) => n + 1);
     if ("profile" in p && got.state === "set") void session.recheck({ decided: true });
     else void session.open();
+    // What came of it is said only where it was picked. The chat itself shows the rest.
+    if (at.current !== visit) return;
     if (got.state === "moved") {
       setSaid({ tone: "warn", text: "Something changed there while you were choosing. Nothing was switched. Choose again if you still want to." });
       if ("profile" in p) void client.controls.profiles().then((r) => { if (r.ok) setLists((l) => l && { ...l, profiles: r.value }); });
@@ -132,6 +146,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
     setStep("all");
   };
   const choose = (p: Pick) => {
+    if (!press.good(ticket, standNow())) return;
     setSaid(null);
     if (needsWord(p)) { setRisk({ pick: p, is: waits }); setStep("sure"); } else void pick(p);
   };
@@ -143,7 +158,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   );
   const none = (what: string) => <Txt size={14} lead={1.45} color={c.txm}>{`This chat's agent hasn't told ${desktop} which ${what} it has.`}</Txt>;
   const away = !!chat && elsewhere(chat);
-  const mayProfile = !!now.desktop && controlRights(now.desktop.rights.level).profile && !away;
+  const mayProfile = !!rights?.profile && !away;
   const target = risk && ("permissionMode" in risk.pick ? { mode: risk.pick.permissionMode, name: modeWords(risk.pick.permissionMode).label, live: risk.is.live }
     : "profile" in risk.pick ? { mode: risk.pick.profile?.mode ?? "", name: risk.pick.profile?.name ?? "no profile", live: false } : null);
   /** A profile without a mode: the desktop's own fallback decides, and it can be any. */
@@ -152,9 +167,9 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
 
   const waiting = waitingIn(queue?.get().list ?? null).length;
   const queued = `Prompts that wait in this chat's queue${waiting ? ` (${waiting} now)` : ""} run in the mode it has when they start, so this holds for them too.`;
-  const accept = async () => { if (is.mode) { setBusy(true); await controls.modes.accept(nodeId, chatId, is.mode, ask?.who); setBusy(false); } };
+  const accept = async () => { if (!is.mode || !press.take(ticket, standNow())) return; setPicking(visit); await controls.modes.accept(nodeId, chatId, is.mode, ask?.who); setPicking((v) => (v === visit ? null : v)); setRound((n) => n + 1); };
   // Below full access some of it is never said, so there is no yes to give.
-  const shut = !!ask && ask.state === "unread" && ask.who !== undefined && !view.until && !!now.desktop && !controlRights(now.desktop.rights.level).profile;
+  const shut = !!ask && ask.state === "unread" && ask.who !== undefined && !view.until && !!rights && !rights.profile;
 
   return (
     <Sheet open={open} title={TITLE[step]} tall={step === "find"} top={said?.text} back={step !== "all"} onBack={() => { setSaid(null); setStep(step === "sure" && risk ? from(risk.pick) : "all"); }} onClose={close}>
@@ -182,7 +197,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
             <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{!mine && ready ? `Reading the choices from ${desktop}…` : mode.text}</Txt>
             {!!mine?.why && <Note tone="warn">{mine.why}</Note>}
             {!mayProfile && !!is.profile && <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 8, paddingHorizontal: 2 }}>{`It runs on a profile. ${away ? "This chat runs on another machine, so it can't be switched here." : "This phone's access doesn't include switching it."}`}</Txt>}
-            {!!now.desktop && controlRights(now.desktop.rights.level).search && (
+            {!!rights?.search && (
               <><Label>In this chat</Label><Group><LinkRow first value="Find what was said" onPress={() => setStep("find")} /></Group></>
             )}
           </>
