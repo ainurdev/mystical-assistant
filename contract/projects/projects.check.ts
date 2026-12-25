@@ -413,6 +413,72 @@ test("P27 a phone at run can't look a folder up, so only a chat known to be in t
   assert.deepEqual(x.left(), ["sessions", "run"]);
 });
 
+test("P34 a saved main pin is checked after a relaunch: a chat moved since gets no prompt until a person agrees", async () => {
+  for (const level of ["work", "admin"] as const) {
+    const kept = new Map<string, string>(), store: PinStore = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); } };
+    const x = await inTree(store), at = (p: typeof x.pins) => createMystical({ link: p.link, pairing: x.world.pairing }).desktop(IDS.studio);
+    x.desk.setLevel(level);
+    const own = val(await at(x.pins).createChat({ project: "/shop" }) as ProjectResult<{ id: string }>).id;
+    const same = pinWorktrees(x.world.link, store);
+    assert.equal((await same.known(IDS.studio, own))?.main, true, "saved, and not yet looked at");
+    assert.deepEqual(await same.mayRun(IDS.studio, own), { ok: true, folder: null, branch: null, basis: "fresh" });
+    x.there.moveChat(own, `${TREES}/wt-checkout`);
+    const later = pinWorktrees(x.world.link, store), before = x.left().length;
+    assert.equal((await later.known(IDS.studio, own))?.main, true, "the saved pin is wrong now");
+    const got = await x.with_(later).send(own);
+    assert.ok(!got.ok && got.problem.kind === "invalid" && /works in another folder now/.test(got.problem.message));
+    assert.deepEqual([x.left().length, x.there.ranIn], [before, []], "nothing left the phone");
+    const held = await later.mayRun(IDS.studio, own);
+    assert.ok(!held.ok && held.why === "moved" && held.now);
+    x.desk.setLevel("run");
+    assert.equal(why(await later.mayRun(IDS.studio, own)), "unverified", "seen elsewhere once, the old place isn't good at run either");
+    x.desk.setLevel(level);
+    const yes = await later.accept(IDS.studio, own, held.now);
+    assert.ok(yes.ok && yes.basis === "fresh");
+    assert.equal(kind(await x.with_(later).send(own)), "ok");
+    assert.deepEqual(x.there.ranIn.map((r) => r.folder), [`${TREES}/wt-checkout`]);
+  }
+});
+
+test("P35 at run a saved main pin still sends, and says it is only saved", async () => {
+  const kept = new Map<string, string>(), store: PinStore = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); } };
+  const x = await inTree(store);
+  x.desk.setLevel("run");
+  const own = val(await createMystical({ link: x.pins.link, pairing: x.world.pairing }).desktop(IDS.studio).createChat({ project: "/shop" }) as ProjectResult<{ id: string }>).id;
+  const later = pinWorktrees(x.world.link, store);
+  assert.deepEqual(await later.mayRun(IDS.studio, own), { ok: true, folder: null, branch: null, basis: "saved" });
+  assert.equal(kind(await x.with_(later).send(own)), "ok");
+  assert.deepEqual(x.there.ranIn.map((r) => r.folder), [MAIN]);
+  assert.equal(why(await later.mayQueue(IDS.studio, own)), "unverified", "a saved place is never enough for the queue");
+  x.desk.setLevel("work");
+  const now = await later.mayRun(IDS.studio, own);
+  assert.ok(now.ok && now.basis === "fresh");
+  const lost = pinWorktrees(x.world.link);
+  x.desk.setLevel("run");
+  const none = await lost.mayRun(IDS.studio, own);
+  assert.ok(!none.ok && none.why === "unverified" && /A new chat in the main checkout/.test(none.message) && !/access/.test(none.message));
+});
+
+test("P36 only \"you may not look\" leaves a saved main pin standing: no answer or another refusal doesn't", async () => {
+  const x = await inTree();
+  const own = val(await createMystical({ link: x.pins.link, pairing: x.world.pairing }).desktop(IDS.studio).createChat({ project: "/shop" }) as ProjectResult<{ id: string }>).id, before = x.left().length;
+  for (const how of ["reply", "request"] as const) {
+    x.world.lose(how, (r) => r.path.includes("/sessions/"));
+    const got = await x.send(own);
+    assert.ok(!got.ok && got.problem.kind === "unreachable", kind(got));
+  }
+  x.world.lose("reply", (r) => r.path.includes("/sessions/"));
+  assert.equal(why(await x.pins.mayRun(IDS.studio, own)), "unverified");
+  const handle = x.desk.handle;
+  for (const status of [404, 500]) {
+    x.desk.handle = (f, m, p, b) => (p.includes("/sessions/") ? { status, body: { error: "no" } } : handle(f, m, p, b));
+    assert.equal(kind(await x.send(own)), "invalid", String(status));
+  }
+  x.desk.handle = handle;
+  assert.deepEqual([x.left().length, x.there.ranIn], [before, []]);
+  assert.equal(kind(await x.send(own)), "ok");
+});
+
 test("P28 an answer lost while checking: not sent, asked once, and never uncertain", async () => {
   for (const part of ["/sessions/", "git/worktrees"]) for (const how of ["reply", "request"] as const) {
     const x = await inTree(), before = x.world.traffic.length;

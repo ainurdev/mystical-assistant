@@ -77,8 +77,43 @@ git(shop, "branch", "fix/rounding")
 put(os.path.join(shop, ".env"), "SAMPLE=1\n")
 os.makedirs(os.path.join(base, "labs", "drafts"))
 sys.path.insert(0, root)
+sys.dont_write_bytecode = True
 
-from bridge import config, node_peer, node_trust, runner, store  # noqa: E402
+# Before any of the bridge's code runs: whatever this process opens to write, makes, moves or
+# removes, and every database, is in the temporary folder. The one exception is answers.json, at the end.
+allowed_out = set()
+WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+# Which arguments are paths, and which one holds the open folder each is named from (cleaning up does that).
+MOVES = {"os.mkdir": [(0, 2)], "os.remove": [(0, 1)], "os.rmdir": [(0, 1)], "os.truncate": [(0, None)], "sqlite3.connect": [(0, None)],
+         "os.rename": [(0, 2), (1, 3)], "os.link": [(0, 2), (1, 3)], "os.symlink": [(1, 2)]}
+
+
+def _inside(path, itself):
+    """`itself`: the call acts on the name and not on what a link there points to."""
+    p = os.fsdecode(path)
+    p = os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)) if itself else os.path.realpath(p)
+    return p == home or p.startswith(home + os.sep)
+
+
+def _only_temp(event, a):
+    if event == "open":
+        touched = a[:1] if a[2] & WRITES or "preview_queue" in str(a[0]) or "bridge.db" in str(a[0]) else ()
+    else:
+        touched = [os.path.join(os.readlink(f"/proc/self/fd/{a[d]}"), os.fsdecode(a[i])) if d is not None and a[d] not in (-1, None) else a[i]
+                   for i, d in MOVES.get(event, ())]
+    for p in touched:
+        if isinstance(p, (str, bytes, os.PathLike)) and p not in (os.devnull, ":memory:") and os.path.realpath(os.fsdecode(p)) not in allowed_out and not _inside(p, event in MOVES and event not in ("os.truncate", "sqlite3.connect")):
+            os.write(2, f"refused, outside the temporary folder: {event} {p!r}\n".encode())
+            os._exit(3)
+
+
+sys.addaudithook(_only_temp)
+from bridge import config  # noqa: E402
+
+STATE = os.path.join(home, "state")
+assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
+
+from bridge import node_peer, node_trust, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -219,6 +254,9 @@ ask("a route nobody has", "GET", "git/no-such-route")
 # ── where a prompt runs when its folder changes ─────────────────────────────
 from bridge import queue_manager, relevance  # noqa: E402
 
+QUEUE = os.path.join(STATE, "preview_queue.json")
+assert os.path.realpath(queue_manager.get()._path) == QUEUE and not os.path.exists(QUEUE), queue_manager.get()._path
+
 ran = {}
 answered, log = log, []          # these are kept as folders, not as answers
 
@@ -287,6 +325,7 @@ for other in [k for k in queue_manager.get()._q if k != sid]:
     queue_manager.get()._q[other]["items"].clear()
 queue_manager.get()._save()
 queue_manager._instance = None                 # the bridge starts again and reads its file
+assert os.path.realpath(queue_manager.get()._path) == QUEUE and os.path.exists(QUEUE)
 queue_manager.get()._q[sid]["paused"] = False
 after("a restart, queued while the folder was there", queue_manager.get().kick)
 _, free = tree("e")
@@ -321,6 +360,7 @@ def plain(x, key=""):
 got = [plain(e) for e in log]
 file = os.path.join(here, "answers.json")
 if "--write" in sys.argv:
+    allowed_out.add(os.path.realpath(file))
     with open(file, "w", encoding="utf-8") as f:
         f.write('{\n"about": "Written by contract/projects/real_answers.py from the bridge\'s own handlers. Do not edit.",\n"answers": [\n')
         f.write(",\n".join(json.dumps(e, ensure_ascii=False) for e in got) + '\n],\n"ran": ' + json.dumps(ran, indent=1) + "\n}\n")
@@ -333,6 +373,7 @@ else:
     off = [a["name"] for a, b in zip(want, json.loads(json.dumps(got))) if a != b]
     assert not off and len(want) == len(got), f"other answers than recorded: {off or 'their number'}"
     print(f"ok: {len(got)} answers are what {root} says")
+print("isolated: database and queue file resolved to <temp>/state, and this process wrote nowhere else")
 sys.stdout.flush()
 tmp.cleanup()    # its own temp folder, which _exit would leave
 os._exit(0)      # the bridge's own threads would hold the process

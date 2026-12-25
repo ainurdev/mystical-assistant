@@ -82,7 +82,7 @@ What 89bc66d1 does, and `answers.json` under `ran` shows (P33):
 - `run` answers 410 when the `cwd` it is sent isn't there: `bridge/dashboard/server.py:3276-3285`. It isn't compared with the chat's folder, and the turn doesn't use it.
 - A queued prompt names no folder. `bridge/queue_manager.py:702`, `_default_run_fn`, starts it by the first rule.
 
-So before a prompt to a worktree leaves, the link reads `sessions/<id>?tail=1` and `git/worktrees`, compares, and sends the folder along.
+So before any prompt leaves, the link reads `sessions/<id>?tail=1`, and for a worktree `git/worktrees` too. It compares, and sends the worktree's folder along. A saved pin for the main checkout is compared the same way.
 
 | The chat's worktree | A prompt |
 |---|---|
@@ -101,14 +101,26 @@ A refusal is a 410 that never left the phone, so `session.send` keeps the draft.
 | Restart, with storage | It is still there |
 | Restart without it, a storage error, unreadable storage | Looked up at the next prompt. What the desktop says then is taken as right, so a move or a new branch **from before that** isn't noticed. A folder that is gone is |
 | Forgotten and paired again | The same |
-| The phone has level `run` | It may not read chats or worktrees. A chat known to be in the main checkout goes on. Any other stays `unverified`: raise its access, or start a new chat |
+| The phone has level `run` | It may not read chats or worktrees. A chat known to be in the main checkout goes on. `basis` is then `"saved"`. Any other stays `unverified`, and a new chat in the main checkout works |
 
 **Not covered:**
 
 - **The gap that stays.** The desktop's 410 check comes before its relevance check (`relevance.gate`, up to 25 seconds, for a prompt of 280 characters or more in a chat with turns, where the owner switched it on). The folder is looked at again only after that. Removed in between, **the prompt runs in the main checkout**. Without that check the gap is the moment between the last read and the start. Moving the chat to the main checkout in that time isn't caught by the desktop at all. Only P5 closes this.
 - The same path made again on the same branch looks like the same worktree.
-- A chat known to be in the main checkout isn't read before each prompt. Moved to a worktree at the desktop, that shows with the next list.
+- At `run`, a chat last known in the main checkout can have been moved since. The phone can't see that, and the prompt runs where the chat is now.
 - Prompts sent at the desktop, by Telegram or by a Butler, and Butler routes that start turns. They don't pass here.
+
+### Known, or confirmed
+
+| Ask | It means |
+|---|---|
+| `pins.known(node, chat)` | What the phone last knew, from storage too. Asks nobody. Never show it as where the chat **is** |
+| `mayRun` → `ok`, `basis: "fresh"` | The desktop said so for this very answer |
+| `mayRun` → `ok`, `basis: "saved"` | The desktop answered that this phone may not look (403, level `run`). Always the main checkout. Say "when this phone last knew", never "confirmed" |
+| `mayRun` → not `ok`, with `now` | It is somewhere else. Show `now`, and give it to `accept` on the person's tap |
+| `mayRun` → not `ok`, without `now` | Nothing to agree to: look again, or start a new chat |
+
+Only that 403 lets a saved pin stand. No answer, a 404 or a 500 stops the prompt. Once the phone has seen a main checkout's chat elsewhere, its saved pin stops counting, also at a later `run`. `mayQueue` and `accept` are never `"saved"`. A `basis` holds for its own answer: don't store it. The link asks again for each prompt.
 
 ### The queue
 

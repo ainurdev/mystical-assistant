@@ -30,10 +30,11 @@ export function ProjectDetail(p: ProjectDetailProps) {
   return <Detail key={`${p.machine.id}|${p.project.id}`} {...p} />;
 }
 
-/** Nothing while prompts may go. Else why not, and the way on when the chat only stands somewhere else. */
+/** Nothing while prompts may go where that desktop just said. A place only this phone remembers is called that. Else why not, and the way on when the chat only stands somewhere else. */
 function Held({ pins, machine, chat }: { pins: Pins; machine: string; chat: string }) {
   const [at, setAt] = useState<Target | null>(null), { busy, run } = useAct();
   useEffect(() => { let on = true; void pins.mayRun(machine, chat).then((t) => { if (on) setAt(t); }); return () => { on = false; }; }, [pins, machine, chat]);
+  if (at?.ok && at.basis === "saved") return <Note>It was in the main checkout when this phone last knew. That can't be checked from here.</Note>;
   if (!at || at.ok) return null;
   const now = at.now;
   return (

@@ -10,9 +10,12 @@
  *  - a queued prompt names no folder, and the desktop starts it later by the first rule
  *    (queue_manager.py _default_run_fn). Retry, resume, move and "send now" do the same.
  *
- * So this link reads the chat and the project's worktrees right before each prompt to a
- * worktree, sends the folder along, and refuses what isn't as it was. And it starts nothing
+ * So this link reads the chat right before each prompt, and for a worktree the project's list
+ * too, sends that folder along, and refuses what isn't as it was. And it starts nothing
  * through the queue unless the chat works in the project's own folder.
+ *
+ * One exception: a phone at `run` may not read chats. A chat it last knew in the project's own
+ * folder still gets its prompts there, on what was saved, and `Target.basis` says "saved".
  *
  * Fail closed: a chat it knows nothing of is looked up first, and one that can't be looked up
  * gets no prompt. A refusal is a 410 for `run` and a 409 with `why` for the queue, never a
@@ -46,20 +49,26 @@ export type TargetWhy =
   | "outside"     // that desktop lets no device work there
   | "unverified"  // it couldn't be read, so nobody knows
   | "queue";      // a worktree, and that desktop's queue can't hold on to one
+/**
+ * "fresh": that desktop said so just now, for this very answer.
+ * "saved": its access rules let this phone look nothing up, so this is what the phone last knew, maybe from
+ * before a relaunch. Only ever the project's own folder. Never show it as confirmed: the chat may have moved since.
+ */
+export type TargetBasis = "fresh" | "saved";
 export type Target =
   /** `folder` null: the project's own. */
-  | { ok: true; folder: string | null; branch: string | null }
+  | { ok: true; folder: string | null; branch: string | null; basis: TargetBasis }
   /** `now`: where the chat stands, for the person to look at. `accept` takes it. Left out where no prompt could go. */
   | { ok: false; why: TargetWhy; message: string; now?: { folder: string; branch: string | null } };
 
 export interface Pins {
   /** Give this one to everything: createMystical, createProjectsClient. */
   link: NodeLink;
-  /** What is known without asking. Null: nothing. */
+  /** What this phone last knew, from storage, a list or a check. Asks nobody, so it confirms nothing: `mayRun` does. Null: nothing. */
   known(nodeId: string, chatId: string): Promise<Pin | null>;
-  /** Whether a prompt may go to this chat now. Reads, unless the chat works in the project's own folder. The link asks this itself. */
+  /** Whether a prompt may go to this chat now. Always asks that desktop. `basis` says whether it answered. The link asks this itself, again, for each prompt. */
   mayRun(nodeId: string, chatId: string): Promise<Target>;
-  /** Whether that desktop's queue may start something in this chat. Always reads. For a move, ask it of the chat it goes to. */
+  /** Whether that desktop's queue may start something in this chat. Always reads, and "fresh" when ok. For a move, ask it of the chat it goes to. */
   mayQueue(nodeId: string, chatId: string): Promise<Target>;
   /** A person saw `now` and goes on there. Read once more: what changed again since is refused again. */
   accept(nodeId: string, chatId: string, seen: { folder: string; branch: string | null }): Promise<Target>;
@@ -79,6 +88,8 @@ export function queueStartsIn(op: string, body: unknown): string | null {
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const isPin = (x: unknown): x is Pin => isObject(x) && typeof x.folder === "string" && typeof x.project === "string";
 const no = (why: TargetWhy, message: string, now?: { folder: string; branch: string | null }): Extract<Target, { ok: false }> => ({ ok: false, why, message, ...(now ? { now } : {}) });
+/** The desktop answered that this phone may not read the chat: no failure, and nothing learned. */
+const BARRED = no("unverified", "This phone can't check which folder this chat works in, so nothing was sent. A new chat in the main checkout can go on.");
 const on = (branch: string | null) => (branch ? `on ${branch}` : "on no branch");
 
 /** The same link with another `request`. Native's object can be of any kind, so what else it has is passed on untouched. */
@@ -154,6 +165,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
   async function look(nodeId: string, chatId: string): Promise<Facts | Extract<Target, { ok: false }>> {
     const unread = (what: string, status: number) => no("unverified", status === 403 ? `This phone's access there doesn't let it check ${what}, so nothing was sent.` : `It couldn't be checked ${what}, so nothing was sent.`);
     const one = await read(nodeId, `sessions/${encodeURIComponent(chatId)}?tail=1`);
+    if (one.status === 403) return BARRED;
     const row = isObject(one.body) ? one.body.session as PlacedChat | undefined : undefined;
     if (one.status !== 200 || !isObject(row)) return unread("which folder this chat works in", one.status);
     if (row.id !== chatId || typeof row.cwd !== "string" || !row.cwd || typeof row.project !== "string" || row.node) return no("unverified", row.node ? "This chat's work runs on another machine, so its folder can't be checked from here. Nothing was sent." : "That desktop doesn't say which folder this chat works in, so nothing was sent.");
@@ -177,20 +189,24 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     const now = { folder: f.folder, branch: f.branch }, pin = pins.get(keyOf(nodeId, chatId));
     const want = seen ?? pin;
     const listed = f.main || f.listed;
+    // Seen elsewhere: what was saved is no longer good for a time when nothing can be read.
+    if (pin?.main && pin.folder !== f.folder && age === ageOf(nodeId)) await put(nodeId, chatId, { ...pin, main: null });
     if (want && want.folder !== f.folder) return no("moved", `This chat works in another folder now: ${f.folder}. It was ${want.folder}. Nothing was sent.`, listed && f.usable ? now : undefined);
     if (!listed) return no("gone", `This chat's folder is no worktree of its project any more: ${f.folder}. Nothing was sent. Start a new chat to go on.`);
     if (!f.usable) return no("outside", `That desktop doesn't let this phone work in ${f.folder}. Nothing was sent.`);
     if (want && !f.main && want.branch !== undefined && want.branch !== f.branch) return no("branch", `This chat's worktree is ${on(f.branch)} now, not ${on(want.branch)}. Nothing was sent.`, now);
     if (age === ageOf(nodeId)) await put(nodeId, chatId, { project: f.project, folder: f.folder, main: f.main, ...(f.main ? {} : { branch: f.branch }) });
-    return { ok: true, folder: f.main ? null : f.folder, branch: f.branch };
+    return { ok: true, folder: f.main ? null : f.folder, branch: f.branch, basis: "fresh" };
   }
   /** For a caller that isn't the link: a desktop that can't be asked is an answer too. */
   const told = async (ask: () => Promise<Target>): Promise<Target> => {
     await ready;
     try { return await ask(); } catch { return no("unverified", "That desktop couldn't be asked which folder this chat works in. Nothing was sent."); }
   };
-  const run = async (nodeId: string, chatId: string): Promise<Target> =>
-    pins.get(keyOf(nodeId, chatId))?.main ? { ok: true, folder: null, branch: null } : check(nodeId, chatId);
+  const run = async (nodeId: string, chatId: string): Promise<Target> => {
+    const t = await check(nodeId, chatId);
+    return t === BARRED && pins.get(keyOf(nodeId, chatId))?.main ? { ok: true, folder: null, branch: null, basis: "saved" } : t;
+  };
   const queue = async (nodeId: string, chatId: string): Promise<Target> => {
     const t = await check(nodeId, chatId);
     return t.ok && t.folder ? no("queue", "This chat works in its own worktree. That desktop's queue doesn't hold on to the folder, so a waiting prompt could end up in the project's main one. Nothing was queued. Send it when the turn has ended.") : t;
