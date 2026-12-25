@@ -4,12 +4,17 @@
   "what a notice tells the agent's program": 0,
   "what a stop tells the agent's program": [{"subtype": "stop_task", "task_id": "t1"}],
   "a second stop is passed on too": true,
+  "phone's own chat, queued at the desktop": ["queued"],
+  "the last command was stopped, a prompt waited": {"before the turn ended": [], "after": ["Next"], "no command left": true},
   "the wait runs out, notice off": {"ends": ["expired"], "over": true, "messages": 0},
   "the wait runs out, notice on for one of two": {"ends": ["expired", "expired"], "over": true, "messages": 1, "sent_by": "mystical:wait", "surface": "background", "has_the_command": true, "mode_or_model_of_its_own": false},
   "it ended by itself, notice on": {"ends": ["completed"], "over": true, "messages": 0},
   "a new prompt ends the wait": {"ended": true, "ends": "replaced", "messages": 0},
   "a new prompt while the agent works": false,
   "a turn that waits holds its chat": true,
+  "a chat gets free with an empty queue and a goal": {"goes on": true, "surface": "goal", "sent_by": "mystical:goal", "prompts": 1},
+  "the same id in two turns": {"told": [1, 0]},
+  "the same id twice in one turn: what it names": ["Newer"],
   "the longest wait, in seconds": [7200.0, 7200, 60]
 },
 "answers": [
@@ -35,6 +40,10 @@
 {"name": "an id that came back", "level": "admin", "method": "POST", "path": "/node/api/run/00000000000000000000000000000003/respond", "sent": {"request_id": "bg:t1", "behavior": "deny"}, "status": 200, "body": {"status": "running", "events": [{"type": "background", "id": "t1", "state": "running", "kind": "command", "text": "Build the shop", "command": "invented-build --all"}, {"type": "background_done", "id": "t1", "state": "completed", "text": ""}, {"type": "background", "id": "t1", "state": "running", "kind": "command", "text": "Another one", "command": ""}], "next_cursor": 3, "pending": [], "waiting": false, "exited": false, "noted": false}, "connections": 0},
 {"name": "stop, and its program takes nothing", "level": "admin", "method": "POST", "path": "/node/api/run/00000000000000000000000000000004/respond", "sent": {"request_id": "bg:t1", "behavior": "deny"}, "status": 409, "body": {"error": "no such pending request"}, "connections": 0},
 {"name": "stop in a turn that is over", "level": "admin", "method": "POST", "path": "/node/api/run/00000000000000000000000000000005/respond", "sent": {"request_id": "bg:t1", "behavior": "deny"}, "status": 409, "body": {"error": "no such pending request"}, "connections": 0},
-{"name": "no such turn", "level": "admin", "method": "POST", "path": "/node/api/run/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/respond", "sent": {"request_id": "bg:t1", "behavior": "deny"}, "status": 404, "body": {"error": "not found"}, "connections": 0}
+{"name": "no such turn", "level": "admin", "method": "POST", "path": "/node/api/run/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/respond", "sent": {"request_id": "bg:t1", "behavior": "deny"}, "status": 404, "body": {"error": "not found"}, "connections": 0},
+{"name": "queue of the phone's own chat at run", "level": "run", "method": "GET", "path": "/node/api/queue?session=chat_hidden", "status": 403, "body": {"error": "this device's access (run) doesn't include that"}, "connections": 0},
+{"name": "queue of the phone's own chat at work", "level": "work", "method": "GET", "path": "/node/api/queue?session=chat_hidden", "status": 403, "body": {"error": "this device's access (work) doesn't include that"}, "connections": 0},
+{"name": "queue of the phone's own chat at admin", "level": "admin", "method": "GET", "path": "/node/api/queue?session=chat_hidden", "status": 200, "body": {"paused": false, "waiting": ["queued"]}, "connections": 0},
+{"name": "stop after a restart", "level": "admin", "method": "POST", "path": "/node/api/run/00000000000000000000000000000010/respond", "sent": {"request_id": "bg:t1", "behavior": "deny"}, "status": 404, "body": {"error": "not found"}, "connections": 0}
 ]
 }

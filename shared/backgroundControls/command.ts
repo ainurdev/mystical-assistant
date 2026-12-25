@@ -6,8 +6,8 @@
  * The desktop goes by the task id alone. An id can come back in the same turn, so this app goes by the
  * place in the list and by what was started too.
  *
- * Nothing here keeps the command line. It is only compared, as a short print, and a name that could be a
- * command, a path or a key isn't shown.
+ * Nothing here keeps the command line or the agent's words for it. They are only compared, as a short
+ * print: also plain words can be private. A person tells commands apart by kind and number, as #89's rows do.
  */
 import type { RunEvent } from "../node/index.ts";
 
@@ -28,9 +28,7 @@ export interface Command {
   taskId: string;
   print: string;
   kind: "command" | "monitor";
-  /** What the agent called it. Null: it gave no name, or one that may hold a command, a path or a key. */
-  name: string | null;
-  /** It is the nth background command of its turn. */
+  /** It is the nth one of its turn, commands and monitors together. #89's rows count the same. */
   n: number;
   /** "replaced": its id was given to a newer one, so nothing said about the id is about this one. */
   state: "running" | "ended" | "replaced";
@@ -62,19 +60,6 @@ function sum(s: string): string {
 }
 const printOf = (e: RunEvent): string => { const x = e as Record<string, unknown>; return sum(JSON.stringify([str(x.kind), str(x.text), str(x.command)])); };
 
-/**
- * The agent's own few words for it, or null. Only plain words pass. Claude Code gives the command line
- * itself when the agent named nothing, and a name can quote one.
- */
-export function nameOf(text: unknown, command: unknown): string | null {
-  const t = str(text).replace(/\s+/g, " ").trim(), c = str(command).replace(/\s+/g, " ").trim();
-  if (!t || t.length > 120 || !/^[\p{L}\p{M}\p{N} ,.'’()!?-]+$/u.test(t) || !/\p{L}/u.test(t)) return null;
-  if (/pass(word|phrase|code)|secret|token|credential|bearer|api.?key|private.?key/i.test(t)) return null;
-  // A flag, a file, an address, or one long run of signs.
-  if (/(^|\s)-|\S\.\S/.test(t) || t.split(" ").some((w) => w.length > 24 || (w.length > 9 && /\d/.test(w) && /\p{L}/u.test(w)))) return null;
-  return c && c.toLowerCase().includes(t.toLowerCase()) ? null : t;
-}
-
 export function commandsOf(events: readonly RunEvent[]): Commands {
   const list: Command[] = [], open = new Map<string, Command>();
   let wait = WAIT_S;
@@ -84,7 +69,7 @@ export function commandsOf(events: readonly RunEvent[]): Commands {
     if (e.type === "background" && isTask(e.id)) {
       const before = open.get(e.id);
       if (before) before.state = "replaced";
-      const one: Command = { place, taskId: e.id, print: printOf(raw), kind: e.kind === "monitor" ? "monitor" : "command", name: nameOf(e.text, e.command), n: list.length + 1, state: "running", end: null, notice: false };
+      const one: Command = { place, taskId: e.id, print: printOf(raw), kind: e.kind === "monitor" ? "monitor" : "command", n: list.length + 1, state: "running", end: null, notice: false };
       list.push(one);
       open.set(e.id, one);
     } else if (e.type === "background_done" && isTask(e.id)) {

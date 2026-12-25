@@ -58,7 +58,7 @@ subprocess.run = subprocess.Popen = subprocess.check_output = _no_process
 os.kill = os.killpg = _no_process
 sys.path.insert(0, root)
 
-from bridge import config, machine, native_activity, node_peer, node_trust, queue_manager, runner, state, store, titler  # noqa: E402
+from bridge import config, goals, machine, native_activity, node_peer, node_trust, queue_manager, runner, state, store, titler  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB).startswith(home + os.sep), "the database isn't in the temp folder"
@@ -210,7 +210,29 @@ over.exited.set()
 answer("stop in a turn that is over", over, stop("t1"))
 ask("no such turn", "POST", "run/" + "e" * 32 + "/respond", stop("t1"))
 
-# ── What the words rest on ──
+# ── What a phone can't see, and what starts when a chat gets free ──
+hidden = chat("hidden", said[:1], origin=f"node:{PHONE}")
+job_queue = queue_manager.get()
+took = job_queue.enqueue(ids["hidden"], text="Next", prompt="Next", images=[], model=None, effort=None, permission_mode=None, width=None, sel=[], surface="dashboard",
+                         chat_id=OWNER, project=os.path.join(home, "work/shop"))
+for lv in ("run", "work", "admin"):
+    ask(f"queue of the phone's own chat at {lv}", "GET", f"queue?session={ids['hidden']}", level=lv, keep=lambda b: {"paused": b["paused"], "waiting": [x["status"] for x in b["items"]]})
+rests["phone's own chat, queued at the desktop"] = [x["status"] for x in job_queue.snapshot(ids["hidden"])["items"]]
+job_queue.withdraw(ids["hidden"], lambda it, _turn: it.id == took)
+began = []
+freed = queue_manager.PreviewQueue(run_fn=lambda it: None if state.is_running(it.session_id) else began.append(it.text) or "next")
+f = chat("freed", said[:1])
+more = {"images": [], "model": None, "effort": None, "permission_mode": None, "width": None, "sel": [], "surface": "dashboard", "chat_id": OWNER, "project": "/shop"}
+freed.enqueue(ids["freed"], text="Next", prompt="Next", **more)
+f.background("t1", stop=True)
+ends(f, "t1", "stopped")
+f.status = "done"
+before = list(began)
+grace, runner.BG_SHELL_GRACE = runner.BG_SHELL_GRACE, 0.01
+runner._watchdog(f, f.proc)                              # the turn's own end calls the next line, after it gave the slot back
+freed.notify_job_done(ids["freed"], f.id, "done", "", 0, 1)
+runner.BG_SHELL_GRACE = grace
+rests["the last command was stopped, a prompt waited"] = {"before the turn ended": before, "after": began, "no command left": not f.bg_tasks}
 queued = []
 queue_manager.enqueue = lambda sid, **k: queued.append(k) or {"id": "q"}
 
@@ -246,6 +268,20 @@ rests["a new prompt ends the wait"] = {"ended": runner.end_bg_wait(ids["given wa
 rests["a new prompt while the agent works"] = runner.end_bg_wait(ids["own"])
 j = chat("holds", said[:1], answered=True)
 rests["a turn that waits holds its chat"] = state.is_running(ids["holds"]) and j.bg_waiting()
+g = chat("goal", said[:1], answered=True)
+goals.create(ids["goal"], "Invented goal")
+n = len(queued)
+went_on = goals.continue_after_turn(g)
+rests["a chat gets free with an empty queue and a goal"] = {"goes on": went_on, "surface": queued[-1]["surface"], "sent_by": queued[-1]["sent_by"], "prompts": len(queued) - n}
+x, y = chat("one turn", said[:1]), chat("another turn", said[:1])
+x.background("t1", stop=True)
+rests["the same id in two turns"] = {"told": [len(x.proc.lines), len(y.proc.lines)]}
+z = chat("twice", said[:1])
+runner._note_background(z, {"subtype": "task_started", "task_id": "t1", "task_type": "local_bash", "description": "Newer"})
+rests["the same id twice in one turn: what it names"] = [t["text"] for t in z.bg_tasks.values()]
+gone_job = z.id
+runner._jobs.clear()                                     # as a restart leaves it
+ask("stop after a restart", "POST", f"run/{gone_job}/respond", stop("t1"))
 rests["the longest wait, in seconds"] = [runner.BG_WAIT_CAP, j.set_bg_cap(999999), j.set_bg_cap(1)]
 
 text = json.dumps(log, ensure_ascii=False).replace(home, "/home/you")

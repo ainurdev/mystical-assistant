@@ -61,7 +61,7 @@ function played(before: string, write: string, after = before) {
 
 test("B01 what the real desktop says is read as it is, and each answer is the body it took", async () => {
   const one = played("read", "stop"), r = val(await one.c.read(one.ref));
-  assert.deepEqual([r.command.name, r.command.state, r.command.kind, r.command.notice, r.others, r.turn, r.waitMin], ["Build the shop", "running", "command", false, 1, "waiting", 120]);
+  assert.deepEqual([b.commandName(r.command), r.command.state, r.command.kind, r.command.notice, r.others, r.turn, r.waitMin], ["Background command 1", "running", "command", false, 1, "waiting", 120]);
   for (const [act, write, after, state] of [[STOP, "stop", "read after the stop", "done"], [ON, "notice on", "notice on", "done"], [STOP, "stop after it ended", "read after the stop", "other"],
     [STOP, "stop, a second time before it ended", "read", "asked"], [STOP, "stop, and its program takes nothing", "read", "declined"]] as const) {
     const p = played("read", write, after);
@@ -242,12 +242,18 @@ test("B10 what can start a turn asks #70 and #74, and what can't doesn't", async
   for (const [name, o] of bad) {
     const d = demo(o);
     assert.equal(why(await d.c.review(d.ref(), ON)), "unsafe", name);
-    assert.equal(why(await d.c.review(d.ref(), STOP)), "ok", `${name}: nothing waits, so a stop starts nothing`);
-    d.desk.pauseQueue(C, true);
     d.desk.queueThere(C, "Next");
-    assert.equal(why(await d.c.review(d.ref(), STOP)), "ok", `${name}, and the queue is paused`);
-    d.desk.pauseQueue(C, false);
-    assert.equal(why(await d.c.review(d.ref(), STOP)), "unsafe", `${name}, and a prompt waits`);
+    assert.equal(why(await d.c.review(d.ref(), STOP)), "ok", `${name}: another command keeps the turn open`);
+    // The last one: also with an empty queue, a paused one, and one that can't be read.
+    for (const queue of ["empty", "paused", "waits", "unreadable"]) {
+      const l = demo(o, [BUILD]);
+      if (queue === "paused") l.desk.pauseQueue(C, true);
+      if (queue === "paused" || queue === "waits") l.desk.queueThere(C, "Next");
+      if (queue === "unreadable") l.desk.lacks.add("queue");
+      const got = await l.c.review(l.ref(), STOP);
+      assert.ok(!got.ok && got.problem.kind === "unsafe" && /Stop it on the desktop instead/.test(got.problem.message), `${name}, ${queue}`);
+      assert.deepEqual(l.sent(), []);
+    }
     d.there.there(d.job, "t1", "on");
     assert.equal(why(await d.c.review(d.ref(), OFF)), "ok", `${name}: taking the message away always works`);
     assert.deepEqual(d.sent(), []);
@@ -262,10 +268,10 @@ test("B10 what can start a turn asks #70 and #74, and what can't doesn't", async
   assert.equal(end(await e.c.apply(val(await e.c.review(e.ref(), ON)), YES)), "stale");
   assert.deepEqual([asks, d.sent(), e.sent()], [3, [], []]);
   // The queue can't be read: the review says so, and an open change still bars it.
-  const q = demo(); q.desk.lacks.add("queue");
+  const q = demo({}, [BUILD]); q.desk.lacks.add("queue");
   const w = val(await q.c.review(q.ref(), STOP));
   assert.equal(w.seen.queued, null);
-  assert.match(b.reviewWords(w, T).cares.join(" "), /couldn't see whether a prompt waits/);
+  assert.match(b.reviewWords(w, T).cares.join(" "), /can't see whether a prompt waits/);
   assert.equal(why(await q.make({ held: () => ({}) }).review(q.ref(), STOP)), "unsafe");
 });
 
@@ -293,6 +299,69 @@ test("B11 whose chat it is: the desktop's own only at full access, at run only t
   }
 });
 
+test("B17 a stop that can free the chat: what changed between the review and the request, and two stops at once", async () => {
+  // The hold and the folder are looked at after the turn is read again, and the hold once more right before the request.
+  const cases: [string, (at: { held: boolean; folder: b.FolderSeen }, d: Demo) => void, string][] = [
+    ["a hold", (s) => { s.held = true; }, "stale"], ["the folder is gone", (s) => { s.folder = { ok: false, why: "gone" }; }, "stale"], ["the folder can't be read", (s) => { s.folder = { ok: false, why: "unverified" }; }, "stale"],
+    ["a prompt was queued", (_s, d) => { d.desk.queueThere(C, "Next"); }, "stale"], ["the queue can't be read any more", (_s, d) => { d.desk.lacks.add("queue"); }, "stale"], ["the access was lowered", (_s, d) => d.desk.setLevel("run"), "access"],
+    ["the desktop was restarted", (_s, d) => d.desk.restart(), "over"], ["nothing", () => {}, "asked"]];
+  for (const [name, f, want] of cases) {
+    const s = { held: false, folder: FRESH }, d: Demo = demo({ held: () => s.held, folder: async () => s.folder }, [BUILD]), v: b.Review = val(await d.c.review(d.ref(), STOP));
+    f(s, d);
+    assert.equal(end(await d.c.apply(v, YES)), want, name);
+    assert.equal(d.sent().length, want === "asked" ? 1 : 0, name);
+  }
+  // It arrives while the last folder check is under way.
+  let late = false, folders = 0;
+  const h = demo({ held: () => late, folder: async () => { if (++folders === 2) late = true; return FRESH; } }, [BUILD]);
+  assert.equal(end(await h.c.apply(val(await h.c.review(h.ref(), STOP)), YES)), "stale");
+  assert.deepEqual([folders, h.sent()], [2, []]);
+  // Of two, each looks harmless beside the other. Once one was asked to stop, the other is the last.
+  const worktree: Partial<b.BackgroundOptions> = { folder: async () => ({ ok: false, why: "queue" }) };
+  const t = demo(worktree), one = val(await t.c.review(t.ref("t1"), STOP)), two = val(await t.c.review(t.ref("t2"), STOP));
+  assert.equal(end(await t.c.apply(one, YES)), "asked");
+  assert.equal(end(await t.c.apply(two, YES)), "stale");
+  assert.equal(why(await t.c.review(t.ref("t2"), STOP)), "unsafe");
+  assert.equal(t.sent().length, 1);
+  const p = demo(worktree), both = [val(await p.c.review(p.ref("t1"), STOP)), val(await p.c.review(p.ref("t2"), STOP))];
+  await Promise.all(both.map((x) => p.c.apply(x, YES)));
+  assert.ok(p.sent().length < 2, "at the same moment");
+  // A lost one counts as asked too, also after the app was closed.
+  const l = demo(worktree), first = val(await l.c.review(l.ref("t1"), STOP));
+  l.world.lose("request");
+  assert.equal(end(await l.c.apply(first, YES)), "unsure");
+  assert.equal(why(await l.make().review(l.ref("t2"), STOP)), "unsafe");
+});
+
+test("B18 what starts in a chat that gets free is so on the real desktop, and no read here would show it all", async () => {
+  const r = kept.rests_on;
+  assert.deepEqual(r["phone's own chat, queued at the desktop"], ["queued"]);
+  assert.deepEqual(["run", "work", "admin"].map((l) => said(`queue of the phone's own chat at ${l}`).status), [403, 403, 200]);
+  assert.deepEqual(r["the last command was stopped, a prompt waited"], { "before the turn ended": [], after: ["Next"], "no command left": true });
+  assert.deepEqual(r["a chat gets free with an empty queue and a goal"], { "goes on": true, surface: "goal", sent_by: "mystical:goal", prompts: 1 });
+  assert.deepEqual(r["the same id in two turns"], { told: [1, 0] });
+  assert.deepEqual(r["the same id twice in one turn: what it names"], ["Newer"]);
+  assert.equal(said("stop after a restart").status, 404);
+  // Below full access the queue stays unread, and a stop of the last command still needs the folder.
+  const d = demo({}, [BUILD]);
+  Object.assign(d.desk["chats"].get(C)!.chat, { origin: `node:${d.desk.device!.id}` });
+  d.desk.queueThere(C, "Next");
+  d.desk.setLevel("work");
+  assert.equal(val(await d.c.review(d.ref(), STOP)).seen.queued, null);
+  assert.equal(why(await d.make({ folder: async () => ({ ok: false, why: "queue" }) }).review(d.ref(), STOP)), "unsafe");
+  d.desk.setLevel("run");
+  const own = d.make({ own: async () => ({ project: "/notes", turn: d.job }), folder: async () => ({ ok: false, why: "unverified" }) });
+  assert.match(own.cannot(STOP, val(await own.read(d.ref())))!, /last one.*Stop it on the desktop/);
+  assert.equal(why(await own.review(d.ref(), STOP)), "unsafe");
+  assert.deepEqual(d.sent(), []);
+  // Without a storage at all nothing goes.
+  const n = demo({ store: undefined as never });
+  assert.equal(why(await n.c.review(n.ref(), STOP)), "pending");
+  n.clock.step(b.MAY_ARRIVE_MS + 1);
+  assert.equal(end(await n.c.apply(val(await n.c.review(n.ref(), STOP)), YES)), "unsafe");
+  assert.deepEqual(n.sent(), []);
+});
+
 test("B12 leaving and unpairing drop what hasn't gone out", async () => {
   const d = demo(), v = val(await d.c.review(d.ref(), STOP));
   const going = d.c.apply(v, YES);
@@ -318,14 +387,23 @@ test("B13 no command, path, output or key is in anything a screen gets", async (
   const all = JSON.stringify([v, on, o, d.ref(), b.stateLine(v.seen, false), b.byItself(v.seen), b.reviewWords(v, T), b.reviewWords(on, T), b.outcomeWords(o, STOP, T), d.store.at]);
   assert.ok(!/PRIVATE|curl|\/home|SHOP_KEY|invented/.test(all), all);
   assert.equal(b.commandName(v.seen.command), "Background command 1");
-  for (const t of ["npm run build", "make", "Sleep 600"]) assert.equal(b.nameOf(t, `${t} --x`), null, `${t}: the command itself`);
-  for (const t of ["tar -x y", "a/b", "$HOME", "x=1", "`ls`", "The password is hunter", "sk4f9a8b7c6d5e", "x".repeat(40), "see file.txt", "a@b", ""]) assert.equal(b.nameOf(t, "other"), null, t);
-  for (const t of ["Build the shop", "Wacht op de tests", "Run the checks, then report"]) assert.equal(b.nameOf(t, "invented-build"), t);
+  // Plain words are no better: nothing about a command that somebody wrote is shown or read out.
+  const plain = "PLAINMARK talk to Robin about the merger", e = demo({}, [{ id: "t1", text: plain, command: plain }, { id: "t2", kind: "monitor", text: plain, command: "x" }]);
+  const seen: unknown[] = [];
+  for (const act of [STOP, ON]) for (const id of ["t1", "t2"]) {
+    const r = val(await e.c.review(e.ref(id), act));
+    seen.push(r, b.commandName(r.seen.command), b.stateLine(r.seen, false), b.byItself(r.seen), b.reviewWords(r, T), b.manageLabel(plain), b.manageLabel(b.commandName(r.seen.command)));
+    if (id === "t2") { const done = await e.c.apply(r, YES); seen.push(done, b.outcomeWords(done, act, T)); }
+  }
+  assert.ok(!/PLAINMARK|Robin|merger/.test(JSON.stringify([seen, e.store.at])));
+  assert.match(JSON.stringify(e.events()), /PLAINMARK/, "the turn's own events are left as they came");
+  assert.equal(b.manageLabel("Background monitor 2"), "Stop or change background monitor 2");
+  for (const t of [undefined, "", plain, `Background command 2 ${plain}`, "Background command"]) assert.equal(b.manageLabel(t), "Stop or change this background command");
 });
 
 test("B14 a review says what it does, what it starts and what it can't see", async () => {
   const d = demo(), stop = b.reviewWords(val(await d.c.review(d.ref(), STOP)), T), on = b.reviewWords(val(await d.c.review(d.ref(), ON)), T);
-  assert.match(JSON.stringify(stop), /Build the shop.*number 1.*Studio, project notes.*isn't woken.*one other command/);
+  assert.match(JSON.stringify(stop), /Background command 1 of this turn.*Studio, project notes.*isn't woken.*one other command/);
   assert.match(on.cares.join(" "), /nothing finishes for 2 hours.*starts a new turn.*cost usage.*repeats the command/);
   assert.match(b.byItself(val(await d.c.read(d.ref()))).join(" "), /stops the command, whatever is set here.*A new message you send ends the wait/);
   d.there.there(d.job, "t1", "on");
@@ -335,7 +413,8 @@ test("B14 a review says what it does, what it starts and what it can't see", asy
   assert.match(JSON.stringify(b.reviewWords(r, T)), /goes on with its turn/);
   const q = demo(); q.desk.queueThere(C, "Next");
   assert.match(b.reviewWords(val(await q.c.review(q.ref(), STOP)), T).cares.join(" "), /A prompt waits.*starts by itself/);
-  assert.equal(b.manageLabel("Build the shop"), "Manage background command: Build the shop");
+  const last = demo({}, [BUILD]);
+  assert.match(b.reviewWords(val(await last.c.review(last.ref(), STOP)), T).cares.join(" "), /goal or flow.*can start a turn by itself/);
 });
 
 test("B15 a stopped last command frees the chat after a moment, and one that ends by itself wakes the agent", async () => {

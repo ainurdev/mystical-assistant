@@ -31,21 +31,27 @@ The client can send these three bodies and nothing else: no words, no start, no 
 - **Whose:** the desktop's own chats need `admin`; at `work` and `run` only chats this phone made. A chat whose turns run on a third machine is refused: that desktop answers 409 also when it lost the reply.
 - **Review, yes, send:** `review` reads. `apply` takes that very review once, reads all of it again, sends once, and reads back. Any difference is "stale" and nothing goes. Leaving the page or app before the request drops it.
 - **A lost reply** is never repeated. "On its way" is stored before the request; if it can't be, nothing is sent. Without a reply that command takes no other answer for 4 minutes (`MAY_ARRIVE_MS`), also after a restart. A lost message setting doesn't hold up a stop.
-- **Shown:** never the command line, a path, output or an id. The agent's name for the command is shown only when it is plain words; otherwise "Background command 2".
+- **Shown:** "Background command 2" or "Background monitor 2", how it stands, the times and the chat. Never the command line, the agent's words for it, a path, output or an id, on screen or in a screen reader's label. The number is the same as in #89's row (`commandsOf`).
 
 | What can start a turn | Fresh folder (#70) | No open change of agent or login (#74) |
 |---|---|---|
 | Message on | Yes | Yes, and again right before the request |
 | Message off | No: it only takes something away | No |
-| Stop, nothing queued or the queue is paused | No | No |
-| Stop, a prompt waits | Yes: the chat gets free and that prompt starts | Yes |
-| Stop, the queue can't be read (below `admin`) | No, the review says it isn't known | Yes |
+| Stop, another command still runs in that turn | No: the turn stays open | No |
+| Stop of the last one | Yes, whatever the queue says | Yes, and again right before the request |
+
+**Why the queue doesn't decide.** Stopping the last command ends the turn, and then the desktop starts what waits. The phone can't rule that out:
+
+- The queue needs `admin` (403 below it), and the desktop's owner can queue in a chat this phone made. After an access change a queue that was seen isn't any more.
+- With an empty queue the next step of a goal, a flow or a review still starts there. It is queued only when the turn has ended.
+
+So a stop of the last command is refused, with steps for the desktop, in a chat with its own worktree (`mayQueue` says no) and at `run` (no folder can be read). It works in a chat of the project's main checkout at `work` and `admin`. The queue is still read at `admin`, for the review's words and so that a change makes it stale. A command this phone asked to stop doesn't count as one that still runs, also when that reply was lost.
 
 A guard that is missing or throws counts as a no.
 
 ## Wiring
 
-`wiring.patch` goes on #62 `9dc919f6` with #89 `205b79bf` and its own `wiring.patch`. It changes five files and adds one check:
+`wiring.patch` goes on #62 `9dc919f6` with #89 `8d948364` and its own `wiring.patch`. It changes five files and adds one check:
 
 - `shared/eventRows/rows.ts`: `"background"` in `SlotKind` and in `SLOTS`. Without it that row's slot is never called.
 - `mobile/src/shell/App.tsx`: one client for each desktop, `BackgroundControls` around the chat, and the slot:
@@ -68,11 +74,12 @@ In `mobile/src/dev/mock.tsx` only, after the parts that add turns: `addBackgroun
 
 ## Limits
 
-- At `run` a desktop shows no chat, so the message can't be turned on there: its folder can't be checked. Stop and message off work.
-- Between the last read and the request something can still change there. The request names the turn and the task id only, so an id given to a newer command in that moment would be reached. A desktop would need to take the event's place, or a start id, to close that.
+- At `run` a desktop shows no chat, so its folder can't be checked: no message on, and no stop of a turn's last command. Stopping one of several and message off work.
+- In a chat with its own worktree the last command can only be stopped on the desktop.
+- If the other command ends by itself, or somebody stops it at the desktop, right after this phone's stop, the turn ends too. That end isn't this stop's own and isn't guarded, as with every turn that ends.
+- **Ids.** The desktop finds the turn by its own id (a random uuid, also the job's) and the command by the `task_id` of the agent's program, inside that turn only. The same `task_id` in another turn is another command and isn't reached. After a restart the turn's id answers 404. Twice in one turn isn't seen in any of the desktop's code or tests; the desktop takes the id as it comes and would keep the newer one, so the client refuses the older row. Only a reuse between the last read and the request could reach the newer one.
 - 409 means "ended" and "couldn't be passed on" alike. The client reads again to tell them apart.
 - The message can be turned on for a chat whose agent, login or folder changes later, before the wait runs out. The review says that the turn runs with what the chat has then.
-- #89's opened row shows the command line and the agent's own description. This part doesn't.
 
 ## On an emulator
 
@@ -81,13 +88,15 @@ Not done yet. Android, 360 dp wide, with the mock. Studio, "Tidy the reading lis
 1. "Stop or change…" stands under both running rows, once each, and under none that ended. Open and shut the row: the button stays.
 2. Largest font and display size, light and dark: page and both reviews scroll to the end, no cut words, Cancel and the yes both reachable.
 3. Back from a review goes to the page, from the page to the chat.
-4. TalkBack: the button says which command, focus goes to each step's title and back to the chat on closing. The same with a keyboard's Tab and Enter.
+4. TalkBack: the button says "Stop or change background command 1", focus goes to each step's title and back to the chat on closing. The same with a keyboard's Tab and Enter.
 5. Review a stop, agree with a double tap: one write under "Writes that left this phone". Then "Asked to stop", and the row ends.
-6. The second one has no plain name: "Background monitor 2", and its command is nowhere on the page.
+6. The page of the second is titled "Background monitor 2", as its row. The agent's words and the command are nowhere, also not read out.
 7. Turn the message on, then off. In the review of "on", read that it starts a turn by itself.
 8. "Lose the reply to the next answer", then agree: "Not known" or "The reply got lost", and no second answer about it. Close and open the app: still so.
 9. "In 15 seconds, one of them ends by itself" with a review open, then agree: "It changed", nothing sent.
 10. Go to the home screen with a review open and come back: the review is gone.
 11. Lower Studio to Work with the page open: its content goes.
 12. Queue a prompt at Studio, then review a stop: it says that the prompt starts by itself.
+    In a chat with its own worktree, stop one of two: allowed. The last one: refused, with the steps for the desktop.
+    Lower Studio to Run, in a chat this phone made: the last one's button is off and says why.
 13. Unpair with the page open: the page closes.

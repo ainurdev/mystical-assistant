@@ -1,5 +1,5 @@
-/** What the row and the page say. No text of a desktop goes in but the chat's title and a name that passed `nameOf`. */
-import type { Act, BackgroundProblem, Outcome, Reading, Review } from "./client.ts";
+/** What the row and the page say. No text of a desktop goes in but the chat's title: a command is told by its kind and number, never by its line or the agent's words for it. */
+import { frees, type Act, type BackgroundProblem, type Outcome, type Reading, type Review } from "./client.ts";
 import type { Command, End } from "./command.ts";
 
 export type Tone = "quiet" | "ok" | "care" | "bad";
@@ -7,10 +7,10 @@ export interface At { desktop: string; now: number; clock: (ms: number) => strin
 
 const what = (c: Command): string => (c.kind === "monitor" ? "monitor" : "command");
 const minutes = (n: number): string => (n % 60 === 0 ? (n === 60 ? "1 hour" : `${n / 60} hours`) : n === 1 ? "1 minute" : `${n} minutes`);
-/** Always tells which one, also without a name. */
-export const commandName = (c: Command): string => c.name ?? `Background ${what(c)} ${c.n}`;
-/** For the label of the row's button: a screen reader hears which command it is about. */
-export const manageLabel = (name: string | null): string => (name ? `Manage background command: ${name}` : "Manage this background command");
+/** The title #89 gives its row. */
+export const commandName = (c: Command): string => `Background ${what(c)} ${c.n}`;
+/** For the label of the row's button: a screen reader hears which command it is about. `title` is the row's; one that says more than kind and number isn't repeated. */
+export const manageLabel = (title: string | undefined): string => `Stop or change ${/^Background (command|monitor) \d+$/.test(title ?? "") ? title!.toLowerCase() : "this background command"}`;
 
 const ENDED: Record<End, string> = {
   finished: "It finished.", failed: "It failed.", stopped: "It was stopped.", message: "A new message in the chat ended it.", expired: "The wait for it ran out, so the desktop stopped it.", unknown: "It ended. How isn't known to this app.",
@@ -38,15 +38,15 @@ export function byItself(r: Reading): string[] {
 export interface ReviewWords { title: string; button: string; cares: string[]; facts: [name: string, text: string][] }
 export function reviewWords(v: Review, t: At): ReviewWords {
   const { seen: r, act } = v, c = r.command, wait = minutes(r.waitMin);
-  const facts: ReviewWords["facts"] = [["Which", `${commandName(c)}. It is background ${what(c)} number ${c.n} of this turn.`], ["Where", `${t.desktop}, project ${r.ref.project.replace(/^\//, "")}`]];
+  const facts: ReviewWords["facts"] = [["Which", `${commandName(c)} of this turn`], ["Where", `${t.desktop}, project ${r.ref.project.replace(/^\//, "")}`]];
   if (act.do === "stop") {
     const after = r.turn === "working" ? "The agent goes on with its turn. It isn't told now."
       : r.others ? `The agent isn't woken. Its turn goes on waiting for ${r.others === 1 ? "one other command" : `${r.others} other commands`}.`
-        : "The agent isn't woken and doesn't go on by itself. Its turn ends within about a minute, and the chat is free.";
+        : "The agent isn't woken for it. Its turn ends within about a minute, and the chat is free.";
     return { title: `Stop this ${what(c)}?`, button: "Stop it", cares: [
       "What it was doing is cut off where it is. It can't be taken up again from here.",
       ...(r.queued ? [`${r.queued === 1 ? "A prompt waits" : `${r.queued} prompts wait`} in this chat's queue. When the turn has ended, the next one starts by itself.`] : []),
-      ...(r.queued === null ? ["This phone couldn't see whether a prompt waits in this chat's queue. One that does can start when the turn has ended."] : [])],
+      ...(frees(r) && !r.queued ? [`${r.queued === null ? "This phone can't see whether a prompt waits in this chat's queue. One that does" : "A goal or flow this chat works on"} can start a turn by itself when this one has ended.`] : [])],
       facts: [...facts, ["After", after], ["Not touched", "The chat, its other commands, and every other chat."]] };
   }
   if (act.on) {
@@ -94,5 +94,6 @@ export function sayProblem(p: BackgroundProblem, t: At): string {
 export const onDesktop = (t: At): string[] => [
   `Open Mystical on ${t.desktop} and this chat.`,
   "Find the row that says the background command is running. It is in the turn that started it.",
+  "If you want to stop it, look at the chat's folder and its queue first. What waits there can start when the turn has ended.",
   "Press Stop there, or tick the line under it that prompts the agent if nothing finishes.",
 ];

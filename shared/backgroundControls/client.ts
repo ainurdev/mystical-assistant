@@ -16,11 +16,12 @@
  * As #90's client: `review` reads, a person says yes to that, `apply` reads it all again and sends once,
  * only when nothing moved. Nothing is sent twice, by itself, or when the app comes back.
  *
- * What can start a turn needs more. "notice on" does, later; so its folder has to be fresh and one a
- * queue can hold (#70 `mayQueue`), and no change of agent or login may be open (#74). Stopping sends no
- * prompt, but it can free the chat, and then one that waits in the queue starts: with one waiting, the
- * same two hold, and where the queue can't be read the second does. Turning the notice off only takes
- * something away.
+ * What can start a turn needs more: a folder that was looked at just now and that a queue can hold (#70
+ * `mayQueue`), and no open change of agent or login (#74). "notice on" does, later. So does stopping the
+ * last command that keeps the turn open: the chat gets free, and then a queued prompt starts, or the next
+ * step of a goal, a flow or a review, which stands in no queue before that. Reading the queue can't rule
+ * it out, and below `admin` it can't even be read, so such a stop always needs both. Stopping one while
+ * another still runs frees nothing. Turning the notice off only takes something away.
  *
  * Reads: hello, the chat with its last turn, that turn, and for a stop the queue. At `run` a desktop
  * shows no chat, so there it is only the turn this phone started itself.
@@ -66,7 +67,7 @@ export interface Reading {
   readonly title: string;
   readonly readAt: number;
   readonly command: Command;
-  /** Others of this turn that still run. */
+  /** Others of this turn that still run, without those this phone asked to stop: these keep the turn open. */
   readonly others: number;
   /** "working": the agent is at work. "waiting": it has answered, and the turn waits for what still runs. "closing": answered, and about to end. */
   readonly turn: "working" | "waiting" | "closing";
@@ -133,6 +134,8 @@ const isJob = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const isOpen = (x: unknown): x is Open => isObject(x) && typeof x.until === "number" && Number.isFinite(x.until) && typeof x.going === "boolean";
 const keyOf = (ref: CommandRef, what: Act["do"]): string => `${ref.jobId}/${ref.place}/${what}`;
+/** Stopping it leaves nothing that is known to keep the turn open. Then the chat gets free, and something can start there. */
+export const frees = (r: Reading): boolean => r.others === 0;
 /** What a yes was about, without the time it was read. */
 const same = (a: Reading, b: Reading): boolean => JSON.stringify({ ...a, readAt: 0 }) === JSON.stringify({ ...b, readAt: 0 });
 /** The three things this file can say to a desktop. */
@@ -179,6 +182,8 @@ export function createBackgroundClient(link: NodeLink, desktop: DesktopClient, o
   /** Whether a change of agent or login may stand in the way. What can't be asked does. */
   const moving = (chatId: string): boolean => { try { return typeof o.held !== "function" || !!o.held(nodeId, chatId); } catch { return true; } };
 
+  /** A stop of it is on its way, or was taken and hasn't ended it yet. */
+  const stopping = (ref: CommandRef): boolean => stops.has(keyOf(ref, "stop")) || until(keyOf(ref, "stop")) > now();
   const mine = async (origin: string): Promise<boolean> => { try { const id = await o.deviceId(); return !!id && origin === `node:${id}`; } catch { return false; } };
 
   async function read(ref: CommandRef, withQueue = false): Promise<BackgroundResult<Reading>> {
@@ -215,14 +220,14 @@ export function createBackgroundClient(link: NodeLink, desktop: DesktopClient, o
     if (run.value.exited) return OVER;
     const { list, waitMin } = commandsOf(run.value.events), command = list.find((c) => c.place === ref.place);
     if (!command || command.taskId !== ref.taskId || command.print !== ref.print) return unsafe("This desktop's list of the turn isn't the one this row came from, as after a restart. Which command this is can't be told for certain, so nothing can be changed from here.");
-    return { ok: true, value: { ref, title, readAt, command, others: list.filter((c) => c.state === "running" && c !== command).length,
+    return { ok: true, value: { ref, title, readAt, command, others: list.filter((c) => c.state === "running" && c !== command && !stopping({ ...ref, place: c.place })).length,
       turn: run.value.status === "running" ? "working" : run.value.waiting ? "waiting" : "closing", waitMin, queued, blindToChat: !readChats } };
   }
 
   function cannot(act: Act, r: Reading): string | null {
     if (r.command.state === "replaced") return "Its number on the desktop belongs to a newer command now, so an answer would reach that one.";
     if (r.command.state === "ended") return "It has ended.";
-    if (act.do === "stop") return null;
+    if (act.do === "stop") return r.blindToChat && frees(r) ? "It is the last one that keeps this turn open, so a prompt could start in this chat after a stop. This phone's access there doesn't let it check in which folder. Stop it on the desktop." : null;
     if (r.command.notice === act.on) return act.on ? "The message is on already." : "The message is off already.";
     return act.on && r.blindToChat ? "The message would start a turn later, and this phone's access there doesn't let it check in which folder." : null;
   }
@@ -246,11 +251,9 @@ export function createBackgroundClient(link: NodeLink, desktop: DesktopClient, o
       const stop = await starts(ref.chatId, o);
       if (stop) return unsafe(`${stop} The desktop's message would start a turn there later, so it can't be turned on from here now.`);
     }
-    // Not known whether one waits: the hold is this phone's own and can always be asked. The folder is left to the review's words, or a stop couldn't be had at all where no queue can be read.
-    if (act.do === "stop" && seen.queued === null && moving(ref.chatId)) return unsafe("A change of this chat's agent or login isn't settled, or it couldn't be checked whether one is, and this phone can't see whether a prompt waits there to start. Finish that change first, or stop the command on the desktop.");
-    if (act.do === "stop" && seen.queued) {
+    if (act.do === "stop" && frees(seen)) {
       const stop = await starts(ref.chatId, o);
-      if (stop) return unsafe(`${stop} A prompt waits in this chat's queue and can start once the command has ended, so stop it on the desktop, or empty or pause the queue first.`);
+      if (stop) return unsafe(`${stop} Nothing else keeps this turn open, so a prompt could start in this chat after the stop. Stop it on the desktop instead.`);
     }
     return { ok: true, value: { ref, act, seen } };
   }
@@ -306,7 +309,7 @@ export function createBackgroundClient(link: NodeLink, desktop: DesktopClient, o
         if (mine !== age || gone) { drop(); return refused(LEFT); }
         // What couldn't be done now could at the review, so that changed too.
         if (!again.ok) { drop(); return again.problem.kind === "unsafe" ? { state: "stale" } : refused(again.problem); }
-        const mayStart = r.act.do === "notice" ? r.act.on : r.seen.queued !== 0;
+        const mayStart = r.act.do === "notice" ? r.act.on : frees(r.seen);
         if (!same(again.value.seen, r.seen) || (mayStart && moving(r.ref.chatId))) { drop(); return { state: "stale" }; }
         const got = await send(r);
         // Without a reply the wait starts now. What is read below doesn't end it: somebody else can have done the same there.
