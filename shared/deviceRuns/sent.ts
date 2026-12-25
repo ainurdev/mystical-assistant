@@ -14,11 +14,21 @@
  */
 import type { QueueItem, RunEvent, Turn } from "../node/index.ts";
 import { fields, nameOf, num, str, type Fields } from "./text.ts";
-import { ASKED_TEXT, CANCEL_TEXT, LIST_TEXT, returnedText } from "./said.ts";
+import { ASK_CANCEL_TEXT, ASK_LIST_TEXT, ASK_TEXT, ASKED_TEXT, CANCEL_TEXT, LIST_TEXT, returnedText } from "./said.ts";
 
 export const RUN_TOOL = "mcp__verify__RunOnDevice", CANCEL_TOOL = "mcp__verify__CancelDeviceRun", LIST_TOOL = "mcp__verify__ListDevices";
 const TEXT: Record<string, string> = { [RUN_TOOL]: ASKED_TEXT, [CANCEL_TOOL]: CANCEL_TEXT, [LIST_TOOL]: LIST_TEXT };
+const ASK: Record<string, string> = { [RUN_TOOL]: ASK_TEXT, [CANCEL_TOOL]: ASK_CANCEL_TEXT, [LIST_TOOL]: ASK_LIST_TEXT };
 const BY = "mystical:device";
+
+/**
+ * Which of the three tools a name is, or null. Claude and Codex give the exact name. An ACP agent gives a
+ * title of its own (bridge/acp.py), which can go on with the request, so only its start is read.
+ */
+export function deviceTool(name: unknown): string | null {
+  const m = /^(?:.*verify[^A-Za-z0-9]{1,4})?(RunOnDevice|CancelDeviceRun|ListDevices)(?![A-Za-z0-9])/.exec(str(name));
+  return m && `mcp__verify__${m[1]}`;
+}
 
 export type CallState = "going" | "answered" | "failed" | "no_answer";
 export interface Returned {
@@ -55,7 +65,7 @@ function calls(events: readonly RunEvent[]): Map<number, { name: string; start: 
   events.forEach((e, i) => {
     const f: Fields = fields(e), id = str(f.id);
     if (e.type === "tool") {
-      const call = { name: str(f.name), start: i };
+      const call = { name: deviceTool(f.name) ?? "", start: i };
       open.set(id || `#${i}`, call);
       if (Object.hasOwn(TEXT, call.name)) of.set(i, call);
     } else if (e.type === "tool_done") {
@@ -97,6 +107,9 @@ const isReturnedRow = (q: QueueItem): boolean => q.status === "queued" && q.surf
 /**
  * The turn and its events without what a device run was asked and what it wrote back: for the chat's
  * own fold, in place of the originals. What isn't about a device run stays the same object.
+ * That goes for an approval's record too. Its ids, order and answer stay, so the fold still pairs them.
+ * Never pass a waiting card here (`pending`, `Card`): it must show, and be compared by, all it asks for.
+ * Use it after `joinLive`, which tells two events apart by the words this takes out.
  * What the agent says about a report in its own answer is the chat's, and stays.
  */
 export function withoutRunDetails<T extends Pick<Turn, "prompt" | "sent_by" | "attachments">>(turn: T, events: readonly RunEvent[]): { turn: T; events: readonly RunEvent[] } {
@@ -110,6 +123,11 @@ export function withoutRunDetails<T extends Pick<Turn, "prompt" | "sent_by" | "a
       changed = true;
       return c.start === i ? { ...kept, type: "tool", name: c.name, summary: TEXT[c.name]! } : { ...kept, type: "tool_done", ...(f.is_error ? { is_error: true } : {}), ...(num(f.ms) !== null ? { ms: f.ms } : {}) };
     }
+    const asks = e.type === "permission" ? deviceTool(f.tool_name) : null;
+    if (asks) {
+      changed = true;
+      return { ...kept, type: "permission", request_id: str(f.request_id), tool_name: asks, summary: ASK[asks]!, ...(typeof f.unclear === "boolean" ? { unclear: f.unclear } : {}) };
+    }
     if (e.type === "steer" && f.sent_by === BY) { changed = true; return { ...kept, type: "steer", sent_by: BY, text: returnedText(readReturned(str(f.text))) }; }
     return e;
   });
@@ -118,5 +136,5 @@ export function withoutRunDetails<T extends Pick<Turn, "prompt" | "sent_by" | "a
     events: changed ? safe : events,
   };
 }
-/** The same for a row of the chat's queue. `label` stands in for `text` on the phone's queue sheet. */
+/** The same for a row of the chat's queue, to draw only: moving, editing and removing need the row as it was read. `label` stands in for `text` on the phone's queue sheet. */
 export const withoutReport = (q: QueueItem): QueueItem => (q.surface === "rivendell" && str(q.text).startsWith("The device run you sent finished") ? { ...q, text: returnedText(readReturned(q.text)), label: returnedText(readReturned(q.text)), result: null, error: q.error ? "It failed." : null } : q);

@@ -7,10 +7,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createDesktopClient, type Chat, type Desktop, type Problem, type QueueItem, type RunEvent, type SearchHit, type Turn } from "../../shared/node/index.ts";
+import { createDesktopClient, sameCard, type Card, type Chat, type Desktop, type Problem, type QueueItem, type RunEvent, type SearchHit, type Turn } from "../../shared/node/index.ts";
 import {
-  CANCEL_TOOL, hostedEffects, hostedEntry, hostedFacts, hostedState, hostedSteps, hostedTitle, hostedWords, isHostedRun, LIST_TOOL, markTitle, markWords, mayShow, readHosted, readReturned, REPORT_SNIPPET,
-  RUN_TOOL, safeHit, safePrompt, sendCardWords, sentEffects, sentLimits, sentRuns, sentSteps, sentSummary, sourceWords, withoutReport, withoutRunDetails, type Contact, type HostedRun, type TurnRead,
+  CANCEL_TOOL, chatAt, chatKind, CUT_SNIPPET, deviceTool, hostedEffects, hostedEntry, hostedFacts, hostedState, hostedSteps, hostedTitle, hostedWords, isHostedRun, LIST_TOOL, markTitle, markWords, mayShow, readHosted, readReturned, REPORT_SNIPPET,
+  RUN_TOOL, safeHit, safePrompt, sendCardWords, sentEffects, sentLimits, sentRuns, sentSteps, sentSummary, sourceWords, UNKNOWN_SNIPPET, UNKNOWN_TITLE, withoutReport, withoutRunDetails, type Contact, type HostedRun, type TurnRead,
 } from "../../shared/deviceRuns/index.ts";
 import { createDemoWorld, IDS, manualClock } from "../mock/index.ts";
 import { addDeviceRuns, PRIVATE, RUNS } from "./mock.ts";
@@ -121,13 +121,92 @@ test("D08 in the chat itself the ask and the report are gone, everything else is
   assert.doesNotMatch(safePrompt(t!).text, SECRETS);
 });
 
-test("D09 search: a hosted run's hits go, a report's words go, the rest stays", () => {
-  const hit = (snippet: string): SearchHit => ({ nodeId: "n", chatId: "c", project: "/", title: "T", snippet, at: 1, kind: "prompt", message: null });
-  assert.equal(safeHit(hit("PRIVATE"), "n", rows()[0]), null);
-  assert.equal(safeHit(hit("…The device run you sent finished on `X`: Done. PRIVATE"), "n", { id: "c", origin: "dashboard" })!.snippet, REPORT_SNIPPET);
-  assert.equal(safeHit(hit("PRIVATE"), "n", { id: "c", origin: "dashboard" }, true)!.snippet, REPORT_SNIPPET);
-  const h = hit("basket");
-  assert.ok(safeHit(h, "n", null) === h);
+const ORDINARY = { id: "c", origin: "dashboard", title: "T" };
+const hitOf = (o: Partial<SearchHit> = {}): SearchHit => ({ nodeId: "n", chatId: "c", project: "/p", title: "T", snippet: "basket", at: 1, kind: "prompt", message: { nodeId: "n", project: "/p", chatId: "c", turnId: "t", seq: null }, ...o });
+const only = (...r: unknown[]) => (nodeId: string) => (nodeId === "n" ? r : null);
+
+test("D09 search: the desktop's own snippets, from deep in a report and from its start, in a chat that isn't read", () => {
+  const real = (name: string): SearchHit[] => said(name).hits.map((h: { session_id: string; title: string; kind: SearchHit["kind"]; snippet: string }) => hitOf({ title: h.title, kind: h.kind, snippet: h.snippet }));
+  const [deep] = real("a search deep in a report"), [start] = real("a search at a report's start");
+  assert.match(deep!.snippet, /^….*needle/);
+  assert.doesNotMatch(deep!.snippet, /device run/, "nothing in it says what it is");
+  const a = safeHit(deep!, only(ORDINARY))!, b = safeHit(start!, only(ORDINARY))!;
+  assert.deepEqual([a.snippet, a.kind, a.withheld, a.opens], [CUT_SNIPPET, null, true, true]);
+  assert.deepEqual([b.snippet, b.withheld], [REPORT_SNIPPET, true]);
+  assert.ok(!JSON.stringify([a, b]).includes("needle"));
+  // Once its message is loaded, its sender decides, in both directions.
+  assert.equal(safeHit(deep!, only(ORDINARY), { sent_by: "mystical:device" })!.snippet, REPORT_SNIPPET);
+  assert.equal(safeHit(deep!, only(ORDINARY), { sent_by: null })!.snippet, deep!.snippet);
+  assert.equal(safeHit(deep!, only(ORDINARY), {})!.snippet, CUT_SNIPPET, "a message without a sender field proves nothing");
+  assert.equal(safeHit({ ...deep!, kind: "steer" }, only(ORDINARY))!.snippet, CUT_SNIPPET);
+  assert.equal(safeHit({ ...deep!, kind: null }, only(ORDINARY))!.snippet, CUT_SNIPPET);
+  // Ordinary words stay: a message from its start, and what the agent said.
+  for (const h of [hitOf(), hitOf({ kind: "text", snippet: "…the basket…" }), hitOf({ kind: "result", snippet: "…the basket…" })]) assert.deepEqual(safeHit(h, only(ORDINARY)), { ...h, withheld: false, opens: true });
+  assert.equal(said("a search at work").hits, undefined, "search takes admin");
+});
+
+test("D13 a chat that can't be placed gives nothing of the hit, and doesn't open", () => {
+  const secret = hitOf({ title: "PRIVATE title", snippet: "PRIVATE words", kind: "text", project: "/PRIVATE" });
+  const extra = { ...secret, preview: "PRIVATE new field" } as SearchHit;
+  const device = rows()[0]!, lists = {
+    "no list": () => null, "not in the list": only(), "another chat": only({ id: "d", origin: "dashboard" }), "no origin": only({ id: "c" }), "null origin": only({ id: "c", origin: null }), "empty origin": only({ id: "c", origin: "" }),
+    "odd origin": only({ id: "c", origin: 7 }), "unfamiliar origin": only({ id: "c", origin: "device_run" }), "a copy of nothing said": only({ id: "c", origin: "mirror:x", mirror: { node: "x" } }), "a run's details elsewhere": only({ ...ORDINARY, device: (device as unknown as { device: unknown }).device }),
+    "twice, once unclear": only(ORDINARY, { id: "c", origin: null }), "only another desktop has that id": (n: string) => (n === "m" ? [ORDINARY] : []),
+  };
+  for (const [why, l] of Object.entries(lists)) {
+    assert.deepEqual(chatAt("n", "c", l), { k: "unknown", title: UNKNOWN_TITLE }, why);
+    const got = safeHit(extra, l, { sent_by: null })!;
+    assert.deepEqual(got, { nodeId: "n", chatId: "c", project: null, title: UNKNOWN_TITLE, snippet: UNKNOWN_SNIPPET, at: 1, kind: null, message: null, withheld: true, opens: false }, why);
+  }
+  // One id on two desktops: an ordinary chat on one, a teammate's run on the other.
+  const two = (n: string) => (n === "n" ? [ORDINARY] : n === "m" ? [{ ...device, id: "c" }] : []);
+  assert.equal(safeHit(secret, two)!.snippet, "PRIVATE words");
+  assert.equal(safeHit({ ...secret, nodeId: "m" }, two), null);
+  assert.equal(safeHit(secret, only(ORDINARY, { ...device, id: "c" })), null, "hosted wins over a second row");
+  assert.equal(safeHit(secret, only({ id: "c", origin: "mirror:x", mirror: { node: "x", origin: "device-run:a" } })), null);
+  for (const origin of ["dashboard", "telegram", "bot", "miniapp", "browser", "vscode", "terminal", "automation", "butler", "helper", "work", "ticket", "ticket-merge", "preview-queue", "rivendell", "rivendell:a", "node:a", "team:a", "api:a"]) assert.equal(chatKind({ id: "c", origin }), "ordinary", origin);
+  // A desktop's search does find a hosted run, with the asker's words as its title.
+  const hosted = said("a search in a hosted run").hits as { session_id: string; title: string; snippet: string }[];
+  assert.ok(hosted.length && hosted.every((h) => h.title === "PRIVATE ASK"));
+  for (const h of hosted) assert.equal(safeHit(hitOf({ chatId: h.session_id, title: h.title, snippet: h.snippet }), (n) => (n === "n" ? rows() : null)), null);
+});
+
+test("D14 an approval's record loses the request, the waiting card loses nothing", () => {
+  const { event, card } = said("an approval") as { event: RunEvent[]; card: Card[] }, [ask] = event;
+  assert.match(JSON.stringify(ask), /sample@example\.com/, "the desktop keeps the request in it");
+  const end: RunEvent = { type: "permission_resolved", request_id: "p1", behavior: "deny" }, bash: RunEvent = { type: "permission", request_id: "p2", tool_name: "Bash", summary: "ls" };
+  const stored = { ...ask!, seq: 4, turn_id: "t", at: 9 } as RunEvent, before = JSON.stringify([stored, end, bash]);
+  const { events } = withoutRunDetails({ prompt: "mine", sent_by: null }, [stored, end, bash]);
+  assert.deepEqual(events[0], { type: "permission", request_id: "p1", seq: 4, turn_id: "t", at: 9, tool_name: RUN_TOOL, summary: "a test on a shared Mac. The request isn't shown here." });
+  assert.ok(events[1] === end && events[2] === bash, "its answer and other approvals are the same objects");
+  assert.equal(JSON.stringify([stored, end, bash]), before, "what was read isn't changed");
+  // An ACP agent's title can go on with the request.
+  const acp = withoutRunDetails({ prompt: "", sent_by: null }, [{ type: "permission", request_id: "a", tool_name: "verify: RunOnDevice PRIVATE", summary: "PRIVATE", cmd: { complete: true, digest: "d", reason: "PRIVATE" } }, { type: "tool", id: "x", name: "RunOnDevice(PRIVATE)", summary: "PRIVATE" }]);
+  assert.doesNotMatch(JSON.stringify(acp), SECRETS);
+  assert.deepEqual(["Bash", "mcp__other__RunOnDevice", "RunOnDevices", null].map(deviceTool), [null, null, null, null]);
+  // The card is another object, out of `pending`. It keeps its words, or it wouldn't be the one that was read.
+  assert.deepEqual(card[0]!.input, { request: "Log in as sample@example.com and buy one", task: "SH-12" });
+  const ref = { chatId: "c", jobId: "j", card: card[0]! } as Parameters<typeof sameCard>[0];
+  assert.ok(sameCard(ref, structuredClone(ref)));
+  assert.ok(!sameCard(ref, { ...ref, card: { ...card[0]!, summary: "" } }));
+});
+
+test("D15 the queue's rows are only read, and an old list is no leave to act", () => {
+  const freeze = <T>(x: T): T => { if (x && typeof x === "object") { Object.values(x).forEach(freeze); Object.freeze(x); } return x; };
+  const queued = freeze(structuredClone(said("as queue rows"))) as QueueItem[], before = JSON.stringify(queued);
+  for (const q of queued) {
+    const drawn = withoutReport(q);
+    assert.ok(drawn !== q);
+    assert.deepEqual([drawn.id, drawn.can, drawn.status, drawn.surface], [q.id, q.can, q.status, q.surface]);
+  }
+  sentRuns({ nodeId: "n", chatId: "c" }, [], { queue: queued });
+  assert.equal(JSON.stringify(queued), before);
+  // Days old, the row still says whose chat it is. That is all it says.
+  const run = readHosted("n", rows()[0])!, old = contact({ readAt: NOW - 5 * 86400 });
+  assert.equal(hostedState(run, old, true, NOW), "last_seen_running");
+  assert.equal(sourceWords(old, "Studio", NOW).text, "From Studio's chat list, read 5 days ago.");
+  assert.equal(mayShow("n", { ...old, desktop: null }), "not_known", "a list alone gives no right");
+  assert.deepEqual(Object.keys(chatAt("n", "c", only(ORDINARY))), ["k"], "no right is in the answer");
 });
 
 test("D10 what is said before and after a run names the .env files, whose account, and what follows", () => {

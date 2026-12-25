@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import type { Problem } from "../../../shared/node/index.ts";
 import {
-  ageWords, endsAccess, markTitle, markWords, problemWords, sendCardWords, sentEffects, sentLimits, sentSteps, sentSummary, RUN_TOOL, type SentMark, type SentRuns as Runs,
+  ageWords, deviceTool, endsAccess, markTitle, markWords, problemWords, sendCardWords, sentEffects, sentLimits, sentSteps, sentSummary, RUN_TOOL, type SentMark, type SentRuns as Runs,
 } from "../../../shared/deviceRuns/index.ts";
 import { Button, Icon, Tap, Txt, useLook, type Machine } from "../sidebar";
 import { Note, Page, Section, useSeconds, useTone } from "./parts";
@@ -76,7 +76,7 @@ function Mark({ mark: m, now }: { mark: SentMark; now: number }) {
 
 /** In an approval card, above its buttons, when the card asks to send a device run. Null for every other card. It adds no button. */
 export function SendRunNote({ card, desktop }: { card: { kind: string; tool_name?: string }; desktop: string }) {
-  const { c } = useLook(), words = sendCardWords(desktop), on = card.kind === "permission" && card.tool_name === RUN_TOOL;
+  const { c } = useLook(), words = sendCardWords(desktop), on = card.kind === "permission" && deviceTool(card.tool_name) === RUN_TOOL;
   const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [on]);
   if (!on) return null;

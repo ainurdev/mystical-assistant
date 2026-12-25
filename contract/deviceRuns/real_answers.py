@@ -18,6 +18,7 @@ import socket
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 
 here = os.path.dirname(os.path.abspath(__file__))
 args = [a for a in sys.argv[1:] if a != "--write"]
@@ -130,6 +131,13 @@ log.append({"name": "calls in a chat", "body": {
     "cancel": call("CancelDeviceRun", "a4", "Stopped the device run.", {}),
     "list": call("ListDevices", "a5", "Mac mini\n1 on, 1 free.", {})}})
 
+# ── what an approval leaves in the chat ──────────────────────────────────────
+held, noted = [], []
+job = SimpleNamespace(chat_id=1, store_session_id="", id="j", account_slot=None, add_pending=held.append, add=noted.append)
+runner.notify_awaiting = lambda *a, **k: None
+runner._handle_control_request(job, {"request_id": "p1", "request": {"subtype": "can_use_tool", "tool_name": "mcp__verify__RunOnDevice", "input": REQUEST}})
+log.append({"name": "an approval", "body": {"event": noted, "card": [{k: c.get(k) for k in ("request_id", "kind", "tool_name", "summary", "input")} for c in held]}})
+
 # ── what comes back ─────────────────────────────────────────────────────────
 queued = []
 queue_manager.enqueue = lambda sid, **k: queued.append((sid, k))
@@ -154,6 +162,16 @@ log.append({"name": "as queue rows", "body": rows})
 ask("the turns that brought reports", f"sessions/{chat}?tail=5", "work",
     keep=lambda b: {"turns": [{k: t.get(k) for k in ("id", "prompt", "sent_by", "attachments", "status")} for t in b["turns"]]})
 
+# ── what a search says of them ───────────────────────────────────────────────
+HIT = ("session_id", "title", "kind", "seq", "snippet")
+hits = lambda b: {"hits": [{k: h.get(k) for k in HIT} for h in b["hits"]]}
+long = rows[0]["text"].replace("PRIVATE REPORT", "PRIVATE " + "words of a long report " * 12 + "needle " + "and more " * 30)
+store.start_turn(chat, "f" * 32, long, [], sent_by="mystical:device")
+store.finish_turn("f" * 32, "done", None, 1)
+ask("a search deep in a report", "chats-search?q=needle", keep=hits)
+ask("a search at a report's start", "chats-search?q=run%20you%20sent", keep=hits)
+ask("a search at work", "chats-search?q=needle", "work")
+
 # ── a teammate's run hosted here ────────────────────────────────────────────
 CLAIM = {"prompt": "The request, verbatim:\n---\nPRIVATE ASK\n---", "requester": {"name": "Sam Lee"}, "repository": "sample/shop",
          "commitSha": "0123456789abcdef0123456789abcdef01234567", "pullRequest": {"number": 81}, "task": {"key": "SH-12", "title": "PRIVATE TASK TITLE"}}
@@ -172,6 +190,7 @@ for lv in ("work", "admin"):
     ask(f"the chat list at {lv}", "sessions", lv, rows_of)
 ask("the chat list at run", "sessions", "run")
 ask("what is busy", "running", keep=lambda b: {"status": b["status"]})
+ask("a search in a hosted run", "chats-search?q=PRIVATE%20ASK", keep=hits)
 raw = ask("a hosted run's chat", f"sessions/{runs['done'].sid}?tail=1", "work", lambda b: {"origin": b["session"]["origin"], "device": type(b["session"]["device"]).__name__})
 assert "SAMPLE_ENV=private" in json.dumps(raw["events"]) and "PRIVATE ASK" in json.dumps(raw["turns"]), "its chat is the asker's private work"
 assert device_view.REFUSAL == team.refusal(f"device-run:{iid}") and team.refusal("dashboard") is None

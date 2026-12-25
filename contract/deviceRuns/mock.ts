@@ -84,6 +84,11 @@ export class MockDeviceRuns {
   }
 }
 
+/** An approval, asked and answered, as the chat keeps it. */
+const asked = (n: string, behavior: "allow" | "deny"): RunEvent[] => [
+  { type: "permission", request_id: n, tool_name: "mcp__verify__RunOnDevice", summary: `request=${PRIVATE} · task=SH-12`, detail: `request: ${PRIVATE}\ntask: SH-12` },
+  { type: "permission_resolved", request_id: n, behavior },
+];
 const call = (n: string, name: string, end: "ok" | "failed" | null): RunEvent[] => [
   { type: "tool", id: n, name: `mcp__verify__${name}`, summary: `request=${PRIVATE} · task=SH-12`, detail: PRIVATE },
   ...(end ? [{ type: "tool_done", id: n, ms: 1000, stat: end === "ok" ? "2 lines" : `${PRIVATE} timed out`, ...(end === "ok" ? {} : { is_error: true }) }] : []),
@@ -96,7 +101,7 @@ export function addDeviceRuns(world: MockWorld, clock: Clock = realClock): Reado
     studio.host(RUNS.going, 1, null, 420);
     [["done", 2], ["failed", 3], ["stopped", 4], ["cancelled", 5]].forEach(([k, n]) => studio.host(RUNS[k as "done"], n as number, k as string, (n as number) * 7200));
     studio.asks(RUNS.asked, "Check the basket on a real screen", [
-      { prompt: "Try the basket on a phone", events: [...call("a0", "ListDevices", "ok"), ...call("a1", "RunOnDevice", "ok"), { type: "text", text: "Asked for it." }] },
+      { prompt: "Try the basket on a phone", events: [...call("a0", "ListDevices", "ok"), ...asked("p1", "allow"), ...call("a1", "RunOnDevice", "ok"), { type: "text", text: "Asked for it." }] },
       { prompt: returnedPrompt("The device run you sent finished on `Mac mini` (12 min): Done."), by: "mystical:device", events: [{ type: "text", text: "I have read it." }] },
       { prompt: "Once more, with large text", events: [...call("a2", "RunOnDevice", "failed"), ...call("a3", "RunOnDevice", "ok"), ...call("a4", "CancelDeviceRun", "ok")] },
       { prompt: returnedPrompt("The device run you sent finished on `Mac mini`: Failed."), by: "mystical:device", events: [] },
