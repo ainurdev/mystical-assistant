@@ -52,7 +52,8 @@ export interface Task {
   wait?: { kind: string; checks: { id: string; command: string }[]; then: string };
   /** Only on a cancelled task that ran on another machine. */
   cancel?: { state: "confirmed" | "asking" | "unreachable" | "refused" | "older"; line: string };
-  designs?: { title: string; pages: number; away?: string }[];
+  /** Whole, as they came: shared/designBoards reads them (readTaskDesigns). `session` is the chat that made it. */
+  designs?: { title: string; pages: number; away?: string; board?: string; session?: string }[];
 }
 
 export interface Slot {
