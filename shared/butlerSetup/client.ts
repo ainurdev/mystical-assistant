@@ -98,7 +98,8 @@ export interface SetupOptions {
   deviceId(): Promise<string>;
   local(chatId: string): Promise<LocalChat> | LocalChat;
   /** Why nothing may be started or changed there now, such as a profile that is being changed from this phone. */
-  held?(chatId?: string): string | null;
+  /** `to`: what that chat would become. */
+  held?(chatId?: string, to?: Role): string | null;
   /** Epoch milliseconds. */
   now?(): number;
 }
@@ -301,7 +302,7 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
     const rows = autos.ok && isObject(autos.value) && Array.isArray(autos.value.automations) ? autos.value.automations : null;
     if (!rows || !rows.every(isObject)) unread("The desktop's automations");
     else if (rows.some((a) => a.session_id === chatId && (a.enabled || a.running))) block("automation", "An automation writes in this chat. Its prompts would be answered in the new role. Turn it off first.");
-    const why = held?.(chatId);
+    const why = held?.(chatId, to);
     if (why) block("phone", why);
     if (!phone) block("phone", "This phone couldn't read what it keeps for this chat.");
     else if (phone.sending) block("phone", "This phone is still sending something to this chat.");

@@ -7,12 +7,12 @@ import { ButlerPanel, useButler, type ButlerPanelProps } from "../butler";
 import { ButlerRoleRow } from "../butlerSetup";
 import { useLook } from "../sidebar";
 
-export function ButlerTab({ onRole, ...board }: ButlerPanelProps & { onRole: (chat: { nodeId: string; chatId: string }, to: Role) => void }) {
+export function ButlerTab({ onRole, may, ...board }: ButlerPanelProps & { /** This phone has full access there, by all the app heard. */ may: boolean; onRole: (chat: { nodeId: string; chatId: string }, to: Role) => void }) {
   const { c } = useLook(), { bottom } = useSafeAreaInsets(), { nodeId, chatId } = board, now = useButler(nodeId, chatId)?.now;
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flex: 1 }}><ButlerPanel {...board} /></View>
-      {now?.board && now.desktop?.rights.level === "admin" && now.access.why === null && (
+      {may && now?.board && now.desktop?.rights.level === "admin" && now.access.why === null && (
         <View style={{ borderTopWidth: 1, borderTopColor: c.line, paddingBottom: bottom }}>
           <ButlerRoleRow first isButler={!now.board.butler.former} onPress={(to) => onRole({ nodeId, chatId }, to)} />
         </View>

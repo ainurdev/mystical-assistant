@@ -97,7 +97,7 @@ const limits = createLimits({
   link,                          // the app's guarded one, pins.link inside
   locked: access.locked, barred: access.barred,   // followAccess: no request while shut out, no write below Full access
   folder: pins.mayRun,           // #70
-  held: holds.blocked,           // #74, of the app's one openHolds(…)
+  held: waits.limit,             // shell/waits.ts: #74's holds.blocked, or a login's change (#83) that isn't settled
   store: storage,                // AsyncStorage. Not a memory: it has to outlive the app
 });
 ```
@@ -105,7 +105,7 @@ const limits = createLimits({
 - **`createLimits`** (`mobile/src/limitRecovery/limits.ts`) keeps one client for each desktop, and one reading for each chat, which the row and the page share. `followAccess` calls `shut` and `saw`; `fresh` calls `forget`, with every unpairing and new pairing.
 - **`WithLimit`** (`mobile/src/shell/Limits.tsx`) stands round the chat. It asks only when `Snapshot.limit` or `desktops.limited` says that a limit is there, once for each news of it. The row goes in `extras.above`, and `extras.limitRow` takes the advice off the turn's own end (#104) only while that row says what happens.
 - **`Snapshot.limit`** is worked out in the session from the turn's row, or at `run` from the form of what the phone's own turn ended with. The error's words stay in there: the client gets `OWN_LIMIT` for them. A teammate's chat has none (#102).
-- **The page** opens from the row, from the Session tab and from the Usage tab. Doors: #74's AgentPage, the chat's queue, the Usage tab. `onProviders` (#130) and `onWaits` (#124) aren't given yet, so they draw no row.
+- **The page** opens from the row, from the Session tab and from the Usage tab. Doors: #74's AgentPage, the chat's queue, the Usage tab, and at full access Providers and accounts (#83) and the Automations tab (#124).
 - **Exactly one client for each desktop** at a time. Two would overwrite each other's key, and one wouldn't know what the other sent. One that was forgotten writes nothing more.
 
 ### Shut out, and back

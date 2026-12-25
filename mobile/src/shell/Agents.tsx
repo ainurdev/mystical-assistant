@@ -32,7 +32,7 @@ export function useAgentPanels(machines: readonly Machine[]): Panels {
   };
 }
 
-export function AgentPanels({ panels, tools, setups, providers, machines, nameAt, onProfiles, onMade, onLists, onRole }: { panels: Panels; tools: AgentTools; setups: ButlerSetups; /** Go to the Butler that was made. */ onMade: (made: MadeChat) => void; /** That desktop's lists changed, or may have. */ onLists: (nodeId: string) => void; /** The same of one chat. */ onRole: (chat: { nodeId: string; chatId: string }) => void; providers: ProvidersBook; machines: readonly Machine[]; nameAt: (nodeId: string) => string; onProfiles: (nodeId: string) => void }) {
+export function AgentPanels({ panels, tools, setups, providers, machines, nameAt, onProfiles, usageAt, onUsage, onLogins, onMade, onLists, onRole }: { panels: Panels; tools: AgentTools; setups: ButlerSetups; /** Go to the Butler that was made. */ onMade: (made: MadeChat) => void; /** That desktop's lists changed, or may have. */ onLists: (nodeId: string) => void; /** The same of one chat. */ onRole: (chat: { nodeId: string; chatId: string }) => void; providers: ProvidersBook; machines: readonly Machine[]; nameAt: (nodeId: string) => string; onProfiles: (nodeId: string) => void; /** The desktop of the open chat, whose Usage tab can be opened. */ usageAt: string | null; onUsage: (nodeId: string) => void; /** The accounts page was left: a login there may be off or on now. */ onLogins: (nodeId: string) => void }) {
   const { now, on, open, close, then } = panels, nodeId = now?.nodeId ?? "";
   const cut = useSyncExternalStore(tools.subscribe, () => tools.cut(nodeId));
   if (!now) return null;
@@ -42,7 +42,8 @@ export function AgentPanels({ panels, tools, setups, providers, machines, nameAt
   if (now.k === "providers") {
     // Closed it is gone, and with it every review: opening it reads anew.
     const machine = on ? machines.find((m) => m.id === nodeId) : undefined;
-    return machine ? <ProvidersPage key={nodeId} machine={machine} book={providers} links={{ profiles: (id) => then(() => onProfiles(id)) }} onClose={close} /> : null;
+    const leave = (go?: () => void) => { if (go) then(go); else close(); onLogins(nodeId); };
+    return machine ? <ProvidersPage key={nodeId} machine={machine} book={providers} links={{ profiles: (id) => leave(() => onProfiles(id)), ...(usageAt === nodeId ? { usage: (id: string) => leave(() => onUsage(id)) } : {}) }} onClose={() => leave()} /> : null;
   }
   if (now.k === "newButler") return <NewButler key={nodeId} open={on} setups={setups} nodeId={nodeId} desktop={desktop} project={now.project} worktree={now.worktree} onClose={close} onOpen={(m) => then(() => onMade(m))} onChanged={onLists} />;
   if (now.k === "role") return <ButlerRole key={nodeId} open={on} setups={setups} nodeId={nodeId} chatId={now.chatId} desktop={desktop} to={now.to} onClose={close} onChanged={onRole} />;

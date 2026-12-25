@@ -70,6 +70,7 @@ import { EffectsGroup, EffectsLayer, ThemeEffects } from "../themeEffects";
 import { shield } from "./shield";
 import { shutOut } from "./work";
 import { watchStanding } from "./standing";
+import { createWaits } from "./waits";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
@@ -151,8 +152,10 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
     autos.desk.drafts(id).length && "Automations you were writing for it are lost.",
   ].filter(Boolean).join(" ") || null;
+  /** What a login's change, or an answer to a limit, that isn't settled holds elsewhere. */
+  const waits = createWaits({ held: holds.blocked, blocked: controls.blocked, act: (id) => providers.act(id), answering: (n, c) => limits.at(n).pending(c) });
   /** Making Butlers, and ordinary chats of them again. It asks and changes through the same guarded link. */
-  const setups = createButlerSetups({ app, link, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked,
+  const setups = createButlerSetups({ app, link, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: waits.role,
     born: (n, chat, askedAt) => { controls.born(n, chat, askedAt); return sessions.remember(n, chat); } });
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
@@ -196,7 +199,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   /** Where a chat compacts by itself. A change of its agent or login from here that isn't settled holds it. */
   const compact = createAutoCompact({ link: whileLetIn(link, access.barred), blocked: controls.blocked });
   /** What a chat does at a usage limit. Its own word of an answer that is on its way outlives the app, so it gets the real storage, and the app's one set of holds. */
-  const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: holds.blocked, store: storage });
+  const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: waits.limit, store: storage });
   const fresh = (id: string | null) => {
     if (id === null) notices.forgetAll(); else notices.forget(id);
     setups.clear(id);
@@ -271,6 +274,8 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
+    /** Full access by the lists, and nothing heard since that ends it: silence after a refusal doesn't bring it back. */
+    const full = (id: string) => desktops.level(id) === "admin" && !access.barred(id);
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
@@ -363,11 +368,14 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
               {notes.machine && <ReleaseNotesPage link={link} machine={notes.machine} level={desktops.level(notes.machine.id)} open={notes.on} onClose={notes.close} />}
               {compacts && paired(compacts.nodeId) && <AutoCompactPage compact={compact} {...compacts} desktop={nameAt(compacts.nodeId)} barred={access.barred(compacts.nodeId)} onClose={() => setCompacts(null)} />}
               {limit && isOpen(limit) && paired(limit.nodeId) && <LimitPage limits={limits} {...limit} desktop={nameAt(limit.nodeId)} barred={access.locked(limit.nodeId)} onClose={() => setLimit(null)}
-                links={{ onReviewLogin: (c) => setAgent({ ...c, start: null, on: true }), onQueue: setQueueOf, onUsage: () => nav.openDetail("usage") }} />}
+                links={{ onReviewLogin: (c) => setAgent({ ...c, start: null, on: true }), onQueue: setQueueOf, onUsage: () => nav.openDetail("usage"),
+                  ...(full(limit.nodeId) ? { onProviders: (id: string) => panels.open({ k: "providers", nodeId: id }), onWaits: () => nav.openDetail("automations") } : {}) }} />}
               {queueOf && isOpen(queueOf) && paired(queueOf.nodeId) && <QueueOf controls={controls} {...queueOf} desktop={nameAt(queueOf.nodeId)} onClose={closeQueue} />}
               <AgentPanels panels={panels} tools={agentTools} providers={providers} setups={setups} machines={data.machines} nameAt={nameAt} onProfiles={(id) => setProfiles({ nodeId: id, on: true })}
+                usageAt={nav.state.chat?.machine ?? null} onUsage={(id) => { if (last.chat?.machine === id) { nav.closeSheets(); nav.openDetail("usage"); } }}
+                onLogins={(id) => { if (last.chat?.machine === id) setLimitSeq((n) => n + 1); }}
                 onMade={(m) => { nav.closeSheets(); nav.openChat({ machine: m.nodeId, id: m.chatId, project: m.project, title: m.title }); }} onLists={() => void desktops.refresh()}
-                onRole={(c) => { sessions.retry(c.nodeId); void desktops.refresh(); if (paired(c.nodeId) && lets(c.nodeId)) void readBoard(butlers, c); }} />
+                onRole={(c) => { sessions.retry(c.nodeId); void desktops.refresh(); if (paired(c.nodeId) && !access.locked(c.nodeId)) void readBoard(butlers, c); }} />
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -391,7 +399,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
-                ? <ButlerTab onRole={(c, to) => panels.open({ k: "role", ...c, to })} nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
+                ? <ButlerTab may={full(at.ref.machine)} onRole={(c, to) => panels.open({ k: "role", ...c, to })} nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
                 : tab === DOCS_TAB
                 ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
                 : tab === "files"
@@ -413,14 +421,15 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
                 : tab === "usage"
-                ? <UsageTab at={at} book={usage} access={access} level={desktops.level(at.ref.machine)} names={Object.fromEntries(data.projects.filter((p) => p.machine === at.ref.machine).map((p) => [p.id, p.name]))} onLimit={() => openLimit(at.ref.machine, at.ref.id)} />
+                ? <UsageTab at={at} book={usage} access={access} level={desktops.level(at.ref.machine)} names={Object.fromEntries(data.projects.filter((p) => p.machine === at.ref.machine).map((p) => [p.id, p.name]))} onLimit={() => openLimit(at.ref.machine, at.ref.id)}
+                    {...(full(at.ref.machine) ? { onProviders: () => panels.open({ k: "providers", nodeId: at.ref.machine }) } : {})} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} />
                       <Go icon="git-branch" label="May agents commit and push?" sub="Git access of this chat, its project and this desktop" onPress={() => setGit({ nodeId: at.ref.machine, target: { scope: "chat", chatId: at.ref.id } })} />
                       <Go icon="gauge" label="When does this chat compact?" sub="The point where it sums itself up to make room" onPress={() => setCompacts({ nodeId: at.ref.machine, chatId: at.ref.id })} />
                       <Go icon="history" label="What happens at a usage limit?" sub="What its desktop does by itself, and what you can answer" onPress={() => openLimit(at.ref.machine, at.ref.id)} />
                       <DevServerLine at={at} onPress={() => nav.openDetail("devServers")} />
-                      {desktops.level(at.ref.machine) === "admin" && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}
-                      {desktops.level(at.ref.machine) === "admin" && <RoleRow at={at} controls={controls} onOpen={panels.open} />}</Group>}
+                      {full(at.ref.machine) && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}
+                      {full(at.ref.machine) && <RoleRow at={at} controls={controls} onOpen={panels.open} />}</Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
@@ -429,7 +438,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 return (
                   <View style={{ alignItems: "flex-start", gap: 6 }}>
                     <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} />
-                    <NewButlerButton onPress={() => panels.open({ k: "newButler", nodeId: m.id, project: p.id, worktree: picked && !picked.main ? nameOf(picked) : null })} />
+                    {!access.locked(m.id) && <NewButlerButton onPress={() => panels.open({ k: "newButler", nodeId: m.id, project: p.id, worktree: picked && !picked.main ? nameOf(picked) : null })} />}
                   </View>
                 );
               },

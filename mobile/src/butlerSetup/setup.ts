@@ -13,7 +13,7 @@
    in tools/tools.ts: it asks nothing more, a read that was on its way is dropped and its reviews can't be
    said yes to. A change that had left is "not known", whatever the answer was. A new Butler may be made at
    any level, so a low level by itself shuts nothing: only one that went down does. */
-import { createButlerSetup, type ButlerSetup, type LocalChat, type NewOutcome, type NewReview, type RoleOutcome, type RoleReview, type SetupResult } from "../../../shared/butlerSetup/index.ts";
+import { createButlerSetup, type ButlerSetup, type LocalChat, type NewOutcome, type NewReview, type Role, type RoleOutcome, type RoleReview, type SetupResult } from "../../../shared/butlerSetup/index.ts";
 import type { Chat, Level, Mystical, NodeLink, Problem } from "../../../shared/node/index.ts";
 import type { Sessions, Snapshot } from "../../../shared/sessions/index.ts";
 import type { Tray } from "../controls/tray.ts";
@@ -51,8 +51,8 @@ export function createButlerSetups({ app, link, sessions, files, blocked, born }
   app: Mystical; link: NodeLink; sessions: Pick<Sessions, "session" | "release">;
   /** The staged files of a chat (controls.trays). Only looked at. */
   files(nodeId: string, chatId: string): Pick<Tray, "busy" | "doubt">;
-  /** controls.blocked: a profile is being changed there, so nobody knows yet what a chat would run on. */
-  blocked(nodeId: string, chatId?: string): string | null;
+  /** `waits.role` of shell/waits.ts: controls.blocked, a login's change, or an answer to the chat's limit that isn't settled. */
+  blocked(nodeId: string, chatId?: string, to?: Role): string | null;
   /** An empty chat was made there. The phone has to remember it: at "run" the desktop lists none. */
   born(nodeId: string, chat: Chat, askedAt: number): Promise<void> | void;
 }): ButlerSetups {
@@ -71,7 +71,7 @@ export function createButlerSetups({ app, link, sessions, files, blocked, born }
       return got;
     } };
     e.setup = createButlerSetup({
-      link: gated, desktop: app.desktop(nodeId), deviceId: async () => (await app.device()).deviceId, held: (chatId) => blocked(nodeId, chatId),
+      link: gated, desktop: app.desktop(nodeId), deviceId: async () => (await app.device()).deviceId, held: (chatId, to) => blocked(nodeId, chatId, to),
       async local(chatId) {
         const chat = await sessions.session(nodeId, chatId);
         try { return localOf(chat.getSnapshot(), files(nodeId, chatId)); } finally { sessions.release(chat); }

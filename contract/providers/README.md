@@ -131,7 +131,10 @@ more: [{ key: "providers", label: "Providers and accounts", sub: "Logins, and tu
 - Key it by the desktop's id if the machine can change while it is open.
 - The app's `quietLink` refuses `accounts`. It lets one request through, once: the body that `commit` permits
   right before it sends (`shared/providers/guard.ts`). Of both answers it hands on only what the client reads.
-- `links.usage` is left out in the app: what accounts have left has a page of its own.
+- `links.usage` is there in the app only while a chat of that desktop is open: what accounts have left stands in that chat's
+  Usage tab, which asks the providers only from its own button.
+- A change without an answer holds "wait" and the next limit of the chats there (#132) and a new Butler (#118), until it is
+  settled on this page (`mobile/src/shell/waits.ts`). Keeping a chat stopped stays free.
 - Everything is in memory. It drops a desktop's accounts when that desktop refuses the phone, lowers
   its access, or another machine answers.
 

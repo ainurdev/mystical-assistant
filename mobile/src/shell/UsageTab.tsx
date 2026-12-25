@@ -11,7 +11,7 @@ import { figuresShut, type Access } from "./figures";
 
 const LEVELS: Level[] = ["run", "work", "admin"];
 
-export function UsageTab({ at, book, access, level, names, onLimit }: { at: ChatContext; book: UsageBook; access: Access; level: Level | null; /** Project key to name, on that desktop. */ names: Record<string, string>; /** What happens at a usage limit in this chat. It asks no provider. */ onLimit: () => void }) {
+export function UsageTab({ at, book, access, level, names, onLimit, onProviders }: { at: ChatContext; book: UsageBook; access: Access; level: Level | null; /** Project key to name, on that desktop. */ names: Record<string, string>; /** What happens at a usage limit in this chat. It asks no provider. */ onLimit: () => void; /** The logins of that desktop. Left out below full access. It reads none before a person agrees there. */ onProviders?: () => void }) {
   const { c } = useLook(), { machine, ref, project } = at, open = useChatSession(ref.machine, ref.id), lock = access.locked(ref.machine);
   const [asked, setAsked] = useState(true), [was, setWas] = useState(level);
   if (lock && asked) setAsked(false);
@@ -27,7 +27,8 @@ export function UsageTab({ at, book, access, level, names, onLimit }: { at: Chat
   return (
     <View style={{ flex: 1 }}>
       {/* At "run" the desktop tells nothing of it. */}
-      {level !== "run" && <View style={{ paddingHorizontal: 16, paddingTop: 14 }}><Group><Go first icon="history" label="This chat at a usage limit" sub={`What ${machine.name} does by itself, and what you can answer`} onPress={onLimit} /></Group></View>}
+      {level !== "run" && <View style={{ paddingHorizontal: 16, paddingTop: 14 }}><Group><Go first icon="history" label="This chat at a usage limit" sub={`What ${machine.name} does by itself, and what you can answer`} onPress={onLimit} />
+        {onProviders && <Go icon="server" label="Providers and accounts" sub={`The logins on ${machine.name}, and turning one off`} onPress={onProviders} />}</Group></View>}
       <View style={{ flex: 1 }}><UsageDetail book={book} machine={machine} project={project?.id ?? ref.project ?? ""} chatId={ref.id} names={names} /></View>
     </View>
   );
