@@ -55,6 +55,7 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 
 - **Draw by `controlRights(level)`**, and offer for a queue row only what its `can` lists. Pass the row as the person read it: words changed there since are refused with `changed`.
 - **A card that starts helpers has rules of its own.** `helperCard(card)` is null for every other card. See [below](#cards-that-start-helpers).
+- **`profiles` brings more than its type says.** Each profile's `tools` comes along: deny rules, free text that can hold a command or a key, for every profile and at `run`. Nothing in `shared/node` asks for it by itself. For a mode alone use `settings(chatId)`, which has no rules. No route gives agent and login without rules: a chat's row has them as `disabled_tools`, its profile's included, in `chats`, `history`, `createChat` and `chooseProfile`. So don't keep, log or show those, except where a person opens a profile to read it.
 - **`choices` asks the desktop nothing.** For Claude it gives the modes, efforts and model names every desktop takes (`opus`, `sonnet`, `haiku`, `fable`), also while the desktop is away; a chat can be on a model that isn't among them. For another agent, on any account, it is `unavailable` with `app`. The routes that tell more are never asked: `acp/agents` answers with the first three and last four characters of saved API keys and with command lines, `state` with dev servers' command lines and last output, and it may make the desktop call Anthropic. `accounts` has sign-in links. Don't ask them to drop a part afterwards; it needs a narrower route on the desktop.
 - **Read `done` and `applied`.** The desktop answers 200 when a remove or a reorder did nothing, and when it cleared an effort it doesn't know.
 - **`uncertain` from the queue:** `checkQueued`, with the ids that were there before. The desktop knows no key for a queued prompt, so a second call is a second prompt.
@@ -77,24 +78,20 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 
 ## Cards that start helpers
 
-[`shared/node/helpers.ts`](../shared/node/helpers.ts), tried in `helpers.check.ts`. In the mock, type `spawn` or `delegate`.
+**No Allow for one leaves this app.** `answerPermission` refuses it before the link, whatever else is passed. A Deny goes as for any card. [`shared/node/helpers.ts`](../shared/node/helpers.ts) reads the card, tried in `helpers.check.ts`. In the mock, type `spawn` or `delegate`.
 
-| Card | What it names | From this phone |
+| Card | What it names | What it leaves out |
 |---|---|---|
-| `spawn_on_node`: on another machine | Its name, the full folder, why that one, how it is used, the start of each task | Deny. Allow for this card alone, with `helpers` |
-| `delegate`: on the chat's own machine | The start of each task. No folder | Deny only |
-| Either with a part missing, broken or at odds with another | | Deny only, with `message` |
+| `spawn_on_node`: on another machine | Its name, the full folder, why that one, how it is used, the start of each task | Which machine of that name. All after 140 characters of a task |
+| `delegate`: on the chat's own machine | The start of each task | The folder too, and the desktop compares nothing with the card after a yes |
 
-1. Draw every field of `helperCard(card).start`, the folder whole and never cut. `why` names the chat's own folder when the agent picked another one.
-2. Say what `unsaid` lists. `machine_id`: the card has the machine's name and no id, and two paired machines can share a name. `full_tasks`: a task was cut after 140 characters, and no route has the rest. `preview` is never the task.
-3. On the tap: `answerPermission(ref, "allow", { helpers: { start, accepts: [...start.unsaid] } })`, with the `start` that was drawn. It reads the turn once, and sends only if exactly that card still waits.
-
-- **"Allow in this chat" isn't sent.** The desktop would then start any later helper in that folder without a card, writers too.
+- **Nothing a phone may read fills that in.** The card has no machine id. Two paired machines of one name give the same card but for its own `request_id` (recorded). The agent's `tool` event has the machine as the agent wrote it and is not tied to a card, `nodes/projects` is empty for a device, and `nodes` answers with pairing codes and addresses, so it isn't asked. No route has the whole tasks. A task of 140 characters and one of 141 look the same; up to 139 all of it is there, on one line.
+- **So don't collect a yes to what is missing.** `unsaid` is for telling, never for approving.
+- **Draw every field of `helperCard(card).start`**, the folder whole, then `message`, and offer Deny. `start` is null when a part is missing, broken or at odds with another; `bar` says which.
+- **On the desktop** the card says no more than here. There a person can look in Settings ▸ Nodes that only one machine is called that, and ask the agent for whole tasks. `message` says so.
 - **Bypass is a second way to allow such a card**, on any machine: the desktop answers the waiting cards itself. So `choose` reads the running turn before a mode in `ASKS_NOTHING`, and picks nothing while one waits. Below `work` it can't find the turn: give `turn`, the running turn's id, or null when none runs. A card that comes up between that read and the switch isn't caught.
-- **What the desktop holds a yes to.** For `spawn_on_node` it plans again and compares the machine's id, the folder and the whole tasks. If one moved, it starts nothing. For `delegate` it plans again and compares nothing: profile, login, folder and copy can be others than when the card came up.
-- **A 200 isn't "started".** The same answer, and the same "allowed" in the chat, come when the folder had moved and nothing started. Only the agent is told. Say "your yes arrived", and look at the chat for the helpers.
-- **The answer can be slow**, for the desktop makes the writers' worktrees over there first. After an `uncertain`: `checkCard`, and never a second yes by itself.
-- **A chat the phone made can't start helpers on other machines.** The desktop refuses it before any card.
+- **When somebody allows it on the desktop**, "allowed" in the chat isn't "started": it stands there too when the folder had moved and nothing began.
+- **What a phone's Allow would need:** a card with the machine's id and each task whole, held to when the yes comes. For `delegate` the folder and login as well.
 
 ## A prompt that starts a flow
 

@@ -523,7 +523,7 @@ test("the mock answers with the bridge's statuses, words and fields, and no fiel
     "a chat whose turns run on another machine", "a chat that came back",
     // helpers.check.ts has the cards that start helpers.
     "a card for helpers on another machine", "helpers on another machine denied", "the same card, for another machine of that name", "helpers on another machine allowed", "allowed, but the folder moved",
-    "a card for helpers here", "helpers here allowed", "helpers on another machine allowed for the chat", "such a card again", "Bypass picked while helpers wait",
+    "a card for helpers here", "helpers here allowed", "helpers on another machine allowed for the chat", "such a card again", "tasks about as long as a card shows", "those denied", "Bypass picked while helpers wait",
     // Bypass and Persian have tests of their own below.
     "Bypass picked", "the cards before the agent answered", "the cards after the agent refused it", "the cards after the agent took it",
     "Persian, said in a prompt and an answer", "Persian in any chat", "the answer by its English word", "the answer by words in both", "the answer by its quotation"].sort());
