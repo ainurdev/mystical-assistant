@@ -30,7 +30,7 @@ const team = createTeamClient({ link: pins.link, desktop: app.desktop(machine.id
   whose answer is an object and needs words made of it. It is asked for the chat and for each helper a
   message or a release reaches, when the review is made and again right before the one request. For the
   chat, it is also asked before helpers may start without asking and before a limit goes up. A stop, a
-  hold and a lower limit never ask it.
+  hold and a lower limit never ask it, and a stop only for whom it can start (below).
 - **`link`** has to leave `disabled_tools` in: the review names the switched-off tools. Only the names are
   kept, and a number that says whether the rules changed. A rule's own words are in nothing this gives out.
 - **`folder(chatId, queued)`** says why main may not work in its folder, or null. `queued`: main is idle, so
@@ -71,12 +71,23 @@ agents still show. The app never turns that switch on.
 | Message to all | the whole team as it was seen, and each of the above |
 | Release | each held or waiting message with its words, and whom they start |
 | Change or drop a held message | its id and its words |
-| Stop one | the id of the turn that ran |
-| Stop everyone | nothing: whoever works then is asked to stop |
+| Stop one | the id of the turn that ran, and what can start after it |
+| Stop everyone | what can start after it. Whoever works then is asked to stop |
 | A limit | its value as it was seen, and for "Start without asking" the folder helpers start from |
 
 A release is refused when the 200 messages a phone can read may not be all that is held. A stop and a
 hold go out even while an earlier answer on the same thing is missing. Nothing else does.
+
+**A stop can start work.** The desktop reports a stopped helper to main, sends what waits in line, and runs the next
+prompt of the stopped agent's own queue, unless messages are on hold or that queue is paused. So a stop reads both, and
+each one that can start is checked like a message's: its folder, its copy, its mode, login and tools, and every hold of
+the app, again right before it goes. If one may not start, or somebody the person didn't see would, the stop isn't sent
+and says what to do first: hold the messages, pause that queue, or stop it on the desktop. Nothing is held or paused by
+itself. A stop that starts nobody asks nothing. A queue that can't be read counts as one that goes on. What a helper
+that still runs reports later isn't part of a stop of main. A helper's own chat leads its Stop to this review.
+
+A turn starts in the folder stored with its chat. The one its commands last ran in counts only once that is gone
+(`runner._finalize_run_context`), so the review names both and never takes one for the other.
 
 A small gap stays, because these routes take no expected state: what changes there between the last
 read and the request is not seen. A message goes by name, so names that the desktop takes for somebody

@@ -81,11 +81,14 @@ const agentSub = (r: AgentRow, m: readonly Message[]): string => [statusWords(r)
 
 function Agents({ board: b, chatId, onStep, onOpenCard }: { board: Board; chatId: string; onStep: (s: Step) => void; onOpenCard?: (id: string) => void }) {
   const why = controlBlock(b), helpers = helpersOf(b.rows), rest = b.rows.filter((r) => r.kind !== "member"), empty = rowsWords(b), said = b.team.state === "on" ? b.team.messages : [], waits = [...(b.main ? [b.main] : []), ...b.rows].filter((r) => r.needs && r.session_id);
+  // A helper's own chat sends its Stop here, so there is one also where nothing else can be steered.
+  const own = why && b.team.state !== "look" && (b.chatId !== chatId || b.chat?.origin === "helper") ? b.jobs?.[chatId] : undefined, self = helpers.find((r) => r.session_id === chatId)?.name ?? b.chat?.title ?? "This helper";
   const list = (rows: readonly AgentRow[]) => <Group>{rows.map((r, i) => <Row key={r.key} first={!i} title={r.name} sub={agentSub(r, said)} tone={tone(statusWords(r).tone)} onPress={() => onStep({ at: "agent", key: r.key })} />)}</Group>;
   return (
     <>
       {why && <Note tone={b.away ? "care" : "quiet"}>{why}</Note>}
       {b.chatId !== chatId && <Note>{`This chat is a helper's. What you see is the team it is in${b.chat?.title ? `, that of “${b.chat.title}”` : ""}.`}</Note>}
+      {own && <Buttons><Danger label="Stop this helper" onPress={() => onStep({ at: "review", ask: { do: "stop", who: { id: chatId, name: self }, job: own } })} /></Buttons>}
       {waits.length > 0 && <Group>{waits.map((r, i) => <Row key={r.key} first={!i} title={`${r.name === "main" ? "Main" : r.name} waits for your answer`} sub={onOpenCard ? "Opens its card. Nothing is answered here" : "Open its chat to answer"} tone="care" onPress={onOpenCard && (() => onOpenCard(r.session_id!))} />)}</Group>}
       {b.main && <View><Label>Main agent</Label>{list([b.main])}</View>}
       {helpers.length > 0 && <View><Label>Helpers</Label>{list(helpers)}</View>}

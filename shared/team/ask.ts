@@ -69,8 +69,10 @@ export interface Runs {
   git: GitSays | null;
   /** Its turns run on another machine. */
   away: boolean;
-  /** Where it works, on this desktop. Null: not told, or on another machine. */
+  /** Where a turn of it starts, on this desktop: the folder stored with its chat, and not the one its commands went to since. Null: not told, or on another machine. */
   folder: string | null;
+  /** Where its commands last ran, when that is another one. A turn starts there only once `folder` is gone. */
+  last: string | null;
   /** By name. A rule of a tool is said to be one, and its words stay out: they can hold a key. Null: not told. */
   toolsOff: readonly string[] | null;
   /** Another number when any of those rules changed. Says nothing about them. */

@@ -31,6 +31,8 @@ export interface ChatExtras {
   above?: (now: Snapshot) => ReactNode;
   /** Commands, paths and names for the word at the caret, over the field. It puts text in the draft and sends nothing. */
   suggest?: (now: Snapshot, session: ChatSession, box: SuggestBox) => ReactNode;
+  /** Where this chat's Stop leads instead, when stopping it can start another chat. Null: it stops at once. */
+  stop?: (now: Snapshot) => (() => void) | null;
   /** In the chat's place, when it is a teammate's device run. */
   hosted?: (now: Snapshot) => ReactNode;
 }
@@ -136,7 +138,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
             {extras?.options ? extras.options(now, session) : !!now.chat && <Txt mono size={12} color={c.txd} lines={1}>{how}</Txt>}
           </View>
           {live && (
-            <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping} onPress={() => void session.stop()}
+            <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping} onPress={extras?.stop?.(now) ?? (() => void session.stop())}
               style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: TAP, paddingHorizontal: 13, borderWidth: 1, borderColor: mix(c.err, 0.45, c.line2), borderRadius: theme.radius.m, opacity: online ? 1 : 0.6 }}>
               <Glyph name="square" size={15} color={c.err} /><Txt size={14} w="600" color={c.err}>{now.turn.stopping ? "Stopping…" : "Stop"}</Txt>
             </Tap>

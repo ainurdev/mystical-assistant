@@ -11,7 +11,10 @@
  * A message is bound to a helper's session as well as its name, because the route knows names only:
  * one that was given away since, or that two share, is refused here. A message and a release start
  * agents, so both ask `guard`, when they are read and right before the request, and so does what lets
- * more helpers start. A stop and a hold ask nobody: they always go through. Where an idle agent's turn
+ * more helpers start. A hold always goes through, and so does a stop that starts nobody. A stop can start
+ * somebody: that desktop reports a stopped helper to main, sends what waits in line, and runs the next prompt
+ * of the stopped one's own queue. Those are read, checked and asked for like a message's, and where one may
+ * not start, the stop isn't sent and says what to do first. Nothing is held or paused by itself. Where an idle agent's turn
  * would work in another folder than its own nothing goes: `folder` says so for the main chat and its folder,
  * and a writer whose copy is gone would go on in the project's own.
  *
@@ -138,6 +141,10 @@ interface Parts {
   target: string; runs?: Runs[]; prompts?: Prompt[]; cares?: string[]; free?: boolean; seal: unknown;
   /** The chats the app may hold. */
   starts?: string[];
+  /** Of a stop: each turn and prompt that can start after it. One that the person didn't see is a changed plan; one less isn't. */
+  opens?: string[];
+  /** Of a stop: what to do first, when one of `starts` is held. */
+  first?: string;
   send(): Promise<TeamResult<Done>>;
   /** Whether what was asked shows there now. */
   landed(): Promise<TeamResult<boolean | { text: string; lost?: true }>>;
@@ -251,18 +258,19 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     return why ? no({ kind: "conflict", message: why }) : ok({ ch: ch.value, chat: chat.value, desktop: who.value.name });
   }
   /** Those who would work, each read where it is kept: a helper has a mode and a Git level of its own. */
-  async function runsOf(to: readonly One[], g: Ground): Promise<TeamResult<Runs[]>> {
+  async function runsOf(to: readonly One[], g: Pick<Ground, "chat"> & { ch: Pick<Channel, "main" | "rows"> }, ended: ReadonlySet<string> = new Set()): Promise<TeamResult<Runs[]>> {
     const all = await Promise.all(to.map(async (o): Promise<TeamResult<Runs>> => {
       const [b, git] = await Promise.all([o.id === g.chat.id ? ok(g.chat) : readBrief(o.id), readGit(`session=${o.id}`)]), away = b.ok && runsAway(b.value.node);
       const row = o.id === g.chat.id ? g.ch.main : g.ch.rows.find((r) => r.session_id === o.id);
-      return b.ok ? ok({ id: o.id, name: o.name, when: row?.status === "running" ? "into" : "turn", agent: b.value.agent, account: b.value.account ?? null, mode: b.value.permission_mode ?? null, git: away ? null : git, away, folder: away ? null : folderOf(b.value), toolsOff: b.value.disabled_tools ?? null, toolsMark: b.value.tools_mark ?? null }) : b;
+      return b.ok ? ok({ id: o.id, name: o.name, when: row?.status === "running" && !ended.has(o.id) ? "into" : "turn", agent: b.value.agent, account: b.value.account ?? null, mode: b.value.permission_mode ?? null, git: away ? null : git, away, folder: away ? null : b.value.cwd || null, last: away || !b.value.work_cwd || b.value.work_cwd === b.value.cwd ? null : b.value.work_cwd, toolsOff: b.value.disabled_tools ?? null, toolsMark: b.value.tools_mark ?? null }) : b;
     }));
     const out: Runs[] = [];
     for (const r of all) { if (!r.ok) return r; out.push(r.value); }
     const turns = out.filter((r) => r.when === "turn" && !r.away), rowOf = (r: Runs) => helpersOf(g.ch.rows).find((x) => x.session_id === r.id), lost = turns.filter((r) => { const x = rowOf(r); return x?.write && !x.has_copy; });
     if (lost.length) return bad(`The copy of the code of ${lost.map((r) => r.name).join(", ")} isn't there any more, so ${lost.length === 1 ? "its next turn" : "their next turns"} would work in the project's own folder.`);
-    const main = out.find((r) => r.id === g.chat.id), beside = turns.some((r) => rowOf(r) && r.folder === folderOf(g.chat));
-    const why = main || beside ? await folder(g.chat.id, main?.when === "turn") : null;
+    // A writer's own copy is looked at above. One that only reads has the folder it was started in, which can be gone by now.
+    const main = out.find((r) => r.id === g.chat.id), readers = turns.filter((r) => rowOf(r) && !rowOf(r)!.write);
+    const why = (await Promise.all([...(main ? [folder(main.id, main.when === "turn")] : []), ...readers.map((r) => folder(r.id, false))])).find((x) => x) ?? null;
     return why ? no({ kind: "blocked", message: why }) : ok(out);
   }
   const free = (runs: readonly Runs[]): boolean => runs.some((r) => !KNOWN_LIMITS.includes(r.mode) || r.mode === null);
@@ -278,27 +286,44 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
     return got.ok ? ok({ notes: [] }) : got;
   }
   /** What an agent's own queue holds: the desktop starts the next one by itself once a turn has ended, also a stopped one. */
-  async function queued(who: readonly One[]): Promise<{ prompts: Prompt[]; dark: string[] }> {
-    const prompts: Prompt[] = [], dark: string[] = [];
+  async function queued(who: readonly One[]): Promise<{ prompts: Prompt[]; dark: string[]; /** Whose next prompt runs once their turn is over, or may. */ next: One[]; paused: ReadonlySet<string> }> {
+    const prompts: Prompt[] = [], dark: string[] = [], next: One[] = [], paused = new Set<string>();
     await Promise.all(who.map(async (o) => {
       const q = await desktop.controls.queue({ id: o.id, project: "" });
-      if (!q.ok) dark.push(o.name);
-      else if (!q.value.paused) prompts.push(...q.value.items.filter((i) => i.status === "queued").map((i) => ({ head: `In ${o.name}'s queue`, text: i.text })));
+      if (!q.ok) { dark.push(o.name); next.push(o); return; }
+      if (q.value.paused) return void paused.add(o.id);
+      const waits = q.value.items.filter((i) => i.status === "queued");
+      if (waits.length) next.push(o);
+      prompts.push(...waits.map((i) => ({ head: `In ${o.name}'s queue`, text: i.text })));
     }));
-    return { prompts, dark };
+    return { prompts, dark, next, paused };
   }
   /** What can work again after a stop, though nobody presses anything. */
-  async function restarts(who: readonly One[], ch: Channel | null, off = false): Promise<{ prompts: Prompt[]; cares: string[] }> {
+  async function restarts(who: readonly One[], ch: Channel | null, chat: ChatBrief, desktop: string): Promise<TeamResult<{ prompts: Prompt[]; cares: string[]; runs: Runs[]; starts: string[]; opens: string[]; first: string }>> {
     const q = await queued(who), held = !!ch?.config.held, waits = held ? [] : (ch?.messages ?? []).filter((m) => m.state === "queued"), helper = who.some((o) => o.name !== "main");
     const prompts = [...q.prompts, ...waits.map((m) => ({ head: `Waits in line, ${m.sender} to ${m.recipient}`, text: m.body }))];
-    return { prompts, cares: [
-      ...(!ch && !off ? ["Whether messages are on hold couldn't be read."] : []),
-      ...(helper ? [held ? "Messages are on hold, so the report of its end waits. A release sends it, and that can start main." : "A helper's end is reported to main. That goes into main's running turn, or starts main again. Hold the messages first if main has to stay quiet."] : []),
-      ...(who.some((o) => o.name === "main") && !held ? ["A report or a message from a helper can start main again."] : []),
+    // Without a channel helpers are off there: nothing is reported then, and only their own queues go on.
+    const all = ch ? everyone(chat.id, ch.rows) : [...who], main = all.find((o) => o.id === chat.id), told = held || !ch ? [] : all.filter((o) => (o === main && helper) || waits.some((m) => reaches(m, o, chat.id)));
+    const ended = new Set(who.map((o) => o.id)), idle = (o: One) => ended.has(o.id) || (o.id === chat.id ? ch!.main : ch!.rows.find((r) => r.session_id === o.id))?.status !== "running";
+    const theirs = await queued(told.filter((o) => !ended.has(o.id))), still = (o: One) => q.paused.has(o.id) || theirs.paused.has(o.id);
+    const words = told.filter((o) => !idle(o) || !still(o)), to = [...new Map([...q.next, ...words].map((o) => [o.id, o])).values()];
+    const first = [
+      ...(words.length ? ["Hold the messages first, under Messages. Then what would start waits until you release it."] : []),
+      ...(q.next.length ? [`Pause the queue of ${q.next.map((o) => o.name).join(", ")} in ${q.next.length === 1 ? "its" : "their"} own chat first.`] : []),
+      `Or stop on ${desktop}, after a look at the folder and the mode there.`,
+    ].join(" ");
+    const got = to.length ? await runsOf(to, { chat, ch: ch ?? { main: { status: "running" } as AgentRow, rows: [] } }, ended) : ok([]);
+    if (!got.ok) return got.problem.kind === "blocked" || got.problem.kind === "invalid" ? no({ kind: "blocked", message: `Not stopped, because this can start work again. ${got.problem.message} ${first}` }) : got;
+    const runs = got.value;
+    return ok({ prompts, runs, starts: runs.map((r) => r.id), opens: [...runs.filter((r) => r.when === "turn"), ...prompts].map((x) => JSON.stringify(x)), first, cares: [
+      ...(helper && ch ? [held ? "Messages are on hold, so the report of its end waits. A release sends it, and that can start main." : "A helper's end is reported to main. That goes into main's running turn, or starts main again. Hold the messages first if main has to stay quiet."] : []),
+      ...(who.some((o) => o.name === "main") && ch && !held ? ["A report or a message from a helper can start main again."] : []),
       ...(prompts.length ? [`${count(prompts.length, "prompt")} that ${prompts.length === 1 ? "waits" : "wait"} can start by ${prompts.length === 1 ? "itself" : "themselves"} once the turn has ended.`] : []),
       ...(q.dark.length ? [`The queue of ${q.dark.join(", ")} couldn't be read. A prompt in it would start next.`] : []),
-    ] };
+    ] });
   }
+  /** Whom the desktop gives a message, by name (channel._target). */
+  const reaches = (m: Message, o: One, main: string): boolean => { const r = m.recipient.toLowerCase(); return r === "all" ? o.name !== m.sender : r === o.name.toLowerCase() || (o.id === main && r === "lead"); };
   const again = async <T>(chatId: string, f: (c: Channel) => T): Promise<TeamResult<T>> => { const c = await readChannel(chatId); return c.ok ? ok(f(c.value)) : c; };
 
   async function build(g: Ground, ask: Exclude<Ask, { do: "stop" }>): Promise<TeamResult<Parts>> {
@@ -349,7 +374,7 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
         const waits = ch.messages.filter((m) => m.state === "held" || m.state === "queued");
         // An agent's message that was handed over shows that nothing older is held: a release lets all go. A task is kept as delivered also on hold.
         if (ch.messages.length >= MESSAGES_SHOWN && !ch.messages.some((m) => m.sender !== "you" && m.kind !== "brief" && m.state === "delivered")) return bad(`More may be held than the ${MESSAGES_SHOWN} messages this phone can read, and all would go. Release them on ${g.desktop}.`);
-        const reach = (m: Message, o: One) => { const r = m.recipient.toLowerCase(); return r === "all" ? o.name !== m.sender : r === o.name.toLowerCase() || (o.id === id && r === "lead"); };
+        const reach = (m: Message, o: One) => reaches(m, o, id);
         const all = everyone(id, ch.rows), to = all.filter((o) => waits.some((m) => reach(m, o))), lost = [...new Set(waits.filter((m) => !all.some((o) => reach(m, o))).map((m) => m.recipient))], hops = hopsOf(ch.messages);
         const block = unclear(to.filter((o) => o.id !== id).map((o) => o.name), ch.rows);
         if (block) return bad(block);
@@ -384,15 +409,17 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
       }
       case "stop-all": {
         const [jobs, busy] = [await readJobs(), [ch.main, ...helpersOf(ch.rows)].filter((r) => r.status === "running")];
-        const next = await restarts(busy.flatMap((r) => (r.session_id ? [{ id: r.session_id, name: r.name }] : [])), ch);
+        const next = await restarts(busy.flatMap((r) => (r.session_id ? [{ id: r.session_id, name: r.name }] : [])), ch, chat, g.desktop);
+        if (!next.ok) return next;
         const were = jobs.ok ? busy.flatMap((r) => jobs.value[r.session_id ?? ""] ?? []) : [];
         return ok({
-          target: `${id} stop`, seal: "stop",       // everyone is everyone: who that is may change, and a stop never waits for it
+          target: `${id} stop`, seal: "stop",       // everyone is everyone: who that is may change, and only whom it starts has to be known
+          runs: next.value.runs, starts: next.value.starts, opens: next.value.opens, first: next.value.first,
           cares: [
             busy.length ? `Asked to stop: ${busy.map((r) => r.name).join(", ")}.` : "Nobody seems to work now. Whoever does by then is asked to stop.",
-            ...next.cares,
+            ...next.value.cares,
           ],
-          prompts: next.prompts,
+          prompts: next.value.prompts,
           send: async () => {
             const got = await call<{ stopped: number }>("POST", "channel/stop", (b) => typeof b.stopped === "number", { session_id: id });
             return got.ok ? ok({ notes: [got.value.stopped ? `${count(got.value.stopped, "agent")} asked to stop. ${got.value.stopped === 1 ? "It has" : "They have"} stopped once the list says so.` : "Nobody was working."] }) : got;
@@ -427,23 +454,28 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
   }
 
   /** One turn, by its own id, so it works with the Experimental switch off too. */
-  async function buildStop(ask: Extract<Ask, { do: "stop" }>): Promise<TeamResult<Parts>> {
+  async function buildStop(ask: Extract<Ask, { do: "stop" }>, desktopName: string): Promise<TeamResult<Parts>> {
     if (!isId(ask.who.id) || !isId(ask.job)) return bad("not a turn id");
     const jobs = await readJobs();
     if (!jobs.ok) return jobs;
     const now = jobs.value[ask.who.id];
     if (now !== ask.job) return moved(now ? "Another turn runs there now." : "It has ended already.");
-    // Only to say what may follow. A stop goes through whatever of it can't be read, and whatever changes in it.
-    const ch = await readChannel(ask.who.id), next = await restarts([ask.who], ch.ok ? ch.value : null, !ch.ok && ch.problem.kind === "off");
+    const ch = await readChannel(ask.who.id);
+    if (!ch.ok && ch.problem.kind !== "off") return ["desktop", "invalid", "uncertain"].includes(ch.problem.kind) ? no({ kind: "blocked", message: `Not stopped. It couldn't be read who starts after it, or whether messages are on hold. Try again, or stop it on ${desktopName}.` }) : ch;
+    const chat = await readBrief(ch.ok ? ch.value.chat : ask.who.id);
+    if (!chat.ok) return chat;
+    const got = await restarts([ask.who], ch.ok ? ch.value : null, chat.value, desktopName);
+    if (!got.ok) return got;
+    const next = got.value;
     return ok({
-      target: `${ask.who.id} stop`, seal: ask.job, prompts: next.prompts,
+      target: `${ask.who.id} stop`, seal: ask.job, prompts: next.prompts, runs: next.runs, starts: next.starts, opens: next.opens, first: next.first,
       cares: [...(ask.who.name === "main" ? ["Its helpers go on."] : []), ...next.cares],
       send: async () => { const got = await desktop.stop(ask.job); return got.ok ? ok({ notes: [`${ask.who.name} was asked to stop. It has stopped once the list says so.`] }) : got; },
       landed: async () => { const j = await readJobs(); return j.ok ? ok(!Object.values(j.value).includes(ask.job)) : j; },
     });
   }
 
-  const blockedBy = (p: Parts): string | null => { for (const c of p.starts ?? []) { const why = guard(nodeId, c); if (why) return why; } return null; };
+  const blockedBy = (p: Parts): string | null => { for (const c of p.starts ?? []) { const why = guard(nodeId, c); if (why) return p.first ? `Not stopped, because this can start work again. ${why} ${p.first}` : why; } return null; };
   async function prepare(at: At, ask: Ask): Promise<TeamResult<Plan>> {
     if (over) return moved(ENDED);
     if (!isId(at.chatId)) return bad("not a chat id");
@@ -452,7 +484,7 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
       const who = await enter("admin");
       if (!who.ok) return who;
       name = who.value.name;
-      parts = await buildStop(ask);
+      parts = await buildStop(ask, name);
     } else {
       const g = await ground(at);
       if (!g.ok) return g;
@@ -494,7 +526,8 @@ export function createTeamClient({ link, desktop, guard, folder = async () => nu
       const now = await prepare(plan.at, plan.ask);
       if (!now.ok) return now;
       if (now.value.seal !== plan.seal || (now.value.needsFree && !plan.needsFree)) return moved("Something about it changed since you looked.");
-      const p = inside.get(now.value)!, why = blockedBy(p);
+      const p = inside.get(now.value)!, seen = inside.get(plan)!.opens ?? [], why = blockedBy(p);
+      if (p.opens?.some((x) => !seen.includes(x))) return moved("What can start after this stop changed since you looked, so it wasn't sent. Look at it again.");
       if (why) return no({ kind: "blocked", message: why });
       if (over) return moved(ENDED);
       inside.set(plan, p);                                  // what was there right before it went, for `find`

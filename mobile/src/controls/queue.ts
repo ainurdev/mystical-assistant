@@ -223,6 +223,8 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
         () => "This is the order now. The move may yet arrive.");
     },
     async stop(item) {
+      // Its end is reported to main and can start it. That is checked in one place, the Agents tab, where the chat's own Stop leads too.
+      if (chat.origin === "helper") return put({ note: { tone: "warn", text: "Not stopped from here: a helper's end can start the main agent. Close this and press Stop beside the message, which shows that first." } });
       await write(item, () => controls.cancelQueued(chat, item), (v) => ({ list: v.queue, note: v.done ? { tone: "plain", text: v.queue.paused || !waitingIn(v.queue).length ? "Asked to stop." : "Asked to stop. What waits can start when it has ended." } : { tone: "warn", text: "It wasn't stopped. It may not have been running." } }),
         (q) => (has(q, item.id)?.status === "running" ? "It's still running. The stop may yet arrive." : "It isn't running now."));
     },

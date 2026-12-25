@@ -2,6 +2,7 @@
    The Agents tab's parts on the app's own link, controls, folder pins and lists, put together as App.tsx does, over every
    sample desktop's mock at once as in dev/mock.tsx. The rules of each ask are contract/team's own checks. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { addBackground } from "../../../contract/backgroundControls/mock.ts";
 import { BUTLER_IDS, withButlers } from "../../../contract/butler/index.ts";
@@ -25,7 +26,7 @@ import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
 import { addTeam, HELPERS, STUDIO } from "../../../contract/team/mock.ts";
 import { ENDING_CHATS, withEndings } from "../../../contract/turnOutcomes/mock.ts";
-import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
+import { createMystical, withholdReceived, type Chat, type NodeLink, type QueueItem } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createDesk, createTeamClient, heldOf, type Ask, type Board, type TeamClient, type TeamResult } from "../../../shared/team/index.ts";
 import { createPhoneControls } from "../controls/phone.ts";
@@ -124,6 +125,85 @@ test("a turn of main in a worktree doesn't start through that desktop's queue, a
   val(await c.commit(await plan(c, BOOKS, { do: "message", to: { id: HELPERS.tables, name: "Tables" }, text: "Go on." }), YES));
   assert.deepEqual(there.reached.map((r) => r.who), ["Tables"]);
   assert.deepEqual(k.carried, [[IDS.shortChat, HELPERS.tables]]);
+});
+
+/** Tests works in the basket's team, and main there in a worktree. */
+const stopTests = async (c: TeamClient): Promise<Ask> => ({ do: "stop", who: { id: HELPERS.tests, name: "Tests" }, job: val(await c.open(BASKET)).jobs![HELPERS.tests]! });
+
+test("a stop whose report would start an idle main in a worktree isn't sent; on hold it is, and nothing starts", async () => {
+  const k = await setup(), c = k.teamOn(S), there = k.there(S), one = await stopTests(c);
+  for (const ask of [one, { do: "stop-all" }] as Ask[]) assert.match(why(await c.prepare(BASKET, ask)), /^blocked: Not stopped.*worktree of its own.*Hold the messages first.*Or stop on Studio/);
+  assert.deepEqual([k.sent(), there.config(IDS.longChat).held], [[], false], "nothing is held for you either");
+  val(await c.commit(await plan(c, BASKET, { do: "hold" }), YES));
+  const ready = await plan(c, BASKET, one);
+  assert.deepEqual(ready.runs, []);
+  val(await c.commit(ready, YES));
+  assert.deepEqual([there.reached, there.config(IDS.longChat).held, there.messages(IDS.longChat).at(-1)!.state], [[{ how: "stop", who: "Tests", text: "" }], true, "held"]);
+  // The report that waits is held to the folder again at its release.
+  assert.match(why(await c.prepare(BASKET, { do: "release", seen: heldOf(there.messages(IDS.longChat)) })), /^blocked: .*worktree of its own/);
+});
+
+test("a stop whose report goes into a busy main's turn is sent, and not once that main is idle or held", async () => {
+  const k = await setup(), c = k.teamOn(S);
+  k.world.desktop(S).sendThere(IDS.longChat, "Work on.");
+  const one = await stopTests(c), ready = await plan(c, BASKET, one);
+  assert.deepEqual(ready.runs.map((r) => [r.name, r.when]), [["main", "into"]]);
+  k.controls.moved({ nodeId: S, chatId: IDS.longChat });
+  assert.match(why(await c.commit(ready, YES)), /^blocked: Not stopped.*another agent or login/);
+  assert.deepEqual(k.sent(), []);
+  const u = await setup(), d = u.teamOn(S);
+  u.world.desktop(S).sendThere(IDS.longChat, "Work on.");
+  val(await d.commit(await plan(d, BASKET, await stopTests(d)), YES));
+  assert.deepEqual(u.there(S).reached.map((r) => [r.how, r.who]), [["stop", "Tests"], ["steer", "main"]]);
+});
+
+test("a helper's own chat has no second way to stop it: its queue row sends nothing, and the review also works with helpers off", async () => {
+  const k = await setup(), c = k.teamOn(S), chat = { id: HELPERS.tests, project: "/shop", origin: "helper" } as Chat, q = k.controls.queue(S, chat);
+  await q.stop({ id: "row", status: "running", text: "x", can: ["cancel"], automatic: false } as unknown as QueueItem);
+  assert.match(q.get().note!.text, /Not stopped from here/);
+  assert.deepEqual(k.sent(), []);
+  assert.match(readFileSync(new URL("./App.tsx", import.meta.url), "utf8"), /stop: \(now\) => \(now\.chat\?\.origin === "helper" \? \(\) => nav\.openDetail\(TEAM_TAB\) : null\)/);
+  k.world.desktop(S).experimental = false;
+  const b = val(await c.open({ chatId: HELPERS.tests })), job = b.jobs![HELPERS.tests]!;
+  assert.deepEqual([b.team.state, b.chat!.origin], ["off", "helper"], "what TeamDetail offers its own Stop by");
+  const ready = await plan(c, { chatId: HELPERS.tests }, { do: "stop", who: { id: HELPERS.tests, name: "Tests" }, job });
+  assert.deepEqual([ready.runs, ready.cares], [[], []], "nothing is reported there then");
+  val(await c.commit(ready, YES));
+  assert.deepEqual(k.sent(), [`S run/${job}/interrupt`]);
+});
+
+test("a stop that lets the next queued prompt run is held to the folder and the holds, and a paused queue to neither", async () => {
+  const k = await setup(), c = k.teamOn(S), desk = k.world.desktop(S), tree = k.projects.get(S)!.repos.get("/shop")!.trees.find((t) => t.path !== "/home/you/work/shop")!.path;
+  desk.sendThere(IDS.shortChat, "Work on."); desk.queueThere(IDS.shortChat, "And then this.");
+  const one: Ask = { do: "stop", who: { id: IDS.shortChat, name: "main" }, job: val(await c.open(BOOKS)).jobs![IDS.shortChat]! };
+  const seen = await plan(c, BOOKS, one);
+  assert.deepEqual([seen.runs.map((r) => [r.name, r.when]), seen.prompts.map((p) => p.text)], [[["main", "turn"]], ["And then this."]]);
+  desk.queueThere(IDS.shortChat, "One nobody saw.");
+  assert.match(why(await c.commit(seen, YES)), /^changed: What can start after this stop changed/);
+  k.flow.why = "A flow has this chat.";
+  assert.match(why(await c.prepare(BOOKS, one)), /^blocked: Not stopped.*A flow has this chat\. Pause the queue of main/);
+  k.flow.why = null;
+  const ready = await plan(c, BOOKS, one);
+  k.projects.get(S)!.moveChat(IDS.shortChat, tree);
+  assert.match(why(await c.commit(ready, YES)), /^blocked: Not stopped.*Pause the queue of main/);
+  assert.deepEqual(k.sent(), []);
+  desk.pauseQueue(IDS.shortChat, true); k.flow.why = "A flow has this chat.";
+  const quiet = await plan(c, BOOKS, one);
+  assert.deepEqual([quiet.runs, quiet.prompts], [[], []]);
+  val(await c.commit(quiet, YES));
+  assert.equal(k.sent().length, 1); assert.match(k.sent()[0]!, /interrupt$/);
+  k.clock.step(5000);                                        // a stopped turn ends a moment later
+  const last = desk.turnsOf(IDS.shortChat).at(-1)!;
+  assert.equal(last.prompt, "Work on.", "nothing that waited ran"); assert.notEqual(last.status, "running");
+});
+
+test("the review names the folder a turn starts in, and the one its commands last ran in as that", async () => {
+  const k = await setup(), last = "/home/you/work/.worktrees/shop/elsewhere", link: NodeLink = { async request(r) {
+    const got = await k.world.link.request(r), b = got.body as { session?: object };
+    return r.path.includes("session/brief") && b.session ? { ...got, body: { ...b, session: { ...b.session, work_cwd: last } } } : got;
+  } }, c = createTeamClient({ link, desktop: createMystical({ link, pairing: k.world.pairing }).desktop(S), guard: () => null });
+  const [run] = (await plan(c, BOOKS, { do: "message", to: { id: IDS.shortChat, name: "main" }, text: "x" })).runs;
+  assert.deepEqual([run!.folder, run!.last], [k.projects.get(S)!.folderOf(IDS.shortChat, val(await c.open(BOOKS)).chat!.project), last]);
 });
 
 test("a lost reply is one message, and only a look follows it", async () => {

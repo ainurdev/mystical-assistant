@@ -60,7 +60,7 @@ export const runWords = (r: Runs, desktop: string): string => [
   r.when === "into" ? "Works now, and gets it into its running turn. If that can't take it, it starts another." : "Doesn't work now, and starts a turn for it. With its own queue paused, it waits there.",
   `${cap(r.agent)}, ${r.account === null ? "login not told" : r.account ? `login “${r.account}”` : r.away ? "that machine's own login" : `${desktop}'s own login`}.`,
   `Mode: ${modeName(r.mode)}.`, r.away ? "Its turns run on another machine, in a folder there, by that machine's Git setting." : `${gitWords(r.git)}.`,
-  ...(r.away ? [] : [r.folder ? `Works in ${r.folder} on ${desktop}.` : `${desktop} doesn't say in which folder.`]), toolsWords(r.toolsOff),
+  ...(r.away ? [] : [r.folder ? `Its turns start in ${r.folder} on ${desktop}.` : `${desktop} doesn't say in which folder.`, ...(r.last ? [`Its commands last ran in ${r.last}.`] : [])]), toolsWords(r.toolsOff),
 ].join(" ");
 export const toolsWords = (off: readonly string[] | null): string => (off === null ? "Tools: not told." : off.length ? `Tools switched off: ${off.join(", ")}.` : "No tool is switched off.");
 /** The yes of its own, for a plan with `needsFree`. */

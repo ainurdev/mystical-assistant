@@ -65,6 +65,8 @@ test("a teammate's words reach their own page only", async () => {
   assert.deepEqual((page.body as { turns: unknown[] }).turns, [], "the app's own link still withholds it");
   const s = await k.desktops.sessions.session(S, chat); await breathe();
   assert.ok(!JSON.stringify(s.getSnapshot()).includes("Firing "));
+  // So there is no passage in it to explain or translate, nor a gate to ask through (WithAside).
+  assert.deepEqual([s.getSnapshot().received, s.record().turns, s.record().stored], ["team", [], []]);
   await k.shares.review(S, { id: TEAM_CHAT, title: "x" });
   assert.equal(k.room().review?.slot?.k, "no", "a teammate's chat isn't counted as yours");
   await k.desktops.sessions.suspend();

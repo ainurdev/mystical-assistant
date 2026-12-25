@@ -188,7 +188,7 @@ function Review({ client, desk, machine, chatId, first, ask, draft, onBack, onSe
       {p.runs.map((r) => <Fact key={r.id} label={r.name === "main" ? "Main agent" : r.name} value={runWords(r, desktop)} tone={p.needsFree && p.runs.length === 1 ? "care" : undefined} />)}
       {p.prompts.map((x, i) => <Fact key={i} label={x.head} value={promptWords(x)} tone={isEnding(ask) ? "care" : undefined} />)}
       {quiet.includes(ask.do) && <Note>No agent starts working because of this.</Note>}
-      <Note>{ask.do === "stop-all" ? `Whoever works in this chat on ${desktop} when it arrives is asked to stop. What can start after it may have changed by then.` : ask.do === "stop" ? `Only the turn that runs now is stopped. What can start after it may have changed by then.` : `${desktop} is read once more when you press, and nothing is sent if this has changed.`}</Note>
+      <Note>{ask.do === "stop-all" ? `Whoever works in this chat on ${desktop} when it arrives is asked to stop. If more can start after it by then than this page says, it isn't sent.` : ask.do === "stop" ? `Only the turn that runs now is stopped. If more can start after it by then than this page says, it isn't sent.` : `${desktop} is read once more when you press, and nothing is sent if this has changed.`}</Note>
     </Page>
   );
 }

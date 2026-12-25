@@ -155,7 +155,7 @@ test("all is the team that was seen, idle ones too", async () => {
   assert.deepEqual(t.posts(), []);
 });
 
-test("what the app holds starts no agent, also when it is held at the last moment; a stop goes through", async () => {
+test("what the app holds starts no agent, also when it is held at the last moment; a stop asks for whom it starts, and a hold for nobody", async () => {
   let why: string | null = "A flow waits here.";
   const t = setup({ guard: (_n, c) => (c === HELPERS.tests ? why : null) });
   assert.equal(kind(await t.client.prepare(long, { do: "message", to: tests, text: "x" })), "blocked");
@@ -168,7 +168,7 @@ test("what the app holds starts no agent, also when it is held at the last momen
   val(await t.client.commit(val(await t.client.prepare(long, { do: "stop", who: tests, job: b.jobs![HELPERS.tests]! })), YES));
   val(await t.client.commit(val(await t.client.prepare(long, { do: "stop-all" })), YES));
   val(await t.client.commit(val(await t.client.prepare(long, { do: "hold" })), YES));
-  assert.equal(t.asked.length, n);
+  assert.deepEqual([...new Set(t.asked.slice(n))], [IDS.longChat], "main, who hears of it, and never the one that is stopped");
 });
 
 test("hold, change, drop and release act on the messages that were read", async () => {
