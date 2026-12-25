@@ -138,8 +138,9 @@ export class MockShares {
     this.put({ id: "s-job", kind: "session", title: JOB_PROMPT, from: PEOPLE.sam, sent: T0 + 2400, chat: hex(3), meta: { project: "/shop", repo: "sample/shop", branch: "from-you/you-are-an-invented-reviewer", turns: 4, pictures: 0, code: true, thread: THREADS.job },
       relation: "back", new_turns: 1, yours: { id: "4".padStart(32, "d"), title: JOB_PROMPT } }, [{ prompt: "Look at the totals again", events: [{ type: "text", text: "They hold." }] }]);
     this.put({ id: "p-curve", kind: "picture", title: "The curve", from: PEOPLE.otherSam, sent: T0 + 1800, file: "curve.png", meta: { name: "curve.png", bytes: 482_113 } });
+    this.put({ id: "p-job", kind: "picture", title: `${JOB_PROMPT} · screenshot`, from: PEOPLE.sam, sent: T0 + 1500, file: "totals.png", meta: { name: "totals.png", bytes: 30_720 } });
     this.put({ id: "f-setup", kind: "file", title: "setup.sh", from: PEOPLE.alex, sent: T0 + 1200, file: "setup.sh", note: "Just run it", opened: true, meta: { name: "setup.sh", bytes: 2100 } });
-    this.receiving = [{ id: "s-next", title: "Glaze tests", from: "Alex Kim", stage: "download", pct: 40 }];
+    this.receiving = [{ id: "s-next", title: "Glaze tests", from: "Alex Kim", stage: "download", pct: 40 }, { id: "s-job-2", title: JOB_PROMPT, from: "Sam Lee", stage: "filing", pct: 95 }];
     const thread = THREADS.own, to = (id: string, who: Someone, more: Row): Row => ({ id, kind: "session", title: own?.chat.title ?? "Your chat", note: null, meta: { turns: 1, pictures: 0, code: false, thread }, from: { id: uuid("d"), name: "You" }, to: who,
       sentAt: iso(T0 - 3600), deliveredAt: null, openedAt: null, continuedAt: null, dismissedAt: null, expiresAt: null, files: [], ...more });
     this.outbox = [

@@ -251,7 +251,7 @@ test("a waiting share says that what it holds can still change, and a received o
   assert.match(sayOnDesktop(kiln, "Studio").map((x) => x.text).join(" "), /changes files there.*runs its scripts with your rights/);
   assert.match(sayOnDesktop(file, "Studio")[0]!.text, /nothing sure about what is in it.*code that runs/);
   assert.match(sayCopy("Sam Lee", "Studio"), /isn't asked by you.*isn't told/);
-  assert.equal(sayEntry(room(), "Studio"), "4 shares for you");
+  assert.equal(sayEntry(room(), "Studio"), "5 shares for you");
 });
 
 test("which press does what at the desktop, by its own code, and the screen says it before the press", async () => {

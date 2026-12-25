@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Modal, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  ago, apart, isBusy, KIND, n, nameGot, nameSent, peopleOf, sayComing, sayFacts, sayOnDesktop, sayOpen, sayRead, sayRelation, sayReview, saySent, saySentMore, sayTag, sentOf,
+  ago, apart, isBusy, KIND, n, nameComing, nameGot, nameSent, peopleOf, sayComing, sayFacts, sayOnDesktop, sayOpen, sayRead, sayRelation, sayReview, saySent, saySentMore, sayTag, sentOf,
   type GotName, type OwnChat, type Person, type Received, type Room, type Sent, type SentName, type TeamShares,
 } from "../../../shared/teamShares/index.ts";
 import { useHold } from "../chatLinks/holds";
@@ -36,7 +36,7 @@ function BeforeRead({ desktop }: { desktop: string }) {
 
 function List({ room, desktop, who, now, onRead, onOpen }: { room: Room; desktop: string; who: Who; now: number; onRead: () => void; onOpen: (v: View_) => void }) {
   const { c } = useLook(), list = room.list?.value ?? null, fresh = list?.inbox.filter((r) => !r.opened && !r.continued) ?? [], seen = list?.inbox.filter((r) => r.opened || r.continued) ?? [];
-  const names = nameSent(list?.sent ?? [], room.sources, desktop), came = list && nameGot(list, room, desktop);
+  const names = nameSent(list?.sent ?? [], room.sources, desktop), came = list && nameGot(list, room, desktop), coming = nameComing(list?.coming ?? []);
   const tones = { ok: c.ok, warn: c.warn, err: c.err, plain: c.txm };
   const got = (r: Received, i: number) => <Row key={r.id} first={!i} mark={sayTag(r)} tone={r.relation === "back" ? c.purple : c.acc} label={came!.get(r)!.label} sub={`${KIND[r.kind]} from ${who(r.from)}, ${ago(r.sentAt, now)}`} onPress={() => onOpen({ k: "got", id: r.id })} />;
   return (
@@ -49,7 +49,7 @@ function List({ room, desktop, who, now, onRead, onOpen }: { room: Room; desktop
       {!!list?.odd && <Care>{`${list.odd === 1 ? "One entry" : `${list.odd} entries`} can't be read by this app and ${list.odd === 1 ? "isn't" : "aren't"} shown. ${desktop} has all of them.`}</Care>}
       {list && (
         <>
-          {!!list.coming.length && <><Label>Coming in</Label><Group>{list.coming.map((x, i) => <Row key={x.id} first={!i} label={x.title} sub={sayComing(x, who)} />)}</Group></>}
+          {!!list.coming.length && <><Label>Coming in</Label><Group>{list.coming.map((x, i) => <Row key={x.id} first={!i} label={coming[i]!} sub={sayComing(x, who)} />)}</Group></>}
           <Label>For you</Label>
           {fresh.length ? <Group>{fresh.map(got)}</Group> : <Note>Nothing is waiting for you.</Note>}
           {!!seen.length && <><Label>{`Opened on ${desktop}`}</Label><Group>{seen.map(got)}</Group></>}
