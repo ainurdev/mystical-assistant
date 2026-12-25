@@ -12,8 +12,11 @@
  * And what it never does to a checkout: at 89bc66d1 no write to files, the index, a commit or a remote is held to what
  * was looked at here (contract/git/effects.json), so none leaves. The two checked ones that are proposed (shared/git and
  * shared/files, proposed.ts) only the sample desktops have, and only `unreleased` lets them through.
+ *
+ * And of the bell: marking read can't be taken back there, so it leaves only with the numbers a person looked at. The
+ * route's other form, `all`, would take notices nobody saw (shared/notices).
  */
-import type { NodeLink } from "../../../shared/node/index.ts";
+import type { LinkRequest, NodeLink } from "../../../shared/node/index.ts";
 
 const NEVER = /^\/*node\/+api\/+(?:acp\/+agents|accounts|state|rivendell\/+devices)(?![\w-])/i;
 /** Under git, files and github, what a POST may be: asking the remote after a person's yes, a drafted message, and a worktree (shared/projects). */
@@ -25,10 +28,19 @@ function refused(path: string, method: string, unreleased: boolean): boolean {
   return NEVER.test(bare) || (method !== "GET" && WRITES.test(bare) && !MAY.test(bare) && !(unreleased && SAFE.test(bare)));
 }
 
+/** Marking the bell read without a list of numbers. */
+function sweeps(r: LinkRequest): boolean {
+  let bare: string;
+  try { bare = decodeURIComponent(new URL(r.path, "http://desktop.invalid").pathname); } catch { return true; }
+  if (r.method === "GET" || !/^\/*node\/+api\/+notices(?![\w-])/i.test(bare)) return false;
+  const b = (typeof r.body === "object" && r.body !== null ? r.body : {}) as { op?: unknown; ids?: unknown };
+  return "all" in b || (b.op === "read" && !(Array.isArray(b.ids) && b.ids.length > 0 && b.ids.every((x) => Number.isSafeInteger(x) && x > 0)));
+}
+
 /** Give this one to everything that talks to a desktop. `unreleased`: only src/dev/ has it. */
 export function quietLink(link: NodeLink, unreleased = false): NodeLink {
   const off = () => Promise.reject(Object.assign(new Error("this app doesn't ask that"), { code: "not_sent" }));
-  const made: NodeLink = { request: (r) => (refused(r.path, r.method, unreleased) ? off() : link.request(r)) };
+  const made: NodeLink = { request: (r) => (refused(r.path, r.method, unreleased) || sweeps(r) ? off() : link.request(r)) };
   if (link.bytes) made.bytes = (r) => (refused(r.path, "GET", unreleased) ? off() : link.bytes!(r));
   return made;
 }

@@ -10,6 +10,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useState } from "react";
 import { LogBox } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+import { addAutomations, demoAutomations } from "../../../contract/automations/mock.ts";
 import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
@@ -23,6 +24,7 @@ import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
+import { addNotices } from "../../../contract/notices/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addComputers } from "../../../contract/computerStatus/mock.ts";
@@ -79,6 +81,11 @@ demoCopyMove(world, projects);
 addDeviceRuns(world);
 for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.projects.map((p) => [p, gitRepoOf(p)]));
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
+/** Studio's and Laptop's have one id. The folders are those of the projects' mock, so its switches count here too. */
+const autos = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])));
+const studioAutos = autos.get(IDS.studio)!;
+/** Last: the automations' mock answers this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
+const bell = addNotices(world, undefined, { team: TEAM_CHAT, hosted: RUNS.done }).get(IDS.studio)!;
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** One is open at Studio already, in a window there. The first of each desktop has the same id. */
@@ -124,8 +131,8 @@ async function keepChats(on: boolean): Promise<void> {
 
 /** Replies to lose, once each. */
 const armed = new Set<string>();
-/** Asks for a chat's mode; nothing is saved by it. */
-const onlyReads = (r: { path: string; body?: unknown }) => r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1;
+/** Asks for a chat's mode, or for the next times of a schedule; nothing is saved by it. */
+const onlyReads = (r: { path: string; body?: unknown }) => r.path.endsWith("automations/preview") || r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1;
 
 function Tools() {
   const { c } = useLook();
@@ -202,6 +209,13 @@ function Tools() {
         <PickRow kind="switch" label="The basket rules drive Studio" on={computer.holder?.chatId === IDS.longChat} onPress={act(() => { if (computer.holder) computer.turnEnds(); else { computer.allow(IDS.longChat, ["Pretend Sheets"]); computer.drive(IDS.longChat, "Split the basket rules"); } })} />
         <PickRow kind="switch" label="Press Esc at Studio" on={false} onPress={act(() => computer.stopThere())} />
         <PickRow kind="switch" label="Studio refuses to tell its load" on={load.status === 403} onPress={act(() => { load.status = load.status === 403 ? 200 : 403; })} />
+        {lose("Lose the reply to the next change of an automation or a wait", /automations\/(save|toggle|delete|run|try|test|script)$|sessions\/[^/]+\/wait$/)}
+        <PickRow kind="switch" label="In 15 seconds, someone changes 'Morning look' at Studio" on={false} onPress={() => { setTimeout(() => studioAutos.change("a00000000001", { prompt: "Changed at the desktop." }), 15_000); }} />
+        <PickRow kind="switch" label="The reading list waits for the basket rules" on={studioAutos.waits.some((w) => w.chat === IDS.shortChat && w.on)} onPress={act(() => studioAutos.waitOn(IDS.shortChat, IDS.longChat, "Split the basket rules", "merge the list"))} />
+        {lose("Lose the reply to the next notices marked read", /api\/notices$/)}
+        <PickRow kind="switch" label="Someone reads Studio's bell" on={false} onPress={act(() => bell.mark(null))} />
+        <PickRow kind="switch" label="In 10 seconds, someone reads Studio's bell" on={false} onPress={() => { setTimeout(() => bell.mark(null), 10_000); }} />
+        <PickRow kind="switch" label="In 10 seconds, a new notice comes at Studio" on={false} onPress={() => { setTimeout(() => bell.add("done", IDS.editorChat), 10_000); }} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
@@ -219,6 +233,8 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-looks">{`Loads ${count(/\/sysinfo$/)}, computer use ${count(/\/computer$/)}, terminals attached ${terms.opens.length}, dev servers ${count(/api\/(servers?|logs|preview)\b/)}`}</Txt>
       <Label>Keys that reached Studio's terminals</Label>
       <Txt size={13} color={c.txm} testID="mock-keys">{[...shells.all.values()].filter((t) => t.keys.length).map((t) => `#${t.wire.id.slice(0, 4)} ${JSON.stringify(t.keys)} at ${t.sizes.map((x) => `${x.cols}x${x.rows}`).join(" ")}`).join("\n") || "None"}</Txt>
+      <Label>Agents that automations started at Studio</Label>
+      <Txt size={13} color={c.txm} testID="mock-started">{studioAutos.started.length ? studioAutos.started.map((s) => `${s.by}, in ${s.folder}`).join("\n") : "None"}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>

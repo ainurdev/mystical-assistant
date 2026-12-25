@@ -13,6 +13,7 @@ import { createEdits, createFilesClient, type FilesClient, type FileTarget } fro
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
+import { createNoticesBook, type NoticeProblem } from "../../../shared/notices/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
@@ -28,6 +29,7 @@ import { keepIn } from "../data/keep";
 import { quietLink, ruleless } from "../data/quiet";
 import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
+import { NoticesBell, NoticesSheet } from "../notices";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import { Body } from "../pairing/bits";
 import type { Parts } from "../parts";
@@ -39,6 +41,8 @@ import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
+import { createAutos } from "./autos";
+import { AutomationsTab } from "./Autos";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
 import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } from "./Panels";
@@ -53,7 +57,7 @@ import { shutOut } from "./work";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", DOCS_TAB, "devServers", "computer"].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "terminals", "git", "project", DOCS_TAB, "devServers", "computer", "automations"].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -116,11 +120,26 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     if (!w) works.set(id, w = { files: createFilesClient(link, id), git: createGitClient(link, id, { memory: gitMemory, ...(unreleased ? { proposed: unreleased.git } : {}) }) });
     return w;
   };
+  /** What runs by itself there. Its writes go over the guarded link like any other, and what holds a chat's prompts holds a run or a wait that would go on in it. */
+  const autos = createAutos({ link, contact: desktops.contact, onLost: () => void desktops.refresh(), mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting });
+  /** Each desktop's bell, as it was last read. In memory, and the only thing here that reads or marks notices. */
+  const notices = createNoticesBook(link);
+  /** Why this phone may not see that desktop's bell, by what anything here last heard of it. A machine's `trouble` comes from the same answer. */
+  const barred = (id: string): NoticeProblem | null => {
+    const { problem } = desktops.contact(id), level = desktops.level(id);
+    return problem && endsAccess(problem) ? problem : level && level !== "admin" ? { kind: "access", message: "" } : null;
+  };
   /** Words that are nowhere but in this phone's memory. */
-  const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
+  const wordsLost = (id: string): string | null => [
+    desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) && "Changes to files that you haven't saved there are lost.",
+    autos.desk.drafts(id).length && "Automations you were writing for it are lost.",
+  ].filter(Boolean).join(" ") || null;
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
+      autos.saw(id);
+      const bar = barred(id);
+      if (bar) notices.shut(id, bar);
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
       const { problem } = desktops.contact(id);
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
@@ -144,6 +163,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   const fresh = (id: string | null) => {
+    if (id === null) notices.forgetAll(); else notices.forget(id);
     placed.forget(id);
     checks.clear(id);
     computers.forget(id);
@@ -152,7 +172,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
     reports.forget(id);
     refs.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -210,6 +230,7 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
       const run = (state: string | null | undefined) => {
         clearInterval(timer);
         // The provider below has told the chats already: its listener is the older one.
+        if (state === "background") notices.rest();
         if (state === "background") checks.cut();
         if (state === "background") void node.disconnect?.().catch(() => {});
         if (state !== "active") return;
@@ -304,6 +325,8 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                 ? <DevServersTab at={at} desktops={desktops} controls={controls} checks={checks} reader={desktops.projects(at.ref.machine)} onOpenChat={nav.openChat} onTerminals={() => nav.openDetail("terminals")} />
                 : tab === "computer"
                 ? <ComputerTab at={at} desktops={desktops} controls={controls} checks={checks} looks={computers} />
+                : tab === "automations"
+                ? <AutomationsTab at={at} autos={autos} pins={pins} onOpenChat={nav.openChat} onBell={() => { if (!last.sheets.length) nav.openSheet({ k: "notifications" }); }} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
@@ -320,6 +343,11 @@ export function createApp({ node, streams, storage, picker, tools, unreleased }:
                   ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}>{load}<InScroller>{link}</InScroller></DesktopPanel>
                   : <Body><InScroller>{link}</InScroller>{load}</Body>;
               },
+              bell: (of, open) => <NoticesBell book={notices} of={of.filter((id) => desktops.level(id) === "admin" && !barred(id))} onPress={() => { if (!last.sheets.length) open(); }} />,
+              notifications: () => <NoticesSheet book={notices} machines={data.machines} start={nav.state.detail === "automations" ? nav.state.chat?.machine : prefs.machine} barred={barred}
+                // Its chat was looked up after the press: by now the sheet may be closed, or the desktop shut.
+                onOpenChat={(c) => { if (last.sheets.at(-1)?.k === "notifications" && !barred(c.machine)) nav.openChat(c); }}
+                onAttention={() => { nav.closeSheets(); if (nav.state.chat) nav.leave(nav.state.chat.machine); setPrefs({ ...prefs, tab: "attention" }); }} />,
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
                 archived={data.machines.some((m) => m.state === "online") && <Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>}

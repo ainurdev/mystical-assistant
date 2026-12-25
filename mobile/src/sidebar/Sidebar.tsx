@@ -5,7 +5,7 @@
    It stays mounted under a chat, so the list keeps its place. Each tab keeps its own. On a short
    screen, or with large text, everything above the list scrolls away with it: a phone on its side
    would otherwise have two rows left to read. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { FlatList, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { IconName } from "./icons";
@@ -34,7 +34,7 @@ export interface SidebarProps {
   onRefresh?: () => void;
   refreshing?: boolean;
   /** Which of the app's own sheets exist: a button without one isn't drawn. */
-  has?: { notifications?: boolean; machine?: boolean };
+  has?: { notifications?: boolean; bell?: (of: readonly string[], open: () => void) => ReactNode; machine?: boolean };
   titleRef?: RefObject<HostInstance | null>;
 }
 
@@ -111,7 +111,7 @@ export function Sidebar(p: SidebarProps) {
   const top = (
     <View>
       <MachineRow machines={data.machines} picked={scope.machine} onPick={(id) => set({ machine: id })} />
-      <Cap data={data} scope={scope} onSheet={onSheet} bell={!!p.has?.notifications} titleRef={p.titleRef} />
+      <Cap data={data} scope={scope} onSheet={onSheet} bell={!!p.has?.notifications} drawBell={p.has?.bell} titleRef={p.titleRef} />
       {machine && <ConnectionRow machine={machine} now={now} onPress={p.has?.machine ? () => onSheet({ k: "machine", id: machine.id }) : undefined} />}
       <Tabs tab={prefs.tab} counts={countsIn(data, scope)} onPick={(tab) => { setFind(""); set({ tab }); }} />
       <SearchRow find={find} onFind={setFind} onOptions={() => onSheet({ k: "options" })} onNew={() => onSheet({ k: "new" })} />
@@ -177,7 +177,7 @@ function MachineRow({ machines, picked, onPick }: { machines: Machine[]; picked:
 
 const said = (n: Counts) => [n.ask && `${n.ask} waiting on you`, n.done && `${n.done} finished`, n.work && `${n.work} working`].filter(Boolean).join(", ");
 
-function Cap({ data, scope, onSheet, bell, titleRef }: { data: SidebarData; scope: Scope; onSheet: (s: Sheet) => void; bell: boolean; titleRef?: RefObject<HostInstance | null> }) {
+function Cap({ data, scope, onSheet, bell, drawBell, titleRef }: { data: SidebarData; scope: Scope; onSheet: (s: Sheet) => void; bell: boolean; drawBell?: (of: readonly string[], open: () => void) => ReactNode; titleRef?: RefObject<HostInstance | null> }) {
   const { c, theme, scale, width, wordmark } = useLook();
   const machine = data.machines.find((m) => m.id === scope.machine), all = machine ? workspacesOf(machine) : [];
   const here = all.find((w) => w.id === scope.workspace) ?? null;
@@ -202,7 +202,8 @@ function Cap({ data, scope, onSheet, bell, titleRef }: { data: SidebarData; scop
         </Tap>
       )}
       <View style={{ flexDirection: "row" }}>
-        {bell && <IconButton icon="bell" label="Notifications" onPress={() => onSheet({ k: "notifications" })} />}
+        {bell && (drawBell?.(machine ? [machine.id] : data.machines.map((m) => m.id), () => onSheet({ k: "notifications" }))
+          ?? <IconButton icon="bell" label="Notifications" onPress={() => onSheet({ k: "notifications" })} />)}
         <IconButton icon="settings" label="Settings" onPress={() => onSheet({ k: "settings" })} />
       </View>
     </View>

@@ -32,6 +32,15 @@ test("no write to a checkout leaves, but a worktree, a drafted message and askin
   assert.doesNotMatch(made.slice(made.indexOf("export const production")), /unreleased/);
 });
 
+test("the bell is marked read only by the numbers of a list, whoever asks", async () => {
+  const sent: unknown[] = [], q = quietLink({ request: async (r) => { sent.push(r.body); return { status: 200, body: {} }; } }), post = (body: unknown, path = "/node/api/notices") => q.request({ nodeId: "a", method: "POST", path, body });
+  for (const body of [{ op: "read", all: true }, { op: "read", ids: [1], all: true }, { op: "read", ids: [1], all: false }, { op: "read" }, { op: "read", ids: [] }, { op: "read", ids: ["1"] }, { op: "read", ids: [1, null] }, { op: "read", ids: "1" }]) for (const path of ["/node/api/notices", "/node/api//notices", "/node/api/x/../notices?x=1", "/node/api/notice%73"]) await assert.rejects(post(body, path), { code: "not_sent" }, JSON.stringify(body));
+  assert.deepEqual(sent, []);
+  const fine = [{ op: "read", ids: [4, 3] }, { op: "prefs", patch: { quiet: { on: true } } }];
+  for (const body of fine) await post(body);
+  assert.deepEqual(sent, fine);
+});
+
 test("the app gives nobody the bare connection", () => {
   const app = readFileSync(new URL("../shell/App.tsx", import.meta.url), "utf8");
   assert.equal(app.match(/node\.link/g)!.filter(Boolean).length, 2, "once in a comment, once inside quietLink");

@@ -64,6 +64,8 @@ export interface Slots {
   settings: () => ReactNode;
   pairing: () => ReactNode;
   notifications?: () => ReactNode;
+  /** Draws the bell in the cap, for the desktops the sidebar shows. Without it a plain one stands there. */
+  bell?: (of: readonly string[], open: () => void) => ReactNode;
   /** A desktop's connection: its route, access and address. */
   machine?: (m: Machine) => ReactNode;
   /** How a new chat runs (model, permissions, attachments), beside its Start button. */
@@ -195,7 +197,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
   })();
 
   const covered = !!state.chat || !!sheet;
-  const has = { notifications: !!slots.notifications, machine: !!slots.machine };
+  const has = { notifications: !!slots.notifications, bell: slots.bell, machine: !!slots.machine };
   return (
     <PressedCtx.Provider value={pressed}>
       <StatusBar barStyle={theme.light ? "dark-content" : "light-content"} />
