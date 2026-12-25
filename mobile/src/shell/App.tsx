@@ -11,6 +11,7 @@ import { createEdits, createFilesClient, type FilesClient, type FileTarget } fro
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
+import { createLessons } from "../../../shared/lessons/index.ts";
 import { createNoticesBook, type NoticeProblem } from "../../../shared/notices/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, STARTS_KEY, type ProfilesClient } from "../../../shared/profiles/index.ts";
@@ -39,6 +40,8 @@ import { createAutos } from "./autos";
 import { AutomationsTab } from "./Autos";
 import { createFlows } from "./flowHub";
 import { FlowsTab, StartNote } from "./Flows";
+import { createLatch } from "./latch";
+import { LessonsTab } from "./Lessons";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
 import { FilesTab, GitTab } from "./Work";
@@ -51,7 +54,7 @@ import { shield } from "./shield";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", "flows", DOCS_TAB, "automations"].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", "flows", DOCS_TAB, "lessons", "automations"].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -118,6 +121,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const autos = createAutos({ link, contact: desktops.contact, onLost: () => void desktops.refresh(), mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting });
   /** Flows, reviews, goals and work lists. Prompts leave through `controls.begin`, and nothing that a desktop starts for them passes its holds. */
   const flows = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: node.pairing }).desktop(id), contact: desktops.contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: (n, c) => controls.trays.of(n, c).get().files.length });
+  /** Where a chat's lessons are, for a press. The lessons themselves are never asked for. */
+  const lessons = createLessons(link), learnLatch = createLatch(desktops.contact);
   /** Each desktop's bell, as it was last read. In memory, and the only thing here that reads or marks notices. */
   const notices = createNoticesBook(link);
   /** Why this phone may not see that desktop's bell, by what anything here last heard of it. A machine's `trouble` comes from the same answer. */
@@ -136,6 +141,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
       autos.saw(id);
       flows.saw(id);
+      // Here every look is a press already, so a desktop that is back needs no other one.
+      learnLatch.saw(id);
+      if (learnLatch.state(id) === "shut") lessons.forget(id); else learnLatch.enter(id);
       const bar = barred(id);
       if (bar) notices.shut(id, bar);
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
@@ -153,11 +161,12 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const fresh = (id: string | null) => {
     if (id === null) notices.forgetAll(); else notices.forget(id);
     placed.forget(id);
+    lessons.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); learnLatch.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -214,6 +223,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
         clearInterval(timer);
         // The provider below has told the chats already: its listener is the older one.
         if (state === "background") notices.rest();
+        if (state === "background") lessons.suspend();
         if (state === "background") void node.disconnect?.().catch(() => {});
         if (state !== "active") return;
         void desktops.refresh();
@@ -303,6 +313,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 ? <AutomationsTab at={at} autos={autos} pins={pins} onOpenChat={nav.openChat} onBell={() => { if (!last.sheets.length) nav.openSheet({ k: "notifications" }); }} />
                 : tab === "flows"
                 ? <FlowsTab at={at} flows={flows} onOpenChat={nav.openChat} />
+                : tab === "lessons"
+                ? <LessonsTab at={at} book={lessons} latch={learnLatch} level={desktops.level(at.ref.machine)} />
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />

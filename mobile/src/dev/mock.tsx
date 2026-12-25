@@ -21,6 +21,7 @@ import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
+import { addLessons } from "../../../contract/lessons/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
@@ -82,6 +83,8 @@ const studioAutos = autos.get(IDS.studio)!;
 const flows = addFlows(world)(IDS.studio);
 /** Last: the automations' mock answers this route too. Its teammate's chat and hosted run are the ones Studio lists already. */
 const bell = addNotices(world, undefined, { team: TEAM_CHAT, hosted: RUNS.done }).get(IDS.studio)!;
+/** After every other mock that has a chat's brief: theirs stands, and only what lessons need is filled in. */
+const lessons = addLessons(world).get(IDS.studio)!;
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
@@ -147,6 +150,7 @@ function Tools() {
         <PickRow kind="switch" label="Studio has this phone on its list" on={!!level}
           onPress={act(() => { if (level) studio.removeDevice(); else world.pairNow(IDS.studio, DEMO_PAIRING.studio.grant); })} />
         <PickRow kind="switch" label="Laptop lets this phone do everything" on={world.desktop(IDS.laptop).device?.level === "admin"} onPress={act(() => world.desktop(IDS.laptop).setLevel(world.desktop(IDS.laptop).device?.level === "admin" ? "work" : "admin"))} />
+        <PickRow kind="switch" label="Studio has lessons switched on" on={lessons.on} onPress={act(() => { lessons.on = !lessons.on; })} />
         <PickRow kind="switch" label="Attic server can't say a chat's mode" on={attic.lacks.has("session")} onPress={flip(attic.lacks, "session")} />
         {lose("Lose the reply to the next new chat", /api\/sessions$/)}
         {lose("Lose the reply to the next message", /api\/run$/)}

@@ -19,6 +19,7 @@ export const DETAIL_TABS: DetailTab[] = [
   { key: "project", icon: "layout-grid", label: "Project" },
   { key: "flows", icon: "history", label: "Work" },
   { key: "docs", icon: "book-open", label: "Docs" },
+  { key: "lessons", icon: "graduation-cap", label: "Lessons" },
   { key: "automations", icon: "timer", label: "Automations" },
   { key: "usage", icon: "gauge", label: "Usage" },
 ];
