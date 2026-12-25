@@ -27,6 +27,7 @@ import { samplePng } from "../../../contract/gallery/samples.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addNextSteps, rawStep } from "../../../contract/nextSteps/mock.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
+import { addViews, withViews } from "../../../contract/views/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
@@ -42,7 +43,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withDocs(withEndings(withButlerActivity(withEvents(withBoards(demoDesktops()))))), wake = withButlers(specs);
+const specs = withViews(withDocs(withEndings(withButlerActivity(withEvents(withBoards(demoDesktops())))))), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -76,6 +77,7 @@ butler.task(1).designs = TASK_DESIGNS;
 const gallery = addGallery(world).get(IDS.studio)!;
 addDocs(world);
 addReports(world);
+const kept = addViews(world).get(IDS.studio)!;
 demoChatManagement(world);
 demoCopyMove(world, projects);
 addDeviceRuns(world);
@@ -121,7 +123,7 @@ const clipboard: NonNullable<Parts["clipboard"]> = { async picture() { if (empty
 /** Replies to lose, once each. */
 const armed = new Set<string>();
 /** Asks for a chat's mode, a board or a design system; nothing is saved by it. */
-const onlyReads = (r: { path: string; body?: unknown }) => /chat\/design(-boards|-version|-system)?$/.test(r.path) || (r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1);
+const onlyReads = (r: { path: string; body?: unknown }) => /chat\/design(-boards|-version|-system)?$|chat\/views$/.test(r.path) || (r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1);
 
 function Tools() {
   const { c } = useLook();
@@ -160,6 +162,8 @@ function Tools() {
         {lose("Lose the reply to the next change on a Butler's board", /api\/butler\//)}
         <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
+        {lose("Lose the reply to the next change of a kept view", /view-save$|saved-views\/delete$/)}
+        <Txt testID="mock-views" size={13} color={c.txm} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{`Kept views Studio wrote or removed: ${kept.writes.length}`}</Txt>
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />

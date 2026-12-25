@@ -226,7 +226,7 @@ test("the caret: words stay apart, a selection is replaced, and an emoji isn't c
 
 test("the app drops pictures and pastes with each pairing and each refusal, and hands no address in a text to a drawing", () => {
   const read = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8"), app = read("./App.tsx");
-  assert.match(app, /boards\.saw\(id, null\); pictures\.forget\(id\); pasting\.forget\(id\); \}/);
+  assert.match(app, /boards\.saw\(id, null\); pictures\.forget\(id\); pasting\.forget\(id\);/);
   assert.match(app, /const fresh = [\s\S]{0,140}pictures\.forget\(id\);\s+pasting\.forget\(id\);/);
   assert.match(app, /<WithPictures pictures=\{pictures\} at=\{at\} desktop=\{[^}]*\} lets=\{lets\(at\.ref\.machine\)\}>/);
   assert.match(app, /createPictures\(\{ link \}\), pasting = createPasteDesk\(\{ link,/);

@@ -4,7 +4,7 @@ import type { Row } from "../../../shared/sessions/index.ts";
 
 export type ByRow = ReadonlyMap<string, readonly Picture[]>;
 const NONE: ByRow = new Map();
-const placeIn = (key: string): number => { const end = key.slice(key.lastIndexOf(":") + 1); return end === "p" ? -1 : Number(end); };
+const placeIn = (key: string): number => { const end = key.slice(key.lastIndexOf(":") + 1); return end === "p" ? -1 : parseInt(end, 10); };
 
 /**
  * By a row's key. A step's go to its Work row, which puts each under its own step once it is open. One whose event has

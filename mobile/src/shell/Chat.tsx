@@ -8,7 +8,7 @@ import { ChatReports, gateOf, type RenderText, type Reports } from "../chatRepor
 import { MessageSheet, targetOf, useStore, type PhoneControls, type QueueView } from "../controls";
 import type { Desktops } from "../data/desktops";
 import { HostedRun, SentRuns } from "../deviceRuns";
-import { ProjectDocs } from "../projectDocs";
+import { ProjectDocs, type DrawView } from "../projectDocs";
 import { ProjectDetail } from "../projects";
 import { draftInto } from "./docs";
 import { useChatSession } from "../sessions";
@@ -106,11 +106,11 @@ export function SessionTab({ at, above, of }: { at: ChatContext; above: ReactNod
 }
 
 /** The docs of the chat's project. `on` false takes the panel away at once, and with it the visit: it is never kept out of sight. */
-export function DocsTab({ on, at, book, trays, onDrafted }: { on: boolean; at: ChatContext; book: DocsBook; trays: PhoneControls["trays"]; onDrafted: () => void }) {
+export function DocsTab({ on, at, book, trays, onDrafted, drawView }: { drawView: DrawView; on: boolean; at: ChatContext; book: DocsBook; trays: PhoneControls["trays"]; onDrafted: () => void }) {
   const { c } = useLook(), { machine: nodeId, id } = at.ref, open = useChatSession(nodeId, id), { session } = open;
   const draft = useMemo(() => (session ? draftInto(session, () => trays.of(nodeId, id).get()) : undefined), [session, trays, nodeId, id]);
   if (!on) return null;
   if (!at.machine || !open.session || open.now.access === "unknown") return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said yet what this phone may read here.`}</Txt>;
   const { access, received, title } = open.now;
-  return <ProjectDocs book={book} machine={at.machine} chatId={id} chat={title} readable={!received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} />;
+  return <ProjectDocs book={book} machine={at.machine} chatId={id} chat={title} readable={!received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} drawView={drawView} />;
 }

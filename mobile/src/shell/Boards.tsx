@@ -20,7 +20,7 @@ export interface BoardsAt {
 /** The open chat, where its designs may be opened. Null: its rows stay plain. */
 const Here = createContext<{ id: string; title: string } | null>(null);
 
-function useReadable({ at, lets }: BoardsAt): { title: string } | null {
+export function useReadable({ at, lets }: Pick<BoardsAt, "at" | "lets">): { title: string } | null {
   const { session, now } = { now: null, ...useChatSession(at.ref.machine, at.ref.id) };
   return lets && session && now && !now.received && (now.access === "drive" || now.access === "read") ? { title: now.title || at.ref.title || "this chat" } : null;
 }
