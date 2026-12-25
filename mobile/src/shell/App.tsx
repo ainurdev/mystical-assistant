@@ -42,7 +42,7 @@ import { createFlows } from "./flowHub";
 import { FlowsTab, StartNote } from "./Flows";
 import { createLatch } from "./latch";
 import { LessonsTab } from "./Lessons";
-import { JobsSheet, JobsWays } from "./Rivendell";
+import { JobsSheet, JobsWays, TasksTab } from "./Rivendell";
 import { createRivendell } from "./rivendell";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
@@ -54,9 +54,9 @@ import { shield } from "./shield";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
-const DOCS_TAB = "docs";
+const DOCS_TAB = "docs", TASKS_TAB = "rivendell";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", "flows", DOCS_TAB, "lessons", "automations"].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", "flows", TASKS_TAB, DOCS_TAB, "lessons", "automations"].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -125,7 +125,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const flows = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: node.pairing }).desktop(id), contact: desktops.contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: (n, c) => controls.trays.of(n, c).get().files.length });
   /** Where a chat's lessons are, for a press. The lessons themselves are never asked for. */
   const lessons = createLessons(link), learnLatch = createLatch(desktops.contact);
-  /** A desktop's Rivendell jobs, read only while their sheet is open, and shut as soon as anything here hears that this phone may see less there. */
+  /** A desktop's Rivendell jobs, read only while their sheet is open, and a project's tasks, read only for a press. Both shut as soon as anything here hears that this phone may see less there. */
   const rivendell = createRivendell({ link, over: (l, id) => createMystical({ link: l, pairing: node.pairing }).desktop(id), contact: desktops.contact, onLost: () => void desktops.refresh() });
   /** Each desktop's bell, as it was last read. In memory, and the only thing here that reads or marks notices. */
   const notices = createNoticesBook(link);
@@ -196,6 +196,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     return [value, useCallback((next: T) => { setValue(next); void keep.save(key, next); }, [key])];
   }
 
+  /** That chat's Rivendell tab is what a person looks at, at this very moment: asked again after every wait. */
+  const tasksHere = (machine: string, id: string): boolean => last.chat?.machine === machine && last.chat.id === id && last.detail === TASKS_TAB && !last.sheets.length && AppState.currentState === "active";
+
   return function App() {
     const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook);
     const light = useColorScheme() === "light", theme = worn(look ?? toLook(null), light);
@@ -229,6 +232,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
         // The provider below has told the chats already: its listener is the older one.
         if (state === "background") notices.rest();
         if (state === "background") lessons.suspend();
+        if (state === "background") rivendell.tasks.book.suspend();
         if (state === "background") void node.disconnect?.().catch(() => {});
         if (state !== "active") return;
         void desktops.refresh();
@@ -307,6 +311,10 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 ? <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
                 : tab === DOCS_TAB
                 ? <DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} />
+                : tab === TASKS_TAB
+                ? <TasksTab on={nav.state.detail === TASKS_TAB && !nav.state.sheets.length} at={at} rivendell={rivendell} controls={controls} here={() => tasksHere(at.ref.machine, at.ref.id)}
+                    onDrafted={() => { if (tasksHere(at.ref.machine, at.ref.id)) nav.back(); }}
+                    onOpenChat={(chatId, nodeId) => { if (nodeId === at.ref.machine && tasksHere(nodeId, at.ref.id) && rivendell.tasks.state(nodeId) === "open") nav.openChat({ machine: nodeId, id: chatId }); }} />
                 : tab === "files"
                 ? <FilesTab at={at} desktops={desktops} controls={controls} client={worksOn(at.ref.machine).files} edits={edits} asked={asked?.chat === `${at.ref.machine}/${at.ref.id}` ? asked.file : null}
                     onAskedGone={(file) => setAsked((a) => (a?.file === file ? null : a))}

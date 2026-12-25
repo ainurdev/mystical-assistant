@@ -1,8 +1,8 @@
 /**
  * What the app shows of Rivendell on a paired desktop, over the app's one guarded connection. Pure.
  *
- * A desktop's jobs need as much access as reading its chats, and show less below full access. Each guard here is
- * a latch (latch.ts) with a connection that passes nothing while it isn't open. So:
+ * A desktop's jobs need as much access as reading its chats, and show less below full access; a project's tasks need
+ * full access. They are two guards, and neither reads anything for the other. Each is a latch (latch.ts) with a connection that passes nothing while it isn't open. So:
  *
  * - Lost access stays lost. Silence after it opens nothing, no request leaves meanwhile, and an answer from before counts no more.
  * - Another level than the one a person opened this with is another view: it ends, and reads again after a press.
@@ -11,6 +11,7 @@
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { problemOf, type DesktopClient, type Level, type LinkRequest, type LinkResponse, type NodeLink } from "../../../shared/node/index.ts";
 import { createRivendellJobsClient, type RivendellJobsClient } from "../../../shared/rivendellJobs/index.ts";
+import { createTasks, type TasksBook } from "../../../shared/rivendellTasks/index.ts";
 import { covers, createLatch, type Latch } from "./latch.ts";
 
 /** What a request heard about this phone there: it is out (a refusal, or another machine), or it has this much access and no more. */
@@ -109,6 +110,11 @@ export interface Rivendell {
     on(nodeId: string): RivendellJobsClient;
     gate(desktop: string, nodeId: string): Gate;
   };
+  tasks: Pick<Guard, "state" | "enter" | "subscribe" | "version"> & {
+    /** One for the app. It asks only what a person presses for. */
+    book: TasksBook;
+    gate(desktop: string, nodeId: string): Gate;
+  };
   /** Call when anything about that desktop changed. */
   saw(nodeId: string): void;
   /** Unpaired, or paired anew. */
@@ -126,12 +132,14 @@ export function createRivendell(o: RivendellOptions): Rivendell {
   const guards: Guard[] = [], tell = (id: string, h: Heard) => { for (const g of guards) g.hear(id, h); };
   const guard = (needs: Level, ended?: (id: string) => void): Guard => { const g = createGuard({ ...o, needs, tell, ended }); guards.push(g); return g; };
   const jobs = guard("work"), clients = new Map<string, { client: RivendellJobsClient; gone: boolean }>();
+  const tasks = guard("admin", (id) => book.forget(id)), over = new Map<string, DesktopClient>();
+  const book = createTasks({ link: tasks.link, desktop(id) { let d = over.get(id); if (!d) over.set(id, d = o.over(tasks.link, id)); return d; } });
   const why = (g: Guard, name: string, id: string, what: string, less: string): Gate => {
     const now = g.state(id), { desktop } = o.contact(id);
     if (now === "open") return { state: "open" };
     if (now === "ask") return { state: "ask", why: `What this phone may see on ${name} changed, or ${name} lets it in again. Nothing was read since.` };
     if (now === "new") return { state: "shut", why: `${name} hasn't said yet what this phone may see there.` };
-    return { state: "shut", why: g === jobs && desktop?.rights.level === "run" ? less : `${name} doesn't let this phone in now, so nothing of its ${what} is shown or asked.` };
+    return { state: "shut", why: desktop && !covers(desktop.rights.level, g === jobs ? "work" : "admin") ? less : `${name} doesn't let this phone in now, so nothing of its ${what} is shown or asked.` };
   };
   return {
     jobs: {
@@ -147,7 +155,11 @@ export function createRivendell(o: RivendellOptions): Rivendell {
         return c.client;
       },
     },
+    tasks: {
+      state: tasks.state, enter: tasks.enter, subscribe: tasks.subscribe, version: tasks.version, book,
+      gate: (name, id) => why(tasks, name, id, "Rivendell tasks", `Rivendell tasks need full access to ${name}, and this phone has less. Its owner can change that there, under Settings, Nodes.`),
+    },
     saw(id) { for (const g of guards) g.saw(id); },
-    forget(id) { const c = clients.get(id); if (c) c.gone = true; clients.delete(id); for (const g of guards) g.forget(id); },
+    forget(id) { const c = clients.get(id); if (c) c.gone = true; clients.delete(id); over.delete(id); for (const g of guards) g.forget(id); },
   };
 }

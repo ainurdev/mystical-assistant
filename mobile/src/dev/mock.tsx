@@ -30,9 +30,10 @@ import { addFlows } from "../../../contract/flows/mock.ts";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addRivendellJobs, demoRivendellJobs, JOBS } from "../../../contract/rivendellJobs/mock.ts";
+import { addTasks, TASK_BRANCH, TASK_CHATS, withTasks } from "../../../contract/rivendellTasks/mock.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
-import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import { addProjects, demoProjects, repoOf, treeOf } from "../../../contract/projects/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -41,7 +42,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withDocs(withEndings(withButlerActivity(withEvents(demoDesktops())))), wake = withButlers(specs);
+const specs = withDocs(withEndings(withButlerActivity(withEvents(withTasks(demoDesktops()))))), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -68,6 +69,10 @@ const places = demoProjects(), git = demoGit();
 /** Works where Git has changed files. */
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
 places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
+/** The branch of "Bigger baskets" is one of the shop's checkouts, and that chat works in it. */
+const basket = treeOf("/shop", TASK_BRANCH), shop = places[IDS.studio]!.repos!["/shop"]!;
+shop.trees.push(basket); shop.branches.push(basket.branch);
+places[IDS.studio]!.cwd![TASK_CHATS.worktree] = basket.path;
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
 addDocs(world);
@@ -88,6 +93,8 @@ const bell = addNotices(world, undefined, { team: TEAM_CHAT, hosted: RUNS.done }
 const lessons = addLessons(world).get(IDS.studio)!;
 /** Studio has one of each; Laptop shows only the jobs that have a chat. */
 const jobs = addRivendellJobs(world, demoRivendellJobs()).get(IDS.studio)!;
+/** What Studio's Rivendell answers about a project's tasks. */
+const tasks = addTasks(world).get(IDS.studio)!, shopBoard = tasks.boards["sample/shop"]!;
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
@@ -201,6 +208,8 @@ function Tools() {
         <PickRow kind="switch" label="In 10 seconds, someone reads Studio's bell" on={false} onPress={() => { setTimeout(() => bell.mark(null), 10_000); }} />
         <PickRow kind="switch" label="In 10 seconds, a new notice comes at Studio" on={false} onPress={() => { setTimeout(() => bell.add("done", IDS.editorChat), 10_000); }} />
         <PickRow kind="switch" label="In 15 seconds, the chat of the job 'Show the stock on the product page' is another job's" on={false} onPress={() => { setTimeout(() => jobs.refile(JOBS.sent, { request: "another" }), 15_000); }} />
+        <PickRow kind="switch" label="A Rivendell project links the shop" on={tasks.boards["sample/shop"] === shopBoard} onPress={act(() => { tasks.boards["sample/shop"] = tasks.boards["sample/shop"] === shopBoard ? { projects: [], tasks: [] } : shopBoard; })} />
+        <PickRow kind="switch" label="As the tasks are read next, the shop's link goes away" on={false} onPress={() => tasks.before("rivendell/tasks", () => { tasks.boards["sample/shop"] = { projects: [], tasks: [] }; })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
@@ -216,6 +225,8 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-flows">{flows.started.length ? flows.started.map((s) => `${s.by}, ${s.mode ?? "mode not said"}`).join("\n") : "None"}</Txt>
       <Label>What was asked of Rivendell's jobs at Studio, but reading</Label>
       <Txt size={13} color={c.txm} testID="mock-jobs">{jobs.asked.length ? jobs.asked.join("\n") : "None"}</Txt>
+      <Label>What Studio asked Rivendell about tasks</Label>
+      <Txt size={13} color={c.txm} testID="mock-tasks">{[...tasks.asked, ...tasks.writes.map((w) => `Not a read: ${w}`)].join("\n") || "Nothing"}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>

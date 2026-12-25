@@ -85,6 +85,13 @@ test("a lost access stays lost through silence, drops what is on its way, and ne
   }
 });
 
+test("an answer from before a lost access counts for nothing, also when a person has asked anew since", async () => {
+  const k = await setup(), d = k.world.desktop(S); await k.read(S);
+  k.hold((p) => p.endsWith("rivendell/queue")); const late = k.hub.jobs.on(S).read(); while (!k.gates.length) await turnsOf(); k.hold(null);
+  d.setLevel("run"); await k.read(S); d.setLevel("admin"); await k.read(S); assert.ok(k.hub.jobs.enter(S)); await k.board();
+  const n = k.asked().length; k.gates.forEach((g) => g()); assert.ok(!(await late).ok); assert.equal(k.asked().length, n, "it goes no further");
+});
+
 test("a client from before an unpairing reads nothing, also after a new pairing", async () => {
   const k = await setup(); await k.read(S); const old = k.hub.jobs.on(S); await old.read(); k.hub.forget(S); await k.read(S);
   const n = k.asked().length; assert.ok(!(await old.read()).ok); assert.equal(k.asked().length, n); assert.notEqual(k.hub.jobs.on(S), old); await k.board();
