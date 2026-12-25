@@ -20,8 +20,9 @@
  */
 import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import type { Problem } from "./client.ts";
+import { PAST_ALL, startsHelpers } from "./helpers.ts";
 import type { LinkBytes, Method } from "./link.ts";
-import type { Chat, ErrorBody } from "./wire.ts";
+import type { Chat, ChatPage, ErrorBody, Run } from "./wire.ts";
 
 // ── What crosses the wire ────────────────────────────────────────────────────
 
@@ -147,8 +148,12 @@ export type Pick1 =
    * permission cards: once the agent has taken the switch, and except those Bypass itself would
    * ask about (an ask rule, a safety check, a plan). Questions stay. So read the turn again
    * before saying what happened to a card.
+   *
+   * That goes for a card that starts helpers too, on any machine. So for these modes the running
+   * turn is read first, and nothing is picked while such a card waits. `turn`: that turn's id, null
+   * when none runs. Without it the chat is read for it, which needs `work`: below that it is asked for.
    */
-  | { permissionMode: string; confirmed?: boolean };
+  | { permissionMode: string; confirmed?: boolean; turn?: string | null };
 
 export interface QueueDone { done: boolean; queue: QueueSnapshot }
 
@@ -294,6 +299,21 @@ export function createControls(wire: ControlWire): SessionControls {
       return no({ kind: "queue", why: b.why, message: b.error ?? b.why, queue: isQueue(b) ? asQueue(b as unknown as QueueSnapshot) : null });
     }
     return no(got.problem);
+  }
+  /** Why a mode that allows waiting cards can't be picked now: one of them starts helpers, or nobody can tell. */
+  async function helpersWait(chatId: string, turn: string | null | undefined): Promise<{ ok: false; problem: ControlProblem } | null> {
+    let id = turn;
+    if (id === undefined) {
+      const page = await ask<ChatPage>("GET", `sessions/${chatId}?cursor=${PAST_ALL}&tail=1`, (b) => Array.isArray(b.turns));
+      if (!page.ok) return page.problem.kind === "access" ? bad("this phone can't read which turn runs here, and a card that starts helpers may wait in it: say which turn") : page;
+      id = page.value.turns.at(-1)?.id ?? null; // also a finished one: what it left running can wake it, and ask
+    }
+    if (id === null) return null;
+    if (!isId(id)) return bad("not a turn id");
+    const run = await ask<Run>("GET", `run/${id}?cursor=${PAST_ALL}`, (b) => Array.isArray(b.pending), undefined, "");
+    // A 404 is a turn that is over there: no card of it waits.
+    if (!run.ok) return run.problem.kind === "not_found" ? null : run;
+    return run.value.pending.some(startsHelpers) ? bad("a card that starts helpers waits in this chat, and this mode could allow it: answer that first") : null;
   }
   /**
    * The queue's routes ask for admin and look no further: unlike POST run they'd take a prompt
@@ -446,6 +466,10 @@ export function createControls(wire: ControlWire): SessionControls {
         : "effort" in pick ? ["effort", pick.effort ?? ""] as const : ["permission_mode", pick.permissionMode] as const;
       if (field !== "effort" && !value.trim()) return bad("nothing picked");
       if ("permissionMode" in pick && ASKS_NOTHING.has(pick.permissionMode) && pick.confirmed !== true) return bad("commands run without asking in this mode, and waiting cards may be allowed: confirm it first");
+      if ("permissionMode" in pick && ASKS_NOTHING.has(pick.permissionMode)) {
+        const stop = await helpersWait(chatId, pick.turn);
+        if (stop) return stop;
+      }
       const got = await ask<SettingsWire>("POST", "session/settings", isSettings,
         { session_id: chatId, [field]: value, pick: field }, "");
       if (!got.ok) return got;

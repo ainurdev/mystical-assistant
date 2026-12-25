@@ -54,6 +54,7 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 | Show a sent picture | `file(path)` | `run` in its own chats, and `NodeLink.bytes` |
 
 - **Draw by `controlRights(level)`**, and offer for a queue row only what its `can` lists. Pass the row as the person read it: words changed there since are refused with `changed`.
+- **A card that starts helpers has rules of its own.** `helperCard(card)` is null for every other card. See [below](#cards-that-start-helpers).
 - **`choices` asks the desktop nothing.** For Claude it gives the modes, efforts and model names every desktop takes (`opus`, `sonnet`, `haiku`, `fable`), also while the desktop is away; a chat can be on a model that isn't among them. For another agent, on any account, it is `unavailable` with `app`. The routes that tell more are never asked: `acp/agents` answers with the first three and last four characters of saved API keys and with command lines, `state` with dev servers' command lines and last output, and it may make the desktop call Anthropic. `accounts` has sign-in links. Don't ask them to drop a part afterwards; it needs a narrower route on the desktop.
 - **Read `done` and `applied`.** The desktop answers 200 when a remove or a reorder did nothing, and when it cleared an effort it doesn't know.
 - **`uncertain` from the queue:** `checkQueued`, with the ids that were there before. The desktop knows no key for a queued prompt, so a second call is a second prompt.
@@ -73,6 +74,27 @@ Every desktop call resolves to `{ok: true, value}` or `{ok: false, problem}`. Ru
 - **Words outside ASCII are found in prompts, not in answers or steered messages.** Those are stored as escaped JSON, so a search for سبد finds the chat where it was asked and never where it was only answered. The same answer is found by an ASCII word in it, with its Persian in the snippet. A search with `"`, `\` or a curly quote misses answers too. Say "searched prompts" when such a search comes back empty.
 - **Files:** 8 of 10 MB each, 64 MB for the whole request, checked before anything leaves. The desktop keeps them about a week. A device can read back pictures and videos sent with a prompt, no other files, and nothing sent by `steer`.
 - **Pass the chat row** from `chats` or `createChat`. The one in a `ChatPage` has no `agent` or `mirror`.
+
+## Cards that start helpers
+
+[`shared/node/helpers.ts`](../shared/node/helpers.ts), tried in `helpers.check.ts`. In the mock, type `spawn` or `delegate`.
+
+| Card | What it names | From this phone |
+|---|---|---|
+| `spawn_on_node`: on another machine | Its name, the full folder, why that one, how it is used, the start of each task | Deny. Allow for this card alone, with `helpers` |
+| `delegate`: on the chat's own machine | The start of each task. No folder | Deny only |
+| Either with a part missing, broken or at odds with another | | Deny only, with `message` |
+
+1. Draw every field of `helperCard(card).start`, the folder whole and never cut. `why` names the chat's own folder when the agent picked another one.
+2. Say what `unsaid` lists. `machine_id`: the card has the machine's name and no id, and two paired machines can share a name. `full_tasks`: a task was cut after 140 characters, and no route has the rest. `preview` is never the task.
+3. On the tap: `answerPermission(ref, "allow", { helpers: { start, accepts: [...start.unsaid] } })`, with the `start` that was drawn. It reads the turn once, and sends only if exactly that card still waits.
+
+- **"Allow in this chat" isn't sent.** The desktop would then start any later helper in that folder without a card, writers too.
+- **Bypass is a second way to allow such a card**, on any machine: the desktop answers the waiting cards itself. So `choose` reads the running turn before a mode in `ASKS_NOTHING`, and picks nothing while one waits. Below `work` it can't find the turn: give `turn`, the running turn's id, or null when none runs. A card that comes up between that read and the switch isn't caught.
+- **What the desktop holds a yes to.** For `spawn_on_node` it plans again and compares the machine's id, the folder and the whole tasks. If one moved, it starts nothing. For `delegate` it plans again and compares nothing: profile, login, folder and copy can be others than when the card came up.
+- **A 200 isn't "started".** The same answer, and the same "allowed" in the chat, come when the folder had moved and nothing started. Only the agent is told. Say "your yes arrived", and look at the chat for the helpers.
+- **The answer can be slow**, for the desktop makes the writers' worktrees over there first. After an `uncertain`: `checkCard`, and never a second yes by itself.
+- **A chat the phone made can't start helpers on other machines.** The desktop refuses it before any card.
 
 ## A prompt that starts a flow
 
@@ -137,7 +159,7 @@ Faults: `world.lose("reply")`, `lose("request")`, `lose("reply", "pair")`, `worl
 ## Checks
 
 ```sh
-node --test contract/contract.check.ts contract/controls.check.ts contract/flow.check.ts
+node --test contract/contract.check.ts contract/controls.check.ts contract/flow.check.ts contract/helpers.check.ts
 python3 -B contract/backend_check.py [another checkout]
 python3 -B contract/real_answers.py [another checkout] [--write]
 bridge/dashboard/web/node_modules/.bin/tsc -p contract/tsconfig.json

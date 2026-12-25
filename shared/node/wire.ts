@@ -7,6 +7,7 @@
  * object here can carry more than its type says. Nothing proposed is in this file; that
  * is proposed.ts.
  */
+import type { HelperTarget } from "./helpers.ts";
 
 export type Level = "run" | "work" | "admin";
 /** What a desktop lets this device in over. "both" is lan and tailscale, never Cloudflare. */
@@ -98,6 +99,8 @@ export interface Card {
   cmd?: CommandMeta;
   unclear?: boolean;
   input?: Record<string, unknown>;
+  /** Only on a spawn_on_node card. Read it with helperCard(), which checks it. */
+  target?: HelperTarget;
   scopes?: AllowScope[];
   questions?: Question[];
   at?: number;
@@ -117,7 +120,7 @@ export type KnownEvent =
   | { type: "stopped" }
   | { type: "steer"; text: string; images?: string[]; sent_by?: string }
   | { type: "log"; src: string; label?: string; text: string; error?: boolean }
-  | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; cmd?: CommandMeta; unclear?: boolean; scopes?: AllowScope[] }
+  | { type: "permission"; request_id: string; tool_name: string; summary: string; detail?: string; cmd?: CommandMeta; unclear?: boolean; target?: HelperTarget; scopes?: AllowScope[] }
   | { type: "permission_resolved"; request_id: string; behavior: "allow" | "deny"; scope?: AllowScope; images?: string[] }
   | { type: "question"; request_id: string; questions: Question[] }
   | { type: "question_answered"; request_id: string; answers: QuestionAnswer[]; sent_by?: string; images?: string[] }

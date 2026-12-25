@@ -456,6 +456,78 @@ for name, node in (("a chat whose turns run on another machine", "9" * 32), ("a 
     store.set_node(moved, {"id": node, "project": {}, "remote": {"9" * 32: "8" * 32}, "profile": {}})   # as node_run.set_node leaves it
     ask(name, "GET", f"sessions/{moved}?tail=1", None, "work")
 
+# ── cards that start helpers: bridge/gateway.py _delegate and _spawn_on_node ──
+import threading  # noqa: E402
+import time  # noqa: E402
+
+from bridge import channel, gateway, node_client, node_helpers  # noqa: E402
+
+# The owner's own chat: one a phone made can't send work on to other machines (node_helpers.refusal).
+far = store.create_session(CHAT, "/shop", origin="dashboard", cwd=os.path.join(base, "shop"), permission_mode="default")["id"]
+turn = ask("", "POST", "run", {"session_id": far, "project": "/shop", "prompt": "Check the rules", "pick_once": True}, keep=False)["job_id"]
+ONE, TWIN = "a7" * 16, "b8" * 16
+real_read, there = node_trust.read, {"/other": "/srv/work/other"}
+node_trust.read = lambda: {**real_read(), "remotes": [{"id": n, "name": "Attic", "level": "admin"} for n in (ONE, TWIN)]}
+node_client.online = lambda *a, **k: True
+experimental.enabled, was = lambda: True, experimental.enabled
+
+
+def attic(_node, method, path, body=None, query="", **k):
+    """The one thing the plan asks that machine: where the folder is."""
+    assert (method, path) == ("GET", "/local/projects"), path
+    from urllib.parse import unquote
+    path = there.get(unquote(query.split("dir=", 1)[1]))
+    return {"base": "/srv/work", "home": "/srv", "rel": path[len("/srv/work"):] if path else "/", "projects": ["/other"]}
+
+
+node_client.api = attic
+starts = []     # what would have started; no helper does
+channel.start = lambda chat, plan: starts.append(["here", len(plan)]) or ["x started on Claude, in this folder, read only."]
+node_helpers.start = lambda chat, plan: starts.append([plan["node"], plan["path"], len(plan["tasks"])]) or ["x started on Attic."]
+BRIEF = "Read every rule of the basket and list the ones that round. " * 4
+TASKS = [{"name": "Rules", "brief": BRIEF}, {"name": "Fix", "brief": "Correct the total.", "write": True}]
+
+
+def helpers(name, node=ONE, **k):
+    """One call of the tool, which waits for its card. Returns the card's id and what ends the wait."""
+    starts.clear()
+    s, j, out = store.get_session(far), runner.get_job(turn), []
+    call = (lambda: gateway._spawn_on_node(s, j, {"node": node, "project": "/other", "tasks": TASKS})) if node else (lambda: gateway._delegate(s, j, {"tasks": TASKS}))
+    t = threading.Thread(target=lambda: out.append(call()), daemon=True)
+    t.start()
+    while t.is_alive() and not (j.pending and any(e.get("request_id") == j.pending[0]["request_id"] for e in j.events)):
+        time.sleep(0.01)
+    if name:
+        ask(name, "GET", f"run/{turn}?cursor=99")
+
+    def answer(name_, **body):
+        ask(name_, "POST", f"run/{turn}/respond", {"request_id": j.pending[0]["request_id"], "cursor": 99, **body})
+        t.join(5)
+        log[-1]["got"] = {"starts": list(starts), "agent": out[0]["content"][0]["text"]}
+    return answer
+
+
+helpers("a card for helpers on another machine")("helpers on another machine denied", behavior="deny")
+helpers("the same card, for another machine of that name", TWIN)("helpers on another machine allowed", behavior="allow")
+answer_ = helpers(None)
+there["/other"] = "/srv/work/moved"
+answer_("allowed, but the folder moved", behavior="allow")
+there["/other"] = "/srv/work/other"
+helpers("a card for helpers here", None)("helpers here allowed", behavior="allow")
+helpers(None)("helpers on another machine allowed for the chat", behavior="allow", answers=[{"header": "scope", "labels": ["chat"]}])
+starts.clear()
+gateway._spawn_on_node(store.get_session(far), runner.get_job(turn), {"node": ONE, "project": "/other", "tasks": [{"brief": "Rewrite it all.", "write": True}]})
+log[-1]["got"]["a later call"] = {"card": bool(runner.get_job(turn).pending), "starts": list(starts)}
+starts.clear()
+store.set_session_field(far, "chat_config", "{}")
+helpers("such a card again")
+ask("Bypass picked while helpers wait", "POST", "session/settings", {"session_id": far, "permission_mode": "bypassPermissions", "pick": "permission_mode"})
+j_ = runner.get_job(turn)
+j_.control_answered(next(k for k, v in j_._controls.items() if v[1] == "bypassPermissions"), True)
+time.sleep(1.2)
+log[-1]["got"] = {"waits": bool(j_.pending), "starts": list(starts)}
+node_trust.read, experimental.enabled = real_read, was
+
 # ── fixed ids, times and folders ────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended"}
@@ -472,6 +544,7 @@ def plain(x, key=""):
         x = x.replace(quote(base, safe=""), quote("/home/you/work", safe="")).replace(base, "/home/you/work").replace(tmp.name, "/home/you")
         x = re.sub(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", lambda m: ids.setdefault(m[0], f"{len(ids):032x}"), x)
         x = re.sub(r"\bp_[0-9a-f]{8}\b", lambda m: ids.setdefault(m[0], f"p_{len(ids):08x}"), x)
+        x = re.sub(r"\bgw-[0-9a-f]{12}\b", lambda m: ids.setdefault(m[0], f"gw-{len(ids):012x}"), x)
         return re.sub(r"\bq[0-9a-f]{10}\b", lambda m: ids.setdefault(m[0], f"q{len(ids):010x}"), x)
     return x
 

@@ -13,8 +13,10 @@
 import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import { createControls, profileNeedsWord, type ControlProblem, type Profile, type SessionControls } from "./controls.ts";
 import { flowFields, flowStopped, isOpenFlow, refuseFlow, type FlowStart, type OpenFlow } from "./flow.ts";
+import { PAST_ALL, refuseHelperAllow, startsHelpers, type HelperYes } from "./helpers.ts";
 import { linkCode, type DialAddress, type NodeLink, type NodePairing, type PairedNode, type Method } from "./link.ts";
 import { MAX_WAIT_S, readProposed, type Feature, type ProposedInfo, type ProposedKeyLookup, type ProposedRunMark } from "./proposed.ts";
+import { sameCard } from "./recover.ts";
 import { rights, type Rights } from "./rights.ts";
 import type { Answered, AllowScope, Card, Chat, ChatPage, Chats, ErrorBody, NodeInfo, Projects, QuestionAnswer, RefusalWhy, Run, RunAnswer, Running } from "./wire.ts";
 
@@ -132,8 +134,13 @@ export interface DesktopClient {
   send(input: SendInput): Promise<SendResult>;
   /** `waitS` is used only when the desktop offers C6. */
   run(jobId: string, cursor?: number, opts?: { waitS?: number; list?: string }): Promise<Result<Run & ProposedRunMark>>;
-  /** One tap, one call. `say` goes with a deny, `scope` with an allow the card offers it for. */
-  answerPermission(ref: CardRef, choice: "allow" | "deny", more?: { say?: string; scope?: AllowScope; files?: Attachment[] }): Promise<Result<Answered>>;
+  /**
+   * One tap, one call. `say` goes with a deny, `scope` with an allow the card offers it for.
+   * An Allow on a card that starts helpers (helperCard) needs `helpers`, goes for that card alone,
+   * and reads the turn first: nothing leaves unless exactly that card still waits. An answer
+   * then says that the yes arrived, not that anything started: see contract/README.md.
+   */
+  answerPermission(ref: CardRef, choice: "allow" | "deny", more?: { say?: string; scope?: AllowScope; files?: Attachment[]; helpers?: HelperYes }): Promise<Result<Answered>>;
   /**
    * One answer for each question, in order. Files, here and with a deny: `noted` false means
    * nobody knows that the agent got them, so send them again with a message. Not with an
@@ -290,12 +297,20 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       const wait = features.has("run_wait") && opts.waitS ? { wait: Math.min(opts.waitS, MAX_WAIT_S), list: opts.list } : {};
       return api("GET", `run/${jobId}${query({ cursor, ...wait })}`, isRun);
     },
-    async answerPermission({ jobId, card }, choice, more = {}) {
+    async answerPermission({ chatId, jobId, card }, choice, more = {}) {
       if (!isId(jobId)) return bad("not a turn id");
       // The desktop reads anything but "deny" as an allow, whatever the card. So the exact word, and only here.
       if (card.kind !== "permission") return bad("this card isn't one to allow or deny");
       if (choice !== "allow" && choice !== "deny") return bad("allow or deny");
       if (more.scope && (choice !== "allow" || !card.scopes?.includes(more.scope))) return bad("this card doesn't offer that");
+      if (choice === "allow" && (more.helpers || startsHelpers(card))) {
+        const stop = refuseHelperAllow(card, more.helpers, more.scope);
+        if (stop) return bad(stop);
+        const now = await api<Run>("GET", `run/${jobId}${query({ cursor: PAST_ALL })}`, isRun);
+        if (!now.ok) return now;
+        const same = now.value.pending.filter((c) => c.request_id === card.request_id);
+        if (now.value.exited || same.length !== 1 || !sameCard({ chatId, jobId, card: same[0]! }, { chatId, jobId, card })) return bad("this card changed or went away: look again");
+      }
       const images = (more.files ?? []).map(toDataUrl);
       const why = images.length && choice === "allow" ? "files go with a deny or a question's answer, not with an allow" : refuseFiles(images, { say: more.say });
       if (why) return bad(why);

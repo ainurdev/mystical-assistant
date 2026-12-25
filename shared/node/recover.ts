@@ -19,7 +19,7 @@ export function mergeEvents(have: StoredEvent[], page: Pick<ChatPage, "events">)
 
 /** The same question on the same turn. A request id alone comes back in later turns (Codex counts from "cx-1"). */
 export function sameCard(a: CardRef, b: CardRef): boolean {
-  const asks = (c: Card) => JSON.stringify([c.request_id, c.kind, c.tool_name, c.summary, c.detail, c.cmd?.digest, c.cmd?.complete, c.input, c.questions, c.scopes]);
+  const asks = (c: Card) => JSON.stringify([c.request_id, c.kind, c.tool_name, c.summary, c.detail, c.cmd?.digest, c.cmd?.complete, c.input, c.questions, c.scopes, c.target]);
   return a.chatId === b.chatId && a.jobId === b.jobId && asks(a.card) === asks(b.card);
 }
 

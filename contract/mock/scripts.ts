@@ -34,6 +34,24 @@ function command(n: number, text: string, rule?: string): Step {
   };
 }
 
+/** Cards that start helpers, word for word as answers.json has them. No helper is behind them. */
+function helpers(away: { machine: string; folder: string } | null): Step {
+  const long = "Read every rule of the basket and list the ones that round. ".repeat(4).slice(0, 140);
+  const write = away ? "writes in its own worktree" : "own copy of the code";
+  const tasks = [`• ${away ? "Rules" : "Claude"} (read only): ${long}`, `• ${away ? "Fix" : "Claude"} (${write}): Correct the total.`].join("\n");
+  const target = away && { machine: away.machine, path: away.folder, how: "explicit" as const, why: "This chat itself is in /home/you/work/shop.", label: "Folder named by the agent",
+    use: `The reader works in this folder and can't change it. The writer gets its own new git worktree of this folder's repo. They use ${away.machine}'s own logins.`, tasks };
+  return {
+    after: 700,
+    ask: target ? { request_id: "gw-00000000a77c", kind: "permission", tool_name: "spawn_on_node", summary: `Start 2 helpers on ${target.machine}`,
+      detail: `Machine: ${target.machine}\nFolder: ${target.path}\n${target.label}. ${target.why}\n${target.use}\n\n${tasks}`,
+      target, scopes: ["chat"], input: { machine: target.machine, folder: target.path } }
+      : { request_id: "gw-00000000de1e", kind: "permission", tool_name: "delegate", summary: "Start 2 helpers", detail: tasks, scopes: ["turn", "chat"] },
+    allow: [say("The helpers have started. I'll hear from them.", 300)],
+    deny: [say("Then I'll do it alone.", 300)],
+  };
+}
+
 export const SCRIPTS: Record<string, { about: string; steps: () => Step[] }> = {
   approve: {
     about: "Two commands that each wait for Allow or Deny",
@@ -43,6 +61,14 @@ export const SCRIPTS: Record<string, { about: string; steps: () => Step[] }> = {
   rule: {
     about: "A command that Bypass still asks about, because a rule says so",
     steps: () => [command(1, "npm run publish-page", "Bash(npm run publish-page)"), ...finish("Finished what you allowed.")],
+  },
+  spawn: {
+    about: "A card to start helpers on another machine, in another project",
+    steps: () => [helpers({ machine: "Attic", folder: "/srv/work/other" }), ...finish("Done with the helpers.")],
+  },
+  delegate: {
+    about: "A card to start helpers on this machine. It names no folder, so the phone can only deny it",
+    steps: () => [helpers(null), ...finish("Done with the helpers.")],
   },
   question: {
     about: "One question with two options",
