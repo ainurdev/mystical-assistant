@@ -38,14 +38,29 @@ export function hostedEntry(nodeId: string, row: unknown): HostedEntry | null {
  */
 const ORDINARY = /^(?:dashboard|telegram|bot|miniapp|browser|vscode|terminal|automation|butler|helper|work|ticket|ticket-merge|preview-queue|rivendell|(?:rivendell|node|team|api):.+)$/;
 export type ChatKind = "hosted" | "ordinary" | "unknown";
-/** From the row alone. "unknown": no row, no origin, an unfamiliar one, a copy that doesn't say what of, or a run's details under another origin. */
+/**
+ * From the row alone. "unknown": no row, no origin, an unfamiliar one, a copy that doesn't say what of, or
+ * fields that don't go together, such as a run's details under another origin.
+ *
+ * Two origins aren't believed by themselves. Every list row says `device` and `team`, null for a chat that is
+ * neither (miniapp/server.py _session_brief), so with these the row must say so:
+ * - "bridge": an editor's or a terminal's chat once a turn from Mystical went on in it. Only
+ *   runner._finalize_run_context sets it, and only over "vscode" or "terminal".
+ * - null: a chat of the Telegram bot (dispatch.py, tgtopics.py). On a copy it can also mean that the other
+ *   machine said nothing (node_mirror.py), so there it stays unknown, like an origin that is missing.
+ */
 export function chatKind(row: unknown): ChatKind {
   if (isHostedRun(row)) return "hosted";
-  const r = fields(row), origin = str(r.origin), copy = !!r.mirror || origin.startsWith("mirror:");
-  return !r.device && ORDINARY.test(copy ? str(fields(r.mirror).origin) : origin) ? "ordinary" : "unknown";
+  const r = fields(row), own = str(r.origin), copy = own.startsWith("mirror:");
+  if (r.device || copy !== !!r.mirror || (r.team && !own.startsWith("team:"))) return "unknown";
+  const origin = copy ? fields(r.mirror).origin : r.origin, neither = r.device === null && r.team === null;
+  return ORDINARY.test(str(origin)) || (neither && (origin === "bridge" || (origin === null && !copy))) ? "ordinary" : "unknown";
 }
 
-/** The rows the app has from one desktop: its chat list, and its history when that was read. Null: none. */
+/**
+ * The rows the app has from one desktop: its chat list, `session/brief` of a chat that isn't in it, and its
+ * history when that was read. A history row leaves out `device`, `team` and `mirror`. Null: none.
+ */
 export type Lists = (nodeId: string) => readonly unknown[] | null | undefined;
 export type ChatAt = { k: "hosted"; run: HostedRun; title: string } | { k: "ordinary" } | { k: "unknown"; title: string };
 export const UNKNOWN_TITLE = "A chat this phone can't place";
@@ -58,7 +73,9 @@ export const UNKNOWN_TITLE = "A chat this phone can't place";
  * "ordinary" says nothing about this phone's rights, which the desktop must have told it now.
  */
 export function chatAt(nodeId: string, chatId: string, lists: Lists): ChatAt {
-  const mine = (lists(nodeId) ?? []).filter((r) => fields(r).id === chatId), kinds = mine.map(chatKind);
+  const all = (lists(nodeId) ?? []).filter((r) => fields(r).id === chatId), whole = all.filter((r) => "device" in fields(r));
+  // A history row beside a whole one with the same origin adds nothing. With another origin it does.
+  const mine = all.filter((r) => whole.includes(r) || !whole.some((w) => fields(w).origin === fields(r).origin)), kinds = mine.map(chatKind);
   const run = readHosted(nodeId, mine[kinds.indexOf("hosted")]);
   if (run) return { k: "hosted", run, title: hostedTitle(run) };
   return mine.length && kinds.every((k) => k === "ordinary") ? { k: "ordinary" } : { k: "unknown", title: UNKNOWN_TITLE };

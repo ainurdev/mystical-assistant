@@ -172,6 +172,25 @@ ask("a search deep in a report", "chats-search?q=needle", keep=hits)
 ask("a search at a report's start", "chats-search?q=run%20you%20sent", keep=hits)
 ask("a search at work", "chats-search?q=needle", "work")
 
+# ── the origins a list really has ────────────────────────────────────────────
+ME, OTHER, shop = config.DASH_CHAT_ID, "b1" * 16, os.path.join(base, "shop")
+SHAPE = ("id", "origin", "device", "team", "mirror")
+shapes = lambda b: {"sessions": sorted(({k: r[k] for k in SHAPE if k in r} for r in b["sessions"] if r["id"][:4] in ("aaaa", "bbbb", "cccc", "dddd", "eeee")), key=lambda r: r["id"])}
+for n, origin in (("a", "vscode"), ("b", "terminal")):
+    store.upsert_native_session(n * 32, ME, "/shop", shop, title="Begun in an editor", origin=origin)
+store.create_session(ME, "/shop", session_id="c" * 32, cwd=shop)                 # as dispatch.py "/new" does
+ask("a list before a turn from here", "sessions", keep=shapes)
+for n in "abc":                                                                 # what every turn goes through
+    runner._finalize_run_context(store.get_session(n * 32), shop, permission_mode=None, origin="dashboard")
+for n, was in (("d", "bridge"), ("e", None)):                                   # as node_mirror lists another machine's
+    store.upsert_mirror(ME, n * 32, "/shop", "Copied", time.time(), time.time(), {"id": OTHER, "project": {OTHER: "/shop"}, "remote": {OTHER: n * 32}, "mirror": {"node": OTHER, "cursor": 0, "linked": [], "origin": was}})
+ask("a list after it", "sessions", keep=shapes)
+ask("the history after it", "history", keep=shapes)
+theirs = store.create_session(ME, "/", session_id="9" * 32, origin=f"device-run:{iid}", cwd=base)
+runner._finalize_run_context(theirs, base, permission_mode=None, origin="dashboard")
+assert store.get_session("9" * 32)["origin"] == f"device-run:{iid}", "a hosted run can't become an adopted chat"
+store.archive("9" * 32)
+
 # ── a teammate's run hosted here ────────────────────────────────────────────
 CLAIM = {"prompt": "The request, verbatim:\n---\nPRIVATE ASK\n---", "requester": {"name": "Sam Lee"}, "repository": "sample/shop",
          "commitSha": "0123456789abcdef0123456789abcdef01234567", "pullRequest": {"number": 81}, "task": {"key": "SH-12", "title": "PRIVATE TASK TITLE"}}

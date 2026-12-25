@@ -171,6 +171,37 @@ test("D13 a chat that can't be placed gives nothing of the hit, and doesn't open
   for (const h of hosted) assert.equal(safeHit(hitOf({ chatId: h.session_id, title: h.title, snippet: h.snippet }), (n) => (n === "n" ? rows() : null)), null);
 });
 
+test("D16 an adopted chat and Telegram's own open by the desktop's real rows, and nothing that only has their name", () => {
+  const list = (name: string) => said(name).sessions as (Chat & { device: unknown; team: unknown })[], id = (x: string) => x.repeat(32);
+  const kinds = (name: string) => Object.fromEntries(list(name).map((r) => [r.id[0], [r.origin?.replace(/:.*/, "") ?? null, chatKind(r)]]));
+  assert.deepEqual(kinds("a list before a turn from here"), { a: ["vscode", "ordinary"], b: ["terminal", "ordinary"], c: [null, "ordinary"] });
+  assert.deepEqual(kinds("a list after it"), { a: ["bridge", "ordinary"], b: ["bridge", "ordinary"], c: [null, "ordinary"], d: ["mirror", "ordinary"], e: ["mirror", "unknown"] });
+  // The history says neither `device` nor `team`: enough for a chat begun here, not for these. Beside the list's row it takes nothing away.
+  const past = list("the history after it");
+  assert.ok(past.length >= 4 && past.every((r) => !("device" in r) && !("team" in r)));
+  assert.deepEqual(["a", "c"].map((x) => chatAt("n", id(x), only(...past)).k), ["unknown", "unknown"]);
+  assert.deepEqual(["a", "b", "c", "d"].map((x) => chatAt("n", id(x), only(...past, ...list("a list after it"))).k), ["ordinary", "ordinary", "ordinary", "ordinary"]);
+  assert.equal(chatAt("n", id("a"), only(...list("a list after it"), { id: id("a"), origin: "vscode2" })).k, "unknown", "rows that differ");
+  assert.equal(chatAt("n", id("a"), only(...list("a list after it"), { id: id("a"), origin: "device-run:x" })).k, "hosted");
+  const [adopted, , telegram, copied] = list("a list after it"), device = (rows()[0] as unknown as { device: object }).device;
+  for (const row of [adopted!, telegram!]) {
+    const { device: _d, ...noDevice } = row, { team: _t, ...noTeam } = row, { origin: _o, ...noOrigin } = row;
+    const odd = { "a run's details": { ...row, device }, "the same as text": { ...row, device: JSON.stringify(device) }, "a teammate's details": { ...row, team: { from: "Sam" } }, "device not said": noDevice, "team not said": noTeam, "origin not said": noOrigin, "device odd": { ...row, device: 0 }, "a copy's field": { ...row, mirror: { node: "x", origin: "dashboard" } } };
+    for (const [why, r] of Object.entries(odd)) assert.equal(chatKind(r), "unknown", why);
+  }
+  for (const origin of ["Bridge", "bridge ", "bridge:x", "bridged", ""]) assert.equal(chatKind({ ...adopted!, origin }), "unknown", origin);
+  assert.equal(chatKind({ ...copied!, mirror: undefined }), "unknown");
+  assert.equal(chatKind({ ...copied!, mirror: { node: "x", origin: "device-run:a" } }), "hosted");
+  assert.equal(chatKind({ ...adopted!, origin: "device-run:a", device: null }), "hosted", "a run whose details are gone is still a run");
+  // An ordinary-looking row that carries a run gives nothing, whatever its name.
+  for (const origin of ["dashboard", "bridge", null]) assert.equal(safeHit(hitOf({ snippet: "PRIVATE" }), only({ id: "c", origin, device, team: null }))!.snippet, UNKNOWN_SNIPPET);
+  // One id on three desktops: adopted, a run, and a row that says too little.
+  const three: Record<string, unknown[]> = { n: [adopted], m: [{ ...rows()[0]!, id: id("a") }], o: [{ id: id("a"), origin: "bridge" }] }, lists = (n: string) => three[n];
+  assert.deepEqual(["n", "m", "o", "p"].map((n) => chatAt(n, id("a"), lists).k), ["ordinary", "hosted", "unknown", "unknown"]);
+  const hits = ["n", "m", "o"].map((nodeId) => safeHit(hitOf({ nodeId, chatId: id("a"), snippet: "the basket" }), lists));
+  assert.deepEqual(hits.map((h) => h && [h.snippet, h.opens, h.withheld]), [["the basket", true, false], null, [UNKNOWN_SNIPPET, false, true]]);
+});
+
 test("D14 an approval's record loses the request, the waiting card loses nothing", () => {
   const { event, card } = said("an approval") as { event: RunEvent[]; card: Card[] }, [ask] = event;
   assert.match(JSON.stringify(ask), /sample@example\.com/, "the desktop keeps the request in it");

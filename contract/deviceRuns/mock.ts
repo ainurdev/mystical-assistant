@@ -74,8 +74,8 @@ export class MockDeviceRuns {
     const got = this.inner(from, method, path, sent);
     if (got.status !== 200) return got;
     const b = got.body as Record<string, any>;
-    // The common mock may cut a row down to the fields it knows.
-    if (sub === "sessions" && method === "GET") return { status: 200, body: { ...b, ...(this.saved ? { stale: true } : {}), sessions: b.sessions.map((s: Chat) => ({ ...s, device: (this.chats.get(s.id)?.chat as Row | undefined)?.device ?? null })) } };
+    // The common mock may cut a row down to the fields it knows. The real list says both on every row.
+    if (sub === "sessions" && method === "GET") return { status: 200, body: { ...b, ...(this.saved ? { stale: true } : {}), sessions: b.sessions.map((s: Chat) => ({ ...s, device: (this.chats.get(s.id)?.chat as Row | undefined)?.device ?? null, team: (s as { team?: unknown }).team ?? null })) } };
     if (sub === "running") {
       const busy = [...this.chats.values()].filter((c) => this.hosted(c.chat.id) && !c.chat.mirror && c.turns[0]?.status === "running").map((c) => c.chat.id);
       return { status: 200, body: { ...b, status: { ...b.status, ...Object.fromEntries(busy.map((x) => [x, { state: "working", kind: null, source: "bridge", label: "working…" }])) } } };

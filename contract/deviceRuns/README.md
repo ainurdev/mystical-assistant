@@ -15,7 +15,7 @@ send nothing, and can't start, stop or retry a run. Desktop behaviour is read at
 |---|---|---|---|
 | Hosted: a teammate's run on this shared Mac | `device-run:<connection id>` | nobody, at any level | `HostedRun` in place of the chat, at `admin` on that very desktop |
 | A copy of one, listed by another desktop | `mirror:<node id>`, with `mirror.origin` starting `device-run:` | nobody | `HostedRun`, which only says to look on the other desktop |
-| A chat that asked for a run | any ordinary origin | as before | the chat itself, plus `SentRuns` |
+| A chat that asked for a run | any ordinary origin, "bridge" and null included | as before | the chat itself, plus `SentRuns` |
 
 A title is never evidence. A hosted row's title is the first line of the asker's words, so it isn't shown.
 
@@ -53,7 +53,10 @@ The common guard is the app's. Nothing here patches it. These are the places it 
 3. **Opening by id** (link, pin, restored screen, found message, history): ask
    `chatAt(nodeId, chatId, lists)` before `sessions.session(…)`. Open only `"ordinary"`. `"hosted"` opens
    `HostedRun`. `"unknown"` shows `title` and opens nothing. Don't read `sessions/<id>` to find out. `lists` gives the
-   raw rows of that one desktop, from `GET sessions` and, when it was read, `history`. A chat this phone made
+   raw rows of that one desktop: `GET sessions`, `session/brief` for a chat that isn't in it, and `history` when it was read.
+   Keep `device`, `team` and `mirror` on them, null included: an adopted chat ("bridge") and Telegram's own (origin null)
+   are ordinary only when the row itself says `device: null` and `team: null`. `history` doesn't say it, so there such a
+   chat needs its brief. A chat this phone made
    (`shelf.own`) needs no row. If a page was read anyway, drop it when `isHostedRun(page.session)`.
    The list's age doesn't matter for this. It does for acting: that takes the desktop's own answer now.
 4. **Chat:** in `shared/sessions/session.ts`, before `foldTurn`, pass the turn and its events through
@@ -66,6 +69,9 @@ The common guard is the app's. Nothing here patches it. These are the places it 
    it. Without `opens`, a tap does nothing, and the sidebar's hit must not fall back to opening the chat by its id.
    `from` is the hit's turn or steer when that chat is loaded; without it, words cut out of the middle of a sent
    message are withheld, whoever sent it.
+   Any other filter for a snippet comes after `safeHit`, never before it, and works on what it returned:
+   `const safe = safeHit(h, lists, from); if (!safe) continue; const snippet = safe.withheld ? safe.snippet : safeSnippet(safe);`
+   (`safeSnippet` is `turnOutcomes`'). Keep `opens` and `withheld` from `safe`.
    **Found message** (`readMessage`): drop the page when `isHostedRun(page.session)`, and pass its turn and that turn's events
    through `withoutRunDetails` before building the parts. `safePrompt(turn)` says who a prompt is from: a report isn't "You asked".
 6. **Queue:** `withoutReport(row)` is for drawing only. Move, edit and remove need the original row.
@@ -111,6 +117,7 @@ The recorder runs the desktop's own code on invented runs in a temp folder. A co
 - The desktop's list leaves out archived chats, those idle for 30 days, and helpers. Hits in them can't be placed
   unless `history` has the row, and don't open.
 - An origin a newer desktop adds can't be placed until `ORDINARY` in `guard.ts` has it.
+- A copy of another machine's Telegram chat can't be placed: "no origin" and "not said" are both null there.
 - An ACP agent names tools in its own words. A title that doesn't start with the tool's name isn't recognised.
 - A denied run can still read "The request broke off. A run may still have been sent": the approval and the call share no id.
 - When a hosted run ended isn't in its row.
