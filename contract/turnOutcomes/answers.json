@@ -1,0 +1,630 @@
+{
+ "desktop": "89bc66d1",
+ "cases": {
+  "delivered": {
+   "turn": {
+    "id": "00000000000000000000000000000001",
+    "seq": 0,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "delivered",
+     "label": "ANSWER DELIVERED",
+     "detail": "The full result arrived and the run failed after handing it over. Read it above — nothing needs re-sending."
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 0,
+     "turn_id": "00000000000000000000000000000001",
+     "at": 0
+    },
+    {
+     "type": "result",
+     "result": "All of the basket's rules are listed here.",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 1,
+     "turn_id": "00000000000000000000000000000001",
+     "at": 0
+    }
+   ]
+  },
+  "delivered twice": {
+   "turn": {
+    "id": "00000000000000000000000000000002",
+    "seq": 1,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "delivered",
+     "label": "ANSWER DELIVERED",
+     "detail": "The full result arrived and the run failed after handing it over. Read it above — nothing needs re-sending."
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 2,
+     "turn_id": "00000000000000000000000000000002",
+     "at": 0
+    },
+    {
+     "type": "result",
+     "result": "I read the basket first.",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 3,
+     "turn_id": "00000000000000000000000000000002",
+     "at": 0
+    }
+   ]
+  },
+  "interrupted": {
+   "turn": {
+    "id": "00000000000000000000000000000003",
+    "seq": 2,
+    "status": "error",
+    "elapsed": null,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "interrupted",
+     "label": "INTERRUPTED",
+     "detail": "A bridge restart cut this turn off mid-run. Recovery resumes it on the next start; nothing was lost."
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 4,
+     "turn_id": "00000000000000000000000000000003",
+     "at": 0
+    }
+   ]
+  },
+  "timeout": {
+   "turn": {
+    "id": "00000000000000000000000000000004",
+    "seq": 3,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "timeout",
+     "label": "KILLED AS HUNG",
+     "detail": "⏱️ No output for 30 min — killed as hung."
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 5,
+     "turn_id": "00000000000000000000000000000004",
+     "at": 0
+    },
+    {
+     "type": "error",
+     "message": "⏱️ No output for 30 min — killed as hung.",
+     "seq": 6,
+     "turn_id": "00000000000000000000000000000004",
+     "at": 0
+    }
+   ]
+  },
+  "restarted": {
+   "turn": {
+    "id": "00000000000000000000000000000005",
+    "seq": 4,
+    "status": "error",
+    "elapsed": null,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "restarted",
+     "label": "BRIDGE RESTARTED",
+     "detail": "claude exited 143 PRIVATE-WORDS /home/kim/shop --token=abc"
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 7,
+     "turn_id": "00000000000000000000000000000005",
+     "at": 0
+    },
+    {
+     "type": "error",
+     "message": "claude exited 143 PRIVATE-WORDS /home/kim/shop --token=abc",
+     "seq": 8,
+     "turn_id": "00000000000000000000000000000005",
+     "at": 0
+    }
+   ]
+  },
+  "agent login": {
+   "turn": {
+    "id": "00000000000000000000000000000006",
+    "seq": 5,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "acp:codex:2",
+    "outcome": {
+     "code": "agent_login",
+     "label": "SIGNED OUT",
+     "detail": "This agent account has no working login. Sign in and the turn picks up where it left off.",
+     "agent": "codex:2"
+    }
+   },
+   "events": [
+    {
+     "type": "error",
+     "message": "Codex needs a login. PRIVATE-WORDS /home/kim/shop --token=abc",
+     "seq": 9,
+     "turn_id": "00000000000000000000000000000006",
+     "at": 0
+    }
+   ]
+  },
+  "auth": {
+   "turn": {
+    "id": "00000000000000000000000000000007",
+    "seq": 6,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "auth",
+     "label": "COULD NOT START",
+     "detail": "Claude never got going — the binary or the login. Check ACCOUNTS."
+    }
+   },
+   "events": [
+    {
+     "type": "result",
+     "result": "Failed to authenticate. API Error: 401 authentication_error",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 10,
+     "turn_id": "00000000000000000000000000000007",
+     "at": 0
+    }
+   ]
+  },
+  "no program": {
+   "turn": {
+    "id": "00000000000000000000000000000008",
+    "seq": 7,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "auth",
+     "label": "COULD NOT START",
+     "detail": "`claude` not found on PATH."
+    }
+   },
+   "events": [
+    {
+     "type": "error",
+     "message": "`claude` not found on PATH.",
+     "seq": 11,
+     "turn_id": "00000000000000000000000000000008",
+     "at": 0
+    }
+   ]
+  },
+  "limit": {
+   "turn": {
+    "id": "00000000000000000000000000000009",
+    "seq": 8,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "limit",
+     "label": "USAGE LIMIT",
+     "detail": "The account hit its limit. A parked session resumes itself at the reset."
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 12,
+     "turn_id": "00000000000000000000000000000009",
+     "at": 0
+    },
+    {
+     "type": "result",
+     "result": "You've hit your session limit · resets 3pm",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 13,
+     "turn_id": "00000000000000000000000000000009",
+     "at": 0
+    }
+   ]
+  },
+  "credits": {
+   "turn": {
+    "id": "0000000000000000000000000000000a",
+    "seq": 9,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "credits",
+     "label": "NEEDS CREDITS",
+     "detail": "This needs extra-usage credits on its login. No reset changes that, so it isn't parked: run it on another login, or add credits."
+    }
+   },
+   "events": [
+    {
+     "type": "ratelimit",
+     "status": "rejected",
+     "error_code": "credits_required",
+     "seq": 14,
+     "turn_id": "0000000000000000000000000000000a",
+     "at": 0
+    },
+    {
+     "type": "result",
+     "result": "You've hit your usage limit",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 15,
+     "turn_id": "0000000000000000000000000000000a",
+     "at": 0
+    }
+   ]
+  },
+  "overloaded": {
+   "turn": {
+    "id": "0000000000000000000000000000000b",
+    "seq": 10,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "overloaded",
+     "label": "API OVERLOADED",
+     "detail": "Anthropic returned a 5xx. Re-sending usually works."
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 16,
+     "turn_id": "0000000000000000000000000000000b",
+     "at": 0
+    },
+    {
+     "type": "result",
+     "result": "API Error: 529 Overloaded",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 17,
+     "turn_id": "0000000000000000000000000000000b",
+     "at": 0
+    }
+   ]
+  },
+  "busy, no limit": {
+   "turn": {
+    "id": "0000000000000000000000000000000c",
+    "seq": 11,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "overloaded",
+     "label": "API OVERLOADED",
+     "detail": "Anthropic returned a 5xx. Re-sending usually works."
+    }
+   },
+   "events": [
+    {
+     "type": "result",
+     "result": "API Error: temporarily limiting requests (not your usage limit reached)",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 18,
+     "turn_id": "0000000000000000000000000000000c",
+     "at": 0
+    }
+   ]
+  },
+  "context": {
+   "turn": {
+    "id": "0000000000000000000000000000000d",
+    "seq": 12,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "context",
+     "label": "OUT OF CONTEXT",
+     "detail": "The conversation outgrew the window. Start a fresh session, or let autocompact take it."
+    }
+   },
+   "events": [
+    {
+     "type": "result",
+     "result": "Prompt is too long",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 19,
+     "turn_id": "0000000000000000000000000000000d",
+     "at": 0
+    }
+   ]
+  },
+  "outdated": {
+   "turn": {
+    "id": "0000000000000000000000000000000e",
+    "seq": 13,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "outdated",
+     "label": "CLAUDE CODE OUTDATED",
+     "detail": "This model is newer than the installed Claude Code, so the API turned it away. Update Claude Code, then re-send."
+    }
+   },
+   "events": [
+    {
+     "type": "result",
+     "result": "Prompt is too long · API Error: 400 Claude Code 2 does not support this model",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 20,
+     "turn_id": "0000000000000000000000000000000e",
+     "at": 0
+    }
+   ]
+  },
+  "stopped, row failed": {
+   "turn": {
+    "id": "0000000000000000000000000000000f",
+    "seq": 14,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "stopped",
+     "label": "YOU STOPPED IT",
+     "detail": "Stopped from a surface, not a failure."
+    }
+   },
+   "events": [
+    {
+     "type": "stopped",
+     "seq": 21,
+     "turn_id": "0000000000000000000000000000000f",
+     "at": 0
+    }
+   ]
+  },
+  "empty": {
+   "turn": {
+    "id": "00000000000000000000000000000010",
+    "seq": 15,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "empty",
+     "label": "NO ANSWER",
+     "detail": "It was working and then handed back a blank result. The partial work is above; re-send if it never got to the point."
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 22,
+     "turn_id": "00000000000000000000000000000010",
+     "at": 0
+    },
+    {
+     "type": "result",
+     "result": "",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 23,
+     "turn_id": "00000000000000000000000000000010",
+     "at": 0
+    }
+   ]
+  },
+  "silent": {
+   "turn": {
+    "id": "00000000000000000000000000000011",
+    "seq": 16,
+    "status": "error",
+    "elapsed": 0,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "silent",
+     "label": "DIED SILENTLY",
+     "detail": "The run ended before saying anything: no output, no message. Send the prompt again."
+    }
+   },
+   "events": [
+    {
+     "type": "result",
+     "result": "",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 24,
+     "turn_id": "00000000000000000000000000000011",
+     "at": 0
+    }
+   ]
+  },
+  "crashed": {
+   "turn": {
+    "id": "00000000000000000000000000000012",
+    "seq": 17,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "crashed",
+     "label": "CRASHED",
+     "detail": "Traceback: PRIVATE-WORDS /home/kim/shop --token=abc"
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 25,
+     "turn_id": "00000000000000000000000000000012",
+     "at": 0
+    },
+    {
+     "type": "error",
+     "message": "Traceback: PRIVATE-WORDS /home/kim/shop --token=abc",
+     "seq": 26,
+     "turn_id": "00000000000000000000000000000012",
+     "at": 0
+    }
+   ]
+  },
+  "crashed, then stopped": {
+   "turn": {
+    "id": "00000000000000000000000000000013",
+    "seq": 18,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "crashed",
+     "label": "CRASHED",
+     "detail": "PRIVATE-WORDS /home/kim/shop --token=abc"
+    }
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 27,
+     "turn_id": "00000000000000000000000000000013",
+     "at": 0
+    },
+    {
+     "type": "error",
+     "message": "PRIVATE-WORDS /home/kim/shop --token=abc",
+     "seq": 28,
+     "turn_id": "00000000000000000000000000000013",
+     "at": 0
+    },
+    {
+     "type": "stopped",
+     "seq": 29,
+     "turn_id": "00000000000000000000000000000013",
+     "at": 0
+    }
+   ]
+  },
+  "failed": {
+   "turn": {
+    "id": "00000000000000000000000000000014",
+    "seq": 19,
+    "status": "error",
+    "elapsed": 4,
+    "runtime": "claude:1",
+    "outcome": {
+     "code": "failed",
+     "label": "FAILED",
+     "detail": "Ended in an error with nothing to say for itself."
+    }
+   },
+   "events": [
+    {
+     "type": "result",
+     "result": "",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": true,
+     "seq": 30,
+     "turn_id": "00000000000000000000000000000014",
+     "at": 0
+    }
+   ]
+  },
+  "stopped": {
+   "turn": {
+    "id": "00000000000000000000000000000015",
+    "seq": 20,
+    "status": "done",
+    "elapsed": 4,
+    "runtime": "claude:1"
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 31,
+     "turn_id": "00000000000000000000000000000015",
+     "at": 0
+    },
+    {
+     "type": "stopped",
+     "seq": 32,
+     "turn_id": "00000000000000000000000000000015",
+     "at": 0
+    }
+   ]
+  },
+  "well": {
+   "turn": {
+    "id": "00000000000000000000000000000016",
+    "seq": 21,
+    "status": "done",
+    "elapsed": 4,
+    "runtime": "claude:1"
+   },
+   "events": [
+    {
+     "type": "text",
+     "text": "I read the basket first.",
+     "seq": 33,
+     "turn_id": "00000000000000000000000000000016",
+     "at": 0
+    },
+    {
+     "type": "result",
+     "result": "Done.",
+     "cost": 0,
+     "elapsed": 4,
+     "is_error": false,
+     "seq": 34,
+     "turn_id": "00000000000000000000000000000016",
+     "at": 0
+    }
+   ]
+  }
+ }
+}
