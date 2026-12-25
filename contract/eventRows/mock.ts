@@ -8,7 +8,7 @@ import type { RunEvent, StoredEvent, Turn } from "../../shared/node/wire.ts";
 import type { DesktopSpec } from "../mock/desktop.ts";
 import { IDS } from "../mock/fixtures.ts";
 import { SCRIPTS, type Step } from "../mock/scripts.ts";
-import { RUN_TOOL } from "../../shared/eventRows/index.ts";
+import { RUN_PROJECT, RUN_TOOL } from "../../shared/eventRows/index.ts";
 import { SAMPLES as S } from "./samples.gen.ts";
 
 const id = (n: number) => n.toString(16).padStart(32, "d");
@@ -25,12 +25,20 @@ export const RUNS: RunEvent[] = [
   { type: "tool", id: "run2", name: RUN_TOOL, summary: "SHOP_PASS=PRIVATE-RUN serve" }, { type: "tool_done", id: "run2", is_error: true, stat: "could not start: SHOP_PASS=PRIVATE-RUN serve", output: "PRIVATE-RUN" },
   { type: "tool", id: "run3", name: RUN_TOOL, summary: "action=stop" }, { type: "tool_done", id: "run3", stat: "1 lines" },
 ];
+/** The same from other agents: Codex, whose summary is its arguments, an ACP agent with a title of its own, and call_tool. */
+export const RUN_PROJECTS: RunEvent[] = [
+  { type: "permission", request_id: "req-rp", tool_name: RUN_PROJECT, summary: "Allow run_project with SHOP_PASS=PRIVATE-RUN serve?", scopes: ["turn"] }, { type: "permission_resolved", request_id: "req-rp", behavior: "deny" },
+  { type: "tool", id: "rp1", name: RUN_PROJECT, summary: "action=start, command=SHOP_PASS=PRIVATE-RUN serve" }, { type: "tool_done", id: "rp1", ms: 900, stat: "2 lines" },
+  { type: "tool", id: "rp2", name: RUN_PROJECT, summary: "action=stop" }, { type: "tool_done", id: "rp2", is_error: true, stat: "PRIVATE-RUN" },
+  { type: "tool", id: "rp3", name: "run_project: SHOP_PASS=PRIVATE-RUN serve", summary: "SHOP_PASS=PRIVATE-RUN serve", detail: "SHOP_PASS=PRIVATE-RUN serve" }, { type: "tool_done", id: "rp3", output: "PRIVATE-RUN" },
+  { type: "tool", id: "rp4", name: "mcp__mystical__call_tool", summary: "server=mystical, tool=run_project, arguments={'command': 'PRIVATE-RUN'}" }, { type: "tool_done", id: "rp4", stat: "1 lines" },
+];
 
 export const TURNS: { prompt: string; events: RunEvent[] }[] = [
   { prompt: "Make a plan and round the total once", events: [S.proposal, { type: "permission_resolved", request_id: "req-plan", behavior: "allow" }, S.plan, text("I'll start with the rules."), ...step("a1", "Bash", "npm test", "ok"), S.plan_later, S.checks_failed, S.checks_known, S.checks, S.report_kept, S.offer, said("The total is rounded once.")] },
   { prompt: "Let two helpers look at it", events: [S.delegation, S.merge_conflict, S.merge, { type: "steer", text: "⇄ Rules reports back. It comes from another agent, not from the user.\n\nThree rules round by themselves.\nThe rest don't." }, S.butler_started, S.butler_held, S.butler_answered, S.butler_failed, said("Both are done.")] },
   { prompt: "Build it in the background", events: [S.background, S.background_notify, S.retry, { ...S.retry, attempt: 2 }, S.background_failed, S.rule_blocked, S.rule_ask, S.secret, S.secret_given, S.checks_code, S.computer, S.computer_stopped, S.divider, S.switch, said("The build failed.")] },
-  { prompt: "Show me what you have", events: [S.figure, S.data, S.design, S.browser, S.browser_mode, S.spinoffs, S.recommendations, S.report, ...RUNS, said("That is all of it.")] },
+  { prompt: "Show me what you have", events: [S.figure, S.data, S.design, S.browser, S.browser_mode, S.spinoffs, S.recommendations, S.report, ...RUNS, ...RUN_PROJECTS, said("That is all of it.")] },
   { prompt: "Go on after the restart", events: [S.resume, S.background, S.ratelimit, { type: "error", message: "The usage limit was reached." }] },
 ];
 

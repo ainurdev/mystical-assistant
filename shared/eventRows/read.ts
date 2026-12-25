@@ -43,6 +43,8 @@ const SOUND: Record<string, (e: Fields) => boolean> = {
   question: (e) => str(e.request_id) && Array.isArray(e.questions) && e.questions.every((q) => str(fields(q).question)),
   question_answered: (e) => str(e.request_id) && Array.isArray(e.answers) && e.answers.every((a) => list(fields(a).labels).every(str) && Array.isArray(fields(a).labels) && maybe(fields(a).notes)),
 };
+/** Whether the fold can take this event, for a type it draws itself. */
+export const isSound = (raw: unknown): boolean => { const e = fields(raw); return str(e.type) && Object.hasOwn(SOUND, e.type) && SOUND[e.type]!(e); };
 /** What each of those is, for the line that says a part of it is missing. */
 const WHAT: Record<string, string> = {
   text: "a message", thinking: "a thought", tool: "a step", tool_done: "how a step ended", result: "the answer", error: "an error", steer: "an added message",

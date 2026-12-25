@@ -208,13 +208,15 @@ diff --git a/contract/eventRows/session.check.ts b/contract/eventRows/session.ch
 new file mode 100644
 --- /dev/null
 +++ b/contract/eventRows/session.check.ts
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,68 @@
 +/** The rows inside the chat's own fold. It needs wiring.patch, so it comes with it. */
 +import assert from "node:assert/strict";
 +import { test } from "node:test";
 +import type { RunEvent } from "../../shared/node/index.ts";
++import { asking } from "../../shared/sessions/card.ts";
 +import { foldTurn, joinLive, keepSame } from "../../shared/sessions/fold.ts";
-+import { ODD, RUNS, TURNS } from "./mock.ts";
++import { textOf } from "../../shared/eventRows/index.ts";
++import { ODD, RUN_PROJECTS, RUNS, TURNS } from "./mock.ts";
 +import { SAMPLES as S } from "./samples.gen.ts";
 +
 +const turn = { id: "t", prompt: "Go", started: 0, sent_by: null };
@@ -232,12 +234,37 @@ new file mode 100644
 +    const rows = foldTurn(turn, joinLive(RUNS.slice(0, 4), RUNS), { live });
 +    assert.ok(!/PRIVATE|SHOP_PASS|could not|3 lines/.test(JSON.stringify(rows)));
 +    const steps = rows.flatMap((r) => (r.k === "work" ? r.steps : []));
-+    assert.deepEqual(steps.map((s) => [s.key, s.name, s.text, s.state, s.stat]), [["t:2", "mcp__verify__Run", "its command isn't shown here", "done", "result not recorded"],
-+      ["t:4", "mcp__verify__Run", "its command isn't shown here", "failed", undefined], ["t:6", "mcp__verify__Run", "action=stop", "done", "result not recorded"]]);
-+    assert.ok(rows.some((r) => r.k === "note" && r.text === "Allowed: Run, its command isn't shown here"));
++    assert.deepEqual(steps.map((s) => [s.key, s.name, s.text, s.state, s.stat]), [["t:2", "mcp__verify__Run", "its details aren't shown here", "done", "result not recorded"],
++      ["t:4", "mcp__verify__Run", "its details aren't shown here", "failed", undefined], ["t:6", "mcp__verify__Run", "action=stop", "done", "result not recorded"]]);
++    assert.ok(rows.some((r) => r.k === "note" && r.text === "Allowed: Start or stop the dev server, its details aren't shown here"));
 +  }
 +  // Cut off before its end: asked, and nothing more.
 +  assert.deepEqual(foldTurn(turn, RUNS.slice(2, 3), { live: false }).flatMap((r) => (r.k === "work" ? r.steps.map((s) => s.state) : [])), ["unknown"]);
++});
++
++const freeze = <T,>(v: T): T => { if (typeof v === "object" && v !== null) { Object.values(v).forEach(freeze); Object.freeze(v); } return v; };
++/** All that a row can show, say, copy or be searched for: every string in it. */
++const words = (v: unknown): string => JSON.stringify(v);
++
++test("run_project of Codex, an ACP agent and call_tool loses its arguments too, and keeps its own name", () => {
++  const events = freeze(JSON.parse(JSON.stringify([...RUNS, ...RUN_PROJECTS])) as RunEvent[]), before = JSON.stringify(events);
++  for (let n = 1; n <= events.length; n++) for (const live of [true, false]) {      // each moment of a stream, and a reload of it
++    const rows = foldTurn(turn, joinLive(events.slice(0, n >> 1), events.slice(0, n)), { live });
++    assert.ok(!/PRIVATE|SHOP_PASS|\d lines/.test(words(rows)), `${n}`);
++    // Each end alone, with its start in no list.
++    for (const r of foldTurn(turn, [events[n - 1]!], { live })) if (r.k === "event") assert.ok(!/PRIVATE|SHOP_PASS/.test(textOf(r.row, true)));
++  }
++  assert.equal(JSON.stringify(events), before);
++  const rows = foldTurn(turn, events, { live: false }), steps = rows.flatMap((r) => (r.k === "work" ? r.steps : [])).slice(3);
++  assert.deepEqual(steps.map((s) => [s.name, s.text, s.state, s.stat, s.detail, s.output]), [
++    ["mcp__mystical__run_project", "its details aren't shown here", "done", "result not recorded", undefined, undefined],
++    ["mcp__mystical__run_project", "action=stop", "failed", undefined, undefined, undefined],
++    ["mcp__mystical__run_project", "its details aren't shown here", "done", "result not recorded", undefined, undefined],
++    ["mcp__mystical__call_tool", "its details aren't shown here", "done", "result not recorded", undefined, undefined]]);
++  assert.ok(rows.some((r) => r.k === "note" && r.text === "Denied: Start or stop the dev server, its details aren't shown here"));
++  // The card that waits for an answer doesn't go through here: it still says all of it.
++  const card = freeze({ request_id: "live", kind: "permission", tool_name: "mcp__mystical__run_project", summary: "Allow it?", input: { params: { command: "PRIVATE-RUN serve" } } });
++  assert.match(asking(card as unknown as Parameters<typeof asking>[0], "Studio").body, /PRIVATE-RUN serve/);
 +});
 +
 +test("a design, a view and a picture reach their owner as the object that came, also after more has come", () => {

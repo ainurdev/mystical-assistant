@@ -66,21 +66,31 @@ These three were type-checked, not run, with #80 `17b22bbb`, #85 `570c78f6` and 
 | `delegation`, `merge` | #82 Team | Plain row |
 | `limit` (`ratelimit`) | #77 usage, for a record's own look. Not #90, see below | Plain row |
 
-## Run (dev servers) stays a step, without its command
+## Starting a dev server stays a step, without its command
 
-**The fold as it is at `bdde897b` and `0ecbbdda` shows a Run's command.** For `mcp__verify__Run` the desktop puts the raw command in `summary`, the whole of a long one in `detail`, and a failure's own text in `stat`. The fold copies all three into the Work step, and an old approval's summary into "Asked for approval: …" and "Allowed: …". The patch closes that with the first line of `foldTurn`:
+**The fold as it is at `bdde897b` and `0ecbbdda` shows the command.** It copies `summary`, `detail` and `stat` into the Work step, and an old approval's summary into "Asked for approval: …" and "Allowed: …". The patch closes that with the first line of `foldTurn`:
 
 ```ts
 const events = withoutRunCommands(given);
 ```
 
-Take that line even if the rest of the patch waits. It gives the same list with every event in its place, so keys and jumps don't change. Of a Run are left: the tool's name, its ids, `action=start`, `action=stop` or no text where that is all there was, whether the call failed, and "result not recorded" where it ended. Nothing says that a server runs.
+Take that line even if the rest of the patch waits. It gives the same list with every event in its place, so keys and jumps don't change, and it changes none of the objects it is given.
 
-- #91's `lastAsked` finds the step by its name as before; any other text is "unclear" there, also this one's.
+| At `89bc66d1` | Name in the event | Where the command is |
+| --- | --- | --- |
+| Claude Code | `mcp__verify__Run` | `summary` (120 characters), `detail` (all of a longer one), and `stat` of a failed call: the error's text |
+| Codex | `mcp__mystical__run_project` | `summary`: its arguments, `action=start, command=…`. An approval's `summary` is Codex's own message |
+| An ACP agent | The agent's own title | `summary`, `detail`, and the title itself if the agent puts it there |
+| Any, through `call_tool` | `mcp__mystical__call_tool` | `summary`. The desktop refuses that call, but it is on record |
+
+The first two are found by name, `call_tool` by `run_project` in its summary, and a title by the word `run_project` in it. Of such a call are left: a name, its ids, its time, `action=start`, `action=stop` or no text where the record has that alone, whether the call failed, and "result not recorded" where it ended. Nothing says that a server runs: `run_project` calls "Could not start it" a good answer.
+
+- #91's `lastAsked` (`8498f754`) answers the same as on the raw text for Claude's Run, and still doesn't see `run_project`: the name isn't changed into Claude's.
 - The live card before an Allow comes from `pending` and not from here. It has to show the command to the person who decides (#66, #86).
-- The end of a step whose start isn't in the list can be a Run's, so its output isn't shown.
-- An agent that calls the tool by another name isn't recognised. The command as an agent writes it in an answer, or gives to Bash, is shown as before.
-- Search: the desktop looks only in `text`, `result` and `steer` events (`chat_search.py`), so a Run's event is in no hit. `keyAt` gives a key only, and `textOf` has no command of a Run.
+- The end of a step whose start isn't in the list can be such a call's, so its output isn't shown.
+- Search: the desktop looks only in `text`, `result` and `steer` events (`chat_search.py`), so none of these calls is in a hit. `keyAt` gives a key only.
+
+Not found, and so shown as before: an ACP title without `run_project` in it; a `call_tool` summary that was cut before the tool's name; an approval that names neither; the command as an agent writes it in an answer or gives to Bash; what other tools log of it.
 
 ## A limit in the past, and one to act on
 
@@ -143,6 +153,8 @@ python3 -B contract/eventRows/real_events.py           # its docstring says how 
 
 `real_events.py` puts invented content through the desktop's own code where that can run alone (19 events). The other 21 samples are typed by hand. It starts no process and reaches no network.
 
+Pins: the rows were checked in the fold at `bdde897b` (`shared/node` tree `6f6e5979`, last changed in `73070bfb`; `contract/mock` tree `166f18a4`) and at `0ecbbdda` (`shared/node` tree `10a6e514`, the same as #68's `d256b929`; `contract/mock` tree `77cb3fa1`, `d256b929`'s and 14 lines more). The guard for `run_project` ran in the fold at `0ecbbdda` only; at `bdde897b` the patch was seen to fit.
+
 ## On an emulator, for #62
 
 None of this was run on a device. With the patch applied and the mock on, in Studio:
@@ -154,7 +166,7 @@ None of this was run on a device. With the patch applied and the mock on, in Stu
 5. Send `unfinished`: rows without an end say that it isn't known, and none says it went well.
 6. While `records` runs: Home, wait, come back. Then lose the desktop, and lower its access: the rows follow the chat and none stays behind.
 7. Search for a word that is only in a record, and jump to it.
-8. In "Records of every kind", open the Work row with Run in it: `PRIVATE-RUN` is nowhere on the screen or in the accessibility tree. #91's mark says a stop was asked for.
+8. In "Records of every kind", open the Work row with Run and `run_project` in it: `PRIVATE-RUN` is nowhere on the screen or in the accessibility tree. #91's mark says a stop was asked for.
 9. TalkBack: a head reads title, outcome and note, and says collapsed or expanded. Tab and Enter work from a keyboard. Back leaves the chat, whatever is open.
 10. A dark and a light theme, 200% text, 320 wide: nothing is cut off sideways.
 11. `npm run check:production` in `mobile/`: both marks are in the development build and in no release.

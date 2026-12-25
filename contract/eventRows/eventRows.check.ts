@@ -89,8 +89,15 @@ test("a Run keeps that it was asked, and loses its command, its output and any w
   assert.equal(safe.length, list.length);
   assert.equal(safe[0], list[0], "what isn't a Run is the object that came");
   assert.equal(safe[2], list[2]);
-  assert.deepEqual((safe as readonly Record<string, unknown>[]).filter((e) => e.type === "tool").map((e) => [e.id, e.name, e.summary]), [["run1", "mcp__verify__Run", "its command isn't shown here"], ["run2", "mcp__verify__Run", "its command isn't shown here"], ["run3", "mcp__verify__Run", "action=stop"]]);
+  assert.deepEqual((safe as readonly Record<string, unknown>[]).filter((e) => e.type === "tool").map((e) => [e.id, e.name, e.summary]), [["run1", "mcp__verify__Run", "its details aren't shown here"], ["run2", "mcp__verify__Run", "its details aren't shown here"], ["run3", "mcp__verify__Run", "action=stop"]]);
   assert.equal(withoutRunCommands([S.plan, S.checks] as RunEvent[]).length, 2);
+  // Nothing of another tool's is taken away, also beside a Run, and names that only look like it are left alone.
+  const bash = { type: "tool_done", id: "b1", output: "kept", stat: "exit 0" }, near = { type: "tool", id: "n", name: "rerun_project_tests", summary: "kept" }, other = { type: "tool", id: "c", name: "mcp__mystical__call_tool", summary: "server=mystical, tool=server_logs" };
+  const beside = [RUNS[2], { type: "tool", id: "b1", name: "Bash", summary: "ls" }, bash, near, other] as RunEvent[];
+  withoutRunCommands(beside).slice(1).forEach((e, i) => assert.equal(e, beside[i + 1]));
+  // An end without an id goes where the fold puts it, past a broken step, and a second end of the same step stays shut.
+  const twice = withoutRunCommands([{ type: "tool", id: "r", name: "mcp__verify__Run", summary: "PRIVATE" }, { type: "tool", name: "Bash" }, { type: "tool_done", is_error: true, stat: "PRIVATE" }, { type: "tool_done", id: "r", output: "PRIVATE" }] as unknown as RunEvent[]);
+  assert.ok(!JSON.stringify(twice).includes("PRIVATE"));
   // Ends without an id, a broken call, and an end whose start isn't in this list.
   const bare = withoutRunCommands([{ type: "tool", name: "mcp__verify__Run", summary: "PRIVATE" }, { type: "tool_done", output: "PRIVATE" }, { type: "tool", id: "b", name: "mcp__verify__Run", summary: 7, detail: "PRIVATE" }, null] as unknown as RunEvent[]);
   assert.ok(!JSON.stringify(bare).includes("PRIVATE"));
