@@ -7,6 +7,7 @@
  * memory too; the sidebar and the theme persist, apart from the real app's.
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { pictureClipboard, type PictureBoxProps } from "../../modules/picture-paste/index.ts";
 import { useState } from "react";
 import { LogBox } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
@@ -120,9 +121,14 @@ async function keepChats(on: boolean): Promise<void> {
   keeps = on;
 }
 
-/** Stands in for the phone's clipboard: a new invented picture at each press, or none. Nothing of this phone is read. */
-let pasted = 0, empty = false;
-const clipboard: NonNullable<Parts["clipboard"]> = { async picture() { if (empty) return null; const n = ++pasted, base64 = samplePng(640, 420, 20 + n); return { name: `pasted-${n}.png`, mime: "image/png", read: () => base64 }; } };
+/** Stands in for the phone's clipboard: a new invented picture at each press, or none. Nothing of this phone is read unless
+ *  `own` is switched on, which is for an emulator whose clipboard isn't shared with its computer. */
+let pasted = 0, empty = false, own = false;
+const NativeBox = pictureClipboard?.Box;
+const clipboard: NonNullable<Parts["clipboard"]> = {
+  async picture() { if (own) return await pictureClipboard?.picture() ?? null; if (empty) return null; const n = ++pasted, base64 = samplePng(640, 420, 20 + n); return { name: `pasted-${n}.png`, mime: "image/png", read: () => base64 }; },
+  ...(NativeBox ? { Box: ({ onPicture, ...p }: PictureBoxProps) => <NativeBox {...p} onPicture={(from) => onPicture(own ? from : clipboard)} /> } : {}),
+};
 
 /** Replies to lose, once each. */
 const armed = new Set<string>();
@@ -208,6 +214,7 @@ function Tools() {
         <PickRow kind="switch" label="Link Market kit again at Studio" on={false} onPress={act(() => { const { links } = systems.get(IDS.studio)!.systems["/shop"]!, was = links.findIndex((l) => l.name === "Market kit"); if (was >= 0) links.splice(was, 1); links.push({ id: "00000000000000c1", name: "Market kit", source: "/home/you/work/market-kit", url: false, at: Date.now() / 1000 }); })} />
         <PickRow kind="switch" label="Studio puts pasted pictures in the text" on={gallery.mode === "inline"} onPress={act(() => { gallery.mode = gallery.mode === "inline" ? "attachment" : "inline"; })} />
         <PickRow kind="switch" label="The clipboard holds no picture" on={empty} onPress={act(() => { empty = !empty; })} />
+        <PickRow kind="switch" label="Paste from this emulator's own clipboard" on={own} onPress={act(() => { own = !own; })} />
         {lose("Lose the reply to the next picture put in the text", /chat-images\/upload$/)}
         <PickRow kind="switch" label="The reading list gets one more screenshot" on={false} onPress={act(() => { gallery.another(IDS.shortChat); })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />

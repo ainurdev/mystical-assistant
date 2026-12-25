@@ -16,7 +16,8 @@ import type { ChatSession } from "../../../shared/sessions/index.ts";
 import { createStore, type Store } from "../controls/store.ts";
 import type { Trays } from "../controls/tray.ts";
 
-/** The phone's clipboard. `picture` is plain base64 behind `read`; null when it holds none. It may be asked for only on a press. */
+/** The phone's clipboard. `picture` is plain base64 behind `read`; null when it holds none. It may be asked for only on a press.
+ *  It rejects with a `code` where the person can be told why: see TROUBLE. */
 export interface PictureClipboard { picture(): Promise<Omit<LocalPicture, "id"> | null> }
 
 export interface Pasting {
@@ -37,7 +38,8 @@ export interface PasteDesk {
   /** Whether one is on its way into that chat's message, so that nothing may be sent yet. */
   waits(nodeId: string, chatId: string): Store<boolean>;
   /** `project`: the chat's, since an address means nothing in another one. */
-  start(at: Place, project: string, desktop: string): Promise<void>;
+  /** `from`: what a Paste in that chat's message box held. Without it the clipboard is read. */
+  start(at: Place, project: string, desktop: string, from?: PictureClipboard): Promise<void>;
   attach(at: Place): Promise<void>;
   again(at: Place): void;
   leave(at: Place): void;
@@ -48,6 +50,12 @@ export interface PasteDesk {
   forget(nodeId: string | null): void;
 }
 export interface Caret { start: number; end: number }
+
+const TROUBLE = new Map<unknown, string>([
+  ["kind", "Only PNG, JPEG, GIF and WebP pictures can be pasted. This one is of another kind, or damaged."],
+  ["too_big", "The picture on the clipboard is over 10 MB, so it can't be sent."],
+  ["denied", "This phone didn't let the app read the picture on its clipboard."],
+]);
 
 /** Why nothing leaves meanwhile, or null. One that failed holds nothing: the person has read that. */
 export const holdsSend = (p: Pasting | null): boolean => !!p && p.step !== "failed";
@@ -113,17 +121,18 @@ export function createPasteDesk({ link, trays, clipboard }: { link: Pick<NodeLin
     can: !!clipboard,
     of: (nodeId, chatId) => at({ nodeId, chatId }).store,
     waits(nodeId, chatId) { const { store } = at({ nodeId, chatId }); return { get: () => holdsSend(store.get()), subscribe: store.subscribe }; },
-    async start(place, project, desktop) {
+    async start(place, project, desktop, from = clipboard) {
       const x = at(place);
-      if (!clipboard || (x.live && x.live.step !== "failed")) return;
+      if (!from || (x.live && x.live.step !== "failed")) return;
       const p: Live = { id: `paste${++made}`, picture: null, step: "reading", say: "", at: { ...place }, project, desktop, base64: "", markdown: "", redo: () => {} };
       x.live = p;
       go(p, "reading", "Reading this phone's clipboard…");
-      let got: Omit<LocalPicture, "id"> | null = null, broken = false;
-      try { got = await clipboard.picture(); } catch { broken = true; } // the system's own words can hold a path
+      let got: Omit<LocalPicture, "id"> | null = null, broken = "";
+      // Only its code is looked at: the system's own words can hold a path.
+      try { got = await from.picture(); } catch (e) { broken = TROUBLE.get((e as { code?: unknown } | null)?.code) ?? "This phone couldn't read its clipboard."; }
       if (x.live !== p) return;
       const base64 = got?.read()?.replace(/\s+/g, "") ?? "";
-      if (!got || !base64) return void go(p, "failed", broken ? "This phone couldn't read its clipboard." : "There is no picture on this phone's clipboard.");
+      if (!got || !base64) return void go(p, "failed", broken || "There is no picture on this phone's clipboard.");
       p.base64 = base64;
       p.picture = { id: p.id, name: got.name, mime: got.mime, read: () => (x.live === p ? base64 : null) };
       await ask(p);

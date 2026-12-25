@@ -12,6 +12,7 @@ import { endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
 import { createPictures } from "../../../shared/gallery/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
+import type { Snapshot } from "../../../shared/sessions/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createAppearanceBook, createAppearanceEditor } from "../../../shared/projectAppearance/index.ts";
@@ -48,7 +49,7 @@ import { BrowserTab, BROWSER_TAB, underRow, WithBrowser } from "./Browser";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { WithNamedFiles } from "./Named";
-import { createPasteDesk } from "./paste";
+import { createPasteDesk, type PictureClipboard } from "./paste";
 import { MessagePictures, WithPictures } from "./Pictures";
 import { ChatData, PageView, ViewsTab, VIEWS_TAB, WithViews } from "./Views";
 import { FilesTab, GitTab, MapTab, MAP_TAB } from "./Work";
@@ -231,9 +232,12 @@ export function createApp({ node, storage, picker, clipboard, tools, unreleased 
     const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
+      /** From the attach sheet, or with `from` out of the message box: one way in for both, with this chat fixed before anything is read. */
+      const paste = ({ nodeId, chatId, project, access, desktop }: Snapshot, from?: PictureClipboard) => { if (project !== null && access === "drive" && lets(nodeId)) void pasting.start({ nodeId, chatId }, project, desktop?.info.name ?? "that desktop", from); };
+      const Box = clipboard?.Box;
       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
-        ...(pasting.can ? { onPaste: ({ nodeId, chatId, project, access, desktop }) => { if (project !== null && access === "drive" && lets(nodeId)) void pasting.start({ nodeId, chatId }, project, desktop?.info.name ?? "that desktop"); } } : {}) });
-      return { ...own, events: EVENTS, local: pasting.local, waits: pasting.waits, field: (now, session, caret) => <MessagePictures desk={pasting} now={now} session={session} caret={caret} />, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
+        ...(pasting.can ? { onPaste: (now) => paste(now) } : {}) });
+      return { ...own, ...(Box ? { box: (now, field, on) => <Box on={on} onPicture={(from) => paste(now, from)} style={{ flexShrink: 1, minHeight: 46 }}>{field}</Box> } : {}), events: EVENTS, local: pasting.local, waits: pasting.waits, field: (now, session, caret) => <MessagePictures desk={pasting} now={now} session={session} caret={caret} />, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
         hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
     /** One exact file that Git or an answer named, for the very chat it was named in. Closing it leads back to where it was named; any other way out forgets it. */

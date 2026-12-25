@@ -14,6 +14,7 @@ import { createMystical, withholdReceived } from "../../../shared/node/index.ts"
 import { createAppearanceBook } from "../../../shared/projectAppearance/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createSessions, spansOf, type ChatSession } from "../../../shared/sessions/index.ts";
+import { createPictureClipboard } from "../../modules/picture-paste/src/adapter.ts";
 import { createPhoneControls } from "../controls/phone.ts";
 import { createDesktops } from "../data/desktops.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
@@ -252,5 +253,39 @@ test("the app drops pictures and pastes with each pairing and each refusal, and 
   assert.match(app, /<WithPictures pictures=\{pictures\} at=\{at\} desktop=\{[^}]*\} lets=\{lets\(at\.ref\.machine\)\}>/);
   assert.match(app, /createPictures\(\{ link \}\), pasting = createPasteDesk\(\{ link,/);
   for (const f of ["../gallery/Pictures.tsx", "../gallery/Viewer.tsx", "./Pictures.tsx", "../sessions/rows.tsx", "../sessions/Markdown.tsx"]) assert.doesNotMatch(read(f), /source\.address|<Image[^>]*address/, f);
-  assert.doesNotMatch(read("../parts.ts").slice(read("../parts.ts").indexOf("export const production")), /clipboard/);
+  // Both ways to paste go through one function, and a release has the phone's own clipboard.
+  assert.equal(app.match(/pasting\.start\(/g)?.length, 1);
+  assert.match(app, /onPaste: \(now\) => paste\(now\)/);
+  assert.match(app, /onPicture=\{\(from\) => paste\(now, from\)\}/);
+  assert.match(read("../parts.ts"), /export const production: Parts = \{[^}]*clipboard: pictureClipboard/);
+});
+
+test("a Paste in the message box: that one picture is taken once, the clipboard isn't read, and both modes go the same way", async () => {
+  for (const mode of ["inline", "attachment"] as const) {
+    const k = setup(), s = await k.open();
+    k.studio.mode = mode;
+    s.setDraft("Look here");
+    let takes = 0;
+    const from = createPictureClipboard({ read: () => assert.fail("read"), async take(id) { takes++; assert.equal(id, 7); return PNG; } }).pasted(7);
+    // The same Paste told twice, as by a menu and a keyboard at once.
+    await Promise.all([k.desk.start(HERE, project(s), "Studio", from), k.desk.start(HERE, project(s), "Studio", from)]);
+    assert.deepEqual([takes, k.clip.reads, k.sent()], [1, 0, 0]);
+    if (mode === "inline") {
+      assert.notEqual(k.desk.land(s, { start: 0, end: 4 }), null);
+      assert.match(s.getSnapshot().draft.text, /^Look !\[image\]\([^)]+\) here$/);
+    }
+    assert.deepEqual([k.step(), k.trays.of(S, C).get().files.map((f) => f.name), k.ups().length], [null, mode === "inline" ? [] : ["pasted.png"], mode === "inline" ? 1 : 0]);
+    await s.close();
+  }
+});
+
+test("a clipboard that can't be used says why in the app's own words, asks no desktop and stages nothing", async () => {
+  const k = setup(), s = await k.open(), asked = k.world.traffic.length;
+  const say = async (e: unknown) => { await k.desk.start(HERE, project(s), "Studio", { picture: () => Promise.reject(e) }); return k.desk.of(S, C).get()!.say; };
+  assert.match(await say({ code: "too_big" }), /over 10 MB/);
+  assert.match(await say({ code: "kind" }), /Only PNG/);
+  assert.match(await say({ code: "denied" }), /didn't let/);
+  for (const e of [Object.assign(new Error("/data/user/0/secret.png"), { code: "ERR" }), null]) assert.equal(await say(e), "This phone couldn't read its clipboard.");
+  assert.deepEqual([k.world.traffic.length, k.trays.of(S, C).get().files.length, holdsSend(k.desk.of(S, C).get())], [asked, 0, false]);
+  await s.close();
 });

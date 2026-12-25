@@ -31,6 +31,8 @@ export interface ChatExtras {
   above?: (now: Snapshot) => ReactNode;
   /** Inside the message box, above its words: pictures that are in them or on their way there. */
   field?: (now: Snapshot, session: ChatSession, caret: CaretAt) => ReactNode;
+  /** Round the text field, always the same element: a Paste of a picture there. `on`: whether it can be written in. */
+  box?: (now: Snapshot, field: ReactNode, on: boolean) => ReactNode;
   /** Something is on its way into this chat's message: nothing is sent before it is there. */
   waits?: (nodeId: string, chatId: string) => { get(): boolean; subscribe(changed: () => void): () => void };
   /** The chat's pictures, with this phone's own copies where it has them. Made once, outside render. */
@@ -124,6 +126,13 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   // A mode nobody can name needs its own yes, and not only a line above the field.
   const send = () => (mode.tone !== "unknown" ? go() : Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel" }, { text: "Send anyway", onPress: go }], { cancelable: true }));
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
+  const writable = now.busy !== "send" && now.busy !== "add" && !queueing;
+  const field = (
+    <TextInput testID="composer" value={text} multiline selection={sel} onSelectionChange={(e) => { at.current = e.nativeEvent.selection; if (sel) setSel(undefined); }} editable={writable}
+      onChangeText={(t) => { setSel(undefined); session.setDraft(t); }} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+      placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
+      style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
+  );
   return (
     // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
     <View style={{ flexShrink: 0.01, paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
@@ -136,10 +145,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
       <View style={{ flexShrink: 1, borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
         {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
         {extras?.field?.(now, session, caret)}
-        <TextInput testID="composer" value={text} multiline selection={sel} onSelectionChange={(e) => { at.current = e.nativeEvent.selection; if (sel) setSel(undefined); }} editable={now.busy !== "send" && now.busy !== "add" && !queueing}
-          onChangeText={(t) => { setSel(undefined); session.setDraft(t); }} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
-          placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
-          style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
+        {extras?.box ? extras.box(now, field, writable) : field}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
           {/* Beside Stop and Queue too little is left for what waits: at large text it once pushed Stop off the screen. */}
           <View style={{ ...(live && extras?.options ? { width: "100%" } : { flexGrow: 1, flexShrink: 1, flexBasis: 90 }), paddingLeft: extras?.options ? 0 : 10 }}>
