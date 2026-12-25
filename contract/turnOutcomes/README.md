@@ -30,16 +30,27 @@ Null: it runs, nobody knows yet (`unclear`), it ended well, or its row is still 
 
 Two different faults of the fold: it printed errors' own words (`error.message`, a failing `result`), and it did the same, in red, to a failed turn's real answer.
 
-A failing result is an answer only if the agent had said the very same words before, as a `text` message of its own in that turn, they don't have an error's form, and the desktop gave no reason other than `delivered`. `delivered` alone isn't enough: without that proof the row says "Failed" and sends you to the desktop, and the words are left out.
+**Only a result that the desktop marked as good (`is_error: false`), in a turn without a stop, is an answer.** That the agent said the same words as a message proves nothing: the program sends its own errors that way too.
 
 | Record | Read as |
 | --- | --- |
-| `is_error: true`, or any other truthy value | Failing |
-| No `is_error` on a failed row (desktops before `9e6a2f92` kept none) | Failing, so it needs the same proof |
-| `is_error: false` with an error's form, on a failed row | Failing |
 | `is_error: false`, and the row failed later | An answer |
+| `is_error: true`, or any other truthy value | Failing |
+| No `is_error` on a failed row (desktops before `9e6a2f92` kept none) | Failing |
+| `is_error: false` with an error's form, or beside a stop, on a failed row | Failing |
+| Status "done" together with a reason for failing | As a failed row |
 
-`withoutFailures(turn, events)` takes the errors' words out of `error`, `retry`, `result` and the `text` copies the program makes of its errors. All that is drawn, selected, read out or opened from a search goes through it. `endingOf` gets the original events, and returns only codes, counts, flags and one of two agent names.
+A failing result isn't drawn, nor is a message that shares its words (the same, or 12 letters or more of one inside the other). The row says "Failed", and that the words are on the desktop.
+
+**What that costs:** a failed turn's real answer is hidden too when the desktop marked its result as failed. The recorded `delivered` case is such a one. It has to be read on the desktop.
+
+| | What it does |
+| --- | --- |
+| `withoutFailures(turn, events, { cut })` | Takes errors' words out of `error`, `retry`, `result` and `text`. All that is drawn, selected, read out or opened goes through it. Other messages, tool output and cards stay |
+| `cut: true` | For a page that ends at a found message: the result after it isn't there. In a turn that didn't end well, that message isn't shown |
+| `provenHit(hit, seen)` | A search hit's words. Those of a `text` or `result` stay only if they stand in a row with `answer: true` (#107) of that turn, chat and desktop, open on this phone now. Else a fixed line, and the hit still opens. It reads nothing |
+
+`endingOf` gets the original events, and returns only codes, counts, flags and one of two agent names.
 
 ## Who says what
 
@@ -55,37 +66,67 @@ Advice is given on the chat's last turn only. It goes when a turn follows, a car
 
 ## Wiring, for #62
 
-Not applied here. Take **one**:
+Not applied here. Take **one**, both on `c0d0e9a5`:
 
 ```sh
-patch -p1 < contract/turnOutcomes/wiring.patch             # on cf376d05 or c0d0e9a5, without #89
-patch -p1 < contract/turnOutcomes/wiring-after-89.patch    # on cf376d05 with #89's patch in
+patch -p1 < contract/turnOutcomes/wiring.patch                 # this folder's alone
+patch -p1 < contract/turnOutcomes/wiring-with-siblings.patch   # with #72, #89, #102 and #107
 ```
+
+The second needs the folders of #72 `cf2b4779`, #89 `8d948364`, #102 `d6460089` and #107 `876281b0`, and **none of their patches**: it has #89's and #107's in it, with the places where they miss each other put right. Of #102 it has the filters for the chat, the search and the found message. `HostedRun` in place of a chat, `SentRuns`, `SendRunNote` and the queue are still to be wired as its README says.
 
 | File | Edit |
 | --- | --- |
 | `shared/node/wire.ts` | `Turn` gets `runtime?` and `outcome?`. #90's `LimitTurn` still fits |
 | `shared/sessions/session.ts` | `draw()` calls `endingOf`, and folds `withoutFailures(t, events)`. Status, code, state and the next turn's id join the key of the kept rows: without them a reason that comes without a new event is never drawn |
 | `shared/sessions/fold.ts` | A last row `{ k: "end", key: "<turn>:end", turn, ending }`. **An error's own words are no longer drawn**, neither from `error` nor from a failed `result` |
-| `mobile/src/controls/search.ts` | `safeSnippet` on a hit, `withoutFailures` in `readMessage`: the desktop's search also looks through failing results |
+| `mobile/src/controls/{search.ts,Find.tsx}` | `provenHit` on a hit, `withoutFailures` with `cut` in `readMessage`: the desktop's search also looks through failing results. A withheld hit is called "Found", and the search isn't marked in it |
 | `mobile/src/sessions/{rows,Transcript,ChatBody}.tsx` | The row, its context, and `extras.limitRow` |
 | `shared/sessions/sessions.check.ts` | One allowed import |
 | `mobile/package.json`, `mobile/scripts/check-production.mjs`, `mobile/src/dev/mock.tsx` | One `tsc`, two marks, the mock |
 | `contract/turnOutcomes/session.check.ts` | New. It needs the edits, so it comes with them |
 
+Only in `wiring-with-siblings.patch`:
+
+| File | Edit |
+| --- | --- |
+| `shared/sessions/fold.ts` | A `text` row's `answer` (#107) needs `answersIn(events)` and, where the turn has an ending, `ending.answer`. A `result`'s row never gets it |
+| `shared/sessions/sessions.check.ts` | The one list of allowed imports: `eventRows`, `fileReferences/answered`, `deviceRuns`, `turnOutcomes` |
+| `shared/sessions/index.ts` | `rawRows(nodeId)`: the desktop's rows as they came, so that "not said" and null stay different. `seen(nodeId, chatId)`: the rows of an open chat. Both go with the desktop |
+| `mobile/src/controls/{search.ts,phone.ts,Find.tsx}`, `mobile/src/shell/App.tsx` | `lists` and `seen` reach the search |
+| `mobile/src/shell/Chat.tsx` | #107's gate is null for a teammate's chat (`access` "received"), which #107 doesn't know yet |
+| `mobile/src/sidebar/{types,model}.ts`, `rows.tsx` | A hit with `opens: false` keeps #102's title, also where the list has another, and a tap does nothing |
+| `contract/turnOutcomes/siblings.check.ts` | New |
+
 ```ts
 endingOf(turn: EndedTurn, events: readonly RunEvent[], o: { state: "live" | "lingering" | "over"; row: "desktop" | "phone"; next?: { prompt?; sent_by? } | null }): TurnEnding | null
 endingContext(now: Pick<Snapshot, "link" | "access" | "cards" | "chat">, desktop: string, limitRow?: boolean): EndingContext
-withoutFailures(turn: EndedTurn, events: readonly RunEvent[]): readonly RunEvent[]
-safeSnippet(hit: { kind: string | null; snippet: string }): string
+withoutFailures(turn: EndedTurn, events: readonly RunEvent[], o?: { cut?: boolean }): readonly RunEvent[]
+provenHit<H extends { nodeId; chatId; kind; snippet; message }>(hit: H, seen?: Seen): H & { withheld: boolean }      // SearchHit and SafeHit fit
+type Seen = (nodeId: string, chatId: string) => readonly { k: string; turn: string }[] | null | undefined          // Row fits
 sayEnding(ending: TurnEnding, context: EndingContext): { title: string; text: string; next: string | null; tone: "quiet" | "care" | "bad" }
 <TurnEnd ending={row.ending} context={context} />
 ```
 
 - **#90:** set `extras.limitRow: true` where `ChatLimit` is mounted, and not before. Its `said` has to come from the turn's events or result, since no row holds an error's words any more.
-- **#102:** in `draw()`, filter for the fold and give `endingOf` the original row: `const { turn: shown, events } = withoutRunDetails(t, joinLive(own, now))`, then `endingOf(t, events, …)` and `foldTurn(shown, withoutFailures(t, events), …)`. `sessions.check.ts` needs that import allowed too. **`readMessage` needs the same two filters**, and its prompt from `shown`: this patch puts in only `withoutFailures`, so until then a found message can show a device run's report. For a hit, `safeHit` first, then `safeSnippet` on what it returns.
+- **#102:** first its filters, then these, and `endingOf` and `withoutFailures` always get the original row:
+
+```ts
+// session.ts, draw()
+const { turn: shown, events } = withoutRunDetails(t, joinLive(own, now)), ending = endingOf(t, events, { state, row, next: after });
+foldTurn(shown, withoutFailures(t, events), { live: going, ending });
+// search.ts, a hit; `s.opens`, `s.withheld`, `s.title` and `s.message` are used from here on, never `h`'s
+const safe = safeHit(h, o.lists), s = !safe || safe.withheld ? safe : provenHit(safe, o.seen);
+if (!s) continue;
+// search.ts, readMessage: `row` as the desktop sent it
+const { turn, events } = withoutRunDetails(row, all), { byMystical } = safePrompt(row);
+for (const e of withoutFailures(row, events, { cut: true })) …
+```
+
+  Its README still names `safeSnippet`. That is gone: `provenHit` takes its place.
+- **#107:** without its `answer` on the rows, no hit shows an answer's words.
 - **#84:** SES-08 in `contract/parity/parity.json` still says "reduced". #62 changes it once the app uses this.
-- **Order:** #89's own patch misses three places at `cf376d05`: its `tsc -p` in `mobile/package.json`, its two marks in `check-production.mjs`, and `import { withEvents }` in `mobile/src/dev/mock.tsx`. Add those by hand first; then `wiring-after-89.patch` fits. #94's patch goes with either and meets this one only in those same three files.
+- **#94:** its patch goes with either and meets this one only in `package.json`, `check-production.mjs` and `mock.tsx`.
 
 ## Release
 
@@ -94,7 +135,7 @@ sayEnding(ending: TurnEnding, context: EndingContext): { title: string; text: st
 ## Checks
 
 ```sh
-node --test contract/turnOutcomes/turnOutcomes.check.ts       # and session.check.ts, once patched
+node --test contract/turnOutcomes/turnOutcomes.check.ts       # and session.check.ts and siblings.check.ts, once patched
 tsc -p contract/turnOutcomes/tsconfig.json
 python3 -B contract/turnOutcomes/real_outcomes.py <a checkout of 89bc66d1>      # compares; --write records
 ```
@@ -119,8 +160,10 @@ Not run yet. With the mock on, in Studio:
 ## Limits
 
 - `limits.py`'s patterns are copied for the guess. A desktop that changes its words makes it say less ("This phone wasn't told why"), and the recorder shows it.
-- An error with no known form, which the program also sent as the agent's message, can't be told from the agent's words. Where the desktop gave a reason other than `delivered`, the copy is taken out all the same.
-- A search hit doesn't say that its turn failed, so an error with no known form can show in the list's snippet. Opening it leaves the words out. Only the desktop can close this, by marking such a hit.
+- An error with no known form that the program sent as the agent's message, **and whose words are in no failing result or error of that turn**, can't be told from the agent's own. The open chat shows it. While a turn runs that is so for every such error, until its result comes. It gets no file actions, and no hit shows its words.
+- A chat read from an editor's or a terminal's own record has no results. Its messages are shown as the desktop lists them, without file actions or words in a hit.
+- **In the search:** hits in answers show a fixed line unless that chat is open on the phone and the turn is on record as good. What people wrote shows as before, as far as #102 lets it. A message found in a failed or running turn has to be read in the chat itself. A desktop that said with each hit whether its message is proven (its turn's results all good) would bring the words back. None does.
+- The words you searched for are in the hit, so a hit always says that much.
 - Tool output is the transcript's own, and stays.
 - `interrupted` is the desktop's own inference from a turn without an end. So the words are "most likely".
 - An error's own words can only be read on the desktop. Text the agent wrote itself is the chat's and stays.

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { RunEvent } from "../../shared/node/index.ts";
-import { CODES, endingContext, endingOf, safeSnippet, sayEnding, WITHHELD, withoutFailures, type Cause, type EndedTurn, type EndingContext, type TurnEnding } from "../../shared/turnOutcomes/index.ts";
+import { CODES, endingContext, endingOf, provenHit, sayEnding, UNPROVEN, withoutFailures, type Cause, type EndedTurn, type EndingContext, type TurnEnding } from "../../shared/turnOutcomes/index.ts";
 
 interface Case { turn: EndedTurn & { outcome?: { code: string } }; events: RunEvent[] }
 const real = (JSON.parse(readFileSync(new URL("./answers.json", import.meta.url), "utf8")) as { cases: Record<string, Case> }).cases;
@@ -26,7 +26,7 @@ test("a real desktop's rows: its reason is taken, and none of its words", () => 
 });
 
 test("without the desktop's reason, as at \"run\" or on an older desktop: the same or less, never another one", () => {
-  const vague: Record<string, Cause> = { interrupted: "unsaid", restarted: "unsaid", empty: "unsaid", silent: "unsaid", crashed: "unsaid", "crashed, then stopped": "unsaid", failed: "unsaid", delivered: "unsaid" };
+  const vague: Record<string, Cause> = { interrupted: "unsaid", restarted: "unsaid", empty: "unsaid", silent: "unsaid", crashed: "unsaid", "crashed, then stopped": "unsaid", failed: "unsaid", delivered: "unsaid", "delivered twice": "unsaid" };
   for (const [name, { turn, events }] of Object.entries(real)) {
     if (turn.status === "done") continue;
     const old = clean(endingOf({ ...turn, outcome: undefined }, events, over)), code = turn.outcome!.code;
@@ -54,30 +54,49 @@ test("conflicting, unknown and malformed records", () => {
   assert.match(sayEnding(agent("PRIVATE", "acp:PRIVATE"), X).text, /^The agent has/);
 });
 
-test("an answer is one the agent said itself; a failure's words don't pass for one, nor stay in the events", () => {
-  const res = (result: string, more: object = { is_error: true }) => ({ type: "result", result, cost: 0, elapsed: 1, ...more }) as RunEvent, says = (t: string): RunEvent => ({ type: "text", text: t });
+const res = (result: string, more: object = { is_error: true }) => ({ type: "result", result, cost: 0, elapsed: 1, ...more }) as RunEvent, says = (t: string): RunEvent => ({ type: "text", text: t });
+test("an answer is a result marked as good; that the agent said the words too proves nothing", () => {
   const look = (t: EndedTurn, ...events: RunEvent[]) => ({ e: endingOf(t, events, over), left: JSON.stringify(withoutFailures(t, events)) });
-  const told = row("error", { code: "delivered", detail: "PRIVATE" }), old = row("error"), long = `API Error: 400 ${"PRIVATE ".repeat(60)}`;
-  const same = look(told, says("The list."), res("The list."));
-  assert.ok(same.e?.answer && same.left.match(/The list/g)?.length === 2);
-  // The desktop's "delivered" alone, a long error, one said as a message too, an old record without the mark, and a record that contradicts itself.
-  for (const [t, ...events] of [[told, text, res("PRIVATE")], [told, res(long)], [told, says(long), res(long)], [old, says(long), res(long, {})], [old, text, res("PRIVATE", {})], [told, res("PRIVATE", { is_error: "yes" })],
-    [told, error], [row("error", { code: "crashed" }), says("PRIVATE"), res("PRIVATE")], [row("error", { code: "context" }), says("Prompt is too long"), res("Prompt is too long")], [old, res("API Error: 500 PRIVATE", { is_error: false })]] as [EndedTurn, ...RunEvent[]][]) {
+  const told = row("error", { code: "delivered", detail: "PRIVATE" }), old = row("error"), long = `API Error: 400 ${"PRIVATE ".repeat(60)}`, odd = "PRIVATE: nothing here tells what it is";
+  // An error of no known form, alone, said as a message, and said with its kind in front or behind; a long one; old records without the mark; records that contradict themselves.
+  for (const [t, ...events] of [[told, text, res("PRIVATE")], [told, says("PRIVATE"), res("PRIVATE")], [told, says(odd), res(`Error: ${odd}`)], [told, says(`Error:  ${odd}`), res(odd)], [told, says(odd), { type: "error", message: odd }],
+    [told, res(long)], [told, says(long), res(long)], [old, says(long), res(long, {})], [old, text, res("PRIVATE", {})], [old, says("PRIVATE"), res("PRIVATE", {})], [told, res("PRIVATE", { is_error: "yes" })], [told, error],
+    [row("error", { code: "crashed" }), says("PRIVATE"), res("PRIVATE")], [row("error", { code: "context" }), says("Prompt is too long"), res("Prompt is too long")], [old, res("API Error: 500 PRIVATE", { is_error: false })],
+    [told, res("PRIVATE", { is_error: false }), stop], [row("done", { code: "crashed" }), res("PRIVATE", {})]] as [EndedTurn, ...RunEvent[]][]) {
     const { e, left } = look(t, ...events);
     assert.equal(e?.answer, false, left);
     assert.doesNotMatch(left, /PRIVATE|too long/);
     assert.doesNotMatch(JSON.stringify(sayEnding(e!, X)), /PRIVATE|An answer arrived/);
   }
-  assert.match(sayEnding(look(told, text, res("PRIVATE")).e!, X).next!, /^Read them in this chat on Studio before/);
-  // A page that ends at the message, before its result.
-  assert.doesNotMatch(look(row("error", { code: "context" }), says("Prompt is too long")).left, /too long/);
-  // A restart after a good answer, and a turn that went well and speaks of errors: all of it stays.
-  assert.equal(look(told, text, res("Done.", { is_error: false })).e?.answer, true);
-  const fine = [says("API Error: is what the page should say."), res("API Error: is what the page should say.", { is_error: false })];
+  assert.match(sayEnding(look(told, says("PRIVATE"), res("PRIVATE")).e!, X).next!, /^Read them in this chat on Studio before/);
+  assert.match(look(told, text, res("PRIVATE")).left, /I began/, "what the agent said before it stays");
+  // A failure after a good answer, and a turn that went well and speaks of errors: all of it stays.
+  const good = look(told, says("The list."), res("The list.", { is_error: false }));
+  assert.ok(good.e!.answer && good.left.match(/The list/g)?.length === 2 && /An answer arrived/.test(sayEnding(good.e!, X).text));
+  const fine = [says("API Error: is what the page should say."), res("API Error: is what the page should say.", { is_error: false })], tool: RunEvent = { type: "tool_done", id: "x", stat: "exit 1", output: "API Error: 500", is_error: true };
   assert.equal(withoutFailures(row("done"), fine), fine);
+  assert.equal(withoutFailures(told, [tool])[0], tool, "tool output is the transcript's own");
   assert.match(JSON.stringify(withoutFailures(row("done"), [{ type: "retry", attempt: 1, max: 2, delay_ms: 1, error: "at /PRIVATE" }])), /the request failed/);
-  const hit = (kind: string, snippet: string) => safeSnippet({ kind, snippet });
-  assert.deepEqual([hit("result", "…x API Error: 500 PRIVATE"), hit("text", "Prompt is too long"), hit("prompt", "API Error: 500"), hit("result", "The basket rounds.")], [WITHHELD, WITHHELD, "API Error: 500", "The basket rounds."]);
+});
+
+test("a page that ends at a message: in a turn that didn't end well its last one isn't shown", () => {
+  const left = (status: string, ...e: RunEvent[]) => withoutFailures(row(status), e, { cut: true }).map((x) => (x as { text?: string }).text);
+  for (const status of ["error", "running", "paused"]) assert.deepEqual(left(status, says("I looked."), says("PRIVATE")), ["I looked.", ""], status);
+  assert.deepEqual(left("done", says("I looked."), says("All is well.")), ["I looked.", "All is well."]);
+  assert.deepEqual(left("error", says("Answer."), res("Answer.", { is_error: false }))[0], "Answer.");
+});
+
+test("a hit shows an answer's words only out of a proven message on the screen, and gives back nothing that was withheld", () => {
+  const message = { nodeId: "a", chatId: "c", turnId: "t" }, hit = { nodeId: "a", chatId: "c", title: "Basket", kind: "text" as string | null, snippet: "…the basket rounds…", message: message as typeof message | null };
+  const said = (o: object = {}) => ({ k: "text", turn: "t", text: "First\n the  basket rounds down.", answer: true, ...o }), at = (...rows: ReturnType<typeof said>[]) => (n: string, c: string) => (n === "a" && c === "c" ? rows : null);
+  const words = (h: Partial<typeof hit>, seen?: ReturnType<typeof at>) => provenHit({ ...hit, ...h }, seen).snippet;
+  for (const kind of ["text", "result"]) assert.equal(words({ kind }, at(said())), hit.snippet);
+  assert.deepEqual([words({}), words({}, at()), words({ nodeId: "b" }, at(said())), words({ chatId: "d" }, at(said())), words({ message: null }, at(said())), words({ message: { ...message, nodeId: "b" } }, at(said())), words({ snippet: "……" }, at(said())), words({ kind: null }),
+    ...[{ answer: undefined }, { answer: "true" }, { turn: "u" }, { k: "note" }, { text: "basket" }].map((o) => words({}, at(said(o))))], Array(13).fill(UNPROVEN));
+  const shut = provenHit({ ...hit, snippet: "PRIVATE of no known form" }, at(said()));
+  assert.deepEqual([shut.snippet, shut.withheld, shut.title, shut.message], [UNPROVEN, true, "Basket", message], "it still opens");
+  assert.equal(words({ kind: "prompt", snippet: "…what I asked" }), "…what I asked");
+  for (const held of [{ ...hit, kind: null, snippet: "Fixed.", withheld: true, opens: true }, { ...hit, kind: "prompt", snippet: "Fixed.", withheld: true, opens: false, message: null }]) assert.deepEqual(provenHit(held, at(said({ text: "Fixed. the basket rounds" }))), held);
 });
 
 test("a phone's chat is never said to go on by itself, whatever ended it and however long ago", () => {
