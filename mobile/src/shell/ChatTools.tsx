@@ -3,12 +3,12 @@
    the open chat and the lists itself, so it goes with whichever hears first that access is gone (latest.ts). */
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { DraftOwner } from "../../../shared/composerSuggestions/index.ts";
-import type { ChatRecord, PinBoards } from "../../../shared/messagePins/index.ts";
+import type { ChatRecord, Jumps, PinBoards } from "../../../shared/messagePins/index.ts";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
 import { ChatAsideHost, gateOf, type ChatAside } from "../chatAside";
 import { SuggestionList, type ComposerSuggestions, type SuggestBox } from "../composerSuggestions";
 import type { Desktops } from "../data/desktops";
-import { ChatPins, PinnedMessages, usePinRecord } from "../messagePins";
+import { ChatPins, FoundJump, PinnedMessages, recordOf, usePinRecord } from "../messagePins";
 import { SessionDetail, useChatSession } from "../sessions";
 import type { ChatContext } from "../sidebar";
 import { asOfNow, levelNow, pinsAsOfNow } from "./latest";
@@ -31,6 +31,13 @@ function usePinsNow(desktops: Desktops, open: ReturnType<typeof useChatSession>)
 export function WithPins({ boards, desktops, at, desktop, children }: { boards: PinBoards; desktops: Desktops; at: ChatContext; desktop: string; children: ReactNode }) {
   const record = usePinsNow(desktops, useChatSession(at.ref.machine, at.ref.id));
   return <ChatPins boards={boards} nodeId={at.ref.machine} chatId={at.ref.id} record={record} desktop={desktop}>{children}</ChatPins>;
+}
+
+/** Inside `WithPins`: where a found message is shown in its place. Each step asks the open chat and the lists anew. */
+export function WithFound({ jumps, desktops, at, desktop, front, children }: { jumps: Jumps; desktops: Desktops; at: ChatContext; desktop: string; front: boolean; children: ReactNode }) {
+  const { machine: nodeId, id: chatId } = at.ref, { session } = useChatSession(nodeId, chatId);
+  const record = () => { const r = session && recordOf(session, session.getSnapshot()); return r && pinsAsOfNow(desktops, r); };
+  return <FoundJump jumps={jumps} nodeId={nodeId} chatId={chatId} desktop={desktop} session={session} record={record} front={front}>{children}</FoundJump>;
 }
 
 /** The Session tab's facts, with the chat's pinned messages under them. `onGo` leaves the panel for the chat. */
