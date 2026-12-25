@@ -69,6 +69,56 @@ for (const [desktop, chat] of [["Studio", /^Split the basket rules, /], ["Laptop
 }
 step("a chat opens on each of two desktops, and both ways back work");
 
+/** From home, through the search over every desktop. */
+function find(words, chat) {
+  tap(/^All desktops$/);
+  if (screen().some((e) => /^Clear search$/.test(e.says))) tap(/^Clear search$/);
+  tap(/^Search chats/);
+  type(words);
+  back(); // the keyboard
+  tap(chat);
+  see(/^About this chat$/);
+}
+const home = () => { back(); see(/^New chat$/); };
+
+find("One file", /^One file it named, /);
+tap(/^File named here: src\/basket\.ts:12$/);
+see(/^Checkout: Main checkout, on main$/); see(/^Nothing of the file has been read yet/);
+shot("named-file");
+tap(/^Open in Files$/);
+see(/^Studio \/ Shop \/ main checkout, on main$/); see(/return round\(sum\);/);
+back();
+see(/^Message to Studio$/);
+home();
+step("a file that a finished answer names opens after its checkout was shown, and Back leads to the chat");
+
+find("every way", /^Turns that ended every way, /);
+see(/^Usage limit reached\. /);
+if (screen().some((e) => /PRIVATE/.test(e.says))) throw new Error("an error's own words are on the screen");
+shot("turn-ends");
+home();
+step("a turn that failed says why, without the error's own words");
+
+find("basket on a real", /^Check the basket on a real screen, /);
+see(/^Device runs of this chat: /);
+tap(/^About this chat$/);
+tap(/^Files$/);
+see(/^Worktree, on fix\/rounding$/);
+tap(/^Git$/);
+see(/^A worktree of Shop, on Studio$/);
+tap(/^src\/basket\.ts, changed/);
+reach(/^Open file$/);
+tap(/^Open file$/);
+see(/^Studio \/ Shop \/ fix\/rounding$/); see(/^read at|read at /);
+shot("git-file");
+back();
+see(/^A worktree of Shop, on Studio$/);
+back();
+see(/^Message to Studio$/);
+home();
+tap(/^Clear search$/);
+step("Files and Git stay in the chat's own worktree, and a file Git names leads back to Git");
+
 tap(/^New chat$/);
 tap(/^Studio, /);
 reach(/^Message$/);
@@ -86,8 +136,10 @@ tap(/^Send to Studio$/);
 see(/^You said: Say hello$/);
 back();
 tap(/^Settings$/);
+const reads = reach(/^Contents of files asked for: /).says;
+if (!/: 2$/.test(reads)) throw new Error(`expected two files to be read, once each; got: ${reads}`);
 const writes = reach(/^mock-writes$/).text;
 if (writes !== "Studio git/worktree\nStudio sessions\nStudio run") throw new Error(`expected one worktree, one chat and one message, for Studio; got: ${writes}`);
 shot("writes");
 back();
-step("one worktree, one chat and one message left the phone, for the right desktop");
+step("one worktree, one chat and one message left the phone, for the right desktop, and each opened file was read once");
