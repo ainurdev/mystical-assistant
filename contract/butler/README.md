@@ -5,8 +5,17 @@
 
 ## Hook it up
 
-Nothing here edits the app. These are the changes its owner makes. They type-check together
-against the sidebar at `5883668a`, the chat at `c80bbf19` and the client at `73070bfb`.
+**Done in the app** (`mobile/src/shell/App.tsx` and `Chat.tsx`), with four differences from the list below:
+
+- The engine gets `controls.app` and the guarded link, never the bare one, and `starting: controls.starting`: what holds
+  a chat's prompts (a change of login under way, a folder that can't be told, a worktree of its own) also holds the
+  tasks, recommendations and Retros its Butler would start. Answers, cancels and notes go on.
+- A request is the chat's own card (`LiveCard`, sessions/Cards.tsx) with #86's rules, and the desk asks the same rules
+  again before anything leaves. It reads the card again only while its explanation is still on the way.
+- A pinned Butler is one row in the sidebar, on top. When its own chat waits for you, that row says so.
+- A teammate's chat has no board, whatever its row says.
+
+What follows is how it was planned, for a branch that has these folders and not the edits.
 
 1. **The link.** `createMystical` doesn't hand out its `NodeLink`, and the Butler's routes need it.
    Give `Parts` a `link: NodeLink | null` next to `app`: the same object for both.

@@ -13,6 +13,7 @@ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from 
 import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
+import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
@@ -25,7 +26,7 @@ import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
-const specs = withEvents(demoDesktops()), wake = withButlers(specs);
+const specs = withButlerActivity(withEvents(demoDesktops())), wake = withButlers(specs);
 /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
 const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
@@ -133,6 +134,7 @@ function Tools() {
         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
         <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
         <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, the sample Butler sends a message between turns" on={false} onPress={() => { setTimeout(() => actBetween(studio, BUTLER_CHATS.butler, Date.now() / 1000), 15_000); }} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>

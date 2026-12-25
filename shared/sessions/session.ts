@@ -20,6 +20,7 @@ import {
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
+import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
 import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
@@ -219,15 +220,19 @@ export function createSession(o: SessionDeps): ChatSession {
   function draw(): void {
     const by = new Map<string, StoredEvent[]>();
     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
-    const first = older === "none" ? 0 : turns.find((t) => by.has(t.id))?.seq ?? 0;
+    const first = older === "none" ? 0 : turns.find((t) => by.get(t.id)?.some((e) => e.type !== ACTIVITY))?.seq ?? 0; // a late card can join a turn that isn't read yet
+    const auto = checkIns(turns);
     const next: Row[] = [];
     for (const t of turns) {
       if (t.seq < first) continue;
       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}`;
+      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}/${t.status}`;
       let have = folded.get(t.id);
-      if (have?.of !== of) folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, joinLive(own, now), { live: going })) });
+      if (have?.of !== of) {
+        const all = joinActivity(own, now, joinLive), { quiet, events } = auto.has(t.id) ? hush(t, all) : { quiet: false, events: all };
+        folded.set(t.id, have = { of, rows: quiet ? [] : keepSame(have?.rows ?? [], foldTurn(t, events, { live: going })) });
+      }
       next.push(...have.rows);
     }
     rows = next;

@@ -11,6 +11,7 @@ import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { CardDock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
+import { ActivityGone, useActivity, type ActivityFrom } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
 import { Transcript } from "./Transcript";
 
@@ -33,7 +34,9 @@ export interface ChatBodyProps {
   chatId: string;
   /** The desktop's name as this phone saved it, for before it has answered. */
   machineName?: string;
-  /** A prompt went to a new chat instead. */
+  /** This chat's desktop and the chats, as the app's lists have them: what a Butler's cards may show and lead to. */
+  lists: Pick<ActivityFrom, "seen" | "listed">;
+  /** A prompt went to a new chat instead, or somebody opens the chat of a Butler's agent. */
   onOpenChat?: (chat: OpenedChat) => void;
   extras?: ChatExtras;
 }
@@ -142,11 +145,12 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   );
 }
 
-export function ChatBody({ nodeId, chatId, machineName, onOpenChat, extras }: ChatBodyProps) {
+export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extras }: ChatBodyProps) {
   const { c } = useLook();
   const inset = useSafeAreaInsets(), sessions = useSessions();
   const box = useRef<HostInstance>(null), keys = useKeyboardOver(box);
   const at = useChatSession(nodeId, chatId);
+  const activity = useActivity(at.session ? at : null, { ...lists, onOpen: onOpenChat });
   const [moving, setMoving] = useState(false), [trouble, setTrouble] = useState("");
   // One object for as long as the chat is open, or each event would draw every row again.
   const go = useRef(onOpenChat);
@@ -191,7 +195,8 @@ export function ChatBody({ nodeId, chatId, machineName, onOpenChat, extras }: Ch
           <Button label="Try again" onPress={() => void session.open()} />
         </View>
       )}
-      <Transcript session={session} now={now} desktop={desktop} events={events} />
+      <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} />
+      {activity.gone && !stuck && now.link === "online" && <ActivityGone onRead={() => void session.open()} />}
       <Line now={now} session={session} desktop={desktop} />
       {now.access === "read" || now.access === "mirror" || now.access === "none" ? <ReadOnly now={now} desktop={desktop} bottom={bottom} /> : (
         <>

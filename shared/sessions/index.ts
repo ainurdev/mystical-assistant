@@ -12,6 +12,7 @@
  * folder imports a mock, React or a platform API.
  */
 import { madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
+import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
 import { createSession, type ChatSession, type Clock, type LinkState } from "./session.ts";
 import { openShelf, pruneShelves, type KeyValue, type Shelf } from "./shelf.ts";
 import { sayProblem } from "./words.ts";
@@ -47,6 +48,8 @@ export interface ListedChat {
   unsure?: true;
   /** The machine whose chat this is a copy of. */
   copyOf?: string;
+  /** The Butler's task it was made for, by the desktop's own list. */
+  task?: TaskOf;
   madeHere: boolean;
   /** Why this phone can't write in it, or null. */
   readOnly: ReturnType<typeof readOnly>;
@@ -151,6 +154,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     return {
     ...(shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
     ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
+    ...(!kind && taskOf(c) ? { task: taskOf(c)! } : {}),
     nodeId, id: c.id, title: titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !hosted ? { branch: c.branch } : {}),
     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),

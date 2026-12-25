@@ -25,7 +25,7 @@ Read from the desktop at `89bc66d1`. No package, route or permission is new.
 
 ## Wiring
 
-First #89's `contract/eventRows/wiring.patch`, then this one. It is made against `9dc919f6` and isn't applied in this branch:
+**Done in the app**, by hand beside #86's and #71's. For a branch that has these folders and not the edits: first #89's `contract/eventRows/wiring.patch`, then this one, made against `9dc919f6`:
 
 ```sh
 git apply --check contract/butlerActivity/wiring.patch && git apply contract/butlerActivity/wiring.patch

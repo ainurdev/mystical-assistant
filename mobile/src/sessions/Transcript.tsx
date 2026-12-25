@@ -4,6 +4,8 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { FlatList, View, type FlatListInstance } from "react-native";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
+import { foldKey, shownRows } from "../../../shared/butlerActivity/index.ts";
+import type { Activity } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
 import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import { Glyph, TAP } from "./glyph";
@@ -21,12 +23,12 @@ export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "w
   return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
 }
 
-export function Transcript({ session, now, desktop, events }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat"> }) {
+export function Transcript({ session, now, desktop, events, activity }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat">; activity: Activity }) {
   const { c, theme } = useLook();
   const list = useRef<FlatListInstance>(null);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [far, setFar] = useState(false);
-  const data = useMemo(() => [...now.rows].reverse(), [now.rows]);
+  const data = useMemo(() => [...shownRows(now.rows, activity.gate)].reverse(), [now.rows, activity.gate]);
   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
   const live = liveLine(now, desktop);
   const top = now.older !== "none" ? null
@@ -35,7 +37,7 @@ export function Transcript({ session, now, desktop, events }: { session: ChatSes
   return (
     <View style={{ flex: 1 }}>
       <FlatList ref={list} testID="transcript" inverted data={data} extraData={open} keyExtractor={(r) => r.key}
-        renderItem={({ item }) => <RowView row={item} open={open.has(item.key)} onOpen={flip} {...events} />}
+        renderItem={({ item }) => <RowView row={item} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} />}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}
@@ -54,7 +56,7 @@ export function Transcript({ session, now, desktop, events }: { session: ChatSes
       {!data.length && (
         <View pointerEvents="none" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", padding: 28 }}>
           <Txt color={c.txd} lead={1.45} style={{ textAlign: "center" }}>
-            {now.link === "opening" ? `Reading this chat from ${desktop}…` : now.link === "online" ? "Nothing said here yet." : `This phone has no copy of this chat, and ${desktop} isn't connected.`}
+            {now.link === "opening" ? `Reading this chat from ${desktop}…` : now.link === "online" ? now.older === "none" ? "Nothing said here yet." : "The newest turns had nothing for you. There are earlier messages." : `This phone has no copy of this chat, and ${desktop} isn't connected.`}
           </Txt>
         </View>
       )}

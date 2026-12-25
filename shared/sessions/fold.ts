@@ -8,6 +8,7 @@
  *
  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
  */
+import { withActivity } from "../butlerActivity/index.ts";
 import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
 import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
 
@@ -168,7 +169,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
     }
   };
 
-  const read = readEvents(turn.id, events, o);
+  const read = withActivity(readEvents(turn.id, events, o), events);
   events.forEach((e, i) => {
     const key = `${turn.id}:${i}`, own = read.get(i);
     if (own) { if ("row" in own) rows.push({ k: "event", key, turn: turn.id, row: own.row }); return; }

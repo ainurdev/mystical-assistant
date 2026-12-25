@@ -74,6 +74,8 @@ export interface Chat extends ChatRef {
   /** When you last asked it something. */
   at: Seconds;
   starred?: boolean;
+  /** The Butler's task it was made for: that Butler's chat id there, and the task's number. */
+  task?: { butler: string; n: number };
   /** The plugin that started it ("Rivendell"). It lists under Plugins only. */
   plugin?: string;
 }
