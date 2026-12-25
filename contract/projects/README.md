@@ -32,7 +32,7 @@ projects: sidebarProjects(list, workspaces)                    // workspaces nul
 
 detail: (tab, at) => tab === "project" && at.machine && at.project
   ? <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={name}
-      folder={row?.cwd ?? null} chat={at.id} pins={pins}
+      folder={row?.cwd ?? null} chat={at.ref.id} pins={pins}
       onNewChat={(c) => { places.pick(c); nav.openSheet({ k: "new", machine: at.machine.id, project: at.project.id }); }} /> : null
 runOptions: (m, p) => m && p ? <WorktreeChoice client={client} level={level} desktop={m.name} project={p} places={places} /> : null
 machine: (m) => <DesktopPanel client={client} level={level} desktop={m.name}
