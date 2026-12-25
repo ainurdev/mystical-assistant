@@ -34,7 +34,10 @@ import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../cha
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
+import { followAccess } from "./figures";
 import { WithNamedFiles } from "./Named";
+import { UsageTab } from "./UsageTab";
+import { createUsageBook } from "../usage";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -45,7 +48,7 @@ import { shield } from "./shield";
 const EVERY_MS = 10_000;
 const DOCS_TAB = "docs";
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB].includes(t.key));
+const TABS = DETAIL_TABS.filter((t) => ["session", "files", "git", "project", DOCS_TAB, "usage"].includes(t.key));
 
 /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
 const drawText: RenderText = (text) => <MarkdownText text={text} />;
@@ -116,6 +119,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
     }
   });
+  /** What each desktop said of its usage, in memory. Its providers are asked only from a tap on the button that says so. */
+  const usage = createUsageBook(link);
+  followAccess(usage, desktops);
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -125,6 +131,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   const fresh = (id: string | null) => {
     placed.forget(id);
+    if (id === null) usage.forgetAll(); else usage.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
@@ -273,6 +280,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
+                : tab === "usage"
+                ? <UsageTab at={at} book={usage} desktops={desktops} names={Object.fromEntries(data.projects.filter((p) => p.machine === at.ref.machine).map((p) => [p.id, p.name]))} />
                 : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {

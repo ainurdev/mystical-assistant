@@ -28,6 +28,7 @@ import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contrac
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import { addUsage } from "../../../contract/usage/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -74,6 +75,7 @@ for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.proj
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
+const usage = addUsage(world);
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 
@@ -181,6 +183,8 @@ function Tools() {
       </Group>
       <Label>Files that were read</Label>
       <Txt size={13} color={c.txm} testID="mock-reads">{`Contents of files asked for: ${world.traffic.filter((r) => r.path.startsWith("/node/api/files/read")).length}`}</Txt>
+      <Label>Provider accounts Studio asked</Label>
+      <Txt size={13} color={c.txm} testID="mock-provider-reads">{`For their limits: ${usage.get(IDS.studio)!.providerReads.length}`}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
     </>
