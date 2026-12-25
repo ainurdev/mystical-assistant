@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, manualClock } from "../../../contract/mock/index.ts";
-import { addTools } from "../../../contract/tools/mock.ts";
+import { addTools, furnish } from "../../../contract/tools/mock.ts";
 import { createMystical, withholdReceived } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { MAY_ARRIVE_MS, type Change, type Place, type Review, type ToolsClient, type ToolsResult } from "../../../shared/tools/index.ts";
@@ -86,6 +86,30 @@ test("a lost answer holds that desktop's changes through a restart, an unpairing
     k.clock.step(MAY_ARRIVE_MS);
     assert.equal(kind(await k.tools.at(S).review(MACHINE, mask(false))), "ok", way);
   }
+});
+
+test("another setting that succeeds meanwhile leaves the time of the one without an answer, also for the app that starts next", async () => {
+  const k = await setup(); furnish(k.there.get(S)!);
+  const c = k.tools.at(S), t0 = k.clock.now(), n = k.writes();
+  const share: Change = { do: "share", server: "notes", agent: "codex", on: true }, named = { ...YES, anyServerNamed: "notes" };
+  const a = await reviewed(c);
+  k.world.lose("request");
+  assert.equal((await c.apply(a, YES)).state, "unsure");
+  const saved = [[lockKey(S), String(t0 + MAY_ARRIVE_MS)]];
+  assert.deepEqual(k.notes(), saved);
+  k.clock.step(60_000);
+  assert.equal((await c.apply(val(await c.review(MACHINE, share)), named)).state, "done");
+  assert.deepEqual(k.notes(), saved, "one time, and still the first one's");
+  assert.equal(kind(await c.review(MACHINE, mask(true))), "waiting", "the setting without an answer");
+  assert.equal(k.writes(), n + 2);
+  // The app starts again. It knows the time alone, so every setting waits, and no longer than it.
+  const d = k.make().at(S);
+  for (const change of [mask(true), { ...share, on: false }]) assert.equal(kind(await d.review(MACHINE, change)), "waiting");
+  k.clock.step(MAY_ARRIVE_MS - 60_001);
+  assert.equal(kind(await d.review(MACHINE, mask(true))), "waiting");
+  k.clock.step(1);
+  assert.equal(kind(await d.review(MACHINE, mask(true))), "ok");
+  assert.equal(k.writes(), n + 2);
 });
 
 test("a second tap sends nothing more", async () => {

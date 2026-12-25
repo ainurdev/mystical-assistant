@@ -3,9 +3,11 @@
    Make it once, outside render.
 
    The note is one time for each desktop, in the phone's ordinary storage, and nothing else: no server,
-   tool or rule. It is saved before a change leaves, else nothing is sent. It stays through a restart, an
-   unpairing and a lockout, and until it has passed no change goes there. One that can't be read counts
-   as the longest there can be.
+   tool or rule. It is saved before a change leaves, else nothing is sent. While the engine
+   lives it knows which setting has no answer and holds that one alone: other settings there can still be
+   changed, and none of them drops the time. The note stays through a restart, an unpairing and a lockout.
+   After those only the time is known and not the setting, so until it has passed no change of Agent Tools
+   goes to that desktop. One that can't be read counts as the longest there can be.
 
    Shut out (`deny`), the engine from before is closed for good: it asks nothing more, a read that was on
    its way is dropped, and none of its reviews can be said yes to. A change that had left stays "not known".
