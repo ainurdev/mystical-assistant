@@ -186,6 +186,7 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
       const age = ageOf(nodeId), got = await link.request(r);
       take(nodeId, got.body, age);
       if (!isObject(got.body)) return got;
+      if (page && age === ageOf(nodeId) && isObject(got.body.session) && got.body.session.id === page && kindAt(nodeId, page) === "ordinary") copies.turns(nodeId, got.body.session, list(got.body.turns).map((t) => t.started));
       if (sub === "history") await placeRest(nodeId, list(got.body.sessions));
       const body = { ...got.body, ...("session" in got.body ? { session: await dress(nodeId, got.body.session) } : {}), ...(Array.isArray(got.body.sessions) ? { sessions: await Promise.all(got.body.sessions.map((s) => dress(nodeId, s))) } : {}) } as Body, theirs = (x: Body) => isTheirs(nodeId, x.session_id);
       // The page itself says otherwise than the list did: that counts too.
