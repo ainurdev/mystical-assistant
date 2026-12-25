@@ -10,7 +10,7 @@ import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
-import { quietApp, quietLink } from "../data/quiet";
+import { quietLink, ruleless } from "../data/quiet";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
 import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
@@ -32,17 +32,19 @@ const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project
 export function createApp({ node, storage, picker, tools }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
-  const pins = pinWorktrees(quietLink(node.link), storage), base = quietApp(createMystical({ link: pins.link, pairing: node.pairing }));
+  const pins = pinWorktrees(quietLink(node.link), storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
+  /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
+  const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
   const reviews = new Map<string, ProfilesClient>();
   const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), chatThere: (id, chat) => profilesOn(id).chat(chat) });
   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
   const profilesOn = (id: string): ProfilesClient => {
     let c = reviews.get(id);
-    if (!c) reviews.set(id, c = controls.holding(createProfilesClient(pins.link, base.desktop(id))));
+    if (!c) reviews.set(id, c = controls.holding(createProfilesClient(pins.link, whole.desktop(id))));
     return c;
   };
-  const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link: pins.link, guard: controls }), { sessions, places } = desktops;
+  const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
   const fresh = (id: string | null) => {
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);

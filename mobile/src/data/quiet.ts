@@ -1,19 +1,16 @@
 /**
  * What this app never asks a desktop, whoever in it wants to.
  *
- * At 89bc66d1 `GET acp/agents` answers with every agent's whole command and part of its key, and
- * `GET accounts` with a sign-in link that still works, after asking the providers. Leaving those
- * fields out afterwards is too late: they would have crossed the network and stood in memory. So the
- * connection refuses both before anything is sent, and what an agent can be set to is told from what
- * the app knows itself. Codex's modes are the desktop's own fixed four (bridge/providers.py), and
- * models and efforts of an agent other than Claude aren't on offer here.
- *
- * shortcut: goes once shared/node reads those lists from a route without secrets. The refusal stays.
+ * At 89bc66d1 `GET acp/agents` answers with parts of saved keys and with agents' command lines,
+ * `GET state` with the command lines and last output of dev servers, and `GET accounts` with
+ * sign-in links that still work; the last two can also make the desktop call a provider. Leaving
+ * those fields out afterwards is too late: they would have crossed the network and stood in memory.
+ * shared/node asks none of them. This is the second lock, for every other client in the app: the
+ * connection refuses them before anything is sent.
  */
-import type { Choices, DesktopClient, Mystical, NodeLink } from "../../../shared/node/index.ts";
-import { modeView } from "../../../shared/profiles/index.ts";
+import type { NodeLink } from "../../../shared/node/index.ts";
 
-const NEVER = /^\/*node\/+api\/+(?:acp\/+agents|accounts)(?![\w-])/i;
+const NEVER = /^\/*node\/+api\/+(?:acp\/+agents|accounts|state)(?![\w-])/i;
 /** The path as a server may read it: escapes and dot parts undone. One that can't be read counts as refused. */
 function refused(path: string): boolean {
   try { return NEVER.test(decodeURIComponent(new URL(path, "http://desktop.invalid").pathname)); } catch { return true; }
@@ -27,25 +24,35 @@ export function quietLink(link: NodeLink): NodeLink {
   return made;
 }
 
-const CODEX = ["read-only", "ask", "auto", "full-access"];
-/** Whether models and efforts can be offered for this agent. */
-export const listsFor = (agent: string | undefined): boolean => !agent || agent === "claude";
-export const NO_LISTS = "This app doesn't read this from a desktop yet for agents other than Claude. Choose it there.";
-const known = (agent: string): Choices => ({
-  agent, models: [], efforts: [], defaultMode: agent === "codex" ? "auto" : null,
-  modes: agent === "codex" ? CODEX.map((id) => ({ id, label: modeView("codex", id, true).label })) : [],
-});
+type Body = Record<string, unknown>;
+const isObject = (x: unknown): x is Body => typeof x === "object" && x !== null && !Array.isArray(x);
+const without = (x: unknown, key: string): unknown => {
+  if (Array.isArray(x)) return x.map((y) => without(y, key));
+  if (!isObject(x) || !(key in x)) return x;
+  const { [key]: _gone, ...rest } = x;
+  return rest;
+};
 
-/** The same desktops, with `choices` answered here for every agent but Claude. */
-export function quietApp(app: Mystical): Mystical {
-  const made = new WeakMap<DesktopClient, DesktopClient>();
-  return {
-    ...app,
-    desktop(nodeId) {
-      const base = app.desktop(nodeId);
-      let c = made.get(base);
-      if (!c) made.set(base, c = { ...base, controls: { ...base.controls, choices: async (chat) => (listsFor(chat.agent) ? base.controls.choices(chat) : { ok: true, value: known(chat.agent!) }) } });
-      return c;
+/**
+ * The same connection, with a desktop's deny rules taken out of its answers before anything here sees them.
+ *
+ * A rule is free text and can hold a command or a key. Every chat's row brings its own along as
+ * `disabled_tools`, and every profile its as `tools`, from routes this app needs for the agent and the login. So
+ * they do cross the network, and no route leaves them out. But no store, screen or message in the app gets them.
+ * Only the page where a person reviews a profile reads over the whole connection.
+ */
+export function ruleless(link: NodeLink): NodeLink {
+  const made: NodeLink = {
+    async request(r) {
+      const got = await link.request(r);
+      if (!isObject(got.body)) return got;
+      const body = { ...got.body };
+      for (const k of ["session", "sessions"]) if (k in body) body[k] = without(body[k], "disabled_tools");
+      for (const k of ["profile", "profiles"]) if (k in body) body[k] = without(body[k], "tools");
+      delete body.disabled_tools;
+      return { ...got, body };
     },
   };
+  if (link.bytes) made.bytes = (r) => link.bytes!(r);
+  return made;
 }
