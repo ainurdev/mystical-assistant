@@ -15,6 +15,12 @@ class PicturePasteModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PicturePaste")
 
+    // The description only: no content, and Android shows no "pasted from your clipboard" for it.
+    Function("mark") {
+      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+      (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClipDescription?.mark()
+    }
+
     AsyncFunction("read") Coroutine { maxBytes: Int ->
       off { context ->
         val board = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

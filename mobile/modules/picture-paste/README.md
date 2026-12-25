@@ -11,6 +11,7 @@ A picture off the phone's clipboard, on a press, as a local Expo module. It fill
 
 - **Only on a press.** No listener on the clipboard, no read when the app or a chat opens, and nothing is ever written to it. While iOS opens its edit menu it asks whether Paste applies, and `hasImages` answers that without reading content.
 - **Words win in the message box.** With any text beside the picture it is an ordinary paste, and the field does it itself. The attach sheet takes the picture.
+- **The clipboard of the press, or nothing.** `mark()` is taken in the press and again once the bytes are here: iPhone's `changeCount`, Android's time of copying. When something was copied in between, also while "Allow Paste?" is open, the picture is dropped and the person is asked to paste again. Neither reads content.
 - **10 MB**, checked on the size the other app states and again while reading, before the whole of it is in memory.
 - **PNG, JPEG, GIF, WebP**, by their first bytes and not by what the clipboard says (`src/adapter.ts`). A HEIC that comes with none of these is refused in words.
 - **No addresses.** Android: `content:` of another app only, so no file path, no web address and none of this app's own private files. iPhone: the system's item, never a URL on the clipboard.
@@ -29,5 +30,7 @@ Both ways are the platform's own, with no change to React Native and nothing swi
 ```sh
 node --import ./shared/themes/extless.mjs --test mobile/modules/picture-paste/checks/adapter.check.ts
 ```
+
+**Can't be known:** what was copied between the finger and the press reaching JavaScript. On Android the clip holds an address and the app behind it answers, so it may give other bytes without copying anew. They are read once, and what was read is what is shown and sent. Android 7 doesn't say when something was copied; there the clip is still taken whole, in one call.
 
 **Not shown by it:** the Kotlin and the Swift, which have never been compiled, and any real clipboard, menu, keyboard or "Allow Paste?" question. The iPhone way rests on the text field saying no to a clipboard with only a picture. Should it say yes on some iOS, Paste there does nothing and the attach sheet's row still works.

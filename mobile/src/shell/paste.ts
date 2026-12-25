@@ -54,6 +54,7 @@ export interface Caret { start: number; end: number }
 const TROUBLE = new Map<unknown, string>([
   ["kind", "Only PNG, JPEG, GIF and WebP pictures can be pasted. This one is of another kind, or damaged."],
   ["too_big", "The picture on the clipboard is over 10 MB, so it can't be sent."],
+  ["changed", "Something else was copied while the picture was being read, so nothing was taken. Paste it again."],
   ["denied", "This phone didn't let the app read the picture on its clipboard."],
 ]);
 

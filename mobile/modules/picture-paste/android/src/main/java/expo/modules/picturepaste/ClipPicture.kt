@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -15,6 +16,9 @@ internal class PasteError(val code: String) : Exception(code)
 
 /** What the app can also show. src/adapter.ts checks the bytes themselves. */
 private val KINDS = listOf("image/png", "image/jpeg", "image/gif", "image/webp")
+
+/** When it was copied, by the system's clock. 0 before Android 8, which doesn't say. */
+internal fun ClipDescription.mark(): Double = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) timestamp.toDouble() else 0.0
 
 /** By the clip's own description, so that nobody is asked on the main thread. Words win: with them it is an ordinary paste. */
 internal fun ClipData.isPictureOnly(): Boolean =

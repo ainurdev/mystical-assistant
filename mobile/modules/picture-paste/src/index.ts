@@ -14,11 +14,11 @@ export interface PictureBoxProps {
   /** One TextInput. */
   children: ReactNode;
 }
-type Native = Omit<PictureBoxProps, 'onPicture'> & { onPicture: (e: { nativeEvent: { id: number } }) => void };
+type Native = Omit<PictureBoxProps, 'onPicture'> & { onPicture: (e: { nativeEvent: { id: number; mark?: number } }) => void };
 
 function open(native: NativePicturePaste) {
   const { picture, pasted } = createPictureClipboard(native), NativeBox: ComponentType<Native> = requireNativeView<Native>('PicturePaste');
-  const Box = ({ onPicture, ...p }: PictureBoxProps) => createElement(NativeBox, { ...p, onPicture: (e) => onPicture(pasted(e.nativeEvent.id)) });
+  const Box = ({ onPicture, ...p }: PictureBoxProps) => createElement(NativeBox, { ...p, onPicture: (e) => onPicture(pasted(e.nativeEvent.id, e.nativeEvent.mark)) });
   return { picture, Box };
 }
 

@@ -16,9 +16,10 @@ final class PicturePasteBox: ExpoView {
   }
 
   override func paste(_ sender: Any?) {
+    let mark = UIPasteboard.general.changeCount
     guard on, let picture = UIPasteboard.general.itemProviders.first(where: isPicture) else { return }
     last = Pasted.put(picture)
-    onPicture(["id": last])
+    onPicture(["id": last, "mark": mark])
   }
 
   override func didMoveToWindow() {

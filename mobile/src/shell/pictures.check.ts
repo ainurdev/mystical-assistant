@@ -267,7 +267,7 @@ test("a Paste in the message box: that one picture is taken once, the clipboard 
     k.studio.mode = mode;
     s.setDraft("Look here");
     let takes = 0;
-    const from = createPictureClipboard({ read: () => assert.fail("read"), async take(id) { takes++; assert.equal(id, 7); return PNG; } }).pasted(7);
+    const from = createPictureClipboard({ mark: () => 5, read: () => assert.fail("read"), async take(id) { takes++; assert.equal(id, 7); return PNG; } }).pasted(7);
     // The same Paste told twice, as by a menu and a keyboard at once.
     await Promise.all([k.desk.start(HERE, project(s), "Studio", from), k.desk.start(HERE, project(s), "Studio", from)]);
     assert.deepEqual([takes, k.clip.reads, k.sent()], [1, 0, 0]);
@@ -286,6 +286,7 @@ test("a clipboard that can't be used says why in the app's own words, asks no de
   assert.match(await say({ code: "too_big" }), /over 10 MB/);
   assert.match(await say({ code: "kind" }), /Only PNG/);
   assert.match(await say({ code: "denied" }), /didn't let/);
+  assert.match(await say({ code: "changed" }), /Paste it again/);
   for (const e of [Object.assign(new Error("/data/user/0/secret.png"), { code: "ERR" }), null]) assert.equal(await say(e), "This phone couldn't read its clipboard.");
   assert.deepEqual([k.world.traffic.length, k.trays.of(S, C).get().files.length, holdsSend(k.desk.of(S, C).get())], [asked, 0, false]);
   await s.close();
@@ -309,4 +310,21 @@ test("the mock with its switch off never asks the phone's clipboard, and drops a
     assert.equal(asked, 2 * (n + 1));
   }
   assert.match(readFileSync(new URL("../dev/mock.tsx", import.meta.url), "utf8"), /return useStore\(own\.on\) && NativeBox \? <NativeBox [^\n]* : <View style=\{style\}>\{children\}<\/View>;/);
+});
+
+test("another picture copied while the clipboard is read is neither staged nor uploaded, and one more press takes it", async () => {
+  for (const mode of ["inline", "attachment"] as const) for (const way of ["sheet", "box"] as const) {
+    const k = setup(), s = await k.open();
+    k.studio.mode = mode;
+    s.setDraft("My words");
+    let mark = 5, copied = true;
+    const read = async () => { await null; if (copied) mark++; return PNG; }, clip = createPictureClipboard({ mark: () => mark, read, take: read });
+    const paste = () => k.desk.start(HERE, project(s), "Studio", way === "sheet" ? clip : clip.pasted(1, mark)), asked = k.world.traffic.length;
+    await paste();
+    assert.deepEqual([k.step(), k.desk.of(S, C).get()!.picture, k.world.traffic.length, k.trays.of(S, C).get().files.length, s.getSnapshot().draft.text], ["failed", null, asked, 0, "My words"], `${mode} ${way}`);
+    copied = false;
+    await paste();
+    assert.deepEqual([k.ups().length, k.trays.of(S, C).get().files.length, k.sent()], mode === "inline" ? [1, 0, 0] : [0, 1, 0]);
+    await s.close();
+  }
 });

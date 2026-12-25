@@ -6,6 +6,9 @@ public final class PicturePasteModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PicturePaste")
 
+    // A count of changes. It reads no content and iOS asks nothing for it.
+    Function("mark") { () -> Int in UIPasteboard.general.changeCount }
+
     // iOS asks "Allow Paste?" here, and `itemProviders` waits for the answer. Expo doesn't run this on the main thread.
     AsyncFunction("read") { (maxBytes: Int) async throws -> String? in
       let board = UIPasteboard.general

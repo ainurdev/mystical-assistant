@@ -27,7 +27,9 @@ class PicturePasteBox(context: Context, appContext: AppContext) : ExpoView(conte
     // Taken either way: the field would put an empty text over the selected words.
     if (on) {
       last = Pasted.put(payload)
-      onPicture(mapOf("id" to last))
+      // A keyboard's own picture has nothing to do with the clipboard.
+      val ofClipboard = payload.source == ContentInfoCompat.SOURCE_CLIPBOARD
+      onPicture(if (ofClipboard) mapOf("id" to last, "mark" to payload.clip.description.mark()) else mapOf("id" to last))
     }
     return null
   }
