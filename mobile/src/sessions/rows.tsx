@@ -106,7 +106,7 @@ function Work({ row, open, onOpen, pictures = [] }: { pictures?: readonly Pictur
 function Warning({ title, text }: { title: string; text: string }) {
   const { c, theme } = useLook();
   return (
-    <View testID="turn-warning" accessible accessibilityLabel={`Warning. ${title}. ${text}`}
+    <View testID="turn-warning" accessible accessibilityLabel={`${title}. ${text}`}
       style={{ marginTop: 14, gap: 4, paddingLeft: 12, paddingRight: 10, paddingVertical: 9, borderWidth: 1, borderLeftWidth: 3, borderColor: c.line, borderLeftColor: c.warn, borderRadius: theme.radius.s, backgroundColor: c.panel2 }}>
       <Txt selectable size={14} w="700" lead={1.35} color={c.txb}>{title}</Txt>
       <Txt selectable size={13.5} lead={1.45} color={c.txm}>{text}</Txt>

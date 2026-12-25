@@ -23,6 +23,8 @@ test("the exact warning has a row of its own, in its place, in this app's words"
   const rows = foldTurn(turn, [warning, step, done, said], { live: false });
   assert.deepEqual(kinds(rows), ["prompt t:p", "warning t:0", "work t:1", "text t:3"]);
   assert.deepEqual(warned(rows), [{ k: "warning", key: "t:0", turn: "t", title: HOOKS_TITLE, text: HOOKS_TEXT }]);
+  // Who said it and what it means for this turn. Not that anything was stopped, and no Git level.
+  assert.equal(`${HOOKS_TITLE}. ${HOOKS_TEXT}`, "Desktop warning: Codex didn't trust Mystical's hooks. The desktop reported that Mystical's live Git permission check and rule checks were unavailable for this turn.");
   for (const runtime of ["node:attic", undefined]) assert.equal(warned(foldTurn({ ...turn, runtime }, [warning], { live: true })).length, 1);
 });
 
