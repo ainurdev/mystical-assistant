@@ -51,11 +51,11 @@ final class NodeLinkCheck: XCTestCase {
     link = client(.certificates(ca))
   }
 
-  private func client(_ roots: NIOSSLTrustRoots) -> NodeLinkClient {
+  private func client(_ roots: NIOSSLTrustRoots, _ limits: Limits = Limits(read: 2)) -> NodeLinkClient {
     let at = at
     return NodeLinkClient(
       vault: vault, deviceName: "Test phone", dialer: Dialer(at: { ("127.0.0.1", at.dial($0.host)) }, tunnelRoots: roots),
-      limits: Limits(read: 2), now: { Date() + at.skew }
+      limits: limits, now: { Date() + at.skew }
     )
   }
 
@@ -377,6 +377,265 @@ final class NodeLinkCheck: XCTestCase {
     XCTAssertEqual(five, n + 5, "a person asked again, and the route is the one it had")
   }
 
+  // MARK: - Terminals
+
+  /// One open stream, and what was taken from it.
+  private final class Stream: @unchecked Sendable {
+    private let by: NodeLinkClient
+    let number: Int
+    private let taken: Taken
+    var events: [TerminalEvent] { taken.lock.withLock { taken.events } }
+
+    private final class Taken: @unchecked Sendable {
+      let lock = NSLock()
+      var events: [TerminalEvent] = []
+    }
+
+    /// `reads`: takes as soon as it is told, as src/terminals.ts does.
+    init(_ by: NodeLinkClient, _ id: String, _ term: String, reads: Bool = true) {
+      self.by = by
+      let taken = Taken()
+      self.taken = taken
+      number = by.openTerminal(id, path: "/node/term/\(term)?replay=1") { n in
+        if reads { taken.lock.withLock { taken.events += by.takeTerminal(n) } }
+      }
+    }
+
+    func take() { taken.lock.withLock { taken.events += by.takeTerminal(number) } }
+    func until(_ what: String, line: UInt = #line, _ done: () -> Bool) async throws {
+      let end = Date() + 5
+      while !done() {
+        if Date() > end { return XCTFail("\(what): \(said)", line: line) }
+        try await Task.sleep(nanoseconds: 5_000_000)
+      }
+    }
+    @discardableResult func live(line: UInt = #line) async throws -> Stream {
+      try await until("live", line: line) { said.contains("live") }
+      return self
+    }
+    @discardableResult func ended(line: UInt = #line) async throws -> [String] {
+      try await until("an end", line: line) { if case .ended? = events.last { return true } else { return false } }
+      return said
+    }
+    func send(_ text: String) -> Bool { by.sendTerminal(number, Data(text.utf8)) }
+    var output: [Data] { events.compactMap { if case .output(let d) = $0 { return d } else { return nil } } }
+    var said: [String] {
+      events.map {
+        switch $0 {
+        case .opened: return "opened"
+        case .output: return "output"
+        case .control(let t): return String(t.dropFirst(#"{"type":""#.count).dropLast(2))
+        case .ended(.closed(let code, let reason)): return "closed \(code) \(reason)"
+        case .ended(.refused(let r)): return "refused \(r.status)"
+        case .ended(.failed(let e)): return "failed \(e.code.rawValue)"
+        case .ended(.dropped): return "dropped"
+        }
+      }
+    }
+    /// Nothing more comes, and nothing goes.
+    func silent(line: UInt = #line) async throws {
+      let n = events.count
+      try await Task.sleep(nanoseconds: 200_000_000)
+      take()
+      XCTAssertEqual(n, events.count, line: line)
+      XCTAssertFalse(send("\0late"), line: line)
+    }
+  }
+
+  private func term(_ name: String) -> String { (place["terminals"] as! [String: String])[name]! }
+  /// "82 true 00…": the first byte, whether masked, and the bytes.
+  private func frames(_ name: String) async throws -> [String] {
+    let all = try await ask("/seen?of=album")["frames"] as! [String: [[Any]]]
+    return (all[term(name)] ?? []).map { "\(String($0[0] as! Int, radix: 16)) \($0[1] as! Bool) \($0[2])" }
+  }
+
+  private func aTerminal(_ id: String) async throws {
+    let link = link!
+    let one = try await Stream(link, id, term("echo")).live()
+    XCTAssertEqual(one.said, ["opened", "replay", "output", "live"])
+    XCTAssertEqual(one.output, [Data("kept ".utf8) + [0, 255]])
+    let two = try await Stream(link, id, term("echo")).live()
+    XCTAssertNotEqual(one.number, two.number)
+    let before = try await frames("echo").count
+    let long = "\0" + String(repeating: "k", count: 100_000)
+    for m in ["\0ls\r", "\u{1}{}", long] { XCTAssertTrue(one.send(m)) }
+    try await one.until("the echo") { one.output.count == 4 }
+    XCTAssertEqual(one.output.dropFirst().map { String(decoding: $0, as: UTF8.self) }, ["\0ls\r", "\u{1}{}", long], "whole and in order")
+    let sent = try await frames("echo").dropFirst(before)
+    XCTAssertEqual(sent.map { String($0.prefix(8)) }, Array(repeating: "82 true ", count: 3), "each one final, masked and binary")
+
+    link.closeTerminal(one.number)
+    try await one.silent()
+    var last = try await frames("echo").last
+    for _ in 0..<50 where last != "88 true 03e8" {
+      try await Task.sleep(nanoseconds: 20_000_000)
+      last = try await frames("echo").last
+    }
+    XCTAssertEqual(last, "88 true 03e8", "it left with 1000")
+    XCTAssertTrue(two.send("\0still"), "and only it")
+    try await two.until("the echo") { two.output.last == Data("\0still".utf8) }
+    let beside = try await get(id, "a")
+    XCTAssertEqual(beside.status, 200, "requests go on beside it")
+    link.closeTerminal(two.number)
+  }
+
+  func testATerminalIsOneStreamDirectAndInTheTunnel() async throws {
+    let id = try await paired("album")
+    try await aTerminal(id)
+    _ = try await link.move(id, network: "cloudflare", address: address(route("album")), port: nil)
+    try await aTerminal(id)
+    for text in ["/node/term", "replay"] {
+      let reads = try await edgeReads(text)
+      XCTAssertFalse(reads, text)
+    }
+  }
+
+  func testATerminalEndsOnceAndSaysHow() async throws {
+    let id = try await paired("album")
+    let link = link!
+    func end(_ term: String, _ id: String) async throws -> [String] {
+      let s = Stream(link, id, term)
+      try await s.ended()
+      try await s.silent()
+      return s.said
+    }
+    let exits = try await end(term("exits"), id)
+    XCTAssertEqual(exits, ["opened", "replay", "output", "live", "output", "closed 4001 exited"])
+    let refused = try await end(term("refused"), id)
+    XCTAssertEqual(refused, ["refused 403"])
+    let forged = try await end(term("forged"), id)
+    XCTAssertEqual(forged, ["failed no_reply"], "an answer that doesn't check")
+    let drops = try await Stream(link, id, term("drops")).live()
+    XCTAssertTrue(drops.send("\0x"))
+    try await drops.ended()
+    XCTAssertEqual(drops.said.last, "dropped")
+    try await drops.silent()
+    at.dialed = []
+    for bad in ["abc", "gggggggg", String(repeating: "a", count: 33), "ABCDEF", "abcdef/../info", "abcdef?x=1&"] {
+      let said = try await end(bad, id)
+      XCTAssertEqual(said, ["failed not_sent"], bad)
+    }
+    for bad in ["/node/term/abcdef", "/node/api/terminals?replay=1", "/node/term/?replay=1", ""] {
+      XCTAssertThrowsError(try NodeProtocol.checkTerminal(bad), bad)
+    }
+    let nobody = try await end(term("echo"), "nobody")
+    XCTAssertEqual(nobody, ["failed not_paired"])
+    XCTAssertEqual(at.dialed, [], "none of these left the phone")
+    at["192.168.1.20"] = port("impostor")
+    let other = try await end(term("echo"), id)
+    XCTAssertEqual(other, ["failed wrong_machine"])
+    let asked = try await seen("impostor")
+    XCTAssertEqual(asked, [])
+  }
+
+  func testATerminalNobodyReadsOrAnswersDoesntPileUp() async throws {
+    let id = try await paired("album")
+    let link = link!
+    let taken = Stream(link, id, term("flood"))
+    try await taken.until("all of it") { taken.output.last == Data("end".utf8) }
+    XCTAssertEqual(
+      Array(taken.output.dropFirst().dropLast()), (0..<96).map { Data(repeating: $0, count: 32768) }, "in order, message for message"
+    )
+    XCTAssertEqual(taken.said.suffix(2), ["mark", "output"], "no output moved past a control")
+    link.closeTerminal(taken.number)
+
+    let left = Stream(link, id, term("flood"), reads: false)
+    try await Task.sleep(nanoseconds: 1_500_000_000)
+    left.take()
+    XCTAssertEqual(left.said, ["dropped"], "what waited went with it")
+
+    let stuck = try await Stream(link, id, term("stuck")).live()
+    let block = "\0" + String(repeating: "y", count: 65_535)
+    let start = Date()
+    var n = 0
+    while n < 1000, stuck.send(block) {
+      n += 1
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    XCTAssertTrue((16...500).contains(n), "\(n) blocks")
+    link.closeTerminal(stuck.number)
+    try await stuck.silent()
+    XCTAssertLessThan(Date().timeIntervalSince(start), 3, "never waited for the network")
+  }
+
+  func testASilentDesktopIsADeadLink() async throws {
+    let id = try await paired("album")
+    let ca = try NIOSSLCertificate.fromPEMBytes(Array((edge["ca"] as! String).utf8))
+    let quick = client(.certificates(ca), Limits(read: 2, ping: 0.1, pong: 0.5))
+    let alive = try await Stream(quick, id, term("echo")).live()
+    let mute = try await Stream(quick, id, term("mute")).live()
+    try await mute.ended()
+    XCTAssertEqual(mute.said.last, "dropped")
+    try await Task.sleep(nanoseconds: 700_000_000)
+    XCTAssertTrue(alive.send("\0x"), "one that answers stays")
+    let pinged = try await frames("echo").contains { $0.hasPrefix("89") }
+    XCTAssertTrue(pinged)
+    quick.closeTerminal(alive.number)
+  }
+
+  func testTerminalsEndWithTheirDesktopAndTheScreen() async throws {
+    let id = try await paired("album")
+    let link = link!
+    func ends(_ why: () async throws -> Void) async throws {
+      let s = try await Stream(link, id, term("echo")).live()
+      try await why()
+      try await s.ended()
+      XCTAssertEqual(s.said.last, "dropped")
+      try await s.silent()
+    }
+    try await ends { await link.disconnect(id) }
+    at["100.64.0.9"] = port("album")
+    try await ends { _ = try await link.move(id, network: "tailscale", address: "100.64.0.9", port: nil) }
+    try await ends { link.onScreen(false) }
+    let away = try await Stream(link, id, term("echo")).ended()
+    XCTAssertEqual(away, ["failed not_sent"])
+    link.onScreen(true)
+    let early = Stream(link, id, term("echo")) // before it is even connected
+    await link.disconnect()
+    try await early.ended()
+    XCTAssertTrue(["failed not_sent", "dropped"].contains(early.said.last), "\(early.said)")
+    try await early.silent()
+    var many: [Stream] = []
+    for _ in 0..<4 { many.append(try await Stream(link, id, term("echo")).live()) }
+    let fifth = try await Stream(link, id, term("echo")).ended()
+    XCTAssertEqual(fifth, ["failed not_sent"])
+    XCTAssertTrue(many.allSatisfy { $0.send("\0x") })
+    try await link.forget(id)
+    for s in many {
+      try await s.ended()
+      try await s.silent()
+    }
+    let gone = try await Stream(link, id, term("echo")).ended()
+    XCTAssertEqual(gone, ["failed not_paired"])
+  }
+
+  /// node_peer's own upgrade, frames and access checks. The terminal behind them is a pretend one.
+  private func realTerminal(_ id: String, _ me: String) async throws {
+    let link = link!
+    func run(_ python: String) async throws -> Any? {
+      try await ask("/do?code=" + python.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)["got"]
+    }
+    let s = try await Stream(link, id, "abc123").live()
+    XCTAssertEqual(s.said, ["opened", "replay", "output", "live"])
+    XCTAssertTrue(s.send("\u{1}{\"type\":\"resize\",\"cols\":50,\"rows\":20}") && s.send("\0ls\r"))
+    try await s.until("the echo") { s.output.count == 2 }
+    XCTAssertEqual(s.output, [Data("kept".utf8), Data("echo:ls\r".utf8)])
+    let size = try await run("str(term.sizes.pop())") as? String
+    XCTAssertEqual(size, "['abc123', 50, 20]")
+    _ = try await run("(node_trust.set_peer_access('\(me)', level='run'), node_peer.recheck())")
+    try await s.ended()
+    XCTAssertEqual(s.said.last, "dropped", "cut when its access changed")
+    let refused = try await Stream(link, id, "abc123").ended()
+    XCTAssertEqual(refused, ["refused 403"])
+    _ = try await run("node_trust.set_peer_access('\(me)', level='admin')")
+    let gone = try await Stream(link, id, "abcdef").ended()
+    XCTAssertEqual(gone.last, "closed 4004 no such terminal")
+    let exits = try await Stream(link, id, "abc123").live()
+    _ = try await run("term.exit()")
+    try await exits.ended()
+    XCTAssertEqual(exits.said.last, "closed 4001 exited")
+  }
+
   func testTunnelAddresses() throws {
     let route = String(repeating: "a", count: 43)
     func parse(_ a: String, _ known: String? = nil) throws -> Endpoint {
@@ -435,6 +694,7 @@ final class NodeLinkCheck: XCTestCase {
     XCTAssertEqual(r["path"] as? String, "/local/run?x=1")
     XCTAssertEqual(r["via"] as? String, me)
     try await picture(id)
+    try await realTerminal(id, me)
     _ = try await ask("/invite?network=tailscale")
     await fails(.closed) { try await link.move(id, network: "tailscale", address: "100.64.0.30", port: nil) }
     try await run("node_trust.set_peer_access('\(me)', 'tailscale')")
@@ -456,6 +716,7 @@ final class NodeLinkCheck: XCTestCase {
     let there = try await get(id, "state")
     XCTAssertEqual(there.status, 200)
     try await picture(id)
+    try await realTerminal(id, me)
     let another = try await run("allow('\(me)')") as! String
     await link.disconnect()
     await fails(.notSent, "its old route has ended") { try await get(id, "state") }

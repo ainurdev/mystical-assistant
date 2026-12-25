@@ -9,6 +9,7 @@ import java.net.URLEncoder
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
@@ -50,7 +51,7 @@ class NodeLinkCheck {
   private var tunnelMs = 0L
   private val link by lazy { client(trusted = true) }
 
-  private fun client(trusted: Boolean): NodeLink {
+  private fun client(trusted: Boolean, limits: Limits = Limits(read = 2_000)): NodeLink {
     val tunnel by lazy { CloudflareDialer(edgeClient(trusted)) { System.nanoTime() / 1_000_000 + tunnelMs } }
     val dialer = object : Dialer {
       override fun dial(to: Endpoint, timeoutMs: Int): ByteLink {
@@ -60,7 +61,7 @@ class NodeLinkCheck {
       }
       override fun askedFor(to: Endpoint) { if (to.network == CLOUDFLARE) tunnel.askedFor(to) }
     }
-    return NodeLink(vault, "Test phone", dialer, Limits(read = 2_000), { System.currentTimeMillis() + skewMs })
+    return NodeLink(vault, "Test phone", dialer, limits, { System.currentTimeMillis() + skewMs })
   }
 
   private val edge get() = where!!.getJSONObject("edge")
@@ -339,6 +340,183 @@ class NodeLinkCheck {
     assertEquals(n + 5, dials(route))
   }
 
+  // ── terminals ─────────────────────────────────────────────────────────────
+
+  /** One open stream, and what was taken from it. */
+  private inner class Stream(id: String, term: String, private val by: NodeLink = link) {
+    val events = ArrayList<TerminalEvent>()
+    private val rung = Semaphore(0)
+    val number = by.openTerminal(id, "/node/term/$term?replay=1") { rung.release() }
+
+    fun take() { events += by.takeTerminal(number) }
+    fun until(what: String, done: () -> Boolean) {
+      val end = System.nanoTime() + 5_000_000_000
+      while (!done()) {
+        assertTrue("$what: ${said()}", rung.tryAcquire(end - System.nanoTime(), TimeUnit.NANOSECONDS))
+        take()
+      }
+    }
+    fun live() = apply { until("live") { "live" in said() } }
+    fun ended(): TerminalEvent { until("an end") { events.lastOrNull() is TerminalEvent.Ended }; return events.last() }
+    fun send(text: String) = by.sendTerminal(number, text.toByteArray())
+    fun output() = events.filterIsInstance<TerminalEvent.Output>().map { String(it.bytes, Charsets.ISO_8859_1) }
+    fun said() = events.map {
+      when (it) {
+        is TerminalEvent.Opened -> "opened"
+        is TerminalEvent.Output -> "output"
+        is TerminalEvent.Control -> JSONObject(it.text).getString("type")
+        is TerminalEvent.Closed -> "closed ${it.code} ${it.reason}"
+        is TerminalEvent.Refused -> "refused ${it.reply.status}"
+        is TerminalEvent.Failed -> "failed ${it.error.code}"
+        is TerminalEvent.Dropped -> "dropped"
+      }
+    }
+    /** Nothing more comes, and nothing goes. */
+    fun silent() {
+      val n = events.size
+      Thread.sleep(200)
+      take()
+      assertEquals(n, events.size)
+      assertFalse(send("\u0000late"))
+    }
+  }
+
+  private fun term(name: String) = where!!.getJSONObject("terminals").getString(name)
+  private fun frames(of: String, name: String) =
+    ask("/seen?of=$of").getJSONObject("frames").optJSONArray(term(name))?.toList().orEmpty().map { it as List<*> }
+
+  private fun aTerminal(id: String) {
+    val one = Stream(id, term("echo")).live()
+    assertEquals(listOf("opened", "replay", "output", "live"), one.said())
+    assertEquals(listOf("kept \u0000\u00ff"), one.output())
+    val two = Stream(id, term("echo")).live()
+    assertNotEquals(one.number, two.number)
+    val before = frames("album", "echo").size
+    val long = "\u0000" + "k".repeat(100_000)
+    assertTrue(one.send("\u0000ls\r") && one.send("\u0001{}") && one.send(long))
+    one.until("the echo") { one.output().size == 4 }
+    assertEquals("whole and in order", listOf("\u0000ls\r", "\u0001{}", long), one.output().drop(1))
+    val sent = frames("album", "echo").drop(before)
+    assertEquals("each one final, masked and binary", List(3) { listOf(0x82, true) }, sent.map { it.take(2) })
+
+    link.closeTerminal(one.number)
+    one.silent()
+    val left = System.nanoTime() + 2_000_000_000
+    while (frames("album", "echo").last() != listOf(0x88, true, "03e8") && System.nanoTime() < left) Thread.sleep(20)
+    assertEquals("it left with 1000", listOf(0x88, true, "03e8"), frames("album", "echo").last())
+    assertTrue("and only it", two.send("\u0000still"))
+    two.until("the echo") { two.output().last() == "\u0000still" }
+    assertEquals("requests go on beside it", 200, get(id, "a").status)
+    link.closeTerminal(two.number)
+  }
+
+  @Test fun aTerminalIsOneStreamDirectAndInTheTunnel() {
+    val id = paired("album")
+    aTerminal(id)
+    link.move(id, CLOUDFLARE, address(route("album")), null)
+    aTerminal(id)
+    for (text in listOf("/node/term", "replay", "Sec-WebSocket-Version: 13\r\nX")) assertFalse(text, edgeReads(text))
+  }
+
+  @Test fun aTerminalEndsOnceAndSaysHow() {
+    val id = paired("album")
+    fun end(term: String) = Stream(id, term).run { ended(); silent(); assertEquals(1, events.count { it is TerminalEvent.Ended }); said() }
+    assertEquals(listOf("opened", "replay", "output", "live", "output", "closed 4001 exited"), end(term("exits")))
+    assertEquals(listOf("refused 403"), end(term("refused")))
+    assertEquals("an answer that doesn't check", listOf("failed no_reply"), end(term("forged")))
+    Stream(id, term("drops")).live().run { assertTrue(send("\u0000x")); ended(); assertEquals("dropped", said().last()); silent() }
+    dialed.clear()
+    for (bad in listOf("abc", "g".repeat(8), "a".repeat(33), "ABCDEF", "abcdef/../info", "abcdef?x=1&")) assertEquals(listOf("failed not_sent"), end(bad))
+    assertEquals(NodeLinkError.NOT_SENT, code { Protocol.checkTerminal("/node/term/abcdef") })
+    assertEquals(NodeLinkError.NOT_SENT, code { Protocol.checkTerminal("/node/api/terminals?replay=1") })
+    assertEquals(listOf("failed not_paired"), Stream("nobody", term("echo")).run { ended(); said() })
+    assertTrue("none of these left the phone", dialed.isEmpty())
+    at["192.168.1.20"] = port("impostor")
+    assertEquals(listOf("failed wrong_machine"), end(term("echo")))
+    assertTrue(seen("impostor").isEmpty())
+  }
+
+  @Test fun aTerminalNobodyReadsOrAnswersDoesntPileUp() {
+    val id = paired("album")
+    val taken = Stream(id, term("flood"))
+    taken.until("all of it") { taken.output().lastOrNull() == "end" }
+    val all = taken.output().drop(1).dropLast(1)
+    assertEquals("in order, message for message", (0 until 96).map { it.toChar().toString().repeat(32768) }, all)
+    assertEquals("no output moved past a control", listOf("mark", "output"), taken.said().takeLast(2))
+    link.closeTerminal(taken.number)
+
+    val left = link.openTerminal(id, "/node/term/${term("flood")}?replay=1") {}
+    Thread.sleep(1500)
+    val got = link.takeTerminal(left)
+    assertEquals("what waited went with it", 1, got.size)
+    assertTrue(got[0] is TerminalEvent.Dropped)
+
+    val stuck = Stream(id, term("stuck")).live()
+    val block = "\u0000" + "y".repeat(65_535)
+    val start = System.nanoTime()
+    var n = 0
+    while (n < 1000 && stuck.send(block)) { n++; Thread.sleep(1) }
+    assertTrue("$n blocks", n in 16..500)
+    link.closeTerminal(stuck.number)
+    stuck.silent()
+    assertTrue("never waited for the network", (System.nanoTime() - start) / 1_000_000 < 3000)
+  }
+
+  @Test fun aSilentDesktopIsADeadLink() {
+    paired("album").let { id ->
+      val quick = client(trusted = true, limits = Limits(read = 2_000, ping = 100, pong = 500))
+      val alive = Stream(id, term("echo"), quick).live()
+      assertEquals("dropped", Stream(id, term("mute"), quick).live().run { ended(); said().last() })
+      Thread.sleep(700)
+      assertTrue("one that answers stays", alive.send("\u0000x"))
+      assertTrue(frames("album", "echo").any { it[0] == 0x89 })
+      quick.closeTerminal(alive.number)
+    }
+  }
+
+  @Test fun terminalsEndWithTheirDesktopAndTheScreen() {
+    val id = paired("album")
+    fun ends(why: () -> Unit) = Stream(id, term("echo")).live().run { why(); ended(); assertEquals("dropped", said().last()); silent() }
+    ends { link.disconnect(id) }
+    at["100.64.0.9"] = port("album")
+    ends { link.move(id, TAILSCALE, "100.64.0.9", null) }
+    ends { link.onScreen(false) }
+    assertEquals(listOf("failed not_sent"), Stream(id, term("echo")).run { ended(); said() })
+    link.onScreen(true)
+    // Before it is even connected.
+    val early = Stream(id, term("echo"))
+    link.disconnect()
+    assertTrue(early.run { ended(); said().last() } in listOf("failed not_sent", "dropped"))
+    early.silent()
+    val many = List(4) { Stream(id, term("echo")).live() }
+    assertEquals(listOf("failed not_sent"), Stream(id, term("echo")).run { ended(); said() })
+    assertTrue(many.all { it.send("\u0000x") })
+    link.forget(id)
+    many.forEach { it.ended(); it.silent() }
+    assertEquals(listOf("failed not_paired"), Stream(id, term("echo")).run { ended(); said() })
+  }
+
+  /** node_peer's own upgrade, frames and access checks. The terminal behind them is a pretend one. */
+  private fun realTerminal(id: String, me: String) {
+    val s = Stream(id, "abc123").live()
+    assertEquals(listOf("opened", "replay", "output", "live"), s.said())
+    assertTrue(s.send("\u0001{\"type\":\"resize\",\"cols\":50,\"rows\":20}") && s.send("\u0000ls\r"))
+    s.until("the echo") { s.output().size == 2 }
+    assertEquals(listOf("kept", "echo:ls\r"), s.output())
+    assertEquals("[[\"abc123\",50,20]]", ask("/do?code=" + URLEncoder.encode("[term.sizes.pop()]", "UTF-8")).getJSONArray("got").toString())
+    ask("/do?code=" + URLEncoder.encode("(node_trust.set_peer_access('$me', level='run'), node_peer.recheck())", "UTF-8"))
+    s.ended()
+    assertEquals("cut when its access changed", "dropped", s.said().last())
+    assertEquals(listOf("refused 403"), Stream(id, "abc123").run { ended(); said() })
+    ask("/do?code=" + URLEncoder.encode("node_trust.set_peer_access('$me', level='admin')", "UTF-8"))
+    val gone = Stream(id, "abcdef").run { ended(); said() }
+    assertEquals("closed 4004 no such terminal", gone.last())
+    val exits = Stream(id, "abc123").live()
+    ask("/do?code=term.exit()")
+    exits.ended()
+    assertEquals("closed 4001 exited", exits.said().last())
+  }
+
   @Test fun tunnelAddresses() {
     val route = "a".repeat(43)
     val e = Endpoint.parse(CLOUDFLARE, " https://Nodes.Example.test/node/cf#$route ", null)
@@ -391,6 +569,7 @@ class NodeLinkCheck {
     assertEquals(NodeLinkError.CLOSED, code { link.pair(LAN, "192.168.1.30", null, invite.getString("code")) })
 
     picture(id)
+    realTerminal(id, me)
 
     // Not let in on the other network until the desktop says so, and then only there. An open
     // code for a network opens that door, so the desktop answers and says why.
@@ -410,6 +589,7 @@ class NodeLinkCheck {
     link.move(id, CLOUDFLARE, edge.getString("host"), null)
     assertEquals(200, get(id, "state").status)
     picture(id)
+    realTerminal(id, me)
     val another = run("allow('$me')") as String
     link.disconnect()
     assertEquals("its old route has ended", NodeLinkError.NOT_SENT, code { get(id, "state") })

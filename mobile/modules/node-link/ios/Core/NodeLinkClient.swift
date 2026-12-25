@@ -11,6 +11,10 @@ struct Limits: Sendable {
   /// How long a quiet connection is used again. The desktop closes it after 30 s. Much shorter,
   /// because a request on a connection that died unnoticed ends as "it may have arrived".
   var keep = 5.0
+  /// How often a terminal's link is pinged. The desktop drops one that was silent for 60 s.
+  var ping = 20.0
+  /// How long the answer to a ping may take.
+  var pong = 60.0
 }
 
 /// This phone's side of a paired desktop, as bridge/node_client.py is a computer's: NodeLink and
@@ -28,6 +32,7 @@ actor NodeLinkClient {
   private let now: @Sendable () -> Date
   private var lines: [String: Line] = [:]
   private var waits = TunnelWaits()
+  private let terminals: Terminals
 
   init(
     vault: Vault, deviceName: String, dialer: Dialer = Dialer(), limits: Limits = Limits(),
@@ -37,6 +42,7 @@ actor NodeLinkClient {
     self.deviceName = deviceName
     self.dialer = dialer
     self.limits = limits
+    terminals = Terminals(limits)
     self.now = now
   }
 
@@ -160,7 +166,7 @@ actor NodeLinkClient {
     let opening = Opening()
     let fresh: NodeConnection
     do {
-      fresh = try await open(r.endpoint, pin: r.fingerprint, for: line) {
+      fresh = try await open(r.endpoint, pin: r.fingerprint, unless: { line.ended }) {
         try line.add($0)
         opening.channel = $0
       }
@@ -171,17 +177,19 @@ actor NodeLinkClient {
     return try await run(fresh, on: line, r, method, path, data, time, most)
   }
 
-  /// A new connection, unless that tunnel has to wait. `line`: whose end isn't the tunnel's failure.
+  /// A new connection, unless that tunnel has to wait. `unless`: ended from here, which isn't the
+  /// tunnel's failure.
   private func open(
-    _ to: Endpoint, pin: String?, for line: Line? = nil, opened: (Channel) async throws -> Void = { _ in }
+    _ to: Endpoint, pin: String?, for terminal: Terminal? = nil, unless ended: () -> Bool = { false },
+    opened: (Channel) async throws -> Void = { _ in }
   ) async throws -> NodeConnection {
     try waits.check(to)
     do {
-      let c = try await NodeConnection.open(to: to, pin: pin, dialer: dialer, seconds: limits.connect, opened: opened)
+      let c = try await NodeConnection.open(to: to, pin: pin, dialer: dialer, seconds: limits.connect, terminal: terminal, opened: opened)
       waits.forget(to)
       return c
     } catch let e as CloudflareTunnel.Failure {
-      if line?.ended == true { throw NodeLinkError.disconnected }
+      if ended() { throw NodeLinkError.disconnected }
       waits.note(to, e)
       throw NodeLinkError(.notSent, e.why)
     } catch {
@@ -233,13 +241,55 @@ actor NodeLinkClient {
     }
   }
 
+  // MARK: - Terminals
+
+  /// Opens a terminal's stream: at once a number that no other open gets, and the rest through it.
+  /// `heard` is called, never on this thread, when takeTerminal(number) has something.
+  nonisolated func openTerminal(_ id: String, path: String, heard: @escaping @Sendable (Int) -> Void) -> Int {
+    let t = terminals.open(id, heard)
+    Task { await connect(t, path) }
+    return t.number
+  }
+
+  private func connect(_ t: Terminal, _ path: String) async {
+    do {
+      try terminals.check(t)
+      try NodeProtocol.checkTerminal(path)
+      // Read after it is listed: a move saves first and then ends what is listed, so this is either
+      // the new address or a stream that is already over.
+      let r = try record(t.id)
+      let headers = NodeProtocol.signedHeaders(
+        deviceId: try book.deviceId(), secret: r.secret, method: "GET", path: path, body: Data(), now: now()
+      )
+      let c = try await open(r.endpoint, pin: r.fingerprint, for: t, unless: { t.isOver }) { try t.hold($0) }
+      // On a 101 the terminal has the connection, and its end closes it.
+      let (reply, _) = try await c.exchange(
+        method: "GET", path: path, headers: headers, body: Data(), seconds: limits.connect, most: Most(bytes: 0, quietly: true)
+      )
+      if reply.status != 101 {
+        t.end(.refused(reply))
+        c.close()
+      }
+    } catch {
+      t.end(.failed(error as? NodeLinkError ?? .interrupted))
+    }
+  }
+
+  nonisolated func takeTerminal(_ number: Int) -> [TerminalEvent] { terminals.take(number) }
+  nonisolated func sendTerminal(_ number: Int, _ message: Data) -> Bool { terminals.find(number)?.send(message) ?? false }
+  nonisolated func closeTerminal(_ number: Int) { terminals.close(number) }
+
+  /// Off the screen every terminal's stream ends, and none opens. The shells go on.
+  nonisolated func onScreen(_ yes: Bool) { terminals.onScreen(yes) }
+
   // MARK: - Lifecycle
 
-  /// Ends every connection to one desktop, or to all. What was under way fails; the next request dials again.
+  /// Ends every connection to one desktop, or to all, terminals too. What was under way fails; the next request dials again.
   func disconnect(_ id: String? = nil) {
     let gone = id.map { [lines.removeValue(forKey: $0)].compactMap { $0 } } ?? Array(lines.values)
     if id == nil { lines = [:] }
     gone.forEach { $0.end() }
+    terminals.cut(id)
   }
 
   /// Erases this phone's side. The desktop goes on listing the phone until someone removes it there.

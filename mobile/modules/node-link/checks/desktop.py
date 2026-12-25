@@ -65,6 +65,16 @@ def server_context(cert: "tuple[str, str]") -> ssl.SSLContext:
     return ctx
 
 
+# Pretend terminals, by id. None has a shell: each plays one part.
+TERMS = {"echo": "ec40ec40", "exits": "e41700", "refused": "4030403", "forged": "bad0bad0", "drops": "d409d409",
+         "flood": "f100d0", "mute": "33333333", "stuck": "57ac57ac"}
+
+
+def frame(op: int, data: bytes) -> bytes:
+    n = len(data)
+    return bytes([0x80 | op]) + (bytes([n]) if n < 126 else b"\x7e" + n.to_bytes(2, "big") if n < 65536 else b"\x7f" + n.to_bytes(8, "big")) + data
+
+
 def mac(key: str, *parts: str, sep: str) -> str:
     return hmac.new(key.encode(), sep.join(parts).encode(), hashlib.sha256).hexdigest()
 
@@ -84,6 +94,7 @@ class Desktop:
         self.used: "set[str]" = set()
         self.seen: "list[str]" = []  # every request line that got through TLS
         self.connections = 0
+        self.frames: "dict[str, list]" = {}  # by terminal: [first byte, masked, bytes in hex]
         desk = self
 
         class Server(http.server.ThreadingHTTPServer):
@@ -160,7 +171,44 @@ class Desktop:
                         or abs(time.time() - int(h["X-Node-Ts"])) > 120):
                     return self.say({"error": "bad signature", "why": "signature"}, 401)
                 desk.used.add(h["X-Node-Nonce"])
+                if bare.startswith("/node/term/"):
+                    return self.terminal(bare.removeprefix("/node/term/"))
                 return self.answer(bare, body)
+
+            def terminal(self, tid):
+                if tid == TERMS["refused"]:
+                    return self.say({"error": "this device's access (run) doesn't include terminals"}, 403)
+                self.close_connection = True
+                accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + _WS).encode()).digest()).decode()
+                assert self.headers["Sec-WebSocket-Version"] == "13" and self.headers["Upgrade"].lower() == "websocket"
+                # The first frames in the same write as the 101: they mustn't be lost in between.
+                self.wfile.write((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                  f"Sec-WebSocket-Accept: {'x' + accept[1:] if tid == TERMS['forged'] else accept}\r\n\r\n").encode()
+                                 + frame(1, b'{"type":"replay"}') + frame(2, b"kept \x00\xff") + frame(1, b'{"type":"live"}'))
+                if tid == TERMS["exits"]:
+                    return self.wfile.write(frame(2, b"bye") + frame(8, (4001).to_bytes(2, "big") + b"exited"))
+                if tid == TERMS["flood"]:
+                    for i in range(96):
+                        self.wfile.write(frame(2, bytes([i]) * 32768))
+                    self.wfile.write(frame(1, b'{"type":"mark"}') + frame(2, b"end"))
+                if tid == TERMS["stuck"]:
+                    return time.sleep(20)
+                got = desk.frames.setdefault(tid, [])
+                while len(head := self.rfile.read(2)) == 2:
+                    n = head[1] & 0x7F
+                    n = int.from_bytes(self.rfile.read(2 if n == 126 else 8), "big") if n > 125 else n
+                    key = self.rfile.read(4) if head[1] & 0x80 else b"\0" * 4
+                    data = bytes(b ^ key[i % 4] for i, b in enumerate(self.rfile.read(n)))
+                    got.append([head[0], bool(head[1] & 0x80), data.hex()])
+                    if head[0] == 0x88:
+                        return self.wfile.write(frame(8, data))
+                    if head[0] == 0x89 and tid != TERMS["mute"]:
+                        self.wfile.write(frame(10, data))
+                    if head[0] == 0x82 and tid == TERMS["drops"]:
+                        return None
+                    if head[0] == 0x82:
+                        self.wfile.write(frame(2, data))
+                return None
 
             def answer(self, bare, body):
                 if bare == "/node/info":
@@ -327,6 +375,22 @@ def direct(route):
     s.route_of = lambda source: route  # everything here is loopback, which it refuses
     threading.Thread(target=s.serve_forever, daemon=True).start()
     return s.server_address[1]
+# Its own upgrade, frames and access checks, and a pretend terminal behind them: no shell starts.
+class Term:
+    owner, subs, sizes = "", [], []
+    def attach(self, send, on_close=None, replay=False):
+        if replay: send(b"kept", True)
+        self.subs.append((send, on_close))
+        return self.subs[-1]
+    def detach(self, sub): self.subs.remove(sub)
+    def write(self, data): [send(b"echo:" + data) for send, _ in list(self.subs)]
+    def exit(self): [bye() for _, bye in list(self.subs)]
+def pretend():
+    from bridge import terminals
+    terminals.get = {"abc123": term}.get
+    terminals.resize = lambda tid, cols, rows: term.sizes.append([tid, cols, rows])
+    return True
+term = Term()
 def cloudflare(port, host):
     from bridge import node_cloudflare as cf
     cf.configure(mode="external", hostname=host, port=port); cf.enable(); cf.start(); cf._service.tick()
@@ -415,7 +479,7 @@ class Control(http.server.BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/seen":
             d = self.desks[q["of"]]
-            out = {"seen": d.seen, "connections": d.connections}
+            out = {"seen": d.seen, "frames": d.frames, "connections": d.connections}
         elif u.path == "/edge":  # how often a route was used; whether the edge could read a text
             if "to" in q:  # from now on this route gets that HTTP status
                 self.edge.routes[q["route"]] = int(q["to"])
@@ -458,7 +522,7 @@ def main() -> int:
         edge.routes = dict(routes.values())
         control = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Control)
         threading.Thread(target=control.serve_forever, daemon=True).start()
-        where = {"code": CODE, "control": control.server_address[1], "picture": hashlib.sha256(PICTURE).hexdigest(),
+        where = {"code": CODE, "control": control.server_address[1], "terminals": TERMS, "picture": hashlib.sha256(PICTURE).hexdigest(),
                  "edge": {"port": edge.port, "host": HOST, "ca": open(edge.cert[0]).read(), "routes": {k: v[0] for k, v in routes.items()}},
                  "desktops": {k: {"id": d.id, "port": d.port, "fingerprint": d.fp} for k, d in desks.items()}}
         if os.path.exists(vectors := os.path.join(FROM, a.vectors)):
@@ -467,6 +531,7 @@ def main() -> int:
         if a.source:
             os.makedirs(home := os.path.join(tmp, "real"))
             real = Control.real = Real(os.path.abspath(os.path.join(FROM, a.source)), home)
+            real.do("pretend()")
             where["real"] = {"id": real.id, "port": real.do("direct('lan')"),
                              "tailscale": real.do("direct('tailscale')")}
             with socket.create_server(("127.0.0.1", 0)) as s:

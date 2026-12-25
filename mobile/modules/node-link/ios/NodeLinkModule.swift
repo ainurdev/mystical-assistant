@@ -40,6 +40,24 @@ public final class NodeLinkModule: Module {
       return ["status": 200, "contentType": r.contentType ?? "", "base64": r.body.base64EncodedString()]
     }
 
+    // A terminal's stream (src/terminals.ts). These four return at once: the network has threads
+    // of its own. "onTerminal" says only that there is something to take.
+    Events("onTerminal")
+
+    Function("terminalOpen") { (id: String, path: String) -> Int in
+      link.openTerminal(id, path: path) { [weak self] in self?.sendEvent("onTerminal", ["stream": $0]) }
+    }
+
+    Function("terminalTake") { (stream: Int) -> [[String: Any]] in link.takeTerminal(stream).map(shown) }
+
+    Function("terminalSend") { (stream: Int, message: Data) -> Bool in link.sendTerminal(stream, message) }
+
+    Function("terminalClose") { (stream: Int) -> Void in link.closeTerminal(stream) }
+
+    OnAppEntersBackground { link.onScreen(false) }
+
+    OnAppEntersForeground { link.onScreen(true) }
+
     AsyncFunction("disconnect") { (id: String?) async throws -> Void in await link.disconnect(id) }
 
     AsyncFunction("forget") { (id: String) async throws -> Void in
@@ -61,6 +79,18 @@ private func said<T: Sendable>(_ work: @Sendable () async throws -> T) async thr
     return try await work()
   } catch let e as NodeLinkError {
     throw Exception(name: "NodeLinkError", description: e.message, code: e.code.rawValue)
+  }
+}
+
+private func shown(_ e: TerminalEvent) -> [String: Any] {
+  switch e {
+  case .opened: return ["kind": "opened"]
+  case .output(let bytes): return ["kind": "output", "bytes": bytes]
+  case .control(let text): return ["kind": "control", "text": text]
+  case .ended(.closed(let code, let reason)): return ["kind": "closed", "code": code, "reason": reason]
+  case .ended(.refused(let r)): return ["kind": "refused", "status": r.status, "body": String(decoding: r.body, as: UTF8.self)]
+  case .ended(.failed(let e)): return ["kind": "failed", "code": e.code.rawValue, "message": e.message]
+  case .ended(.dropped): return ["kind": "dropped"]
   }
 }
 
