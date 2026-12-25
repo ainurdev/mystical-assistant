@@ -265,7 +265,9 @@ export function createSession(o: SessionDeps): ChatSession {
     const got = await client.controls.settings(chatId);
     if (got.ok) return { ok: true, value: got.value.permissionMode };
     const p = got.problem;
-    return p.kind === "unavailable" || p.kind === "queue" ? { ok: true, value: null } : { ok: false, problem: p };
+    // A 404 is an answer too: a desktop without the route, or a chat that is gone, which the send itself
+    // is told. Either way not known, and that leaves only for someone who was shown "not known".
+    return p.kind === "unavailable" || p.kind === "queue" || p.kind === "not_found" ? { ok: true, value: null } : { ok: false, problem: p };
   }
   /** Take in what was just asked. A failed look leaves the mode not known: never the one from before. */
   function takeMode(got: Awaited<ReturnType<typeof modeNow>>): void {

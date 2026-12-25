@@ -520,3 +520,19 @@ test("a refused send that moved the chat to a profile: the mode is unknown, then
     assert.match(see(s).notice!.text, /permission mode couldn't be read/);
   }
 });
+
+test("a desktop that can't say the mode gets a message only from someone who was shown that", async () => {
+  const k = setup({ paired: ["attic"] });
+  k.world.desktop(IDS.attic).lacks.add("session");
+  let made: ChatSession | undefined;
+  const go = k.sessions.start({ nodeId: IDS.attic, project: "/backups", text: "Say hello", confirm: async (s) => { made = s; return false; } });
+  await k.clock.pass(2000);
+  await go;
+  const s = made!;
+  assert.equal(see(s).draft.text, "Say hello");
+  for (const [shownMode, goes] of [["bypassPermissions", false], [null, true]] as const) {
+    const sent = s.send({ shownMode });
+    await k.clock.pass(1000);
+    assert.deepEqual([await sent, k.posts("/api/run")], [goes, goes ? 1 : 0]);
+  }
+});
