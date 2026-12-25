@@ -17,6 +17,7 @@ import { createSessions, spansOf, type ChatSession } from "../../../shared/sessi
 import { createPictureClipboard } from "../../modules/picture-paste/src/adapter.ts";
 import { createPhoneControls } from "../controls/phone.ts";
 import { createDesktops } from "../data/desktops.ts";
+import { createOwnClipboard } from "../dev/ownClipboard.ts";
 import { quietLink, ruleless } from "../data/quiet.ts";
 import { picturesByRow } from "../sessions/pictureRows.ts";
 import { createPasteDesk, holdsSend, putAt } from "./paste.ts";
@@ -288,4 +289,24 @@ test("a clipboard that can't be used says why in the app's own words, asks no de
   for (const e of [Object.assign(new Error("/data/user/0/secret.png"), { code: "ERR" }), null]) assert.equal(await say(e), "This phone couldn't read its clipboard.");
   assert.deepEqual([k.world.traffic.length, k.trays.of(S, C).get().files.length, holdsSend(k.desk.of(S, C).get())], [asked, 0, false]);
   await s.close();
+});
+
+test("the mock with its switch off never asks the phone's clipboard, and drops a real answer that lands after it", async () => {
+  const of = (name: string) => ({ name, mime: "image/png", read: () => PNG });
+  let asked = 0, free!: () => void;
+  const real = { async picture() { asked++; await new Promise<void>((r) => { free = r; }); return of("real"); } }, clip = createOwnClipboard({ picture: async () => of("invented") }, real);
+  assert.equal((await clip.picture())!.name, "invented");
+  assert.equal(await clip.only(real).picture(), null);
+  assert.equal(asked, 0);
+  for (const [n, read] of [clip.picture, clip.only(real).picture].entries()) {
+    for (const stays of [true, false]) {
+      clip.on.set(true);
+      const late = read();
+      clip.on.set(stays);
+      free();
+      assert.equal((await late)?.name, stays ? "real" : undefined);
+    }
+    assert.equal(asked, 2 * (n + 1));
+  }
+  assert.match(readFileSync(new URL("../dev/mock.tsx", import.meta.url), "utf8"), /return useStore\(own\.on\) && NativeBox \? <NativeBox [^\n]* : <View style=\{style\}>\{children\}<\/View>;/);
 });

@@ -9,7 +9,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { pictureClipboard, type PictureBoxProps } from "../../modules/picture-paste/index.ts";
 import { useState } from "react";
-import { LogBox } from "react-native";
+import { LogBox, View } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
 import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
@@ -42,7 +42,9 @@ import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
 import type { Parts } from "../parts";
+import { useStore } from "../controls";
 import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
+import { createOwnClipboard } from "./ownClipboard.ts";
 
 LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
 
@@ -121,14 +123,16 @@ async function keepChats(on: boolean): Promise<void> {
   keeps = on;
 }
 
-/** Stands in for the phone's clipboard: a new invented picture at each press, or none. Nothing of this phone is read unless
- *  `own` is switched on, which is for an emulator whose clipboard isn't shared with its computer. */
-let pasted = 0, empty = false, own = false;
+/** Stands in for the phone's clipboard: a new invented picture at each press, or none. Only with `own` switched on is this
+ *  phone's read, which is for an emulator whose clipboard isn't shared with its computer. */
+let pasted = 0, empty = false;
+const own = createOwnClipboard({ async picture() { if (empty) return null; const n = ++pasted, base64 = samplePng(640, 420, 20 + n); return { name: `pasted-${n}.png`, mime: "image/png", read: () => base64 }; } }, pictureClipboard);
 const NativeBox = pictureClipboard?.Box;
-const clipboard: NonNullable<Parts["clipboard"]> = {
-  async picture() { if (own) return await pictureClipboard?.picture() ?? null; if (empty) return null; const n = ++pasted, base64 = samplePng(640, 420, 20 + n); return { name: `pasted-${n}.png`, mime: "image/png", read: () => base64 }; },
-  ...(NativeBox ? { Box: ({ onPicture, ...p }: PictureBoxProps) => <NativeBox {...p} onPicture={(from) => onPicture(own ? from : clipboard)} /> } : {}),
-};
+/** Off, the native box isn't there at all, so nothing of it can look at the clipboard. */
+function OwnBox({ on, onPicture, style, children }: PictureBoxProps) {
+  return useStore(own.on) && NativeBox ? <NativeBox on={on} style={style} onPicture={(from) => onPicture(own.only(from))}>{children}</NativeBox> : <View style={style}>{children}</View>;
+}
+const clipboard: NonNullable<Parts["clipboard"]> = { picture: own.picture, Box: OwnBox };
 
 /** Replies to lose, once each. */
 const armed = new Set<string>();
@@ -214,7 +218,7 @@ function Tools() {
         <PickRow kind="switch" label="Link Market kit again at Studio" on={false} onPress={act(() => { const { links } = systems.get(IDS.studio)!.systems["/shop"]!, was = links.findIndex((l) => l.name === "Market kit"); if (was >= 0) links.splice(was, 1); links.push({ id: "00000000000000c1", name: "Market kit", source: "/home/you/work/market-kit", url: false, at: Date.now() / 1000 }); })} />
         <PickRow kind="switch" label="Studio puts pasted pictures in the text" on={gallery.mode === "inline"} onPress={act(() => { gallery.mode = gallery.mode === "inline" ? "attachment" : "inline"; })} />
         <PickRow kind="switch" label="The clipboard holds no picture" on={empty} onPress={act(() => { empty = !empty; })} />
-        <PickRow kind="switch" label="Paste from this emulator's own clipboard" on={own} onPress={act(() => { own = !own; })} />
+        <PickRow kind="switch" label="Paste from this emulator's own clipboard" on={own.on.get()} onPress={act(() => own.on.set(!own.on.get()))} />
         {lose("Lose the reply to the next picture put in the text", /chat-images\/upload$/)}
         <PickRow kind="switch" label="The reading list gets one more screenshot" on={false} onPress={act(() => { gallery.another(IDS.shortChat); })} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
