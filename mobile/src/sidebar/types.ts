@@ -78,6 +78,8 @@ export interface Chat extends ChatRef {
   task?: { butler: string; n: number };
   /** The plugin that started it, as its heading ("Rivendell jobs"). It lists under Plugins only. */
   plugin?: string;
+  /** An editor or a terminal on its desktop was at it, as that desktop said at `read`. Left out: it didn't say so. */
+  editor?: { state: "working" | "recent"; read: Seconds };
 }
 
 /** A Butler pinned to the top of the sidebar. */

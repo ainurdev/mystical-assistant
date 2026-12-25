@@ -12,7 +12,7 @@ export const chatsOf = (list: ListedChat[], projects: readonly Project[], gone: 
   list.filter((c) => !gone.includes(c.project) && !(c.copyOf && paired.includes(c.copyOf))).map((c) => ({
     machine: c.nodeId, id: c.id, workspace: projects.find((p) => p.id === c.project)?.workspace ?? "default", project: c.project, at: c.at,
     title: c.unsure ? `May not have been sent: ${c.title}` : c.title,
-    ...(c.branch ? { branch: c.branch } : {}), ...(c.task ? { task: c.task } : {}), ...(c.plugin ? { plugin: c.plugin } : {}), ...(c.lane && !c.unsure ? { lane: c.lane } : {}),
+    ...(c.branch ? { branch: c.branch } : {}), ...(c.task ? { task: c.task } : {}), ...(c.plugin ? { plugin: c.plugin } : {}), ...(c.editor ? { editor: c.editor } : {}), ...(c.lane && !c.unsure ? { lane: c.lane } : {}),
   }));
 
 /** The kinds that say something about the connection, and not about one chat or one call. */

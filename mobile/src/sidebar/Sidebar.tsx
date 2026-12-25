@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { IconName } from "./icons";
 import { useGlow } from "../themeEffects/glow";
 import { useLook } from "./look";
-import { asksIn, buildList, countsIn, emptyLine, keyOf, pluginAsks, sameChat, scopeOf, workspacesOf, type Counts, type Item } from "./model";
+import { asksIn, buildList, countsIn, editorLine, emptyLine, keyOf, pluginAsks, sameChat, scopeOf, workspacesOf, type Counts, type Item } from "./model";
 import type { Sheet } from "./nav";
 import { ConnectionRow, Emblem, Icon, IconButton, MachineDot, Tap, TAP, Txt, Button, useNow, WorkspaceAvatar } from "./parts";
 import { ButlerRow, ButlersHead, ChatRow, GroupHead, Head, LaneHead, LimitNote, ProjectRow, rowAge } from "./rows";
@@ -106,7 +106,7 @@ export function Sidebar(p: SidebarProps) {
       case "head": return <Head label={item.label} count={item.count} />;
       case "project": return <ProjectRow item={item} machines={all} onFold={fold} onNew={newIn} />;
       case "chat": return (
-        <ChatRow item={item} age={rowAge(item.chat, now)} open={sameChat(item.chat, open)} machines={all}
+        <ChatRow item={item} age={rowAge(item.chat, now)} editor={editorLine(item.chat, item.machine, now)} open={sameChat(item.chat, open)} machines={all}
           showProject={prefs.showProject} showBranch={prefs.showBranch} onOpen={onOpen} />
       );
     }

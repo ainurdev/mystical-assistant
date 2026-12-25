@@ -1,7 +1,7 @@
 /* node --import ./shared/themes/extless.mjs --test 'mobile/src/sidebar/*.check.ts' */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ageOf, buildList, tidy, asksIn, connectionLine, countsIn, DEFAULT_PREFS, emptyLine, pluginAsks, scopeOf, toPrefs, type Item } from "./model";
+import { ageOf, buildList, tidy, asksIn, connectionLine, countsIn, DEFAULT_PREFS, editorLine, emptyLine, pluginAsks, scopeOf, toPrefs, type Item } from "./model";
 import { HOME, leaveMachine, pushSheet, showChat, showDetail, stepBack } from "./nav";
 import type { Chat, Machine, SidebarData, SidebarPrefs } from "./types";
 
@@ -73,6 +73,13 @@ test("a plugin chat that waits is counted once, on its own tab, first in it, and
   assert.deepEqual(shape(list(d, { machine: "a", tab: "plugins" })), ["(head)", "asks", "new"]);
   for (const tab of ["attention", "recent", "projects"] as const) assert.deepEqual(shape(list(d, { machine: "a", tab })).filter((x) => /^(new|asks|mine)/.test(x)), ["mine"]);
   assert.deepEqual(shape(list(d, { machine: "a" }, "asks")), ["(head)", "asks"], "a search finds it too");
+});
+
+test("an editor's activity is told as recent, only while its desktop answers and the list is new", () => {
+  const c = chat("a", "x", { editor: { state: "recent", read: 1000 } });
+  assert.equal(editorLine(c, m("a"), 1010), "Recently active in an editor or terminal");
+  assert.equal(editorLine({ ...c, editor: { state: "working", read: 1000 } }, m("a"), 1010), "At work in an editor or terminal");
+  assert.deepEqual([editorLine(c, m("a"), 1060), editorLine(c, m("a", "offline"), 1010), editorLine(c, m("a", "connecting"), 1010), editorLine(c, undefined, 1010), editorLine(chat("a", "y"), m("a"), 1010)], ["", "", "", "", ""]);
 });
 
 test("a desktop that holds its chats back says so, and never passes for empty or idle", () => {

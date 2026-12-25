@@ -28,6 +28,7 @@ import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
 import { withoutRunCommands } from "../eventRows/index.ts";
 import { picturesOf, type Picture } from "../gallery/index.ts";
 import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
+import { activityIn, type EditorActivity, type Elsewhere } from "./elsewhere.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
 import { sayMode } from "./mode.ts";
@@ -83,7 +84,7 @@ export interface ModeView {
   editor: boolean;
   /** Null when this phone's access doesn't show it: at "run" a desktop tells the mode and the model, and no more. */
   who: Who | null;
-  /** All of the above and the model as one word, for `send`. Two agents can use the same name for a mode. Null: not known. */
+  /** All of the above, the model, and for an editor's chat `Snapshot.elsewhere`, as one word, for `send`. Two agents can use the same name for a mode. Null: not known. */
   key: string | null;
 }
 export interface Snapshot {
@@ -119,6 +120,8 @@ export interface Snapshot {
   draft: Draft;
   busy: null | "send" | "add" | "queue" | "stop" | "answer";
   mode: ModeView;
+  /** Whether an editor or a terminal on that desktop was at this chat when it was last asked. Null: it didn't say so, which doesn't mean that none is. */
+  elsewhere: Elsewhere | null;
   /** Why a prompt can't go to the desktop's queue from here, or null. other_machine: the chat's turns run on a third machine. */
   noQueue: null | "level" | "other_machine" | "not_ready";
   /** The desktop thinks the prompt belongs in another chat. Nothing was started. */
@@ -181,6 +184,12 @@ export interface ChatSession {
   dismissNotice(): void;
 }
 
+/** What only the app's list of sessions holds. */
+export interface HeldSession extends ChatSession {
+  /** What the desktop's list just said of an editor or a terminal in this chat. Undefined: it couldn't be read. */
+  heard(now: EditorActivity | null | undefined): void;
+}
+
 export interface SessionDeps {
   client: DesktopClient;
   deviceId: string;
@@ -190,6 +199,8 @@ export interface SessionDeps {
   newKey(): string;
   /** Its row, when a list has already said that it is a teammate's. */
   received?: Chat;
+  /** What the list said last of an editor or a terminal in this chat, if that was just now. */
+  elsewhere?(): EditorActivity | null;
   /** What a read or a write said about the connection, for the list of machines. */
   onLink?(state: LinkState, problem: Problem | null): void;
   /** Milliseconds between reads of a live turn on a desktop without waiting reads. */
@@ -205,7 +216,7 @@ const EDITORS = new Set(["vscode", "terminal"]);
 interface Choice { mode: string | null; model: string | null; editor: boolean; who: Who | null }
 const IDLE: TurnView = { id: null, state: "none", lingering: false, stopping: false, boot: null, started: null };
 
-export function createSession(o: SessionDeps): ChatSession {
+export function createSession(o: SessionDeps): HeldSession {
   const { client, chatId, deviceId, shelf, clock } = o;
   const listeners = new Set<() => void>();
   let gen = 0, closed = false;
@@ -221,6 +232,7 @@ export function createSession(o: SessionDeps): ChatSession {
   const past = new Map<string, readonly RunEvent[]>();
   /** The mode was asked for since this phone last read the chat, so it isn't only remembered. */
   let modeRead = false, modeFailed = false, choice: Choice | null = null;
+  let elsewhere: Elsewhere | null = null;
   /** Who ran it when a person was last told or decided it here. A chat that is watched takes a change in by
    *  itself, and only its mode stands on the screen, so another agent or login is told at the next send. */
   let toldWho: Who | null = null;
@@ -238,7 +250,7 @@ export function createSession(o: SessionDeps): ChatSession {
 
   const changed = () => { snap = null; for (const l of [...listeners]) l(); };
   const say = (tone: Notice["tone"], text: string) => { notice = { tone, text }; };
-  const setLink = (s: LinkState, p: Problem | null = null) => { link = s; problem = p; o.onLink?.(s, p); };
+  const setLink = (s: LinkState, p: Problem | null = null) => { link = s; problem = p; if (s !== "online") elsewhere = null; o.onLink?.(s, p); };
   const readsChats = () => !!desktop?.rights.readChats;
   const knownTurns = () => [...new Set([...turns.map((t) => t.id), ...(live ? [live.id] : []), ...(shelf.own(chatId)?.turn ? [shelf.own(chatId)!.turn!] : [])])];
 
@@ -290,7 +302,7 @@ export function createSession(o: SessionDeps): ChatSession {
   }
 
   function wipe(): void {
-    chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = [];
+    chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = []; elsewhere = null;
     folded.clear();
     past.clear();
     rows = []; runs = []; pictures = []; readAt = null; drawn = { ...NOTHING, rows };
@@ -348,6 +360,8 @@ export function createSession(o: SessionDeps): ChatSession {
     if (g !== gen) return;
     if (got) return lost(got, g, tries);
     setLink("online");
+    // A quiet read keeps it: a send may have asked since the list did.
+    elsewhere = access !== "drive" || !desktop.rights.seeRunning ? null : quiet ? elsewhere : o.elsewhere?.() ?? null;
     readAt = clock.now() / 1000;
     draw();
     changed();
@@ -397,7 +411,8 @@ export function createSession(o: SessionDeps): ChatSession {
     }
     return { ok: true, value: { mode, model, editor, who } };
   }
-  const keyOf = (x: Choice) => JSON.stringify([client.nodeId, chatId, x.mode, x.model, x.editor, x.who && [x.who.agent, x.who.account, x.who.profile]]);
+  /** At work and lately active are one here: they change by the second, and ask the same of a person. */
+  const keyOf = (x: Choice, seen = elsewhere) => JSON.stringify([client.nodeId, chatId, x.mode, x.model, x.editor, x.who && [x.who.agent, x.who.account, x.who.profile], ...(x.editor && seen ? [seen === "unread" ? seen : "active"] : [])]);
   /** Take in what was just asked. A failed look leaves it not known: never the one from before. */
   function takeChoice(got: Awaited<ReturnType<typeof choiceNow>>): void {
     modeRead = true; modeFailed = !got.ok;
@@ -409,14 +424,24 @@ export function createSession(o: SessionDeps): ChatSession {
   }
   const forgetChoice = () => { choice = null; if (chat) chat = { ...chat, permission_mode: null }; };
 
+  /** Asked once, for a message about to leave. Without an answer it isn't known, never "no". */
+  async function lookElsewhere(): Promise<Elsewhere | null> {
+    const got = desktop?.rights.seeRunning ? await client.running() : null;
+    return got?.ok ? activityIn(got.value.status, chatId) : "unread";
+  }
+  /** What may have been on screen for a message to go now: the same, or a warning that says more. */
+  const covering = (now: Elsewhere | null): (Elsewhere | null)[] => (now === null ? ["recent", "unread", null] : now === "unread" ? ["recent", "unread"] : ["recent"]);
+
   /** Whether what was on screen at the tap is still what would run. Else it says so, and `busy` is over. */
   async function agreed(shown: string | null | undefined, reread: boolean): Promise<boolean> {
     if (shown === undefined) return true;
     const was = choice, got = await choiceNow();
+    // Its first message from here, and the last thing asked before it. Later ones are the desktop's own chat's.
+    if (got.ok && got.value.editor && link === "online" && !closed) { const seen = await lookElsewhere(); if (link === "online") elsewhere = seen; }
     if (link !== "online" || closed) { busy = null; changed(); return false; }
     const unlike = (a: Who | null | undefined, b: Who | null) => !!a && !!b && JSON.stringify(a) !== JSON.stringify(b);
     const untold = got.ok && unlike(toldWho, got.value.who);
-    if (got.ok && keyOf(got.value) === shown && !untold) return true;
+    if (got.ok && !untold && covering(elsewhere).some((e) => keyOf(got.value, e) === shown)) return true;
     takeChoice(got);
     if (!got.ok) {
       say("warn", `Not sent, because its permission mode couldn't be read. ${sayProblem(got.problem, name())}`);
@@ -425,7 +450,9 @@ export function createSession(o: SessionDeps): ChatSession {
     }
     const now = got.value, other = untold || unlike(was?.who, now.who);
     toldWho = now.who ?? toldWho;
-    say("warn", other ? `Not sent: this chat now runs on another agent, login or profile on ${name()}. Look at it, then send again if that is what you want.`
+    const only = !other && elsewhere && covering(null).some((e) => keyOf(now, e) === shown);
+    say("warn", only ? `Not sent: ${elsewhere === "unread" ? `${name()} didn't say whether an editor or a terminal is at work in this chat` : `this chat was just active in an editor or a terminal on ${name()}`}. Send it again if that is what you want.`
+      : other ? `Not sent: this chat now runs on another agent, login or profile on ${name()}. Look at it, then send again if that is what you want.`
       : was && was.mode === now.mode && was.model !== now.model ? `Not sent: this chat's model is now ${now.model ?? "the desktop's own"}. Send it again if that is what you want.`
       : `Not sent: the permission mode here is now ${sayMode(now.mode, name(), now).label}. Send it again if that is what you want.`);
     if (reread) after(null); // its cards are from before
@@ -706,7 +733,7 @@ export function createSession(o: SessionDeps): ChatSession {
       busy = null;
       if (got.value.chatId !== chatId) { emptyDraft(); say("warn", "The desktop started it in another chat."); after(null); return true; }
       const first = choice?.editor;
-      if (first) forgetChoice();
+      if (first) { forgetChoice(); elsewhere = null; }
       began(got.value.jobId, text);
       changed();
       if (first) void choiceNow().then((said) => { if (!closed && !choice) { takeChoice(said); changed(); } }); // the desktop has made it its own now
@@ -898,10 +925,17 @@ export function createSession(o: SessionDeps): ChatSession {
       title: chat?.title ?? summary?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, held, notice,
-      mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, noQueue: noQueue(),
+      mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, elsewhere, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     open: () => load(),
+    heard(now) {
+      if (link !== "online" || closed || access !== "drive" || !desktop?.rights.seeRunning) return;
+      const next = now === undefined ? (elsewhere === "unread" ? elsewhere : null) : now;
+      if (next === elsewhere) return;
+      elsewhere = next;
+      changed();
+    },
     async suspend() {
       drop();
       if (!closed) setLink("away");

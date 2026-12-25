@@ -91,6 +91,13 @@ export function laneOf(c: Chat, m: Machine | undefined): ShownLane {
   return live && m?.state !== "online" ? "lost" : c.lane;
 }
 
+/** What a row says of an editor or a terminal at its chat, or "". Only while its desktop answers, and never from an old
+ *  list: a minute later nobody knows. "Recently" is as much as the desktop says: a program that is open, and wrote lately. */
+export function editorLine(c: Chat, m: Machine | undefined, now: number): string {
+  if (!c.editor || m?.state !== "online" || now - c.editor.read >= 60) return "";
+  return c.editor.state === "working" ? "At work in an editor or terminal" : "Recently active in an editor or terminal";
+}
+
 export interface Counts { ask: number; done: number; work: number }
 
 /** The Attention tab's numbers, or a workspace's news. Plugin chats don't count: they list elsewhere. */
