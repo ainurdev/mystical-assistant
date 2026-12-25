@@ -65,7 +65,9 @@ useCardDetails(card: Card, desktop: string, asked: Asking, words: Words): CardPa
 | `mcp__…__authenticate` | Deny only |
 | `delegate`, `spawn_on_node`, or anything that looks like one | Deny only, also while an explanation loads |
 
-Helpers: `CardDetails.helpers` says that it is such a card. `helperCard(card)` of #68 (`b4fceaf4`) says more, and its `message` can stand above the buttons. It changes nothing here: both refuse the Allow.
+Helpers: `CardDetails.helpers` says that it is such a card. `helperCard(card)` of #68 (`d256b929`) says more, and its `message` can stand above the buttons. It changes nothing here: both refuse the Allow.
+
+The card goes back to the client as `run` gave it. Nothing here makes a copy for an answer, so #68's own look at the live card before a `gw-…` answer finds the same words, an explanation that came meanwhile included.
 
 ## Trying it
 
