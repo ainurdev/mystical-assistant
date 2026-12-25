@@ -17,6 +17,7 @@ import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { tellApart } from "../../../shared/profiles/index.ts";
 import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../../../shared/projects/index.ts";
 import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
+import { accessAt, type Listed } from "../shell/latest";
 import { sidebarMachine, sidebarProjects } from "../projects/lists.ts";
 import { createPlaces, nameOf, placeStart, type Places } from "../projects/places.ts";
 import type { ButlerPin, ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
@@ -103,7 +104,10 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     set(id, state === "removed" ? { contact, busy: null, limited: null, projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, machine: { state, trouble } });
   }
 
+  const heard: Listed = { contact: (id) => reads.get(id)?.contact ?? UNKNOWN, level: (id) => reads.get(id)?.level ?? null, data: () => seen };
   const sessions = createSessions({
+    // Before the phone's own list is read, nothing is known against a desktop.
+    mayRead(id) { const now = listed ? accessAt(heard, id) : "unknown"; return now !== "ended" && now !== "run"; },
     app, storage, clock: o.clock, everyMs: o.everyMs,
     onLink(id, state, problem) {
       const at = reads.get(id)?.machine;
