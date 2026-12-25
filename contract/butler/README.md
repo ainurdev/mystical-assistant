@@ -1,0 +1,189 @@
+# The Butler on the phone
+
+`shared/butler` holds the calls, the rules and the state. `mobile/src/butler` draws them.
+`contract/butler` is a pretend Butler for development and checks, and never goes in a release.
+
+## Hook it up
+
+Nothing here edits the app. These are the changes its owner makes. They type-check together
+against the sidebar at `5883668a`, the chat at `c80bbf19` and the client at `73070bfb`.
+
+1. **The link.** `createMystical` doesn't hand out its `NodeLink`, and the Butler's routes need it.
+   Give `Parts` a `link: NodeLink | null` next to `app`: the same object for both.
+2. **The engine**, once, outside render:
+
+   ```ts
+   const butlers = createButlers({ app, link, madeHere: (nodeId, chatId) => !!desktops.own({ machine: nodeId, id: chatId }) });
+   ```
+
+   `madeHere` matters at `run` only: there the desktop won't say whose chat it is, so a chat this
+   phone doesn't remember is never asked about.
+3. **The provider** above the shell: `<ButlersProvider butlers={butlers}>`. It pauses with the app
+   and reads again when it is back.
+4. **Tabs.** `useButlerTabs(nav.state.chat, base)` puts the Butler tab first, only while the open
+   chat is a Butler. It must run under the provider, so in a component below it. `<SidebarShell details={tabs} …>`.
+   With the chat's list row at hand, pass `isButlerRow(row)` as the third argument: false saves
+   asking the desktop about every ordinary chat. Null, from an older desktop, asks.
+5. **`slots.chat`**: the strip above the chat. It draws nothing on an ordinary chat.
+
+   ```tsx
+   <ButlerStrip nodeId={at.ref.machine} chatId={at.ref.id}
+     onOpenBoard={() => nav.openDetail(BUTLER_TAB.key)} onOpenChat={nav.openChat} />
+   ```
+
+   Two more, both from the list row: `isButler={isButlerRow(row)}` as above, and
+   `taskOf={butlerOf(row)}`, so a task's chat leads back also when it wasn't opened from the board.
+6. **`slots.detail`**, for `tab === BUTLER_TAB.key`:
+
+   ```tsx
+   <ButlerPanel nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name}
+     onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
+   ```
+
+   `markdown` is optional: without it an agent's text shows as it was written. Import `Markdown`
+   from `../sessions/Markdown` (its index doesn't export it).
+7. **Pins.** Where a desktop's lists are read: `const f = await butlers.find(id)`, then
+   `f.state === "listed" ? sidebarPins(id, f.pins, workspaceOf) : []` into `SidebarData.butlers`.
+   `not_granted` (below `admin`) sent nothing but `/node/info`. On `failed`, keep the last list only
+   when the problem is `unreachable`, and show no error in the sidebar: Experimental is off on most desktops.
+   Butlers that aren't pinned are in the chat list, from `work` up: `butlersIn(chats)`.
+8. **Unpairing**: `butlers.forget(id)`.
+
+The panel takes over Android's Back while it is one step in, then leaves it to the shell.
+
+### The mock
+
+```ts
+import { createButlerDemo } from "../../../contract/butler/index.ts";
+const { world, studio } = createButlerDemo({ paired: ["studio", "laptop", "attic"] }); // where createDemoWorld() stood
+```
+
+Same options, desktops, codes and chats as `createDemoWorld`, and the world is the same type.
+Studio gets the Butler "Harbor release", Laptop a read-only one, "Checkout". To add a Butler to a
+world you made yourself, put its chats in the specs and call `attachButlers(world, id, seeds, clock)`.
+For switches under Settings: `studio.start(seq, prompt)`, `studio.change(seq, {…})`, `studio.away`,
+`world.desktop(IDS.studio).experimental`, and `world.lose("reply", (r) => r.path.endsWith("/respond"))`.
+
+Add `createButlerDemo`, `attachButlers`, `MockButler`, `Harbor release` and `the-desktop-itself` to
+`MOCK` in `mobile/scripts/check-production.mjs`.
+
+## Checks
+
+```sh
+tsc -p contract/butler/tsconfig.json      # strict, noUncheckedIndexedAccess
+node --test contract/butler/butler.check.ts
+```
+
+## On an emulator
+
+The mock forgets on a reload, so each of these starts from a fresh one.
+
+1. **Pin and board.** "Harbor release" is on top of the sidebar with 2 waiting. Open it, tap the
+   strip: Needs you 2, In progress 1, Waiting 1, Finished 2.
+2. **Approve.** Task #1, Read and answer. The buttons are dead for a moment. Allow once. "Writes that
+   left this phone" shows one `run/…/respond`. A second request comes a second later, as a new card.
+3. **Question.** Task #2: Send answer is off until an option is picked.
+4. **Stale.** Open #1's card, then have the desktop answer it: `world.desktop(IDS.studio).answerThere(BUTLER_IDS.publish, "deny")`. The card goes within four seconds, and no write leaves.
+5. **Lost reply.** Lose the next `/respond`, then Allow once. The line says it isn't known, then what
+   the chat shows. One write, never two.
+6. **Background.** Open a card, press Home, come back. The card is gone, and nothing was sent.
+7. **Chat and back.** Task #3, Open its chat, then "Task #3, back to its Butler" leads back.
+8. **Task.** Cancel #3: a confirmation first, then Finished. Run #6 again: it waits as Not started.
+9. **The rest.** Save an update as a follow-up, resolve one, note and start a recommendation (off
+   while the note is unsaved), keep a Retro answer. The Retro's "Task #1 waits" has no buttons.
+10. **Access.** Set Studio to `work`: read only, no follow-ups, no overlaps, no pin. Open "Checkout"
+    on Laptop from its chat list: the same. Turn Experimental off: the tab says where to turn it on.
+11. **Access taken away.** With #1's card open, set Studio to `work`, then Allow once. "Nothing was
+    sent", the card goes. Set it to `run`: the whole board goes, the tab with it.
+12. **Mode.** With #1's card open, change that task's chat to another permission mode, then Allow
+    once. Nothing is sent, and the card has to be read again.
+13. **Unpin.** At the end of the board: Unpin, then Unpin it. The Butler and its tasks stay.
+14. **Layout.** Largest text size, 320 dp wide: scroll a long command to its last line before Allow.
+    Keyboard open on a card's text field and on the last Retro answer, TalkBack through step 2, and
+    Back from a card, a task and the panel.
+
+Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
+At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
+Retro and limits. At 390 px with normal text: a question, read only, a refusal, Experimental off, a
+card that went, access taken away and unpinning. That says nothing about the keyboard, Back, TalkBack,
+native text metrics or the app really going to the background.
+
+## Who may do what
+
+Two different questions. *Is it this Mystical user's chat?* The desktop checks that on every board
+route (`multi_api._owned`). *May this paired device have it?* The desktop checks that
+(`server._via_owns`) on follow-ups, overlaps, between-turn cards and the calls to a running turn. It
+doesn't on the board, updates, recommendations, limits, Retro, nor on their writes (S14, BUT-F2).
+Reading the board is shared with paired devices on purpose there; whether they may act on it is
+still open. The app asks the second question for everything. That guards its own taps and is no
+protection for the desktop.
+
+| Phone's level | Sees | May do |
+|---|---|---|
+| admin | everything below, and the pinned list | everything below |
+| work | the board, updates, recommendations, Retro, limits, tasks' chats, and Butlers in the chat list. Follow-ups and overlaps only of a Butler it made | nothing, but for a Butler it made the same as the next row |
+| run (a guest always is), a Butler this phone made | that board and all its parts, but not its tasks' chats | done, cancel, run again, recommendations, follow-ups, Retro drafts. Not answer a task's request, nor pin |
+| run or guest, any other Butler | nothing. It isn't asked about | nothing |
+| not paired | nothing | nothing |
+
+A Butler another machine made is read only at every level. Experimental off: nothing is read, and the tab says where to turn it on.
+
+**Before anything is fetched or shown**, and again before each write: the desktop is asked who it is
+and what this phone's level is, then for the chat's own row. At `run` there is no row to
+read, so a chat this phone remembers making is asked about with `butler/followups`, which the desktop
+refuses unless this device owns the chat. A board that names another chat is dropped. When the level
+changes, the chat goes, or the app leaves the screen, the board, its parts and the open card are
+emptied. Nothing is stored on the phone. Only a lost connection leaves the last board up, marked with
+its age, with every button off.
+
+**Before a request is answered**: the card must belong to the newest turn of the task's own chat, that
+turn must be running, and the request, its content, the task's attempt and the permission mode must be
+what was on screen. A request id alone proves nothing, since they repeat between turns. If one
+differs, nothing is sent and the screen says which. An Allow also needs the whole request on screen.
+A write whose answer got lost is looked up, never sent again.
+
+| | Route | The desktop lets | The app asks for |
+|---|---|---|---|
+| Pinned list | `GET butlers` | admin | admin |
+| Pin, unpin | `POST butler/pin` | run | admin: it changes the desktop's sidebar |
+| Board, updates, recommendations, Retro, limits | `GET butler`, `/updates`, `/recs`, `/retro` | run | work, or made here |
+| Follow-ups, overlaps | `GET butler/followups`, `/overlap` | admin, or made here | the same |
+| Done, cancel, run again | `POST butler/task` | run | admin, or made here |
+| Mark read, start, dismiss, note | `POST butler/read`, `/recs/*` | run | admin, or made here |
+| Save, resolve, defer, reopen | `POST butler/followup/*` | admin, or made here | the same |
+| Start, stop, draft a Retro | `POST butler/retro/start`, `/stop`, `/item` | run | admin, or made here |
+| Allow, deny, answer | `GET run/<turn>`, `POST run/<turn>/respond` | the turn's own device, or admin | admin |
+
+**Pinned, hidden, stepped down.** Unpinning takes the card off the top of the sidebar, here and on
+the desktop, and nothing else. Hiding a shortcut (`butler/dismiss`, admin) is about the Butler's
+project row on the desktop, and ends when somebody writes to it. Stepping down ends the Butler. Only
+pinning is here.
+
+**A Retro draft** is kept on the desktop with `retro/item`, which changes that one saved answer and
+sends nothing to an agent. Sending the Retro is left to the desktop.
+
+**The chat's prompts and queue** aren't touched here: the Butler's screens send no prompt, so there is no
+`pick_once` to pass on, and a Butler's automatic messages show only in the chat.
+
+## What the routes can't do yet
+
+Left to the desktop, and said so on screen:
+
+- **`butler/respond` names a task and a request, not the turn.** Request ids repeat between turns.
+  It isn't used. So a card of a task on a third machine, or at `run`, can't be answered on the board. Wanted: `job_id`.
+- **`butler/tell`** can turn into the answer to a question nobody saw. Wanted: a mode that only messages.
+- **`butler/clear`** hides whatever is finished by then. Wanted: the task ids.
+- **`butler/retro/submit` and `/dismiss`** name no Retro, and a submit answers live cards. Wanted: the Retro's id, and each card's turn.
+- **`butler/locks`** takes no version; **`butler/add`** no key. Designs, `butler/dismiss` (hiding a shortcut) and icons aren't here either.
+
+Open under what is here:
+
+- `butler/task`, `recs/start`, `recs/dismiss`, `followup/*` and `retro/item` take no version. The app
+  reads again right before it writes, which leaves a gap of one round trip.
+- Most board routes check the user, not the paired device ("Who may do what"). The app does, the desktop should.
+- `shared/node`'s `Chat` doesn't name the row's `butler`, `butler_name` and `butler_of` yet. `pins.ts` reads them itself.
+- At `run` no list is given, so a Butler this phone made is found only by the app's own memory of it.
+- A chat whose permission mode comes from a profile or the desktop's fallback has none in its row. The app then says it can't tell.
+- `createChat` can't make a Butler. A pin has no workspace.
+- A Butler's own quiet turns and between-turn cards (`GET butler?cards=`) belong to its transcript, not here.
+- Nothing is pushed. The board is read every 4 seconds while it is open, every 15 under a chat.

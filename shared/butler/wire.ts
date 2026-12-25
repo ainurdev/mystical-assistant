@@ -1,0 +1,187 @@
+/**
+ * What a desktop sends and takes on its Butler routes.
+ *
+ * Read from the source at 89bc66d1: bridge/butler.py (view, view_task, _cards, pins),
+ * butler_updates.py, butler_recs.py, butler_followups.py, butler_overlap.py,
+ * butler_locks.py and retro.py. Every object can carry more than its type says, and an
+ * older desktop leaves parts out: `asBoard` fills those, so a screen needn't look twice.
+ */
+import type { Card } from "../node/index.ts";
+
+export type TaskState = "waiting" | "queued" | "running" | "done" | "failed" | "cancelled";
+/** What its chat does now. A newer desktop may say another word. */
+export type TaskLive = "waiting" | "queued" | "starting" | "working" | "needs" | "parked" | "stopped" | "stalled" | "done" | "failed" | "cancelled" | (string & {});
+export type StepStatus = "pending" | "in_progress" | "completed" | "skipped" | (string & {});
+export interface Step { id: string; title: string; status: StepStatus; note: string; substeps: { title: string; status: StepStatus }[] }
+export interface Plan { done: number; total: number; steps: Step[] }
+export interface PullRequest { number: number; url: string; state: string; draft: boolean; checks: { passed: number; failed: number; pending: number } }
+/** A card as the board has it: its input is cut, and it lacks `scopes`. Read it whole from its turn before anyone answers. */
+export type BoardCard = Card & { job_id: string };
+
+export interface Task {
+  id: string;
+  /** Its number on the board. It never changes. */
+  seq: number;
+  title: string;
+  /** Cut at 400 characters. */
+  brief: string;
+  project: string;
+  project_name: string;
+  /** The machine it runs on, "" for the Butler's own. */
+  node: string;
+  node_name: string;
+  after: string | null;
+  state: TaskState;
+  live: TaskLive;
+  /** `live` in the desktop's words. */
+  label: string;
+  /** The chat of its current attempt. */
+  session: string | null;
+  session_title: string;
+  note: string;
+  created: number;
+  started: number | null;
+  updated: number;
+  plan: Plan | null;
+  cards: BoardCard[];
+  branch: string;
+  ahead: number | null;
+  pr: PullRequest | null;
+  /** The last line of its last message. */
+  line: string;
+  wait?: { kind: string; checks: { id: string; command: string }[]; then: string };
+  /** Only on a cancelled task that ran on another machine. */
+  cancel?: { state: "confirmed" | "asking" | "unreachable" | "refused" | "older"; line: string };
+  designs?: { title: string; pages: number; away?: string }[];
+}
+
+export interface Slot {
+  id: number; session: string | null; seq: number | null; title: string; label: string; node_name: string;
+  state?: "held" | "offered" | "waiting"; since?: number; granted?: number | null;
+  unconfirmed?: boolean; position?: number | null; asleep?: boolean; at?: number; why?: string;
+}
+export interface Limit { name: string; limit: number; note: string; used: number; over: number; held: Slot[]; waiting: Slot[]; lost: Slot[] }
+export interface Limits { locks: Limit[]; unenforced: { node: string; name: string; why: string; tasks: number[] }[] }
+
+export interface Board {
+  /** `former`: it is an ordinary chat again, and this is what its board was. Only to read. */
+  butler: { id: string; title: string; name: string; busy: boolean; pinned: boolean; former: boolean };
+  tasks: Task[];
+  max_running: number | null;
+  updates: { unread: number; highlight?: string } | null;
+  /** Null for a device that may not read the chat, and from an older desktop. */
+  followups: { yours: number; agents: number; later: number; first?: string } | null;
+  locks: Limits | null;
+  retro: { id?: string; seq?: number; state?: "building" | "ready"; total?: number; handled?: number; due?: { id: string; title: string }[] } | null;
+  /** The Butler's machine is too old for a Retro: why. */
+  retro_off: string | null;
+  /** Finished tasks put away by themselves. */
+  archived: number;
+  /** Why the board is empty for now. */
+  note: string;
+}
+
+/** GET butlers: a pinned Butler as its card in the desktop's sidebar. */
+export interface Pin {
+  id: string; name: string; title: string; project: string; busy: boolean; remote: boolean; offline: boolean;
+  working: number; waiting: number; needs: number; line: string; state: "idle" | "work" | "ask";
+}
+
+export interface Update {
+  /** Newest is highest. It never names another message. */
+  id: number;
+  seq: number; session: string; turn: string;
+  /** The task's number. */
+  task: number;
+  at: number; title: string; kind: string; heading: string; body: string; path?: string | null; read: boolean;
+}
+export type UpdateMode = "" | "unread" | "highlights" | "reports";
+export interface Updates { items: Update[]; before?: number }
+
+export interface Rec {
+  id: string; title: string; brief: string; why: string; flow: string; project: string; node_name: string; after: string;
+  state: "open" | "started" | "dismissed";
+  sources: { kind: string; ref: string; url: string }[];
+  origin: { known: boolean; chat: string; chat_title: string; at: number | null;
+    task: { seq: number; title: string; session: string } | null; finding: { kind: string; quote: string; at: number } | null } | null;
+  /** Yours, for the agent that gets the task, and how often it was saved. */
+  note: string; note_rev: number;
+  task: { seq: number; title: string; state: string; session: string; note: string } | null;
+}
+export interface Recs { cards: { id: string; rows: Rec[] }[]; can_start: boolean }
+
+export interface Passage { session: string | null; turn: string | null; seq: number | null; quote: string; at: number }
+export interface FollowUp {
+  id: string; kind: string; owes: "you" | "agent"; state: "open" | "later" | "resolved"; title: string; why: string;
+  until: number | null; at: number; raised: number; result: string | null; again: boolean; back: boolean; in_retro: boolean;
+  task: { seq: number; title: string; session: string | null; archived: boolean } | null;
+  asks: (Passage & { task: number | null; by: string })[];
+  changed: { task: number; state: string; moved: boolean; updates: number; last: Passage | null }[];
+}
+export interface FollowUps { items: FollowUp[]; resolved: number; skip: number; more?: number }
+
+export interface OverlapSide { id: string; seq: number; title: string; state: string; session: string; node_name: string; branch: string }
+export interface Overlap {
+  pairs: { tasks: [OverlapSide, OverlapSide]; count: number; same_checkout: boolean; notes: string[]; files: { path: string }[] }[];
+  unchecked: { id: string; seq: number; why: string }[];
+  error?: string;
+}
+
+export interface RetroItem {
+  id: string; retro: string; section: string; kind: "choice" | "multi" | "text" | "permission" | "ack" | "action" | (string & {});
+  title: string; body: string; why: string;
+  /** `request_id`: it stands for a task's live card. */
+  ref: { task?: string; seq?: number; session?: string | null; request_id?: string };
+  presets: { label: string; description: string; recommended: boolean }[];
+  state: "open" | "answered" | "done" | "later" | (string & {});
+  picks: number[]; none: boolean; reply: string; updated: number;
+}
+export interface RetroView {
+  retro: { id: string; seq: number; state: "building" | "ready" | "submitted" | "dismissed"; can_stop?: boolean; lede: string; note: string } | null;
+  items: RetroItem[]; handled?: number; total?: number; sections?: { id: string; word: string }[];
+}
+export type RetroScope = "since-last" | "24h" | "open";
+export type RetroDraft = { state: "open" | "answered" | "done"; picks: number[]; none: boolean; reply: string } | { later: "next" | number };
+
+// ── Reading them ─────────────────────────────────────────────────────────────
+
+type Raw = Record<string, unknown>;
+export const isObject = (x: unknown): x is Raw => typeof x === "object" && x !== null && !Array.isArray(x);
+const list = (x: unknown): Raw[] => (Array.isArray(x) ? x.filter(isObject) : []);
+const text = (x: unknown): string => (typeof x === "string" ? x : "");
+const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+
+const STATES: readonly unknown[] = ["waiting", "queued", "running", "done", "failed", "cancelled"];
+
+function asTask(r: Raw): Task | null {
+  if (typeof r.id !== "string" || typeof r.seq !== "number" || !STATES.includes(r.state)) return null;
+  const plan = isObject(r.plan) ? r.plan : null;
+  return {
+    ...(r as unknown as Task),
+    title: text(r.title), brief: text(r.brief), project: text(r.project), project_name: text(r.project_name), node: text(r.node), node_name: text(r.node_name),
+    live: text(r.live) || (r.state as string), label: text(r.label), session: text(r.session) || null, session_title: text(r.session_title), note: text(r.note),
+    updated: count(r.updated), branch: text(r.branch), line: text(r.line), pr: isObject(r.pr) ? (r.pr as unknown as PullRequest) : null,
+    plan: plan ? { done: count(plan.done), total: count(plan.total),
+      steps: list(plan.steps).map((s) => ({ id: text(s.id), title: text(s.title), status: text(s.status) || "pending", note: text(s.note),
+        substeps: list(s.substeps).map((x) => ({ title: text(x.title), status: text(x.status) || "pending" })) })) } : null,
+    // A card without its request or its turn can't be told from another, so it isn't one to offer.
+    cards: list(r.cards).filter((c) => !!text(c.request_id) && !!text(c.job_id) && !!text(c.kind)) as unknown as BoardCard[],
+  };
+}
+
+/** The board, or null when `b` isn't one. A row that can't be told from another is left out. */
+export function asBoard(b: Raw): Board | null {
+  if (!isObject(b.butler) || typeof b.butler.id !== "string" || !Array.isArray(b.tasks)) return null;
+  const locks = isObject(b.locks) ? b.locks : null, health = isObject(b.health) ? b.health : {};
+  return {
+    butler: { id: b.butler.id, title: text(b.butler.title) || "Butler", name: text(b.butler.name), busy: b.butler.busy === true, pinned: b.butler.pinned === true, former: typeof b.butler.since !== "number" },
+    tasks: list(b.tasks).map(asTask).filter((t): t is Task => t !== null),
+    max_running: typeof b.max_running === "number" ? b.max_running : null,
+    updates: isObject(b.updates) ? { unread: count(b.updates.unread), ...(text(b.updates.highlight) ? { highlight: text(b.updates.highlight) } : {}) } : null,
+    followups: isObject(b.followups) ? (b.followups as unknown as Board["followups"]) : null,
+    locks: locks ? { unenforced: list(locks.unenforced) as unknown as Limits["unenforced"],
+      locks: list(locks.locks).map((l) => ({ ...(l as unknown as Limit), held: list(l.held) as unknown as Slot[], waiting: list(l.waiting) as unknown as Slot[], lost: list(l.lost) as unknown as Slot[] })) } : null,
+    retro: isObject(b.retro) ? (b.retro as Board["retro"]) : null,
+    retro_off: text(b.retro_off) || null, archived: count(health.archived), note: text(b.note),
+  };
+}
