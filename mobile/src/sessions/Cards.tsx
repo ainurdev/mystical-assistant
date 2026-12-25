@@ -4,6 +4,7 @@
    must not land on this one. */
 import { useEffect, useState, type ReactNode } from "react";
 import { ScrollView, TextInput, View } from "react-native";
+import { helperCard, type HelperCard } from "../../../shared/node/index.ts";
 import { asking, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { fade, mix } from "../../../shared/themes";
 import { Button, Icon, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
@@ -63,18 +64,35 @@ function useArmed(): boolean {
 /** The buttons' own words while an answer is on its way. */
 const busyWord = (v: CardView, desktop: string): string | null => (v.state === "sending" ? `Sending to ${desktop}…` : v.state === "checking" ? "Looking what became of it…" : null);
 
+const HOW = { explicit: "The agent named this folder.", mapped: "It is set for this project there.", same: "It is the same place there." } as const;
+/** What would start, as far as the card tells, and why it can only be denied here. */
+function Helpers({ card, desktop }: { card: HelperCard; desktop: string }) {
+  const { c } = useLook(), { start } = card;
+  const line = (name: string, value: string, mono = false) => (
+    <View accessible accessibilityLabel={`${name}: ${value}`}><Txt size={13} color={c.txd}>{name}</Txt><Txt selectable mono={mono} size={mono ? 13 : 15} lead={1.45} color={c.txb}>{value}</Txt></View>
+  );
+  return (
+    <View testID="helper-card" style={{ gap: 8 }}>
+      <Txt size={13.5} lead={1.4} w="600" color={c.warn}>{`This starts helpers, and can only be denied on this phone: ${card.message}.`}</Txt>
+      {start ? <>{line("Machine, as it is called", start.machine)}{line("Folder there", start.folder, true)}{line(start.label, `${HOW[start.how]} ${start.why}`)}{line("What is done with it", start.use)}</> : line("Would start on", card.bar === "local" ? `${desktop}, in a folder the card doesn't name` : "Not certain from this card")}
+      {card.tasks.map((t, i) => <View key={i}>{line(`${t.name}, ${t.writes ? "writes in a copy of its own" : "told to change nothing"}`, `${t.preview}${t.cut ? "… (there may be more)" : ""}`)}</View>)}
+    </View>
+  );
+}
+
 function Permission({ view, session, now, desktop, count, folded }: CardProps) {
   const { c, theme } = useLook();
   const armed = useArmed(), a = asking(view.ref.card, desktop), wait = busyWord(view, desktop);
   const dead = !armed || now.link !== "online" || !!now.busy;
-  const scopes = view.ref.card.scopes ?? [];
+  // Helpers: what would start isn't all on the card, so no Allow is offered, in no scope. Deny is.
+  const helpers = helperCard(view.ref.card), scopes = helpers ? [] : view.ref.card.scopes ?? [];
   return (
     <Shell kind="Approval" view={view} count={count} folded={folded} title={a.title} foot={
       wait ? <Button label={wait} disabled grow onPress={() => {}} /> : (
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <Button label="Deny" grow disabled={dead} onPress={() => void session.answerPermission(view.key, "deny")} />
-            <AskButton label="Allow once" disabled={dead} onPress={() => void session.answerPermission(view.key, "allow")} />
+            {!helpers && <AskButton label="Allow once" disabled={dead} onPress={() => void session.answerPermission(view.key, "allow")} />}
           </View>
           {scopes.length > 0 && (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -84,14 +102,15 @@ function Permission({ view, session, now, desktop, count, folded }: CardProps) {
           )}
         </View>
       )}>
-      <Txt size={16} w="700" color={c.txb} lead={1.35}>{a.title}</Txt>
-      {a.mono ? (
+      <Txt size={16} w="700" color={c.txb} lead={1.35}>{helpers ? "Start helpers?" : a.title}</Txt>
+      {helpers ? null : a.mono ? (
         <View style={{ paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel3 }}>
           <Txt selectable mono size={13} lead={1.5} color={c.txh}>{a.body}</Txt>
         </View>
       ) : <Markdown text={a.body} />}
       {!!a.cwd && <Txt mono size={12} color={c.txd}>{`In ${a.cwd}`}</Txt>}
       {!!a.why && <Txt size={13} lead={1.45} color={c.txm}>{a.why}</Txt>}
+      {!!helpers && <Helpers card={helpers} desktop={desktop} />}
       {!!a.warn && <Txt size={13.5} lead={1.4} w="600" color={c.warn}>{a.warn}</Txt>}
     </Shell>
   );
