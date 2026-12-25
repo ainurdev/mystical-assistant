@@ -226,7 +226,14 @@ ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at"}
 
 
+from bridge import git  # noqa: E402
+
+OUTSIDE = git.worktree_name(home)    # when the temporary folder is itself in a worktree: that one is nobody's here
+
+
 def plain(x, key=""):
+    if key == "worktree" and x and x == OUTSIDE:
+        return ""
     if isinstance(x, dict):
         return {plain(k): plain(v, k) for k, v in x.items()}
     if isinstance(x, list):
