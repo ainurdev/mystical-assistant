@@ -29,6 +29,25 @@ detail: (tab, at) => tab === "files" && at.machine && at.project
 - The panel needs `react-native-svg` and `react-native-safe-area-context`, which the sidebar already uses. Nothing else.
 - A release check that looks for leaked mocks can look for `createFilesDemo`.
 
+### A file from the Git tab
+
+`openFile` shows one exact file at once, over the panel. It takes what `GitDetail`'s `onOpenFile` gives, whole:
+
+```tsx
+const [asked, setAsked] = useState<{ chat: string; file: FileTarget } | null>(null);   // chat: desktop and chat id of the slot
+
+// tab "git"
+onOpenFile={(file) => { setAsked({ chat, file }); nav.openDetail("files"); }}
+// tab "files"
+openFile={asked?.chat === chat ? asked.file : null}
+onFileClosed={() => { setAsked(null); nav.openDetail("git"); }}
+```
+
+- ✕ and Android's Back both end in `onFileClosed`, after the question about unsaved words. Set `openFile` to null there, or the file opens again with the tab.
+- A file opened by browsing doesn't call it: that one closes to Files.
+- Keep the target with its chat, as above. One for another desktop or project is refused in words and nothing is sent, but it needn't be shown at all.
+- The target's checkout may be another one than `folder`. The file is read there, and `folder` stays what the tab browses.
+
 ## What a phone can do
 
 | | run | work, admin | with `file_save` (no desktop yet) |
@@ -45,6 +64,8 @@ With `file_save`, these still stay read only: a link (open its target), text tha
 
 - A `Place` is one desktop, one project, one folder and one branch. `open` finds the folder in the desktop's own list of worktrees. If it isn't there, there is no list and no other checkout in its stead.
 - At 89bc66d1 a branch without a worktree answers **from the main checkout, with ok**. `files/tree` says which folder it used, so that is compared. `files/read` and `files/grep` don't, so the list of worktrees is read before and after them, and an answer between two different lists is thrown away.
+- `exact` opens a file another panel named: the same desktop and project, the same folder on the same branch, that path. A file that was deleted or moved gives the reason, and none near it is offered. A link is refused, because the desktop would send the file it leads to. Names are sent as they are, so `[id].ts` is only that.
+- `confirmed` on a file says whether the desktop itself named the folder it read in. None does today, and the page says so under a file another panel asked for.
 - There is no call for `files/write`. It has the same fallback, checks no version, and overwrites.
 - A save leaves once, for one confirmed tap, after a look at what it changes. It names project, folder, branch, path and the version it started from.
 - No answer to a save means it may have been done. The only way on is to read the file. Nothing is sent again by itself.
@@ -94,7 +115,10 @@ Demo folder: `/home/you/work/.worktrees/shop/wt-checkout` on Studio, project `/s
 6. **Conflict** (`saves`). Edit, `writeThere`, save. The two texts are compared and nothing is written. Try both choices.
 7. **Lost answer** (`saves`). Edit, `world.lose("reply")`, save. Only Check is offered. After it, `studio.saved.length` is 1.
 8. **Gone while editing** (`saves`). Edit, `removePlace`, save. The words can be copied, and `studio.saved` is empty.
-9. **Text field.** With the keyboard open the buttons stay above it, at the largest text size too. Type quotes and two dashes on an iPhone and look at the review: React Native 0.88 has no prop to turn smart punctuation off, so they may come out curly.
+9. **From Git.** With the wiring above, the worktree `fix/rounding` in Git and its files in the mock (`addGit` first, then `addFiles`): open a changed file, press Open file. The head says `fix/rounding`. Back returns to Git, a second Back to the chat. Do it again with ✕, and from Files itself: that one closes to Files.
+10. **From Git, gone.** Leave Git open, delete the file or remove the worktree there, press Open file. The reason is shown, never the main checkout's file. Back returns to Git.
+11. **From Git, unsaved** (`saves`). Edit such a file, Back, Keep for later, then Open file again: the words are there.
+12. **Text field.** With the keyboard open the buttons stay above it, at the largest text size too. Type quotes and two dashes on an iPhone and look at the review: React Native 0.88 has no prop to turn smart punctuation off, so they may come out curly.
 
 ## Not covered
 
@@ -102,7 +126,9 @@ Demo folder: `/home/you/work/.worktrees/shop/wt-checkout` on Studio, project `/s
 - No new file, rename, delete or format. What changed is the Git tab's.
 - A chat in a folder that isn't a checkout git lists shows the reason instead of files: a project without git, or one that is a folder inside a repository.
 - A worktree on no branch: the desktop's routes take a branch, so it can't be asked for.
-- iPhone smart punctuation in the text field, see flow 9. The review shows it before a save.
+- iPhone smart punctuation in the text field, see flow 12. The review shows it before a save.
 - PDF, video and sound aren't shown.
 - Find by name leaves out what git ignores. The tree has it.
-- A worktree that is removed and made again between the two looks at the list can't be told from one that stayed.
+- A worktree that is removed and made again, or switched away and back, between the two looks at the list can't be told from one that stayed. `file_save` desktops close this by naming the folder in the answer.
+- Git's panel starts anew when Back returns to it: it asks for its checkout again and its open row is closed.
+- The file is shown as it is now, which may be newer than the difference in Git.

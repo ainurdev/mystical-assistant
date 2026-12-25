@@ -17,18 +17,23 @@ export interface FilePageProps {
   place: Place; path: string;
   /** Show this line, from a search. */
   line?: number;
+  /** Another panel asked for exactly this file. */
+  asked?: boolean;
   onClose: () => void;
 }
 type Ask = "discard" | "theirs" | "leave" | null;
 
-export function FilePage({ client, edits, desktop, projectName, place, path, line, onClose }: FilePageProps) {
+export function FilePage({ client, edits, desktop, projectName, place, path, line, asked, onClose }: FilePageProps) {
   const { c } = useLook();
   const [edit, setEdit] = useState<Edit | null>(() => { const e = edits.find(place, path); return e?.dirty() ? e : null; });
   const [review, setReview] = useState(false), [ask, setAsk] = useState<Ask>(null);
   const file = useRead<OpenFile>(async () => {
-    const got = await client.read(place, path);
+    const got = asked ? await client.exact({ place, path }, place.project) : await client.read(place, path), open = edits.find(place, path);
     // An edit that waited here hears of a newer file now, not at its next save.
-    if (got.ok && got.value.kind === "text" && edits.find(place, path)?.dirty()) edits.open(client, desktop, got.value);
+    if (open?.dirty()) {
+      if (got.ok && got.value.kind === "text") edits.open(client, desktop, got.value);
+      else if (open.get().phase === "editing") void open.check();      // its own words then say what is wrong
+    }
     return got;
   });
   useHeard(edit);
@@ -65,6 +70,7 @@ export function FilePage({ client, edits, desktop, projectName, place, path, lin
     return (
       <>
         {why && <Note>{sayReadOnly(why, desktop)}</Note>}
+        {asked && !file.value.confirmed && <Note>{`${desktop} doesn't say which folder it read this in. The checkout was the same right before and right after.`}</Note>}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           <Txt size={13} color={c.txd} style={{ flexGrow: 1 }}>{`${sizeOf(file.value.size)}, read at ${clock(file.at)}`}</Txt>
           <Button label={file.loading ? "Reading…" : "Look again"} disabled={file.loading} onPress={file.reload} />

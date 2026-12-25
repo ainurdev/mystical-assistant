@@ -99,6 +99,8 @@ test("F04 the mock answers as the real handlers did", async () => {
   const skip = new Set(["the desktop", "today's write, for a worktree that is gone", "git's own file", "a picture", "a drawing", "a file in another encoding", "a file with Windows lines", "a file at the limit"]);
   for (const a of answers.filter((x) => !skip.has(x.name))) {
     if (a.name === "a file of a worktree that is gone") there.removePlace("/shop", "wt/tidy");
+    if (a.name === "a file with brackets in its name") { there.writeThere(main.path, "names/[id].ts", a.body.content); there.writeThere(main.path, "names/i.ts", "// i\n"); }
+    if (a.name === "the same, moved away") there.deleteThere(main.path, "names/[id].ts");
     fresh.desktop(IDS.studio).setLevel(a.level as "run" | "work");
     const got = await fresh.link.request({ nodeId: IDS.studio, method: a.method, path: a.path, ...(a.sent ? { body: a.sent } : {}) }), b = got.body as Record<string, any>;
     assert.equal(got.status, a.status, a.name);
@@ -260,6 +262,64 @@ test("F14 the look before a save shows what changes", () => {
   assert.deepEqual([got.added, got.removed], [1, 2]); assert.ok(got.rows.length < 25); assert.deepEqual(got.rows.filter((r) => /[+-]/.test(r.k)).map((r) => r.k + r.text), ["-line 20", "+other", "-line 40"]);
   assert.deepEqual(diffLines("a\n", "a\n"), { rows: [], added: 0, removed: 0 });
   const big = diffLines(Array.from({ length: 3000 }, (_, i) => `a${i}`).join("\n"), Array.from({ length: 3000 }, (_, i) => `b${i}`).join("\n")); assert.equal(big.added, 3000);
+});
+
+// ── One exact file, for another panel ────────────────────────────────────────
+
+test("F16 a file asked for by another panel is that one, in that checkout, of that desktop", async () => {
+  const { world, studio, laptop } = demo(), path = "src/basket.ts";
+  const at = val(await studio.d.open("/shop", WT)).place, far = val(await laptop.d.open("/shop", WT)).place, git = { ...at, key: "/.worktrees/shop/wt-checkout", head: "0123456789" };
+  const f = val(await studio.d.exact({ place: git, path }, "/shop"));
+  assert.ok(f.kind === "text" && /Studio, wt\/checkout/.test(f.text)); assert.deepEqual([f.place, f.confirmed], [at, false], "only the place, and no desktop today says where it read");
+  const theirs = val(await laptop.d.exact({ place: far, path }, "/shop")); assert.ok(theirs.kind === "text" && /Laptop, wt\/checkout/.test(theirs.text));
+
+  let n = world.traffic.length;
+  for (const [place, p, project] of [[far, path, "/shop"], [at, path, "/notes"], [{ ...at, project: "/notes" }, path, "/shop"], [at, "../shop/src/basket.ts", "/shop"], [at, ".git/config", "/shop"], [at, "/etc/hosts", "/shop"], [at, "", "/shop"]] as const) {
+    assert.equal(kind(await studio.d.exact({ place, path: p }, project)), "invalid", `${place.nodeId === at.nodeId} ${place.project} ${p}`);
+  }
+  assert.equal(world.traffic.length, n, "none of those is sent");
+
+  for (const place of [{ ...at, branch: "main" }, { ...at, branch: null }, { ...at, path: SHOP }, { ...at, main: true }, { ...at, path: `${WT}/src` }]) assert.equal(kind(await studio.d.exact({ place, path }, "/shop")), "moved", JSON.stringify(place));
+  n = world.traffic.length;
+  studio.there.before("files/read", () => studio.there.removePlace("/shop", "wt/checkout"));
+  assert.equal(kind(await studio.d.exact({ place: at, path }, "/shop")), "moved", "gone during the read: main's text came, and isn't shown");
+  assert.ok(world.traffic.slice(n).some((r) => r.path.includes("files/read")));
+  n = world.traffic.length;
+  assert.equal(kind(await studio.d.exact({ place: at, path }, "/shop")), "moved"); assert.ok(!world.traffic.slice(n).some((r) => r.path.includes("files/read")), "gone before: no read at all");
+  world.impostors.add(IDS.laptop); assert.equal(kind(await laptop.d.exact({ place: far, path }, "/shop")), "wrong_machine");
+});
+
+test("F17 a name is taken as it is, and a file that is gone, moved or a link isn't another one", async () => {
+  const real = played("the worktrees", "a file with brackets in its name", "the same, moved away", "a link"), place = { nodeId: A, project: "/shop", path: SHOP, branch: "main", main: true };
+  const odd = val(await real.d.exact({ place, path: "names/[id].ts" }, "/shop")); assert.ok(odd.kind === "text" && odd.text === "// [id]\n", "and not i.ts, which that would match as a pattern");
+  assert.equal(kind(await real.d.exact({ place, path: "names/[id].ts" }, "/shop")), "declined", "moved: nothing near it is offered");
+  const link = await real.d.exact({ place, path: "basket-link.ts" }, "/shop"); assert.ok(!link.ok && /is a link to src\/basket\.ts/.test(link.problem.message));
+
+  const { studio } = demo(), at = val(await studio.d.open("/shop", WT)).place;
+  for (const path of ["app/[shop]/[...rest]/page.tsx", "a b/100%25 & more?#x=1.ts", "naïve/\u202Eodd.ts"]) {
+    studio.there.writeThere(WT, path, `// ${path}\n`); const f = val(await studio.d.exact({ place: at, path }, "/shop")); assert.ok(f.kind === "text" && f.path === path && f.text === `// ${path}\n`, path);
+  }
+  studio.there.deleteThere(WT, "src/basket.ts");
+  assert.equal(kind(await studio.d.exact({ place: at, path: "src/basket.ts" }, "/shop")), "declined", "main still has one by that name");
+});
+
+test("F18 access that changed is found out, also halfway, and today's limits stay", async () => {
+  const { studio, posts } = demo(), at = val(await studio.d.open("/shop", WT)).place, ask = (path: string) => studio.d.exact({ place: at, path }, "/shop");
+  const kinds = async (p: string) => { const f = val(await ask(p)); return f.kind === "text" ? readOnly(f) : f.kind; };
+  assert.deepEqual([await kinds("src/basket.ts"), await kinds("assets/tiles.png"), await kinds("data/export.csv"), await kinds("data/cache.bin")], ["desktop", "image", "large", "other"]);
+  studio.there.before("files/read", () => studio.desk.setLevel("run")); assert.equal(kind(await ask("src/basket.ts")), "access");
+  assert.equal(kind(await ask("src/basket.ts")), "access"); studio.desk.setLevel("work"); assert.equal(kind(await ask("src/basket.ts")), "ok");
+  assert.deepEqual(posts(), []);
+});
+
+test("F19 a file asked for again finds its unsaved words, and a newer file is told", async () => {
+  const { studio } = demo({ saves: true }), at = val(await studio.d.open("/shop", WT)).place, edits = createEdits(), target = { place: { ...at, key: "k" }, path: "src/basket.ts" };
+  const ask = async () => { const f = val(await studio.d.exact(target, "/shop")); assert.ok(f.kind === "text" && f.confirmed); return f; };
+  const e = edits.open(studio.d, "Studio", await ask()); e.type("mine\n");
+  assert.equal(edits.find(target.place, target.path), e, "found by what git hands out");
+  studio.there.writeThere(WT, target.path, "agent's\n");
+  assert.equal(edits.open(studio.d, "Studio", await ask()), e); await settle(e);
+  assert.deepEqual([e.get().phase, e.get().text, studio.there.saved.length], ["conflict", "mine\n", 0]);
 });
 
 test("F15 the app's own files know no mock, no old write route and no other way in", () => {

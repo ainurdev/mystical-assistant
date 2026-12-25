@@ -29,6 +29,8 @@ export interface Place {
   /** The project's own folder. */
   main: boolean;
 }
+/** One exact file another panel asks for. What shared/git hands out (`{ place, path }`) fits. */
+export interface FileTarget { place: Place; path: string }
 export type FilesProblem =
   | Problem
   /** That desktop doesn't have this. Trying again won't help. */
@@ -60,6 +62,8 @@ interface FileBase {
   /** The file that was read, when `path` is a link to it. */
   target: string | null;
   size: number;
+  /** The desktop itself said that it read in this folder and on this branch. None does today: then the place was only the same right before and right after. */
+  confirmed: boolean;
 }
 export interface TextFile extends FileBase { kind: "text"; text: string; /** Null on every desktop there is today. */ version: string | null }
 export type OpenFile =
@@ -87,6 +91,8 @@ export interface FilesClient {
   /** `more`: it stopped at its limit. */
   search(place: Place, words: string): Promise<FilesResult<{ hits: Hit[]; more: boolean }>>;
   read(place: Place, path: string): Promise<FilesResult<OpenFile>>;
+  /** The file another panel named, for the project that is open: that one or a reason, never another one in its stead. */
+  exact(target: FileTarget, project: string): Promise<FilesResult<OpenFile>>;
   /** One write, for one confirmed tap. The answer is the file as it is there now. */
   save(file: TextFile, text: string, sure: { confirmed: true }): Promise<FilesResult<TextFile>>;
 }
@@ -112,6 +118,15 @@ export function badPath(path: string): string | null {
   const parts = path.split("/");
   if (!path || path.includes("\0") || parts.some((s) => s === "" || s === "." || s === "..")) return "not a path in the checkout";
   return parts[0]!.toLowerCase() === ".git" ? "git's own files aren't shown" : null;
+}
+
+/** Why a target isn't one to ask this desktop for while this project is open, or null. Nothing is sent to find out. */
+export function misfit({ place, path }: FileTarget, nodeId: string, project: string): FilesProblem | null {
+  const say = (message: string): FilesProblem => ({ kind: "invalid", message });
+  if (place.nodeId !== nodeId) return say("That file is on another desktop, so it isn't opened here.");
+  if (place.project !== project) return say("That file is of another project, so it isn't opened here.");
+  const why = badPath(path);
+  return why ? say(why) : null;
 }
 
 // ── The client ───────────────────────────────────────────────────────────────
@@ -182,6 +197,7 @@ export function createFilesClient(link: NodeLink, nodeId: string): FilesClient {
     if (p.nodeId !== nodeId) return bad("that checkout is on another desktop");
     const now = await find(p.project, p.path);
     if (!now.ok) return now;
+    if (now.value.main !== p.main) return moved(`${p.path} isn't the checkout that was meant.`);
     return samePlace(now.value, p) ? null : moved(`${p.path} is on ${now.value.branch ?? "no branch"} now, not on ${p.branch ?? "no branch"}.`);
   }
   /** For answers that don't say where they are from: the same place right before and right after. */
@@ -209,7 +225,7 @@ export function createFilesClient(link: NodeLink, nodeId: string): FilesClient {
     return got.value.level === "run" ? no({ kind: "access", message: "this phone may only run chats there" }) : got;
   }
 
-  return {
+  const client: FilesClient = {
     nodeId,
     async open(project, folder) {
       const who = await info();
@@ -252,7 +268,7 @@ export function createFilesClient(link: NodeLink, nodeId: string): FilesClient {
       if (badPath(w.path)) return no({ kind: "declined", message: "That is a link to a file that isn't shown here." });
       const marks = w as Partial<ProposedReadMarks>;
       if (marks.root !== undefined && (marks.root !== place.path || marks.branch !== (place.branch ?? ""))) return moved(`The desktop read that file in ${marks.root} and not in ${place.path}.`);
-      const base: FileBase = { place, path, target: w.path === path ? null : w.path, size: w.size };
+      const base: FileBase = { place, path, target: w.path === path ? null : w.path, size: w.size, confirmed: marks.root !== undefined };
       if (w.too_large) return { ok: true, value: { ...base, kind: "large" } };
       if (w.media !== undefined && w.mime && PICTURES.has(w.mime)) {
         const head = `data:${w.mime};base64,`;
@@ -261,6 +277,16 @@ export function createFilesClient(link: NodeLink, nodeId: string): FilesClient {
       }
       if (w.binary) return { ok: true, value: { ...base, kind: "other", mime: w.mime ?? null } };
       return { ok: true, value: { ...base, kind: "text", text: w.content, version: marks.root !== undefined && typeof marks.version === "string" && marks.version ? marks.version : null } };
+    },
+    async exact(target, project) {
+      const wrong = misfit(target, nodeId, project);
+      if (wrong) return no(wrong);
+      const { path } = target, { path: folder, branch, main } = target.place;   // and nothing else that came along with it
+      const who = await info();
+      if (!who.ok) return who;
+      const got = await client.read({ nodeId, project, path: folder, branch, main }, path);
+      if (got.ok && got.value.target !== null) return no({ kind: "declined", message: `${path} is a link to ${got.value.target}. The file it leads to isn't opened in its place.` });
+      return got;
     },
     async save(file, text, sure) {
       const { place, path, version } = file;
@@ -286,4 +312,5 @@ export function createFilesClient(link: NodeLink, nodeId: string): FilesClient {
       return { ok: true, value: { ...file, text, version: s.version, size: s.size } };
     },
   };
+  return client;
 }

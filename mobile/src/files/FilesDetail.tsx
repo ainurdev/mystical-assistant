@@ -7,10 +7,10 @@
 import { useRef, useState, type ReactNode } from "react";
 import { FlatList, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { HITS_MAX, placeName, type Edits, type FilesClient, type FilesProblem, type Folder, type Hit, type OpenPlace, type Place } from "../../../shared/files/index.ts";
+import { HITS_MAX, misfit, placeName, sayFilesProblem, type Edits, type FilesClient, type FilesProblem, type FileTarget, type Folder, type Hit, type OpenPlace, type Place } from "../../../shared/files/index.ts";
 import { Icon, Tap, Txt, useLook, type Machine, type Project } from "../sidebar";
 import { editHere, FilePage } from "./FilePage";
-import { Glyph, Note, SearchField, Segments, Trouble, useHeard, useRead } from "./parts";
+import { Glyph, Note, Page, SearchField, Segments, Trouble, useHeard, useRead } from "./parts";
 
 export interface FilesDetailProps {
   /** One for each desktop, kept. */
@@ -20,6 +20,10 @@ export interface FilesDetailProps {
   machine: Machine; project: Project;
   /** The folder of the chat this opened from, as the desktop said it (`cwd`). Null: not known. */
   folder: string | null;
+  /** One exact file to show at once, such as the one the Git panel's `onOpenFile` names. It may be in another checkout than `folder`. */
+  openFile?: FileTarget | null;
+  /** That file was closed, with ✕ or Back. Set `openFile` to null, and go back to the tab it was asked in. */
+  onFileClosed?: (target: FileTarget) => void;
 }
 
 export function FilesDetail(p: FilesDetailProps) {
@@ -27,12 +31,28 @@ export function FilesDetail(p: FilesDetailProps) {
   return <Panel key={JSON.stringify([p.machine.id, p.project.id, p.folder])} {...p} />;
 }
 
-function Panel({ client, edits, machine, project, folder }: FilesDetailProps) {
+/** By what it names, so that the same target in a new object neither reads again nor opens again. */
+const keyOf = ({ place: p, path }: FileTarget): string => JSON.stringify([p.nodeId, p.project, p.path, p.branch, p.main, path]);
+
+/** The file another tab asked for, or why it isn't shown. It never becomes another file. */
+function Asked({ client, edits, machine, project, target, onClose }: Pick<FilesDetailProps, "client" | "edits" | "machine" | "project"> & { target: FileTarget; onClose: () => void }) {
+  const { place, path } = target, wrong = misfit(target, machine.id, project.id) ?? misfit(target, client.nodeId, project.id);
+  if (!wrong) return <FilePage client={client} edits={edits} desktop={machine.name} projectName={project.name} place={place} path={path} asked onClose={onClose} />;
+  return (
+    <Page title="This file isn't opened" where={`${machine.name} / ${project.name}`} onClose={onClose}>
+      <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}><Txt mono size={12.5} selectable>{path}</Txt><Note say tone="bad">{sayFilesProblem(wrong, machine.name)}</Note></View>
+    </Page>
+  );
+}
+
+function Panel({ client, edits, machine, project, folder, openFile, onFileClosed }: FilesDetailProps) {
   const { c } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name;
   const [gone, setGone] = useState<FilesProblem | null>(null), [file, setFile] = useState<{ place: Place; path: string; line?: number } | null>(null);
   const got = useRead<OpenPlace>(async () => (client.nodeId !== machine.id ? { ok: false, problem: { kind: "invalid", message: "These files are another desktop's." } }
     : folder === null ? { ok: false, problem: { kind: "invalid", message: `${desktop} hasn't said which folder this chat works in, so there is nothing to show.` } } : client.open(project.id, folder)));
   useHeard(edits);
+  const wanted = openFile ? keyOf(openFile) : null, [closed, setClosed] = useState<string | null>(null);
+  if (wanted === null && closed !== null) setClosed(null);       // the next one may be the same file again
   const here = gone ? null : got.value, problem = gone ?? got.problem;
   const unsaved = edits.unsaved(machine.id, project.id);
   const again = () => { setGone(null); got.reload(); };
@@ -65,7 +85,8 @@ function Panel({ client, edits, machine, project, folder }: FilesDetailProps) {
             {problem && !got.loading ? <Trouble problem={problem} desktop={desktop} onRetry={again} /> : <Note>{`Asking ${desktop}…`}</Note>}
           </ScrollView>
         )}
-      {file && <FilePage key={JSON.stringify([file.place.path, file.place.branch, file.path])} client={client} edits={edits} desktop={desktop} projectName={project.name} {...file} onClose={() => setFile(null)} />}
+      {openFile && wanted !== closed ? <Asked key={wanted} client={client} edits={edits} machine={machine} project={project} target={openFile} onClose={() => { setClosed(wanted); onFileClosed?.(openFile); }} />
+        : file && <FilePage key={JSON.stringify([file.place.path, file.place.branch, file.path])} client={client} edits={edits} desktop={desktop} projectName={project.name} {...file} onClose={() => setFile(null)} />}
     </View>
   );
 }
@@ -165,4 +186,3 @@ function Browser({ client, open, desktop, head, pad, bottom, onGone, onFile }: {
           : <Row icon={x.k} name={x.name} sub={x.sub} depth={x.depth} open={x.open} dim={ignored(x.path)} onPress={() => (x.k === "folder" ? toggle(x.path) : onFile(x.path))} />)} />
   );
 }
-

@@ -166,6 +166,14 @@ for name, path in (("a page", "page.html"), ("a drawing", "logo.svg"), ("a pictu
                    ("a file that isn't there", "nowhere.txt"), ("a file outside", "..%2F..%2Fprivate.txt"), ("git's own file", ".git%2FHEAD")):
     ask(name, "GET", f"files/read?project=%2Fshop&branch=main&path={path}")
 
+# A name is a name there and no pattern, and a file that is gone isn't another one.
+put(os.path.join(shop, "names", "[id].ts"), "// [id]\n")
+put(os.path.join(shop, "names", "i.ts"), "// i\n")
+ask("a file with brackets in its name", "GET", "files/read?project=%2Fshop&branch=main&path=names%2F%5Bid%5D.ts")
+os.rename(os.path.join(shop, "names", "[id].ts"), os.path.join(shop, "names", "moved.ts"))
+ask("the same, moved away", "GET", "files/read?project=%2Fshop&branch=main&path=names%2F%5Bid%5D.ts")
+shutil.rmtree(os.path.join(shop, "names"))
+
 # ── words in files ──────────────────────────────────────────────────────────
 ask("a search", "GET", "files/grep?project=%2Fshop&branch=main&q=reduce")
 ask("a search that finds nothing", "GET", "files/grep?project=%2Fshop&branch=main&q=zebra")
