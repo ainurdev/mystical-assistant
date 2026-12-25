@@ -2,7 +2,7 @@
 
 One React Native app (Expo, TypeScript) for both systems. It shows and drives the chats on your paired desktops; no agent and no provider login ever runs on the phone. The Telegram bot and Mini App stay as they are.
 
-**State:** you can pair a desktop, read and search its chats, start one in the checkout you pick, send, attach, queue, steer, answer cards and stop, choose how a chat runs, and manage agent profiles. Built and driven on an Android emulator, over the sample desktops and, for pairing and one chat, over the native link against a stand-in desktop on the same computer. Never against a real desktop or on a real phone. The iPhone build has only been bundled, never built or run.
+**State:** you can pair a desktop, read and search its chats, start one in the checkout you pick, send, attach, queue, steer, answer cards and stop, choose how a chat runs, manage agent profiles, read a desktop's notices, run and change its automations, change its everyday settings, answer a usage limit, and see what its accounts have used. Built and driven on an Android emulator, over the sample desktops and, for pairing and one chat, over the native link against a stand-in desktop on the same computer. Never against a real desktop or on a real phone. The iPhone build has only been bundled, never built or run.
 
 ## Versions
 
