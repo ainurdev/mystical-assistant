@@ -12,8 +12,9 @@
  * - Bold where the design pack is off: an ordinary Design.
  *
  * The last three take a look at the desktop first (`flowStopped`). One moment is left: flows, or
- * this one, switched off between the desktop's own check and the start. It then sends the prompt
- * as typed and answers the same, so read the chat's flow after a start.
+ * this one, switched off between the desktop's own check and the start. It then runs the prompt
+ * as typed, still in `run.mode`, model and effort, and answers the same. So a yes to a flow in Bypass
+ * covers those plain words too, and the chat's flow has to be read after a start.
  */
 import { ASKS_NOTHING, CLAUDE_EFFORTS, CLAUDE_MODES } from "./controls.ts";
 
@@ -56,6 +57,7 @@ export function refuseFlow(f: FlowStart, prompt: string, confirmed?: boolean): s
   if (f.by !== "you") return "only a flow a person picked starts from here";
   if (f.bold !== undefined && typeof f.bold !== "boolean") return "bold is on or off";
   if (f.bold && f.id !== "design") return "bold goes with the Design flow alone";
+  if (!prompt.trim()) return "say what the flow should work on: files alone can't be told from another turn when the answer is lost";
   if (prompt.trim().startsWith("/")) return "a prompt that starts with / goes as typed, with no flow";
   for (const [k, v] of Object.entries(f.run ?? {})) {
     if (!Object.hasOwn(RUN, k)) return `a flow's run has no "${k}"`;

@@ -84,7 +84,7 @@ test("wrong fields and combinations are refused before anything is asked", async
   const before = world.traffic.length;
   for (const [what, flow, more] of [
     ["no flow named", { by: "you" }], ["an id that is none", { id: "Fix it", by: "you" }], ["nobody picked it", { id: "fix" }], ["a guess", { id: "fix", by: "guess" }],
-    ["Bold on another", { ...FIX, bold: true }], ["Bold by a word", { id: "design", by: "you", bold: "yes" }], ["a command", FIX, { prompt: " /compact" }], ["no words", FIX, { prompt: " " }],
+    ["Bold on another", { ...FIX, bold: true }], ["Bold by a word", { id: "design", by: "you", bold: "yes" }], ["a command", FIX, { prompt: " /compact" }], ["no words", FIX, { prompt: " " }], ["files alone", FIX, { prompt: "", files: [{ name: "a.csv", mime: "text/csv", base64: "YSxi" }] }],
     ["Bypass without a yes", { ...FIX, run: PRESET }], ["Bypass with half a yes", { ...FIX, run: PRESET }, { confirmed: "yes" }],
     ["a mode nobody has", { ...FIX, run: { mode: "yolo" } }, { confirmed: true }], ["an effort nobody has", { ...FIX, run: { effort: "huge" } }], ["a trim nobody has", { ...FIX, run: { trim: "tiny" } }],
     ["a style over two lines", { ...FIX, run: { style: "a\nb" } }], ["a model that is none", { ...FIX, run: { model: "opus 5" } }], ["a number", { ...FIX, run: { model: 5 } }],
@@ -138,6 +138,16 @@ test("on the mock: a flow holds its run for one prompt, and a lost answer is loo
     assert.equal(posts(), before + 1);
     clock.step(60_000);
   }
+  // Somebody's own prompt with the same words in it isn't this one. The same words alone may be: flows went off mid-start.
+  const page = await d.chat(IDS.shortChat), one = input(FIX);
+  assert.ok(page.ok);
+  const known = page.value.turns.map((t) => t.id);
+  desk.sendThere(IDS.shortChat, `Again: ${one.prompt}, please`);
+  assert.equal((await checkSend(d, one, known)).state, "not_seen");
+  clock.step(60_000);
+  desk.sendThere(IDS.shortChat, one.prompt);
+  assert.equal((await checkSend(d, one, known)).state, "looks_started");
+  clock.step(60_000);
   // The first read didn't get through: nothing was sent, and it may simply be tried again.
   const before = posts();
   world.down.add("lan");

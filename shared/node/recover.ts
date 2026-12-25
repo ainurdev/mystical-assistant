@@ -114,8 +114,9 @@ export async function checkSend(d: DesktopClient, sent: Pick<SendInput, "chatId"
   }
   const page = await d.chat(sent.chatId, { tail: 1 });
   if (!page.ok) return { state: "unknown", problem: page.problem };
-  // A flow's turn is kept with its step's command in front, and for some with words behind (paths.start_flow).
-  const words = sent.prompt.trim(), same = (t: string) => (sent.flow ? t.includes(words) : t.trim() === words);
+  // A flow's turn is kept with its step's command or the no-path line in front, and for some with words behind
+  // (paths.start_flow). As typed when flows went off mid-start: so this tells of the turn, and `GET flow` of the flow.
+  const words = sent.prompt.trim(), same = (t: string) => t.trim() === words || (!!sent.flow && !!words && /^(\/|No path for this message\.)/.test(t) && t.includes(words));
   const turn = page.value.turns.find((t) => !knownTurns.includes(t.id) && same(t.prompt));
   return turn ? { state: "looks_started", jobId: turn.id } : { state: "not_seen", keyed: false };
 }

@@ -97,8 +97,8 @@ desktop.send({ chatId, project, prompt, key, confirmed,
 - **Refused before the write**, as `conflict`, since the desktop would answer 200 and start no such flow: a chat whose turns run on another machine, a flow that is open in this chat already, and Bold without the design pack. An unknown effort or trim is `invalid`; the desktop would drop it without a word.
 - **The desktop's own no** comes back in its words as `invalid`: flows off, that flow off, no such flow, another agent than Claude. A busy chat is `conflict`, `held` works as ever. None of them starts anything.
 - **Another open flow is ended by a new one.** Say so before.
-- **`uncertain`: nothing goes out again by itself.** `checkSend` with the same input, `flow` included: a flow's turn is stored with its step's command in front of the words. Then read `GET flow`.
-- **"started" says that the turn began.** If flows were switched off in the moment between the desktop's check and the start, it sends the words as typed and answers the same. Read `GET flow` after a start. A skill's flow is never recorded there.
+- **`uncertain`: nothing goes out again by itself.** `checkSend` with the same input, `flow` included: a flow's turn is stored with its step's command in front of the words. `looks_started` tells of a turn, not of a flow. A flow needs words, files alone won't do, since such a turn can't be told from another. Then read `GET flow`.
+- **"started" says that the turn began.** If flows were switched off in the moment between the desktop's check and the start, it runs the words as typed, as an ordinary prompt, and answers the same. That one turn still runs in `run.mode`, Bypass included, or in the chat's own mode without one. Say so where the yes is asked, and read `GET flow` after a start. A skill's flow is never recorded there.
 - **A style isn't used** in a chat this phone made on the desktop, and none of `trim` where the ponytail plugin is off. The answer doesn't say so.
 - **In a chat an editor or a terminal began**, the first turn from here also stores a mode where the chat had none: the owner's "New session mode". Later steps run in that.
 
