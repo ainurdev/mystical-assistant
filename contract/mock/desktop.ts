@@ -245,7 +245,7 @@ export class MockDesktop {
         return { status: 200, body: { sessions: rows.sort((a, b) => b.updated - a.updated).map((c) => this.brief(c)) } };
       }
       const c = this.chats.get(id);
-      return c ? { status: 200, body: { ...page(c, num(q.get("cursor")) ?? 0, num(q.get("tail")), num(q.get("before"))), now } } : no(404, "not found");
+      return c ? { status: 200, body: { ...page(c, this.profile(c.chat.profile_id)?.agent ?? c.chat.agent, num(q.get("cursor")) ?? 0, num(q.get("tail")), num(q.get("before"))), now } } : no(404, "not found");
     }
     if (sub === "run") return this.run(this.chats.get(String(body.session_id ?? "")), body);
     const j = this.jobs.get(id ?? "");
@@ -600,13 +600,15 @@ function num(v: unknown): number | undefined {
 }
 
 /** bridge/transcript_page.py: with `tail`, the last n turns that have events, and an outline of every turn. */
-function page(c: MockChat, cursor: number, tail?: number, before?: number): object {
+function page(c: MockChat, agent: string | undefined, cursor: number, tail?: number, before?: number): object {
   // The stored row, not the list's: a screen that takes agent or mirror from here finds nothing on a real desktop either.
   const { agent: _a, mirror: _m, branch: _b, missing: _g, account: _c, overrides: _o, asked: _k, ...row } = c.chat;
   const session = { ...row, node: row.node || null };
+  /** What ran a turn is on every row. */
+  const ran = (t: Turn): Turn => ({ runtime: agent && agent !== "claude" ? `acp:${agent}` : null, ...t });
   const fresh = c.events.filter((e) => e.seq >= cursor);
   const next_cursor = fresh.length ? fresh.at(-1)!.seq + 1 : cursor;
-  if (tail === undefined) return { session, turns: c.turns, events: fresh, next_cursor };
+  if (tail === undefined) return { session, turns: c.turns.map(ran), events: fresh, next_cursor };
   const considered = before === undefined ? fresh : fresh.filter((e) => e.seq < before);
   const keep = new Set([...new Set(considered.map((e) => e.turn_id))].slice(-tail));
   const events = considered.filter((e) => keep.has(e.turn_id));
@@ -616,7 +618,7 @@ function page(c: MockChat, cursor: number, tail?: number, before?: number): obje
   const turns = c.turns.map((t) => {
     const es = own.get(t.id) ?? [];
     const last = es.filter((e) => e.type === "result").at(-1) as { result?: string } | undefined;
-    return { ...t, sum: { answer: (last?.result ?? "").split("\n")[0]!.slice(0, 240), tools: es.filter((e) => e.type === "tool").length, ended: es.at(-1)?.at ?? null, marks: [] } };
+    return { ...ran(t), sum: { answer: (last?.result ?? "").split("\n")[0]!.slice(0, 240), tools: es.filter((e) => e.type === "tool").length, ended: es.at(-1)?.at ?? null, marks: [] } };
   });
   return { session, turns, events, next_cursor, has_older, oldest_seq: events[0]?.seq ?? null, tail_from: has_older ? events[0]?.turn_id ?? null : null };
 }

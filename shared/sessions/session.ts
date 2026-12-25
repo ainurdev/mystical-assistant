@@ -227,7 +227,7 @@ export function createSession(o: SessionDeps): ChatSession {
       if (t.seq < first) continue;
       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}/${t.status}`;
+      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}/${t.status}/${t.runtime}`;
       let have = folded.get(t.id);
       if (have?.of !== of) {
         const all = joinActivity(own, now, joinLive), { quiet, events } = auto.has(t.id) ? hush(t, all) : { quiet: false, events: all };

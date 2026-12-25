@@ -72,8 +72,8 @@ export interface FoldOptions {
   live: boolean;
 }
 
-export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by">, given: readonly RunEvent[], o: FoldOptions): Row[] {
-  const events = withoutRunCommands(given);      // a Run's command can hold a password
+export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime">, given: readonly RunEvent[], o: FoldOptions): Row[] {
+  const events = withoutRunCommands(given, turn.runtime);      // a Run's command can hold a password
   const rows: Row[] = [];
   if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by) });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id

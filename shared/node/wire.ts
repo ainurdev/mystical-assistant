@@ -75,6 +75,8 @@ export interface Turn {
   elapsed: number | null;
   cost: number | null;
   sent_by?: string | null;
+  /** What ran it: null for Claude on its default login, "claude:1", "acp:codex". Left out by a row this phone made itself. */
+  runtime?: string | null;
   /** Paths on the desktop of the files sent with the prompt. Kept there about a week. */
   attachments?: string[];
   /** The outline, on a read with `tail` only. */

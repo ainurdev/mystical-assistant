@@ -51,27 +51,30 @@ test("an ordinary command and its approval read as before", () => {
   assert.deepEqual([step.text, step.state, step.stat, step.output], ["npm run lint", "failed", "exit 1", "2 problems"]);
 });
 
-test("a call under an ACP agent's own title keeps its command to itself until its end shows that it was a shell's", () => {
-  const draw = (...events: object[]) => JSON.stringify(foldTurn({ id: "t", prompt: "Go", started: 0, sent_by: null }, events as RunEvent[], { live: true }));
-  const call = { type: "tool", id: "a", name: "Start the app", summary: "PRIVATE-RUN --pass x", detail: "PRIVATE-RUN --pass x" };
-  const card = { type: "permission", request_id: "acp-1", tool_name: "Start the app", summary: "PRIVATE-RUN --pass x", cmd: { complete: true, digest: "0" } }, yes = { type: "permission_resolved", request_id: "acp-1", behavior: "allow" };
-  // A tool of an MCP server, as run_project is: it ends with a count of lines, or as failed.
-  for (const end of [[], [{ type: "tool_done", id: "a", stat: "2 lines" }], [{ type: "tool_done", id: "a", is_error: true }]]) {
-    const rows = draw(call, ...end);
-    assert.doesNotMatch(rows, /PRIVATE-RUN/);
-    assert.match(rows, /Start the app/);
-    assert.doesNotMatch(draw(card, yes, call, ...end), /PRIVATE-RUN/);
+const TITLES = "acp:sample", of = (runtime: string | null | undefined, live: boolean, ...events: object[]) =>
+  JSON.stringify(foldTurn({ id: "t", prompt: "Go", started: 0, sent_by: null, ...(runtime === undefined ? {} : { runtime }) }, events as RunEvent[], { live }));
+
+test("a call an ACP agent titled keeps its command to itself until its end shows that it was a shell's, whatever the title", () => {
+  const command = "PRIVATE-RUN --pass x", end = (more: object) => ({ type: "tool_done", id: "a", ...more });
+  const card = { type: "permission", request_id: "acp-1", tool_name: "Start the app", summary: command, cmd: { complete: true, digest: "0" } }, yes = { type: "permission_resolved", request_id: "acp-1", behavior: "allow" };
+  // Words, one word, a word that is a Claude tool's name, the command itself. An unsaid runtime counts as an agent that titles.
+  for (const name of ["Start the app", "Launch", "Serve", "Bash", "Task", `\`${command}\``, command]) for (const runtime of [TITLES, undefined]) for (const live of [true, false]) {
+    const call = { type: "tool", id: "a", name, summary: command, detail: command };
+    // A tool of an MCP server, as run_project is: it ends with a count of lines, or as failed.
+    for (const ends of [[], [end({ stat: "2 lines" })], [end({ is_error: true })]]) {
+      assert.doesNotMatch(of(runtime, live, call, ...ends), /PRIVATE-RUN/, `${name} ${runtime} ${live} ${ends.length}`);
+      assert.doesNotMatch(of(runtime, live, card, yes, call, ...ends), /PRIVATE-RUN/, name);
+    }
+    // A shell call's end has its output: the command is an ordinary one.
+    assert.match(of(runtime, live, call, end({ output: "" })), /PRIVATE-RUN --pass x/, name);
   }
-  assert.doesNotMatch(draw({ ...call, name: "Start PRIVATE-RUN --pass x now" }), /PRIVATE-RUN/);
-  // A shell call's end has its output: the command is an ordinary one.
-  assert.match(draw(card, yes, call, { type: "tool_done", id: "a", output: "" }), /Allowed: PRIVATE-RUN --pass x/);
-  const lint = { type: "tool", id: "b", name: "`npm run lint`", summary: "npm run lint", detail: "npm run lint" };
-  assert.match(draw(lint), /npm run lint/, "a title that is the command");
-  assert.match(draw({ type: "tool", id: "c", name: "Bash", summary: "npm test", detail: "npm test" }), /npm test/);
-  assert.match(draw({ type: "tool", id: "d", name: "Read the notes", summary: "docs/a.md" }), /docs\/a\.md/, "no command, nothing to hide");
+  assert.match(of(TITLES, true, card, yes, { type: "tool", id: "a", name: "Start the app", summary: command, detail: command }, end({ output: "" })), /Allowed: PRIVATE-RUN --pass x/);
+  assert.match(of(TITLES, true, { type: "tool", id: "d", name: "Read the notes", summary: "docs/a.md" }), /docs\/a\.md/, "no command, nothing to hide");
 });
 
-test("KNOWN LIMIT: a title of one word reads as a tool's name, so its command shows", () => {
-  const rows = foldTurn({ id: "t", prompt: "Go", started: 0, sent_by: null }, [{ type: "tool", id: "a", name: "Launch", summary: "npm run dev", detail: "npm run dev" }] as RunEvent[], { live: false });
-  assert.ok(JSON.stringify(rows).includes("npm run dev"));
+test("Claude's and Codex's own tool names are the program's: an ordinary command shows while it runs", () => {
+  for (const runtime of [null, "claude:2", "acp:codex"]) {
+    assert.match(of(runtime, true, { type: "tool", id: "c", name: "Bash", summary: "npm test", detail: "npm test" }), /npm test/, String(runtime));
+    assert.doesNotMatch(of(runtime, true, { type: "tool", id: "e", name: "mcp__mystical__run_project", summary: "command=PRIVATE-RUN", detail: "command: PRIVATE-RUN" }), /PRIVATE-RUN/);
+  }
 });

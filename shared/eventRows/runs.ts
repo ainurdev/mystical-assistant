@@ -13,10 +13,11 @@
  * without a whole inner name before the arguments, a call or an approval without a name of its own, and an
  * ACP agent's approval while such a call waits. Any call that has a name stays as it came.
  *
- * An ACP agent may also give a call a title in words of its own ("Start the app"), and then nothing says which
- * tool it was until it ends: only a shell command's end has `output` (acp.py _done). Until then, and for good
- * when it ended otherwise, such a title stands without its command. A title that is the command itself is a
- * shell call's, and one word can't be told from a tool's name: those two stay as they came.
+ * An ACP agent gives every call a title of its own, of any words ("Start the app", "Serve", the command itself),
+ * and then nothing says which tool it was until it ends: only a shell command's end has `output` (acp.py _done).
+ * Until then, and for good when it ended otherwise, a call that has a command stands without it. Whether the
+ * agent titles its calls is told by the turn's `runtime` and never by how a title reads: Claude Code's names and
+ * Codex's (codex_app.py _row) are the program's. A turn that doesn't say what ran it counts as one that titles.
  *
  * It makes new objects and changes none. A step keeps the name it came with, because #91's lastAsked goes
  * by that and sees Claude's only: "action=stop", "action=start" or no text; any other is "unclear" there.
@@ -55,16 +56,15 @@ function guard(raw: unknown, summary: unknown): { name: string; sure: boolean } 
   return RUN_WORD.test(name) ? { name: RUN_PROJECT, sure: true } : null;
 }
 
-const bare = (s: string): string => s.replace(/^`+|`+$/g, "").trim();
-/** A call under a title of the agent's own, with a command that the title isn't. */
-function titled(name: unknown, command: unknown): boolean {
-  return typeof name === "string" && typeof command === "string" && /\S\s+\S/.test(name) && !!command.trim() && bare(name) !== bare(command);
-}
+/** Whether the names of this turn's calls can be the agent's own words (runner.py: null, "claude:<slot>", "acp:<agent>"). */
+export const titlesItself = (runtime: unknown): boolean => !(runtime === null || runtime === "acp:codex" || (typeof runtime === "string" && /^claude(:|$)/.test(runtime)));
+const hasCommand = (command: unknown): command is string => typeof command === "string" && !!command.trim();
 /** What stands of its title: not the part that is the command. */
 const titleOnly = (name: string, command: string): string => (name.includes(command.trim()) ? NAMELESS : name);
 
-/** The same list, each event in its own place. All but those of such a call are the very objects that came. */
-export function withoutRunCommands(events: readonly RunEvent[]): readonly RunEvent[] {
+/** The same list, each event in its own place. All but those of such a call are the very objects that came. `runtime`: the turn's, as its row has it. */
+export function withoutRunCommands(events: readonly RunEvent[], runtime?: string | null): readonly RunEvent[] {
+  const titles = titlesItself(runtime);
   // Each step by id: is it one of these? And those without an end, oldest first, with the name of any other tool.
   const mine = new Map<string, boolean>(), open = new Map<string, string | null>();
   let some = false;
@@ -79,9 +79,9 @@ export function withoutRunCommands(events: readonly RunEvent[]): readonly RunEve
       const g = guard(e.name, e.summary), key = id ?? `#${i}`;
       mine.set(key, !!g);
       if (g || isSound(raw)) open.set(key, g ? null : e.name);           // the fold never opens a broken one
-      if (!g && titled(e.name, e.detail) && !(id && shell.has(id))) {
+      if (!g && titles && hasCommand(e.detail) && !(id && shell.has(id))) {
         some = true;
-        return { type: "tool", ...(id ? { id } : {}), name: titleOnly(e.name, e.detail as string), summary: UNCLEAR };
+        return { type: "tool", ...(id ? { id } : {}), name: titleOnly(e.name, e.detail), summary: UNCLEAR };
       }
       if (!g) return raw;
       some = true;
@@ -102,9 +102,9 @@ export function withoutRunCommands(events: readonly RunEvent[]): readonly RunEve
         const waits = [...open.values()];
         if (waits.includes(null) && !waits.includes(e.tool_name as string)) g = { name: NAMELESS, sure: false };
         // The card that waits says it all (it is another list); this is the record of it.
-        else if (typeof e.cmd === "object" && e.cmd !== null) {              // only a command has it (askcmd.py fields)
+        else if (titles && typeof e.cmd === "object" && e.cmd !== null) {    // only a command has it (askcmd.py fields)
           const command = typeof e.detail === "string" ? e.detail.trim() : said ?? "";
-          if (titled(e.tool_name, command) && !known.has(command)) g = { name: titleOnly(e.tool_name as string, command), sure: false };
+          if (hasCommand(command) && !known.has(command)) g = { name: titleOnly(String(e.tool_name ?? ""), command), sure: false };
         }
       }
       if (!g) return raw;
