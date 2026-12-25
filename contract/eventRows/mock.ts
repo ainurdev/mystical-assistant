@@ -45,11 +45,18 @@ export const UNNAMED: RunEvent[] = [
   // The approval of a call that waits, under a title of its own.
   { type: "tool", id: "u5", name: "run_project", summary: "run_project" }, { type: "permission", request_id: "acp-2", tool_name: "Serve PRIVATE-RUN", summary: "PRIVATE-RUN" }, { type: "tool_done", id: "u5", is_error: true },
 ];
+/** Work in the background with a mark in every text: a named one, one named by its command, a monitor, an end without a start, and an id that came back. */
+export const BACKGROUND: RunEvent[] = [
+  { type: "background", id: "w1", state: "running", kind: "command", text: "PRIVATE-BG name", command: "SHOP_PASS=PRIVATE-BG serve /srv/PRIVATE-BG" }, { type: "background", id: "w2", state: "running", kind: "monitor", text: "PRIVATE-BG watch", command: "PRIVATE-BG watch" },
+  { type: "background_set", id: "w1", notify: true }, { type: "background_set", cap: 1200 }, { type: "background_done", id: "w1", state: "failed", text: "PRIVATE-BG: no such file /srv/PRIVATE-BG" },
+  { type: "background_done", id: "gone", state: "expired", text: "PRIVATE-BG" }, { type: "background", id: "w3", state: "running", kind: "command", text: "PRIVATE-BG", command: "PRIVATE-BG" },
+  { type: "background", id: "w3", state: "running", kind: "command", text: "PRIVATE-BG", command: "PRIVATE-BG two" }, { type: "background_done", id: "w3", state: "completed", text: "PRIVATE-BG" },
+];
 
 export const TURNS: { prompt: string; events: RunEvent[] }[] = [
   { prompt: "Make a plan and round the total once", events: [S.proposal, { type: "permission_resolved", request_id: "req-plan", behavior: "allow" }, S.plan, text("I'll start with the rules."), ...step("a1", "Bash", "npm test", "ok"), S.plan_later, S.checks_failed, S.checks_known, S.checks, S.report_kept, S.offer, said("The total is rounded once.")] },
   { prompt: "Let two helpers look at it", events: [S.delegation, S.merge_conflict, S.merge, { type: "steer", text: "⇄ Rules reports back. It comes from another agent, not from the user.\n\nThree rules round by themselves.\nThe rest don't." }, S.butler_started, S.butler_held, S.butler_answered, S.butler_failed, said("Both are done.")] },
-  { prompt: "Build it in the background", events: [S.background, S.background_notify, S.retry, { ...S.retry, attempt: 2 }, S.background_failed, S.rule_blocked, S.rule_ask, S.secret, S.secret_given, S.checks_code, S.computer, S.computer_stopped, S.divider, S.switch, said("The build failed.")] },
+  { prompt: "Build it in the background", events: [S.background, S.background_notify, S.retry, { ...S.retry, attempt: 2 }, S.background_failed, S.rule_blocked, S.rule_ask, S.secret, S.secret_given, S.checks_code, S.computer, S.computer_stopped, S.divider, S.switch, ...BACKGROUND, said("The build failed.")] },
   { prompt: "Show me what you have", events: [S.figure, S.data, S.design, S.browser, S.browser_mode, S.spinoffs, S.recommendations, S.report, ...RUNS, ...RUN_PROJECTS, ...UNNAMED, said("That is all of it.")] },
   { prompt: "Go on after the restart", events: [S.resume, S.background, S.ratelimit, { type: "error", message: "The usage limit was reached." }] },
 ];

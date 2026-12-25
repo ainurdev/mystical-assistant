@@ -105,6 +105,14 @@ The price: a harmless call in one of these forms loses its words too, on the pho
 
 **What can't be told apart.** An ACP agent's event has a title, an id and the command, and neither its server, its real tool name nor its kind. So a dev server started under a title like "Start the app" reads the same as a shell command of that title, and both are shown. So is an approval with such a title when no guarded call is open. To close that the desktop has to record the tool's real name. Hiding every titled ACP call would hide all of such an agent's shell work, so that isn't done. The command as an agent writes it in an answer or gives to Bash is shown as well.
 
+## Work in the background
+
+A row says "Background command 2" or "Background monitor 2", how it stands, how it ended, whether the agent hears of it, and how long the turn waits. It never has the command, the agent's name for it, or the words of its end, and there is nothing to open. The number is #94's own (`commandsOf`), so its page and this row agree.
+
+#94 needs none of those words from here: `refOf` takes `row.key`, `row.turn` and the event. Its `wiring.patch` (`b19b670b`) makes `background` a slot in `shared/eventRows/rows.ts` and hands the event over. **Apply this folder's patch first, then #94's.** Those two lines of `rows.ts` are its to change, so they aren't changed here. Without it the row carries no event at all. Its button is labelled with the agent's name for the command where that is plain words (`nameOf`); that is #94's choice and not in this row.
+
+The Bash or Monitor step that started the command is a step like any other, and still shows it in the Work row.
+
 ## A limit in the past, and one to act on
 
 `limit` is the record that a turn met a limit. It has no button and says nothing about now. #90's `ChatLimit` reads the desktop and stands above the composer. Don't put it in the `limit` slot: an old record would then offer an answer to a newer wait.
@@ -145,7 +153,7 @@ The price: a harmless call in one of these forms loses its words too, on the pho
 | Gap | Owner |
 | --- | --- |
 | A whole report when the event has no `snapshot` (`GET chat-report`) | #62, a new client method |
-| Stop and "tell the agent" on a background command | #62 with #66's session, as a guarded write |
+| Stop and "tell the agent" on a background command | #94, in the `background` slot that its patch adds |
 | Answering a plan, a key or any other live card | #66 and #86. A row here never answers |
 | The whole command in the record of an answered approval | #66 and #86 |
 | Pictures under steps | #85 |
@@ -175,7 +183,7 @@ None of this was run on a device. With the patch applied and the mock on, in Stu
 1. "Records of every kind": no line says "Not shown on the phone yet". Open a check, a plan and a report. Markup is words, and nothing is loaded.
 2. "Records, a long history": scroll far up, open a report, scroll away and back. It is still open. Then go to the newest message.
 3. "Records that make no sense": it opens. "Show more" adds to a long text without a stall.
-4. Send `records`: the background command's row changes where it stands.
+4. Send `records`: the background command's row changes where it stands. `PRIVATE-BG` is nowhere in "Records of every kind".
 5. Send `unfinished`: rows without an end say that it isn't known, and none says it went well.
 6. While `records` runs: Home, wait, come back. Then lose the desktop, and lower its access: the rows follow the chat and none stays behind.
 7. Search for a word that is only in a record, and jump to it.

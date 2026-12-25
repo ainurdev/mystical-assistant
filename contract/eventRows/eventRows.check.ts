@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { RunEvent } from "../../shared/node/index.ts";
 import { keyAt, opens, readEvents, stepExtra, textOf, withoutRunCommands, type EventRow } from "../../shared/eventRows/index.ts";
-import { ODD, RUNS, TURNS } from "./mock.ts";
+import { BACKGROUND, ODD, RUNS, TURNS } from "./mock.ts";
 import { FIELDS, SAMPLES as S } from "./samples.gen.ts";
 
 const rows = (events: unknown[], live = false): EventRow[] => [...readEvents("t", events as RunEvent[], { live }).values()].flatMap((r) => ("row" in r ? [r.row] : []));
@@ -103,6 +103,24 @@ test("a Run keeps that it was asked, and loses its command, its output and any w
   assert.ok(!JSON.stringify(bare).includes("PRIVATE"));
   const lost = only({ type: "tool_done", id: "gone", output: "PRIVATE", stat: "PRIVATE" });
   assert.ok(!JSON.stringify(lost).includes("PRIVATE") && !opens(lost) && !textOf(lost, true).includes("PRIVATE"));
+});
+
+test("work in the background says which, how it stands and how it ended, and none of its words", () => {
+  const list = JSON.parse(JSON.stringify(BACKGROUND)) as RunEvent[], before = JSON.stringify(list);
+  for (let n = 1; n <= list.length; n++) for (const live of [true, false]) for (const r of rows(list.slice(0, n), live)) {
+    const { event: _, ...shown } = r;
+    assert.ok(!/PRIVATE|SHOP_PASS|srv|no such/.test(JSON.stringify(shown) + textOf(r) + textOf(r, true)));
+    assert.ok(!opens(r) && !r.items && !r.parts && !r.tease, "there is nothing to open");
+  }
+  assert.equal(JSON.stringify(list), before);
+  const all = (live: boolean) => rows(list, live).map((r) => [r.key, r.title, r.word, r.note]);
+  const same = [["t:0", "Background command 1", "Failed", undefined]], rest = [["t:3", "Waits up to 20 min for work in the background", undefined, undefined], ["t:5", "Work in the background", "Stopped", "The wait for it ran out."],
+    ["t:6", "Background command 3", "End not recorded", "Its number was given to a newer one."], ["t:7", "Background command 4", "Finished", undefined]];
+  assert.deepEqual(all(true), [...same, ["t:1", "Background monitor 2", "Running", undefined], ...rest]);
+  assert.deepEqual(all(false), [...same, ["t:1", "Background monitor 2", "End not recorded", "The turn is over, and nothing says how this went."], ...rest]);
+  assert.match(rows(list.slice(0, 3), true)[0]?.note ?? "", /hears of it/);
+  // One without an id can't be ended, so it isn't left running when the turn is over.
+  assert.deepEqual(says(only({ type: "background", text: "PRIVATE" })).slice(0, 3), ["unknown", "End not recorded", "Background command"]);
 });
 
 test("missing, odd and huge events are a row each and never an error", () => {

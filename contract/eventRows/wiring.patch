@@ -208,7 +208,7 @@ diff --git a/contract/eventRows/session.check.ts b/contract/eventRows/session.ch
 new file mode 100644
 --- /dev/null
 +++ b/contract/eventRows/session.check.ts
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,113 @@
 +/** The rows inside the chat's own fold. It needs wiring.patch, so it comes with it. */
 +import assert from "node:assert/strict";
 +import { test } from "node:test";
@@ -216,7 +216,7 @@ new file mode 100644
 +import { asking } from "../../shared/sessions/card.ts";
 +import { foldTurn, joinLive, keepSame } from "../../shared/sessions/fold.ts";
 +import { textOf, withoutRunCommands } from "../../shared/eventRows/index.ts";
-+import { ODD, RUN_PROJECTS, RUNS, TURNS, UNNAMED } from "./mock.ts";
++import { BACKGROUND, ODD, RUN_PROJECTS, RUNS, TURNS, UNNAMED } from "./mock.ts";
 +import { SAMPLES as S } from "./samples.gen.ts";
 +
 +const turn = { id: "t", prompt: "Go", started: 0, sent_by: null };
@@ -297,6 +297,19 @@ new file mode 100644
 +  for (const kept of ["tool=server_logs", "after run_project", "40 lines", "tool=list_issues", "no such team", "mcp__other__run_project", "id=4", "npm test -- --all", "all passed", "Allowed: npm test", "Asked for approval: old.txt", "I started it with run_project."]) assert.ok(all.includes(kept), kept);
 +  const safe = withoutRunCommands(events);
 +  assert.deepEqual(events.flatMap((e, i) => (safe[i] === e ? [] : [i])), [7, 11], "only the call itself was replaced");
++});
++
++test("work in the background: its words are in no row of the chat, and each row leads to its own event", () => {
++  const events = freeze(JSON.parse(JSON.stringify([...BACKGROUND, { type: "tool", id: "b", name: "Bash", summary: "npm test" }])) as RunEvent[]);
++  for (const live of [true, false]) {
++    const rows = foldTurn(turn, joinLive(events.slice(0, 4), events), { live });
++    assert.ok(!/PRIVATE|SHOP_PASS/.test(JSON.stringify(rows, (k, v: unknown) => (k === "event" ? undefined : v))));
++    assert.ok(words(rows).includes("npm test"));
++    const kept = rows.flatMap((r) => (r.k === "event" && /^Background/.test(r.row.title) ? [events[Number(r.key.split(":")[1])]] : []));
++    assert.deepEqual(kept, [0, 1, 6, 7].map((i) => events[i]));
++    // Only an owner of the row gets the event, and then it is the very one.
++    for (const r of rows) if (r.k === "event" && r.row.event) assert.equal(r.row.event, events[Number(r.key.split(":")[1])]);
++  }
 +});
 +
 +test("a design, a view and a picture reach their owner as the object that came, also after more has come", () => {

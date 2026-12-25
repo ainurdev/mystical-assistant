@@ -11,6 +11,8 @@
  * - Fields are named one by one. An event is never shown as it came, and one that isn't known gives
  *   its name only: a newer desktop may put anything in it.
  * - What isn't recorded isn't made up. No word on how something ended is "unknown", never done.
+ * - Work in the background is told by its kind and number. The command, what the agent called it (Claude Code
+ *   puts the command there when it has no name) and the words of its end stay out: each can hold a key or a path.
  * - A rule's `why` stays out. It holds the command that was stopped, or a path somebody protects.
  */
 import type { RunEvent } from "../node/index.ts";
@@ -228,7 +230,7 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
   const out = new Map<number, Read>();
   const steps = new Map<string, "open" | "over">();     // tool ids, as the fold keeps them
   const tasks = new Map<string, EventRow>(), asks = new Map<string, EventRow>();
-  let tries: { row: EventRow; n: number; e: Fields } | null = null, driving: EventRow | null = null, before = "", odd: { row: EventRow; n: number } | null = null;
+  let started = 0, tries: { row: EventRow; n: number; e: Fields } | null = null, driving: EventRow | null = null, before = "", odd: { row: EventRow; n: number } | null = null;
 
   const put = (i: number, d: Draft): EventRow => {
     const row: EventRow = { key: `${turn}:${i}`, turn, ...d, ...(isSlot(d.kind) ? { event: events[i]! } : {}) };
@@ -237,6 +239,8 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
     return row;
   };
   const set = (row: EventRow, outcome: Outcome, word: string, note?: string) => { row.outcome = outcome; row.word = word; if (note) row.note = note; };
+
+  const lost = (row: EventRow, note: string) => set(row, "unknown", "End not recorded", note);
 
   const one = (e: Fields, type: string, i: number): void => {
     const id = idOf(e.id);
@@ -250,21 +254,20 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
         return;
       }
       case "background": {
-        const text = line(e.text, 200), kept = part(e.command, "Command", { mono: true });
-        const row = put(i, { kind: "background", outcome: "running", word: "Running", title: e.kind === "monitor" ? "Watching in the background" : "Command in the background",
-          ...(text ? { items: [{ text }] } : {}), ...(kept.length ? { parts: kept } : {}) });
-        if (id) tasks.set(id, row);
+        // #94 counts the same ones (commandsOf): its page and this row give a command the same number.
+        const n = id && /^[A-Za-z0-9._-]{1,128}$/.test(id) ? ` ${++started}` : "", key = id ?? `#${i}`, had = tasks.get(key);
+        if (had?.outcome === "running") lost(had, "Its number was given to a newer one.");
+        tasks.set(key, put(i, { kind: "background", outcome: "running", word: "Running", title: `Background ${e.kind === "monitor" ? "monitor" : "command"}${n}` }));
         return;
       }
       case "background_done": {
-        const end = str(e.state) && Object.hasOwn(ENDS, e.state) ? ENDS[e.state]! : (["unknown", "Ended", "How it ended isn't known to this app."] as const), text = line(e.text, 300);
+        const end = str(e.state) && Object.hasOwn(ENDS, e.state) ? ENDS[e.state]! : (["unknown", "Ended", "How it ended isn't known to this app."] as const);
         const had = id ? tasks.get(id) : undefined;
         const row = had ?? put(i, { kind: "background", outcome: "none", title: "Work in the background" });
         if (had) out.set(i, { into: had.key });
         if (id) tasks.set(id, row);                      // a second word on the same end goes there too
         delete row.note;                                // "The agent hears of it" was for the wait
         set(row, end[0], end[1], end[2]);
-        if (text && !row.items?.some((x) => x.text === text)) row.items = [...(row.items ?? []).slice(0, 1), { text, ...(end[0] === "failed" ? { mark: "bad" as const } : {}) }];
         return;
       }
       case "background_set": {
@@ -358,7 +361,7 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
   }
   if (!o.live) {
     if (drove) { drove.outcome = "none"; drove.title = "Used the desktop"; delete drove.word; }
-    for (const r of tasks.values()) if (r.outcome === "running") set(r, "unknown", "End not recorded", "The turn is over, and nothing says how this went.");
+    for (const r of tasks.values()) if (r.outcome === "running") lost(r, "The turn is over, and nothing says how this went.");
     for (const r of asks.values()) if (r.outcome === "waiting") set(r, "unknown", "No answer recorded");
   }
   return out;
