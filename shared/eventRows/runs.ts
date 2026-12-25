@@ -13,6 +13,11 @@
  * without a whole inner name before the arguments, a call or an approval without a name of its own, and an
  * ACP agent's approval while such a call waits. Any call that has a name stays as it came.
  *
+ * An ACP agent may also give a call a title in words of its own ("Start the app"), and then nothing says which
+ * tool it was until it ends: only a shell command's end has `output` (acp.py _done). Until then, and for good
+ * when it ended otherwise, such a title stands without its command. A title that is the command itself is a
+ * shell call's, and one word can't be told from a tool's name: those two stay as they came.
+ *
  * It makes new objects and changes none. A step keeps the name it came with, because #91's lastAsked goes
  * by that and sees Claude's only: "action=stop", "action=start" or no text; any other is "unclear" there.
  */
@@ -50,11 +55,22 @@ function guard(raw: unknown, summary: unknown): { name: string; sure: boolean } 
   return RUN_WORD.test(name) ? { name: RUN_PROJECT, sure: true } : null;
 }
 
+const bare = (s: string): string => s.replace(/^`+|`+$/g, "").trim();
+/** A call under a title of the agent's own, with a command that the title isn't. */
+function titled(name: unknown, command: unknown): boolean {
+  return typeof name === "string" && typeof command === "string" && /\S\s+\S/.test(name) && !!command.trim() && bare(name) !== bare(command);
+}
+/** What stands of its title: not the part that is the command. */
+const titleOnly = (name: string, command: string): string => (name.includes(command.trim()) ? NAMELESS : name);
+
 /** The same list, each event in its own place. All but those of such a call are the very objects that came. */
 export function withoutRunCommands(events: readonly RunEvent[]): readonly RunEvent[] {
   // Each step by id: is it one of these? And those without an end, oldest first, with the name of any other tool.
   const mine = new Map<string, boolean>(), open = new Map<string, string | null>();
   let some = false;
+  const shell = new Set<string>(), known = new Set<string>();                // ended with output: ids, and the commands
+  for (const raw of events) { const e = raw as Record<string, unknown> | null; if (e?.type === "tool_done" && typeof e.id === "string" && typeof e.output === "string") shell.add(e.id); }
+  for (const raw of events) { const e = raw as Record<string, unknown> | null; if (e?.type === "tool" && typeof e.id === "string" && shell.has(e.id) && typeof e.detail === "string") known.add(e.detail.trim()); }
   const out = events.map((raw, i): RunEvent => {
     const e = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
     const id = typeof e.id === "string" && e.id ? e.id : undefined, said = typeof e.summary === "string" ? e.summary.trim() : null;
@@ -63,6 +79,10 @@ export function withoutRunCommands(events: readonly RunEvent[]): readonly RunEve
       const g = guard(e.name, e.summary), key = id ?? `#${i}`;
       mine.set(key, !!g);
       if (g || isSound(raw)) open.set(key, g ? null : e.name);           // the fold never opens a broken one
+      if (!g && titled(e.name, e.detail) && !(id && shell.has(id))) {
+        some = true;
+        return { type: "tool", ...(id ? { id } : {}), name: titleOnly(e.name, e.detail as string), summary: UNCLEAR };
+      }
       if (!g) return raw;
       some = true;
       return { type: "tool", ...(id ? { id } : {}), name: g.name, summary: !g.sure ? UNCLEAR : plain && !e.detail ? said : HIDDEN };
@@ -81,6 +101,11 @@ export function withoutRunCommands(events: readonly RunEvent[]): readonly RunEve
       if (!g && typeof e.request_id === "string" && e.request_id.startsWith("acp-")) {
         const waits = [...open.values()];
         if (waits.includes(null) && !waits.includes(e.tool_name as string)) g = { name: NAMELESS, sure: false };
+        // The card that waits says it all (it is another list); this is the record of it.
+        else if (typeof e.cmd === "object" && e.cmd !== null) {              // only a command has it (askcmd.py fields)
+          const command = typeof e.detail === "string" ? e.detail.trim() : said ?? "";
+          if (titled(e.tool_name, command) && !known.has(command)) g = { name: titleOnly(e.tool_name as string, command), sure: false };
+        }
       }
       if (!g) return raw;
       some = true;
