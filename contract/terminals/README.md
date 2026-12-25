@@ -18,11 +18,12 @@ tsc -p contract/terminals/tsconfig.json
 const client = createTerminalsClient(link, nodeId, streams);   // streams: TerminalStreams, or null
 
 detail: (tab, at) => tab === "terminals" && at.machine && at.project
-  ? <TerminalsDetail client={client} machine={at.machine} project={at.project} folder={row?.cwd ?? null} /> : null
+  ? <TerminalsDetail client={client} machine={at.machine} project={at.project} folder={row?.cwd ?? null} shield={shield} /> : null
 ```
 
 - `folder` is the chat row's `cwd`, as the desktop sent it. Never work it out from a branch or a project. With `null` nothing can be opened in the project; the home folder still can.
 - Pass `link` as it is. The client sends the exact folder itself.
+- `shield` is the one pairing uses (`mobile/src/shell/shield.ts`). It hides the screen from screenshots and the app switcher while a protected line is open. Without it the line works, but unshielded.
 - The tab has to be let through in the shell's list of tabs: `terminals` is there but filtered out.
 - No new dependency. The panel uses #62's sidebar controls and themes, `react-native-svg` and `react-native-safe-area-context`.
 - A release check that looks for leaked mocks can look for `createTerminalsDemo` and `addTerminals`.
@@ -32,7 +33,8 @@ detail: (tab, at) => tab === "terminals" && at.machine && at.project
 | `TerminalsDetail` | The tab: the chat's folder, New, the list, a creation nobody answered |
 | `TerminalPage` | One terminal over the whole phone |
 | `Grid` | The rows, the colours, and how many letters fit |
-| `Keys` | The key row and the field |
+| `Keys` | The key row, and typing by line or by key |
+| `Protected` | One line as dots, for a password |
 | `parts` | Reading, notes, and the question before ending one |
 
 ## The native part
@@ -55,14 +57,62 @@ One rule matters to people at the desktop: it writes to each window of a termina
 
 - Looking opens nothing. `create` and `close` take `{ confirmed: true }` and leave once, for one tap.
 - A `Checkout` is one desktop, project, folder and branch, found in the desktop's own list and looked up again right before `create`. If it went or changed branch, nothing is opened, and nothing elsewhere.
-- At 89bc66d1 a branch without a worktree opens **in the main checkout, with ok**. So `create` always sends `cwd_rel`, which gives that folder or a 400. The answer's folder and the checkout are checked after it. If they don't match, the terminal is shown with a warning and takes no keys until the person goes on or ends it.
-- No answer to `create` means it may be open. Nothing is asked again. A person looks at what is new there, opens or ends it, and says so. Until then that desktop's New is off.
-- No answer to `close` means look at the list.
+- At 89bc66d1 a branch without a worktree opens **in the main checkout, with ok**. So `create` always sends `cwd_rel`, which gives that folder or a 400. See "Where a new one starts".
+- No answer to `create` means it may be open. Nothing is asked again. A person looks at what is new there, wherever it started, opens or ends it, and says so. Until then that desktop's New is off.
 - Keys leave only while the terminal is live. Nothing is kept for later. Keys that went out just before a drop are never repeated; the page says to look first.
 - A lost link is not an ended shell. Only the desktop's 4001 says ended, and only 4004 says gone. A drop is tried again 6 times; a refusal, a removed phone or another machine's answer is not.
 - Leaving, Back, the background and unmounting let go of a terminal. The shell goes on.
 - Two terminals with one title get the start of their id behind it.
 - Output is only drawn. Titles, links, clipboard writes and text direction marks are dropped, and questions from a program get no answer. 2,000 rows are kept.
+
+## Where a new one starts
+
+**Before anything is asked for:** which desktop answers and this phone's level; the list of terminals; and that the desktop's own list of the project's checkouts has exactly this folder, once, on the same branch as when it was picked. Anything else, or no answer, and no request to open leaves.
+
+**What the desktop does with `cwd_rel`:** it follows links, and wants a folder that is there, inside the places Mystical may work. Else 400, and nothing starts. It doesn't compare the folder with the project or the branch: those are labels on the terminal. If the folder goes in the last moment, the shell starts in the desktop service's own folder, and the answer still names the one asked for.
+
+**After it:** the answer's folder, the checkout again, and where the new shell is by the list (`where`).
+
+| What happened | What a person sees |
+|---|---|
+| The folder is gone, or on another branch, before the request | The reason. Nothing opened |
+| Gone when the desktop looks | The reason. Nothing opened |
+| It is a link out of the workspace | The same |
+| It is a link to another folder in the workspace | Opened there. A warning with that folder |
+| It changed branch while it opened | Opened. A warning with the branch |
+| The shell couldn't enter it | Opened elsewhere. A warning with where |
+| The look after it failed | Opened. A warning that it couldn't be checked |
+
+With a warning the page doesn't attach: nothing is shown, no key goes. It gives the start of the terminal's id and its folder. Go on here, leave it, or end just that one. Nothing is asked for again.
+
+When the answer to `create` was lost as well, `look` lists all that is new and that no other device is named for, also in other folders, marked as such. At `work` these are this phone's own. With full access one may be the desktop's own: compare the folder and the time, and leave it alone when in doubt.
+
+Not seen: a folder that was removed and made again by hand, as long as git still lists it; and on a desktop that can't say where a shell is, `where` is only the folder it was started with.
+
+## Ending one
+
+The question needs a look that worked: it names the program, the folder and the start of the id as they are then. The request goes to that desktop, for that id, once. A client of another desktop refuses it, also when the ids are the same.
+
+The desktop decides, by the signature, at that moment. At `run` it answers 403. At `work` a phone ends only what it opened; for any other id, and for one that ended, it says "no such terminal", and nothing ends. The two can't be told apart, and the page says so. No answer means unknown: only looking again is offered.
+
+## Something private
+
+A phone app can't promise that a password stays private. This is who gets what:
+
+| | Line | Keys | Protected |
+|---|---|---|---|
+| This app shows it | yes | no, but up to 40 letters are in the field, where the phone's services can read them | as dots |
+| This app keeps it | until sent, or the page or this way of typing is left | until Enter, a key of the row, 40 letters, or as in Protected | until Send, or the field, page, app or connection is left |
+| Leaves | with Send or Enter | with each letter | with Send, to what was shown |
+
+- **The app** logs none of it, stores none of it, announces none of it, asks for no suggestions and no autofill, and never reads the clipboard. It can't wipe a text from memory: it only lets go of it.
+- **The phone** may show the last letter for a moment, and read letters or dots out. That is the person's setting, and the app leaves it alone.
+- **The keyboard** gets every letter. It is told not to suggest or learn, and may not listen. A paste stays on the clipboard.
+- **The program at the desktop** decides whether it shows what it gets. What it shows is kept there (256 KB) and is seen by every window of that terminal. At a shell's own prompt a password is shown, run, and may go into its history.
+
+So Keys says this before its first letter. Protected names the program, folder and desktop it goes to, says when that is a shell at its prompt, and reads it again after Send. If the program, the folder or the connection isn't as shown, or another window came, nothing leaves. What stays open: the program can change in the moment between that and the letters' arrival, and behind `ssh` or `tmux` only that name is seen.
+
+**Never use a real password with the mock.** Its terminals remember every key.
 
 ## The mock
 
@@ -74,14 +124,16 @@ const made = addTerminals(world);
 const studio = made.terminals.get(IDS.studio)!;
 studio.openThere({ path, project, branch });     // someone opens one at the desktop
 studio.removePlace("/shop", "wt/checkout");      // the worktree goes
-studio.before("terminals", () => { … });         // a race, right before the answer
+studio.before("POST terminals", () => { … });    // a race, right before the answer
+studio.links.set(rel, "/home/you/work/shop");    // the checkout's folder is a link now
+studio.strays = "/srv/bridge";                   // the next shell can't enter its folder
 studio.drop();                                   // every live link goes, the shells don't
 world.lose("reply");                             // it is done, its answer doesn't come
 made.dropOnKeys("after");                        // the link goes right after the next keys
 [...studio.all.values()][0]!.keys                // every message of keys that arrived
 ```
 
-The pretend shell knows `help`, `ls`, `colors`, `long`, `wide`, `wait`, `full`, `tricks` and `exit`. It runs nothing.
+The pretend shell knows `help`, `ls`, `colors`, `long`, `wide`, `wait`, `full`, `ask`, `tricks` and `exit`. `ask` takes a line without showing it, as `sudo` does. It runs nothing.
 
 When `addProjects` or `addFiles` ran first, the worktrees are theirs: remove or switch them there.
 
@@ -102,12 +154,17 @@ Demo folder: `/home/you/work/.worktrees/shop/wt-checkout` on Studio, project `/s
 11. **Access.** Give the phone Run while a terminal shows: it is cut, then refused, with the reason. Laptop (work) doesn't list what is open there by others.
 12. **No native part.** Pass `null` for streams: the banner, New off, rows don't open, End works.
 13. **Inert.** `tricks` prints `a word back done`: no link, no new title, no clipboard.
+14. **Keys asks first.** Switch Line to Keys: the warning comes before the field. Then type quickly, with Enter and a letter right after it: `keys` holds each letter once. On an iPhone check Backspace in an empty field; the row has one too.
+15. **Protected.** Send `ask`, then switch to Protected. It names sudo, the folder and Studio. Send made-up words: `keys` holds them once, and neither the field nor the output shows them. At the prompt it says that nothing asks, and the button says so too. No suggestions above the keyboard, and with the shield no screenshot.
+16. **It lets go.** Type made-up words in Protected, then each of: Home and back, the app switcher, Back, Line, `studio.drop()`, End… and Keep it. The field is empty every time, and `keys` has none of them. In Keys, the field is empty too.
+17. **Somewhere else.** Set `links`, then `strays`, before New. The page warns, `opens` stays empty, and typing isn't offered. Go on here attaches. End it… ends that one only. With `world.lose("reply", …)` as well, Look now lists it as not in the folder you asked for.
+18. **Reading out loud.** With TalkBack and VoiceOver, and made-up words only: the names of the three ways, the warning, and what each field says by itself. Don't change a person's own settings for it.
+19. **Small screens.** Protected at the largest text size with the keyboard open: the output keeps a few rows and the rest scrolls.
 
 ## Not covered
 
 - The screen isn't a whole xterm: rows don't fold again when the width changes, joined emoji take their parts' width, and there is no mouse, no picture and no paste mode. Programs that ask the terminal something get no answer and may wait a moment.
 - Lines longer than 4,000 characters aren't sent.
-- A password typed in Keys isn't shown in the field, but a screen reader may still say its letters, and the keyboard app sees them.
-- When the shell can't enter the folder after all, the desktop starts it elsewhere without saying so. The place in the page's title comes from the list and shows it.
+- Privacy from the phone, its keyboard and its services: see "Something private". Android may also keep what is in a field while it puts an app away, if it does so before the field is emptied.
 - If the projects folder is itself a link, the folder in the answer can be written differently and give a needless warning.
 - For a phone with full access the list can't say which phone opened a terminal, so a person settles a lost creation.

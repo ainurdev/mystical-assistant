@@ -7,10 +7,11 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { inTarget, nameOfCheckout, nameOfTarget, namesOf, sayProblem, type Checkout, type Target, type Terminal, type TerminalsClient } from "../../../shared/terminals/index.ts";
+import { inTarget, isAt, markOf, nameOfCheckout, nameOfTarget, namesOf, sayProblem, type Checkout, type Target, type Terminal, type TerminalsClient } from "../../../shared/terminals/index.ts";
 import { Button, Group, Icon, IconButton, Label, Tap, Txt, useLook, type Machine, type Project } from "../sidebar";
 import { guess } from "./Grid";
 import { Again, Buttons, Care, EndIt, Note, Trouble, useRead } from "./parts";
+import type { Shield } from "./Protected";
 import { BASE_SIZE, TerminalPage, type Opened } from "./TerminalPage";
 
 export interface TerminalsDetailProps {
@@ -19,6 +20,8 @@ export interface TerminalsDetailProps {
   machine: Machine; project: Project;
   /** The folder of the chat this opened from, as the desktop said it (`cwd`). Null: not known. */
   folder: string | null;
+  /** Hides the screen while a protected line is open. Without it, screenshots show its dots and what is above. */
+  shield?: Shield;
 }
 
 const EVERY_MS = 15_000;
@@ -29,7 +32,7 @@ export function TerminalsDetail(p: TerminalsDetailProps) {
   return <Panel key={JSON.stringify([p.machine.id, p.project.id, p.folder])} {...p} />;
 }
 
-function Panel({ client, machine, project, folder }: TerminalsDetailProps) {
+function Panel({ client, machine, project, folder, shield }: TerminalsDetailProps) {
   const { c, width, height, scale } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name, { streams } = client;
   const list = useRead<Terminal[]>(client.list, EVERY_MS);
   const place = useRead<Checkout>(async () => (folder === null ? { ok: false, problem: { kind: "invalid", message: `${desktop} hasn't said which folder this chat works in.` } } : client.target(project.id, folder)));
@@ -39,7 +42,7 @@ function Panel({ client, machine, project, folder }: TerminalsDetailProps) {
 
   const all = list.value ?? [], names = namesOf(all), unsettled = client.unsettled();
   const again = () => { setSaid(null); list.reload(); place.reload(); };
-  const show = (t: Terminal) => { setSaid(null); setEnding(null); setOpened({ terminal: t, name: names.get(t.id) ?? t.title, shared: t.attached > 0, doubt: null }); };
+  const show = (t: Terminal, doubt: string | null = null) => { setSaid(null); setEnding(null); setOpened({ terminal: t, name: names.get(t.id) ?? t.title, shared: t.attached > 0, doubt }); };
   const create = async (t: Target) => {
     if (busy) return;
     setBusy(true); setSaid(null); setFound(null);
@@ -64,12 +67,14 @@ function Panel({ client, machine, project, folder }: TerminalsDetailProps) {
   // The ones the question above shows are not listed twice.
   const at = place.value, asked = unsettled ? found ?? [] : [], shown = all.filter((t) => !asked.some((f) => f.id === t.id));
   const mine = at ? shown.filter((t) => inTarget(t, at)) : [], rest = shown.filter((t) => !mine.includes(t));
-  const rows = (ts: Terminal[]) => ts.map((t, i) => {
-    const name = names.get(t.id) ?? t.title, about = [t.where, t.branch && `opened on ${t.branch}`, t.by && `from ${t.by}`, t.attached > 0 && "shown in a window", `since ${since(t.created)}`].filter(Boolean).join(", ");
+  // `asked`: one that may be the lost one. Somewhere else, it says so before anything is shown or typed.
+  const rows = (ts: Terminal[], asked?: Target) => ts.map((t, i) => {
+    const astray = asked && !isAt(t, asked) ? `Its shell is in ${t.where}, which isn't the folder you asked for. It may also be somebody else's.` : null;
+    const name = names.get(t.id) ?? t.title, about = [asked && markOf(t), astray && "not in the folder you asked for", t.where, t.branch && `opened on ${t.branch}`, t.by && `from ${t.by}`, t.attached > 0 && "shown in a window", `since ${since(t.created)}`].filter(Boolean).join(", ");
     return (
       <View key={t.id} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
-          <Tap label={`${name}, ${about}`} hint={streams ? "Shows this terminal" : undefined} disabled={!streams} onPress={() => show(t)} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingLeft: 12, paddingVertical: 8 }}>
+          <Tap label={`${name}, ${about}`} hint={streams ? "Shows this terminal" : undefined} disabled={!streams} onPress={() => show(t, astray)} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingLeft: 12, paddingVertical: 8 }}>
             <Icon name="square-terminal" size={20} color={streams ? c.acc : c.txl} />
             <View style={{ flex: 1, gap: 2 }}><Txt mono w="600" size={14} color={c.txh}>{name}</Txt><Txt size={13} color={c.txd}>{about}</Txt></View>
           </Tap>
@@ -98,7 +103,7 @@ function Panel({ client, machine, project, folder }: TerminalsDetailProps) {
             {unsettled && (
               <Care title="Did it open?">
                 {found === null ? <Note say tone="care">{`${desktop} didn't answer when you asked for a terminal in the ${nameOfTarget(unsettled.target)}. It may be there. Nothing was asked again.`}</Note>
-                  : found.length ? <><Note say>New there since you asked:</Note><Group>{rows(found)}</Group></>
+                  : found.length ? <><Note say>New there since you asked. Before you end one, check its folder and time: it may be somebody else's.</Note><Group>{rows(found, unsettled.target)}</Group></>
                     : <Note say>{"Nothing new is there. A slow request can still arrive, so look once more if you aren't sure."}</Note>}
                 <Buttons>
                   <Button primary={found === null} label={busy ? "Looking…" : found === null ? "Look now" : "Look again"} disabled={busy} onPress={() => void look()} />
@@ -126,7 +131,7 @@ function Panel({ client, machine, project, folder }: TerminalsDetailProps) {
           </>
         )}
       </ScrollView>
-      {opened && streams && <TerminalPage key={opened.terminal.id} client={client} streams={streams} desktop={desktop} at={opened} name={names.get(opened.terminal.id) ?? opened.name} where={now?.where ?? opened.terminal.where} onClose={() => { setOpened(null); list.reload(); }} />}
+      {opened && streams && <TerminalPage key={`${opened.terminal.nodeId} ${opened.terminal.id}`} client={client} streams={streams} desktop={desktop} at={opened} name={names.get(opened.terminal.id) ?? opened.name} where={now?.where ?? opened.terminal.where} shield={shield} onClose={() => { setOpened(null); list.reload(); }} />}
     </View>
   );
 }

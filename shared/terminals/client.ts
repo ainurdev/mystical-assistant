@@ -5,7 +5,8 @@
  * Nothing here makes a terminal but `create`, and that takes a `Target`: a folder the desktop just
  * listed as a checkout of the project. The folder itself is sent, not only its branch, because a
  * desktop asked for a branch whose worktree is gone opens in the main checkout and says ok. The
- * answer has to name the same folder, and the checkout is looked at once more after it.
+ * answer has to name the same folder, and after it the checkout is looked at once more, and where the
+ * new shell really is: a desktop that can't enter the folder starts it somewhere else and says ok.
  *
  * Every write leaves once. A lost answer to `create` leaves an `Unsettled`: until a person looked at
  * what the desktop lists now, this desktop gets no other `create`. The list can't say which terminal
@@ -67,7 +68,10 @@ export interface TerminalsClient {
   /** One tap, one terminal. */
   create(target: Target, size: Size, sure: { confirmed: true }): Promise<TerminalResult<Made>>;
   unsettled(): Unsettled | null;
-  /** What came up in that place since. An empty list isn't proof: a slow request may still arrive. */
+  /**
+   * What is new there since, wherever it started: `isAt` says whether that is the place asked for. It
+   * may be somebody else's. An empty list isn't proof either: a slow request may still arrive.
+   */
   look(): Promise<TerminalResult<Terminal[]>>;
   /** A person looked. `create` works again. */
   settle(): void;
@@ -81,6 +85,11 @@ export const sameTarget = (a: Target, b: Target): boolean =>
   a.nodeId === b.nodeId && (a.k === "home" ? b.k === "home" : b.k === "checkout" && a.project === b.project && a.path === b.path && a.branch === b.branch);
 /** Whether it was opened for this place. Where its shell went since is `where`. */
 export const inTarget = (t: Terminal, at: Target): boolean => t.nodeId === at.nodeId && (at.k === "home" ? t.home : !t.home && t.cwd === at.path);
+
+/** Whether a path as a list shows it (~ for home) is this folder. */
+const isPath = (where: string, path: string): boolean => (where.startsWith("~/") ? path.endsWith(where.slice(1)) : where === path);
+/** Whether its shell is in this place now, and was opened for it. */
+export const isAt = (t: Terminal, at: Target): boolean => inTarget(t, at) && (at.k === "home" ? t.where === "~" : isPath(t.where, at.path));
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const no = (problem: TerminalProblem): { ok: false; problem: TerminalProblem } => ({ ok: false, problem });
@@ -129,7 +138,8 @@ export function createTerminalsClient(link: NodeLink, nodeId: string, streams: T
     const got = await ask<CheckoutsWire>("GET", `git/worktrees?project=${encodeURIComponent(project)}`, (b) => Array.isArray(b.worktrees));
     if (!got.ok) return got.problem.kind === "invalid" ? no({ kind: "moved", message: "That project isn't there any more." }) : got;
     if (!got.value.worktrees.length) return no({ kind: "declined", message: "That desktop lists no checkouts for this project. It has no git, or git didn't answer. So this folder can't be checked." });
-    const w = got.value.worktrees.find((x) => x.path === folder);
+    const [w, twin] = got.value.worktrees.filter((x) => x.path === folder);
+    if (twin) return no({ kind: "declined", message: "That desktop lists this folder twice, so it isn't sure which checkout it is." });
     if (!w) return no({ kind: "moved", message: `${folder} isn't one of this project's checkouts now. It may have been removed.` });
     if (!w.rel) return no({ kind: "declined", message: "That desktop doesn't let this phone work in that folder." });
     return { ok: true, value: { k: "checkout", nodeId, project, path: w.path, rel: w.rel, branch: w.detached || !w.branch ? null : w.branch, main: w.is_main } };
@@ -167,6 +177,12 @@ export function createTerminalsClient(link: NodeLink, nodeId: string, streams: T
       const after = await off(t);
       if (after) doubt = after.problem.kind === "moved" ? `The checkout changed while this opened. ${after.problem.message}` : "The checkout couldn't be looked at again after this opened.";
     }
+    if (!doubt) {
+      const now = await list(), row = now.ok ? now.value.find((x) => x.id === m.id) : undefined;
+      if (had.value.some((x) => x.id === m.id)) doubt = "It was there before you asked, so it isn't a new one.";
+      else if (!row) doubt = "It couldn't be found in that desktop's list after this opened.";
+      else if (!isAt(row, t)) doubt = `Its shell is in ${row.where}, which isn't the folder you asked for.`;
+    }
     return { ok: true, value: { id: m.id, shell: m.shell || "shell", cwd: m.cwd, doubt } };
   }
 
@@ -185,7 +201,7 @@ export function createTerminalsClient(link: NodeLink, nodeId: string, streams: T
     async look() {
       const was = open, got = await list();
       if (!got.ok || !was) return got.ok ? { ok: true, value: [] } : got;
-      return { ok: true, value: got.value.filter((t) => !was.before.includes(t.id) && !t.by && inTarget(t, was.target)) };
+      return { ok: true, value: got.value.filter((t) => !was.before.includes(t.id) && !t.by) };
     },
     settle() { set(null); },
     async close(t, sure) {

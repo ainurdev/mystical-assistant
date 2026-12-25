@@ -30,7 +30,7 @@ export const checkoutAt = (project: string, branch: string, main = false): MockC
 };
 
 /** What a pretend shell understands. */
-export const WORDS = ["help", "ls", "colors", "long", "wide", "wait", "full", "tricks", "exit"] as const;
+export const WORDS = ["help", "ls", "colors", "long", "wide", "wait", "full", "ask", "tricks", "exit"] as const;
 const ESC = "\x1b", CRLF = "\r\n";
 const enc = (s: string): Uint8Array => {
   const out: number[] = [];
@@ -53,7 +53,7 @@ export class MockTerminal {
   kept: number[] = [];
   started = false;
   private typed = "";
-  private busy: "wait" | "full" | null = null;
+  private busy: "wait" | "full" | "ask" | null = null;
   constructor(wire: TerminalWire, owner: string) { this.wire = wire; this.owner = owner; }
 
   private get prompt(): string { return `${ESC}[36m${this.wire.where}${ESC}[0m $ `; }
@@ -69,6 +69,8 @@ export class MockTerminal {
     const text = dec(bytes);
     this.keys.push(text);
     if (this.busy === "full") { if (text === "q") { this.busy = null; this.wire.title = this.wire.shell; this.print(`${ESC}[?1l${ESC}[?1049l${this.prompt}`); } else this.print(`${ESC}[2;1H${ESC}[Kkey ${JSON.stringify(text)}`); return; }
+    // As a password prompt does: nothing comes back, and nothing of it is said. Never type a real one.
+    if (this.busy === "ask" && text !== "\x03") { if (text.endsWith("\r")) { this.busy = null; this.wire.title = this.wire.shell; this.print(`${CRLF}Taken, and not shown.${CRLF}${this.prompt}`); } return; }
     for (const c of text) {
       if (c === "\x03") { this.busy = null; this.wire.title = this.wire.shell; this.typed = ""; this.print(`^C${CRLF}${this.prompt}`); }
       else if (this.busy) continue;
@@ -93,6 +95,7 @@ export class MockTerminal {
       case "long": return say(Array.from({ length: 3000 }, (_, i) => `line ${i + 1} of 3000`).join(CRLF));
       case "wide": return say("日本語 ok | é | ┌─┐ | a line that is quite a bit longer than a phone is wide, so it has to go on below");
       case "wait": this.busy = "wait"; this.wire.title = "node"; return this.print(`waiting, Ctrl+C stops it${CRLF}`);
+      case "ask": this.busy = "ask"; this.wire.title = "sudo"; return this.print("Pretend password, make one up: ");
       case "full": this.busy = "full"; this.wire.title = "less"; return this.print(`${ESC}[?1049h${ESC}[?1h${ESC}[H${ESC}[7mThe whole screen${ESC}[0m, q leaves`);
       // What a hostile file would print: a title, the clipboard, a link, questions, turned-round text.
       case "tricks": return say(`${ESC}]0;Not your title\x07${ESC}]52;c;c3VycHJpc2U=\x07${ESC}]8;;https://example.com/\x07a word${ESC}]8;;\x07 ${ESC}[6n${ESC}[c${ESC}[21t\u202eback\u202c done`);
@@ -114,6 +117,10 @@ export class MockTerminals {
   readonly places: Map<string, MockCheckout[]>;
   /** An older desktop: its list has no `v`. */
   old = false;
+  /** A checkout's folder that is a link now: its `rel`, and where it leads. */
+  readonly links = new Map<string, string>();
+  /** The next new shell can't enter its folder, and starts here instead. The answer doesn't say so. */
+  strays: string | null = null;
   private readonly clock: Clock;
   private readonly inner: MockDesktop["handle"];
   private readonly soon: { sub: string; act: () => void }[] = [];
@@ -200,10 +207,11 @@ export class MockTerminals {
       // server.py: cwd_rel or nothing; else _worktree_cwd, which falls back to the main checkout.
       const at = body.cwd_rel ? list.find((p) => p.rel === body.cwd_rel)?.path : list.find((p) => branch && p.branch === branch)?.path ?? (this.desktop.spec.projects.includes(project) ? `${BASE}${project}` : undefined);
       if (!at) return no(400, "invalid directory");
-      path = at;
+      path = this.links.get(String(body.cwd_rel ?? "")) ?? at;
     }
     if (this.live().length >= MAX_TERMINALS) return ok({ error: `${MAX_TERMINALS} terminals are open: close one first` });
     const w = this.add(path, project, branch, body.home === true, cols, rows, me).wire;
+    if (this.strays) { w.where = this.strays; this.strays = null; }
     return ok({ id: w.id, project, branch, home: w.home, cwd: w.cwd, cwd_rel: w.cwd_rel, venv: "", shell: w.shell });
   }
   private add(cwd: string, project: string, branch: string, home: boolean, cols: number, rows: number, owner: string): MockTerminal {

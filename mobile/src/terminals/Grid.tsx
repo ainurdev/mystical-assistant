@@ -79,7 +79,7 @@ export function Grid({ state, size, live, onRoom }: { state: AttachedState; size
   const rows = useMemo(() => [...shot.rows], [shot]);
   const toEnd = () => { follow.current = true; setAway(false); list.current?.scrollToEnd({ animated: false }); };
   return (
-    <View style={{ flex: 1, backgroundColor: c.panel2 }} onLayout={(e) => { box.current = e.nativeEvent.layout; if (cell?.size === size) fits(cell.width); }}>
+    <View style={{ flex: 1, minHeight: 96, backgroundColor: c.panel2 }} onLayout={(e) => { box.current = e.nativeEvent.layout; if (cell?.size === size) fits(cell.width); }}>
       <Text key={size} allowFontScaling={false} accessible={false} importantForAccessibility="no" style={[{ position: "absolute", opacity: 0, left: 0, top: 0, width: 4000, fontSize: size }, face("400", true)]}
         onTextLayout={(e) => { const w = (e.nativeEvent.lines[0]?.width ?? 0) / SAMPLE.length; if (w > 0) { setCell({ size, width: w }); fits(w); } }}>{SAMPLE}</Text>
       <ScrollView horizontal bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ width, minWidth: "100%" }}>

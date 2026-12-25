@@ -40,6 +40,41 @@ export function typed(was: string, now: string): { back: number; text: string } 
   return { back: a.length - i, text: b.slice(i).join("") };
 }
 
+/** So many typed letters stay in the field at most. */
+export const FIELD_MAX = 40;
+/** A field emptied by the app may still speak of its old text for this long. */
+const EMPTYING_MS = 300;
+export interface Typing {
+  /** The field holds `now`: which keys was that? */
+  change(now: string): { back: number; text: string };
+  /** Backspace was pressed. True: the field had nothing left to take it from, so the key itself has to go. */
+  backspace(): boolean;
+  /** Forgets what was typed. The caller empties the field. */
+  clear(): void;
+}
+/**
+ * Keys out of a text field, for typing that leaves at once. The field is emptied often, so little
+ * of what was typed stays in it, and that takes a moment to reach the real field: a letter typed
+ * meanwhile comes with the old text in front, which must not be sent a second time.
+ */
+export function createTyping(clock: () => number = Date.now): Typing {
+  let held = "", stale = "", until = 0, pressed = false, took = -1;
+  return {
+    change(now) {
+      const old = clock() < until ? stale : "", back = pressed;
+      stale = ""; pressed = false;
+      if (old && back && old.startsWith(now)) { held = now; return { back: 0, text: "" }; }      // that Backspace went by itself
+      const d = typed(old && now.length > old.length && now.startsWith(old) ? old : held, now);
+      held = now;
+      if (d.back) took = clock();
+      return d;
+    },
+    // Some keyboards say Backspace after the text changed by it.
+    backspace() { pressed = held === "" && clock() - took > 50; return pressed; },
+    clear() { if (held) { stale = held; until = clock() + EMPTYING_MS; } held = ""; pressed = false; },
+  };
+}
+
 /** Not every runtime has a TextEncoder. */
 export function utf8(s: string): Uint8Array {
   const out: number[] = [];

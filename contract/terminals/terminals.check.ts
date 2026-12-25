@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { atCursor, badLine, CHANNEL, CLOSE, createAttached, createTerminalsClient, ctrlText, HISTORY, inTarget, keyText, MAX_TERMINALS, namesOf, REPLAY_BYTES, Screen, sayPhase, TERMINAL_ROUTES, textOf, TRIES, typed, type Attached, type Target, type StreamEvents, type TerminalResult, type TerminalStreams, type Timer } from "../../shared/terminals/index.ts";
+import { atCursor, badLine, CHANNEL, CLOSE, createAttached, createTerminalsClient, createTyping, ctrlText, HISTORY, inTarget, isAt, keyText, MAX_TERMINALS, namesOf, REPLAY_BYTES, Screen, sayPhase, sendProtected, TERMINAL_ROUTES, textOf, TRIES, typed, whoAsks, type Attached, type Target, type StreamEvents, type TerminalResult, type TerminalStreams, type Timer } from "../../shared/terminals/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { checkoutAt, createTerminalsDemo } from "./mock.ts";
 
@@ -247,4 +247,68 @@ test("T12 late events of another connection change nothing, and keys go only to 
   two.attach(); live(2, "other"); one.type("1"); two.type("2");
   assert.deepEqual([keys(0), keys(1), keys(2)], [[], ["1"], ["2"]]); assert.deepEqual([shown(one), shown(two)], ["second", "other"]);
   assert.deepEqual(made.map((c) => c.nodeId[0] + c.path), ["a/node/term/aaaaaaaaaaaa?replay=1", "a/node/term/aaaaaaaaaaaa?replay=1", "b/node/term/aaaaaaaaaaaa?replay=1"]);
+});
+
+test("T13 a shell that started somewhere else is told, whatever the answer said", async () => {
+  const d = demo(), { c, there } = d.studio, at = val(await c.target("/shop", WT)), rel = at.rel;
+  // The folder is a link now: the desktop follows it, inside its own folders, and names where it went.
+  there.links.set(rel, SHOP);
+  assert.match(val(await c.create(at, SIZE, YES)).doubt ?? "", /started in .*\/shop, which isn't/);
+  there.links.clear();
+  // It said the right folder, and couldn't enter it.
+  there.strays = "/srv/bridge";
+  assert.match(val(await c.create(at, SIZE, YES)).doubt ?? "", /shell is in \/srv\/bridge/);
+  assert.equal(val(await c.create(at, SIZE, YES)).doubt, null);
+  assert.equal(d.opens.length, 0, "opening one shows none by itself");
+  // The answer is lost, and it is in another place: still found, and not taken for the right one.
+  there.links.set(rel, SHOP); d.world.lose("reply");
+  assert.equal(kind(await c.create(at, SIZE, YES)), "uncertain");
+  const n = d.posts().length, found = val(await c.look());
+  assert.deepEqual([found.length, isAt(found[0]!, at), found[0]!.where], [1, false, "~/work/shop"]); assert.equal(d.posts().length, n);
+  c.settle();
+  // Listed twice, or not at all: nothing is asked for.
+  there.places.get("/shop")!.push({ ...checkoutAt("/shop", "wt/checkout") });
+  assert.equal(kind(await c.target("/shop", WT)), "declined"); assert.equal(kind(await c.create(at, SIZE, YES)), "declined");
+  assert.equal(kind(await c.target("/shop", "")), "moved"); assert.equal(d.posts().length, n);
+});
+
+test("T14 letters typed directly go once, and little of them stays", () => {
+  let now = 1000; const t = createTyping(() => now);
+  assert.deepEqual([t.change("l"), t.change("ls")], [{ back: 0, text: "l" }, { back: 0, text: "s" }]);
+  t.clear();
+  assert.deepEqual(t.change("lsx"), { back: 0, text: "x" }, "the emptying hadn't reached the field yet"); t.clear(); now += 1000;
+  assert.deepEqual(t.change("lsxy"), { back: 0, text: "lsxy" }, "it had, so this is new"); t.clear();
+  assert.deepEqual(t.change("l"), { back: 0, text: "l" }, "a first letter that is the same again"); t.clear();
+  t.change("ab"); t.clear(); assert.equal(t.backspace(), true); assert.deepEqual(t.change("a"), { back: 0, text: "" }, "that key went by itself");
+  now += 1000; assert.equal(t.backspace(), false); assert.deepEqual(t.change(""), { back: 1, text: "" }); assert.equal(t.backspace(), false, "said after the change"); now += 100; assert.equal(t.backspace(), true);
+});
+
+test("T15 a protected line goes once, to what was shown, or not at all", async () => {
+  const d = demo(), { c } = d.laptop, { a, t } = await opened(d), WORD = "made-up-words", yes = () => true, said = () => t.keys.filter((k) => k.includes(WORD)).length;
+  const who = async () => val(await whoAsks(c, a))!;
+  assert.deepEqual([(await who()).title, (await who()).atPrompt], ["zsh", true]);
+  const early = await who(); a.line("ask"); await d.timer.step(100);
+  const end = await sendProtected(c, a, WORD, early, yes);
+  assert.ok(end.k === "changed" && end.now.title === "sudo" && !end.now.atPrompt, "sudo came up since"); assert.equal(said(), 0);
+  const seen = await who();
+  // Leaves the field, puts the app away, or the link goes, while it is looked at once more.
+  let here = true; const left = sendProtected(c, a, WORD, seen, () => here); here = false; assert.equal((await left).k, "left");
+  const cut = sendProtected(c, a, WORD, seen, yes); a.detach(); assert.equal((await cut).k, "left"); assert.equal((await whoAsks(c, a) as { value: unknown }).value, null);
+  a.attach(); await settle(); assert.equal(a.get().phase.k, "live");
+  assert.equal((await sendProtected(c, a, WORD, seen, yes)).k, "left", "another connection than the one shown"); assert.equal(said(), 0);
+  assert.equal(kind(await whoAsks(d.studio.c, a)), "invalid", "another desktop");
+  assert.equal((await sendProtected(c, a, `${WORD}\nls`, await who(), yes)).k, "bad"); assert.equal(said(), 0);
+  assert.equal((await sendProtected(c, a, WORD, await who(), yes)).k, "sent"); await d.timer.step(100);
+  assert.deepEqual([said(), t.keys.at(-1)], [1, `${WORD}\r`]); assert.ok(!JSON.stringify(a.get()).includes(WORD) && !shown(a).includes(WORD));
+  const last = await who(); d.laptop.desk.setLevel("run"); await settle();
+  assert.equal((await sendProtected(c, a, WORD, last, yes)).k, "left"); assert.equal(said(), 1);
+});
+
+test("T16 ending goes by desktop and id, and the desktop decides", async () => {
+  const d = demo(), { c, there, desk } = d.laptop, other = there.openThere({ path: WT, project: "/shop", branch: "wt/checkout" }).wire, { made, t } = await opened(d);
+  assert.equal(val(await c.close({ nodeId: IDS.laptop, id: other.id }, YES)), "gone"); assert.ok(other.alive, "not this phone's: nothing ended");
+  const n = d.posts().length;
+  assert.equal(kind(await d.studio.c.close({ nodeId: IDS.laptop, id: made.id }, YES)), "invalid"); assert.equal(kind(await c.close({ nodeId: IDS.laptop, id: "../x" }, YES)), "invalid"); assert.equal(d.posts().length, n);
+  desk.setLevel("run"); assert.equal(kind(await c.close({ nodeId: IDS.laptop, id: made.id }, YES)), "access"); assert.ok(t.wire.alive);
+  desk.setLevel("work"); assert.equal(val(await c.close({ nodeId: IDS.laptop, id: made.id }, YES)), "closed"); assert.ok(!t.wire.alive && other.alive);
 });

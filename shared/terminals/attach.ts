@@ -46,6 +46,8 @@ export interface AttachedState {
   unsure: boolean;
   /** What is shown is from before the link went. */
   old: boolean;
+  /** Counts the connections: another number is another one. */
+  link: number;
 }
 export interface Attached {
   readonly nodeId: string;
@@ -84,7 +86,7 @@ export const realTimer: Timer = { after(ms, fn) { const t = clock.setTimeout(fn,
 export function createAttached(streams: TerminalStreams, terminal: Pick<Terminal, "nodeId" | "id" | "cols" | "rows">, o: { fit?: boolean; timer?: Timer } = {}): Attached {
   const { nodeId, id } = terminal, timer = o.timer ?? realTimer, heard = new Set<() => void>();
   let screen = new Screen(terminal.cols, terminal.rows), phase: Phase = { k: "off" }, fit = o.fit ?? true, room: Size | null = null, own: Size = { cols: terminal.cols, rows: terminal.rows };
-  let unsure = false, keysOut = false, heardBack = false, old = false, tries = 0, stream: TerminalStream | null = null;
+  let unsure = false, keysOut = false, heardBack = false, old = false, tries = 0, link = 0, stream: TerminalStream | null = null;
   let stopTry = () => {}, stopHeld = () => {}, stopLanded = () => {}, stopDraw: (() => void) | null = null, state: AttachedState | null = null;
 
   const tell = () => { stopDraw?.(); stopDraw = null; state = null; for (const fn of [...heard]) fn(); };
@@ -114,6 +116,7 @@ export function createAttached(streams: TerminalStreams, terminal: Pick<Terminal
     if (!isTerminalId(id)) return to({ k: "refused", problem: { kind: "invalid", message: "that isn't a terminal's id" } });
     to({ k: "connecting" });
     heardBack = false;
+    link++;
     let mine: TerminalStream | null = null, replayed = false;
     const here = () => mine !== null && stream === mine;
     mine = stream = streams.open({ nodeId, path: `/node/term/${id}?replay=1` }, {
@@ -180,7 +183,7 @@ export function createAttached(streams: TerminalStreams, terminal: Pick<Terminal
 
   return {
     nodeId, id,
-    get: () => state ??= { phase, shot: screen.shot(), size: { cols: screen.cols, rows: screen.rows }, fit, unsure, old },
+    get: () => state ??= { phase, shot: screen.shot(), size: { cols: screen.cols, rows: screen.rows }, fit, unsure, old, link },
     subscribe(fn) { heard.add(fn); return () => { heard.delete(fn); }; },
     attach() {
       if (phase.k === "ended" || phase.k === "connecting" || phase.k === "replay" || phase.k === "live") return;

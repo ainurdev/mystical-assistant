@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, KeyboardAvoidingView, Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { createAttached, sayPhase, type Size, type Terminal, type TerminalsClient, type TerminalStreams } from "../../../shared/terminals/index.ts";
+import { createAttached, markOf, sayPhase, type Size, type Terminal, type TerminalsClient, type TerminalStreams } from "../../../shared/terminals/index.ts";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { Grid } from "./Grid";
 import { Keys } from "./Keys";
+import type { Shield } from "./Protected";
 import { Buttons, Care, EndIt, Note } from "./parts";
 
 export interface Opened { terminal: Pick<Terminal, "nodeId" | "id" | "cols" | "rows" | "where">; name: string; /** Another window showed it when it was opened here. */ shared: boolean; doubt: string | null }
@@ -14,10 +15,11 @@ export interface Opened { terminal: Pick<Terminal, "nodeId" | "id" | "cols" | "r
 const SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20] as const;
 export const BASE_SIZE = 12;
 
-export function TerminalPage({ client, streams, desktop, at, name, where, onClose }: {
+export function TerminalPage({ client, streams, desktop, at, name, where, shield, onClose }: {
   client: TerminalsClient; streams: TerminalStreams; desktop: string; at: Opened;
   /** As the list calls it now, and where its shell is now. */
   name: string; where: string;
+  shield?: Shield;
   onClose: () => void;
 }) {
   const { c, still, scale, height } = useLook(), inset = useSafeAreaInsets();
@@ -26,27 +28,29 @@ export function TerminalPage({ client, streams, desktop, at, name, where, onClos
   const { phase } = state, live = phase.k === "live", over = phase.k === "ended", strip = sayPhase(phase, desktop);
 
   // Attached once its room is known, so a new shell draws its first prompt at the right width.
-  const started = useRef(false), later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const started = useRef(false), held = useRef(at.doubt !== null), later = useRef<ReturnType<typeof setTimeout>>(undefined);
   const room = useCallback((s: Size) => {
-    if (!started.current) { started.current = true; to.room(s); if (AppState.currentState === "active") to.attach(); return; }
+    if (!started.current) { started.current = true; to.room(s); if (AppState.currentState === "active" && !held.current) to.attach(); return; }
     // The keyboard slides, and each size makes the shell draw again: only the last one goes.
     clearTimeout(later.current);
     later.current = setTimeout(() => to.room(s), 200);
   }, [to]);
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (s) => { if (s === "background") to.detach(); else if (s === "active" && started.current && to.get().phase.k === "off") to.attach(); });
+    const sub = AppState.addEventListener("change", (s) => { if (s === "background") to.detach(); else if (s === "active" && started.current && !held.current && to.get().phase.k === "off") to.attach(); });
     return () => { sub.remove(); clearTimeout(later.current); to.detach(); started.current = false; };
   }, [to]);
 
+  // Not the place that was asked for: it isn't even looked into before a person says so.
+  const goOn = () => { held.current = false; setDoubt(null); if (started.current) to.attach(); };
   const back = () => (ending ? setEnding(false) : onClose());
   const foot = ((): ReactNode => {
     if (ending) return <EndIt client={client} desktop={desktop} terminal={{ ...at.terminal, where }} name={name} onKeep={() => setEnding(false)} onOver={onClose} />;
     if (over) return <Buttons><Button primary label="Back to the list" onPress={onClose} /></Buttons>;
-    if (doubt) return <Care title="Look where this is"><Note say tone="care">{doubt}</Note><Buttons><Button label="End it…" onPress={() => setEnding(true)} /><Button primary label="Go on here" onPress={() => setDoubt(null)} /></Buttons></Care>;
+    if (doubt) return <Care title="Look where this is"><Note say tone="care">{doubt}</Note><Note>{`${desktop} lists it as ${markOf(at.terminal)}, in ${where}. This phone typed nothing into it. You can leave it, or end just this one.`}</Note><Buttons><Button label="End it…" onPress={() => setEnding(true)} /><Button primary label="Go on here" onPress={goOn} /></Buttons></Care>;
     return (
       <>
         {live && state.unsure && <Care title="Did that arrive?"><Note say tone="care">The connection dropped right after you typed. It wasn't sent again. Look above before you do.</Note><Buttons><Button label="I looked" onPress={to.seen} /></Buttons></Care>}
-        <Keys to={to} live={live} name={name} />
+        <Keys client={client} to={to} live={live} link={state.link} desktop={desktop} name={name} shield={shield} />
       </>
     );
   })();
@@ -78,7 +82,7 @@ export function TerminalPage({ client, streams, desktop, at, name, where, onClos
         )}
         <Grid state={state} size={Math.round(SIZES[step]! * scale)} live={live} onRoom={room} />
         {/* With large text or a short screen the foot scrolls and leaves the output its place. */}
-        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 0, maxHeight: height * 0.5, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.panel3 }}
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1, maxHeight: height * 0.5, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.panel3 }}
           contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: inset.bottom + 8, gap: 8 }}>{foot}</ScrollView>
       </KeyboardAvoidingView>
     </Modal>

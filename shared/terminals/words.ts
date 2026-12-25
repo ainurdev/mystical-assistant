@@ -48,9 +48,12 @@ export const sayBadLine = (why: "break" | "control" | "long"): string =>
 export const nameOfCheckout = (c: Pick<Checkout, "main" | "branch">): string => `${c.main ? "main checkout" : "worktree"}, on ${c.branch ?? "no branch"}`;
 export const nameOfTarget = (t: Target): string => (t.k === "home" ? "home folder" : nameOfCheckout(t));
 
+/** To find it in the desktop's own list, where two can look the same. */
+export const markOf = (t: { id: string }): string => `#${t.id.slice(0, 4)}`;
+
 /** What a list calls each one. Where two look the same, the start of its id tells them apart, and stays with it. */
 export function namesOf(all: readonly Terminal[]): Map<string, string> {
   const name = (t: Terminal) => t.title || t.shell || "terminal", count = new Map<string, number>();
   for (const t of all) count.set(name(t), (count.get(name(t)) ?? 0) + 1);
-  return new Map(all.map((t) => [t.id, count.get(name(t))! > 1 ? `${name(t)} #${t.id.slice(0, 4)}` : name(t)]));
+  return new Map(all.map((t) => [t.id, count.get(name(t))! > 1 ? `${name(t)} ${markOf(t)}` : name(t)]));
 }
