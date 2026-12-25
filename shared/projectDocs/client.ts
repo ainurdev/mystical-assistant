@@ -7,6 +7,9 @@
  * `within` asks for it again before and after each read. Where that gives no clear answer, nothing is
  * read. It is worked out and not confirmed: only the desktop could say it in the answer itself.
  *
+ * `may` is asked right before each request, and a no sends nothing. Even the list isn't a harmless read: the
+ * desktop looks through the project for it, which needs a person's yes (book.ts).
+ *
  * All docs routes are POST, the reads too, and need admin and Experimental. chat/doc-comments with nothing to
  * do is a read. A comment has no key there: the same `put` twice is two comments.
  */
@@ -78,8 +81,10 @@ export interface DocsClient {
   drop(chatId: string, id: string): Promise<DocsResult<DocComment[]>>;
 }
 
-export function createDocsClient(link: NodeLink, nodeId: string): DocsClient {
+/** `docs`: a request to a docs route, and not one that only tells where the docs would come from. */
+export function createDocsClient(link: NodeLink, nodeId: string, may: (docs: boolean) => boolean): DocsClient {
   async function ask<T>(method: Method, path: string, body: unknown, write: boolean, take: (b: Record<string, unknown>) => T | null): Promise<DocsResult<T>> {
+    if (!may(path.startsWith("/node/api/chat/doc"))) return stop("left");
     let got;
     try {
       got = await link.request({ nodeId, method, path, ...(body === undefined ? {} : { body }) });

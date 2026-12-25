@@ -8,6 +8,9 @@ import type { Doc } from "./shelf.ts";
 const on = (branch: string | null) => (branch ? `on ${branch}` : "on no branch");
 export const sourceLine = (s: Source): string => `${s.desktop}, main checkout, ${on(s.branch)}`;
 export const apartLine = (s: Source): string => `“${s.chat}” works in a worktree ${on(s.chatBranch)}. ${s.desktop} reads docs from the main checkout, ${on(s.branch)}, and not from there. Documents changed in the worktree don't show here until they are merged.`;
+/** Before the first listing of a visit. The phone can't tell whether a project is trusted, only a person can. */
+export const trustLine = (s: Source): string => `Only do this for a project you trust. To list docs, ${s.desktop} looks through the project itself. If somebody else made it, that can overwrite your files on ${s.desktop} or show files from outside the project.`;
+export const NOT_ASKED = "Nothing has been asked yet. First see which project and folder the docs come from. No document is read for that.";
 export const UNCHECKED = "Found in the project. Nobody has checked it against the code, so it might not be accurate.";
 export const CUT = "This is only the first part of a long document. Open it on the desktop for the rest.";
 export const oldLine = (d: Doc): string | null => {
@@ -29,7 +32,7 @@ export function sayDocsProblem(p: DocsProblem, desktop: string): string {
     case "gone": return "That document isn't there any more, or hasn't been written yet.";
     case "source": return p.why === "elsewhere" ? `This chat runs on another machine, and ${desktop} can't pass a phone on to it. Pair this phone with that machine, or read the docs on ${desktop}.`
       : p.why === "moved" ? `The docs come from another place now: ${p.message}. What was read before is put away.` : `This phone can't tell which folder on ${desktop} the docs would come from: ${p.message}. So none are read.`;
-    case "not_done": return p.why === "left" ? "Nothing was changed: this was closed first." : p.why === "busy" ? `Something else is under way on ${desktop}. Try again in a moment.`
+    case "not_done": return p.why === "left" ? "Nothing was sent: this was closed first." : p.why === "busy" ? `Something else is under way on ${desktop}. Try again in a moment.`
       : p.why === "waiting" ? "An earlier change got no reply. Look for that one first." : p.message;
     default: return `${desktop} said no: ${p.message}`;
   }

@@ -1,13 +1,14 @@
 /* The docs of a chat's project, for the shell's detail slot: where they come from, the shelves, the
    search and the comments, with a document or a question to an agent over the whole screen.
 
-   Nothing is read before the place is on screen, and for a chat in a worktree not before a yes.
-   Drafts live as long as this panel, and go with the access they were written under. */
+   It asks a desktop for nothing by itself: not when it appears, by the clock, or when the app comes back.
+   Each visit starts with two presses, one that shows the place and one that says it is trusted; the book
+   (shared/projectDocs/book.ts) holds it to that. What was typed outlives leaving the app, for the same place only. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, FlatList, Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  apartLine, askEffect, askTitle, desktopSteps, folderWrong, oldLine, outdated, sayDocsProblem, search, sections, SHELVES, shelvesIn, unwritten,
+  apartLine, askEffect, askTitle, desktopSteps, folderWrong, NOT_ASKED, oldLine, outdated, sayDocsProblem, search, sections, SHELVES, shelvesIn, trustLine, unwritten,
   type Ask, type Doc, type DocsBook, type DocsDesk, type DocsProblem, type DocsView, type Draft, type Shelf,
 } from "../../../shared/projectDocs/index.ts";
 import { Button, Icon, Tap, Txt, useLook } from "../sidebar";
@@ -35,7 +36,6 @@ export interface ProjectDocsProps {
   /** Draws a live view's block. */
   drawView?: DrawView;
 }
-const EVERY = 30_000;
 type Pick = Shelf | "all" | "notes";
 type Row = { k: "label"; text: string; n: number } | { k: "doc"; doc: Doc; notes: number } | { k: "note"; id: string; text: string; quote: string };
 const count = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -46,7 +46,6 @@ export function ProjectDocs(p: ProjectDocsProps) {
     if (!may) return;
     const d = book.open(machine.id, chatId);
     setDesk(d);
-    void d.refresh();
     return () => { d.close(); setDesk(null); };
   }, [book, machine.id, chatId, may]);
   if (!may) return <View style={{ padding: 16 }}><Note say>{`This phone can't read this chat on ${machine.name} now, so its docs are put away.`}</Note></View>;
@@ -59,12 +58,12 @@ function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }:
   const back = useRef<() => void>(() => {}), onBack = useCallback((go: () => void) => { back.current = go; }, []);
   // What was written here goes with the place it is about.
   const place = v.agreed && v.source ? `${v.source.folder}\n${v.source.branch ?? ""}` : "", [had, setHad] = useState(place);
-  if (place !== had) { setHad(place); if (had) { setDrafts({}); setAsking(null); setSaid(null); setFind(""); } }
+  if (place !== had && !(place === "" && v.away)) { setHad(place); if (had) { setDrafts({}); setAsking(null); setSaid(null); setFind(""); } }
   useEffect(() => {
-    const timer = setInterval(() => { if (AppState.currentState === "active") void desk.refresh(true); }, EVERY);
-    const sub = AppState.addEventListener("change", (s) => { if (s === "active") void desk.refresh(); else book.suspend(); });
-    return () => { clearInterval(timer); sub.remove(); };
-  }, [desk, book]);
+    // Leaving ends the visit. Coming back starts nothing.
+    const sub = AppState.addEventListener("change", (s) => { if (s === "background") book.suspend(); });
+    return () => sub.remove();
+  }, [book]);
 
   const docs = v.listed?.docs, wiki = v.listed?.wiki ?? null, shelves = useMemo(() => shelvesIn(docs ?? []), [docs]);
   const cur: Pick = pick === "notes" ? (v.comments.length ? pick : "all") : pick === "all" || shelves.some((s) => s.id === pick) ? pick : "all";
@@ -91,15 +90,29 @@ function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }:
             <Txt size={13} color={c.txm}>{`These docs come from ${source.desktop}`}</Txt>
             <Txt size={15.5} w="600" color={c.txb}>{`Main checkout, ${source.branch ? `on ${source.branch}` : "on no branch"}`}</Txt>
             <Txt mono size={12.5} lead={1.4} color={c.txm}>{source.folder}</Txt>
+            <Txt size={13} lead={1.4} color={c.txm}>{`Project ${source.project}`}</Txt>
           </View>
           {source.apart && <Note tone="care">{apartLine(source)}</Note>}
-          {!v.agreed && <Button label="Read the main checkout's docs" primary disabled={busy || v.looking} onPress={() => void desk.agree(source)} />}
+          {v.agreed ? <View style={{ alignItems: "flex-start" }}><Button label="Put these docs away" disabled={v.busy === "send"} onPress={desk.decline} /></View> : (
+            <>
+              <Note tone="care">{trustLine(source)}</Note>
+              <Button label="I trust this project, read its docs" primary disabled={busy} onPress={() => void desk.agree(source)} />
+              <Button label="Don't read them" onPress={desk.decline} />
+            </>
+          )}
         </View>
       )}
-      {v.problem && !v.open && <View style={{ gap: 9, alignItems: "flex-start" }}><Note say tone="bad">{sayDocsProblem(v.problem, name)}</Note>{docs && <Note>What follows is the last this phone read.</Note>}<Button label="Look again" disabled={v.looking || busy} onPress={() => void desk.refresh()} />{!docs && !source && <><Note>To read them at the desktop:</Note><Steps of={desktopSteps(name, chat)} /></>}</View>}
+      {!source && !v.looking && (
+        <View style={{ gap: 9, alignItems: "flex-start" }}>
+          {v.away && <Note say>{`You left the app, so the docs were put away.${Object.keys(drafts).length ? " The comment you were writing is kept for the same folder." : ""}`}</Note>}
+          {!v.problem && <Note>{NOT_ASKED}</Note>}
+        </View>
+      )}
+      {v.problem && !v.open && <View style={{ gap: 9, alignItems: "flex-start" }}><Note say tone="bad">{sayDocsProblem(v.problem, name)}</Note>{docs && <Note>What follows is the last this phone read.</Note>}{v.agreed && <Button label="Look again" disabled={v.looking || busy} onPress={() => void desk.refresh()} />}{!docs && !source && <><Note>To read them at the desktop:</Note><Steps of={desktopSteps(name, chat)} /></>}</View>}
+      {!source && !v.looking && <Button label={`See where ${name} keeps them`} primary disabled={busy} onPress={() => void desk.find()} />}
       {!v.open && <Outcomes desk={desk} v={v} />}
       {said && !asking && !v.review && <Note say tone="bad">{sayDocsProblem(said, name)}</Note>}
-      {!v.problem && (!source || (v.agreed && !docs)) && <Note say>{source ? "Looking through this project…" : `Asking ${name} where the docs are…`}</Note>}
+      {!v.problem && v.looking && !docs && <Note say>{source ? "Looking through this project…" : `Asking ${name} where the docs are…`}</Note>}
       {docs && (
         <>
           <Field label="Find a document" line value={find} onChange={setFind} most={200} />
@@ -126,11 +139,11 @@ function Docs({ book, machine, chat, desk, draft, onDrafted, onFile, drawView }:
     <View style={{ flex: 1 }}>
       <FlatList style={{ flex: 1 }} data={rows} keyExtractor={(r, i) => (r.k === "doc" ? r.doc.key : r.k === "note" ? r.id : `${i} ${r.text}`)} keyboardShouldPersistTaps="handled"
         ListHeaderComponent={head} contentContainerStyle={{ width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 14, paddingBottom: inset.bottom + 24 }}
-        refreshing={v.looking && !!docs} onRefresh={() => void desk.refresh()}
+        refreshing={v.looking && !!docs} onRefresh={v.agreed ? () => void desk.refresh() : undefined}
         renderItem={({ item: r }) => (r.k === "doc" ? <DocRow doc={r.doc} notes={r.notes} onPress={() => void desk.openDoc(r.doc.key)} onWrite={draft && !busy ? () => void ask({ k: "write", ids: [r.doc.page!.id] }) : undefined} />
           : r.k === "label" ? <View style={{ paddingTop: 16, paddingBottom: 5 }}><Txt size={13.5} w="700" color={c.txm} accessibilityRole="header">{`${r.text} (${r.n})`}</Txt></View>
             : <View accessible style={{ gap: 6, paddingVertical: 10, paddingLeft: 12 }}>{!!r.quote && <Quote lines={3}>{r.quote}</Quote>}<Txt size={15} lead={1.4}>{r.text}</Txt></View>)} />
-      <Modal visible={!!(v.open || asking || v.review?.k === "ask")} animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent
+      <Modal visible={v.agreed && !!(v.open || asking || v.review?.k === "ask")} animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent
         onRequestClose={() => { if (v.open) back.current(); else if (v.review) { if (!busy) desk.closeReview(); } else setAsking(null); }}>
         {v.open && source ? <Reader desk={desk} v={v} open={v.open} drafts={drafts} onDrafts={setDrafts} onBack={onBack} onClose={desk.closeDoc} drawView={drawView} onFile={onFile} />
           : v.review?.k === "ask" ? <AskReviewed v={v} desk={desk} draft={draft} onDrafted={onDrafted} />

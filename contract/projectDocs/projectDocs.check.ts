@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createDocs, createDocsClient, search, SHELVES, linkOf, listedOf, pageOf, passagesOf, placesOf, promptFor, quoteFor, sections, spansOf, textOf, folderWrong, type Change, type Doc, type DocsDesk, type Draft } from "../../shared/projectDocs/index.ts";
+import { createDocs, search, SHELVES, linkOf, listedOf, pageOf, passagesOf, placesOf, promptFor, quoteFor, sections, spansOf, textOf, folderWrong, trustLine, type Change, type Doc, type DocsDesk, type Draft, type Review } from "../../shared/projectDocs/index.ts";
+import { createDocsClient } from "../../shared/projectDocs/client.ts";
 import { createDesktopClient, type LinkRequest } from "../../shared/node/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { createDocsDemo, DOC_CHATS, DOCS_TREE } from "./mock.ts";
@@ -90,38 +91,137 @@ function demo(chat: string = DOC_CHATS.main) {
   const { world, docs } = createDocsDemo({ clock: manualClock() }), book = createDocs({ link: world.link, desktop: (id) => createDesktopClient(world.link, id) });
   return { world, d: world.desktop(IDS.studio), mock: docs.get(IDS.studio)!, book, desk: book.open(IDS.studio, chat) };
 }
-async function reading(desk: DocsDesk, key = "path:README.md") { await desk.refresh(); await desk.openDoc(key); assert.ok(desk.get().open?.text, JSON.stringify(desk.get().problem)); return desk.get().open!; }
+/** The two presses that begin a visit. */
+async function visit(desk: DocsDesk) { await desk.find(); const s = desk.get().source; assert.ok(s, JSON.stringify(desk.get().problem)); await desk.agree(s); return s; }
+const docsAsked = (t: readonly LinkRequest[]) => t.filter((r) => r.path.includes("/chat/doc")).length;
+async function reading(desk: DocsDesk, key = "path:README.md") { if (!desk.get().agreed) await visit(desk); await desk.openDoc(key); assert.ok(desk.get().open?.text, JSON.stringify(desk.get().problem)); return desk.get().open!; }
 const add = (desk: DocsDesk, text = "Which make?", n = 1): Change => ({ k: "add", doc: desk.get().open!.doc, text, quote: desk.quote(n)! });
 const why = (r: { ok: boolean; problem?: unknown }) => { const p = (r as { problem?: Body }).problem; return p ? `${p.kind}${p.why ? `/${p.why}` : ""}` : "ok"; };
 
 test("a chat in a worktree: the main checkout is named, and nothing is read before a yes", async () => {
   const { world, desk, mock } = demo(DOC_CHATS.worktree);
-  await desk.refresh();
+  await desk.find();
   const s = desk.get().source!;
   assert.deepEqual([s.folder, s.branch, s.chatFolder, s.chatBranch, s.apart, desk.get().agreed, desk.get().listed], ["/home/you/work/shop", "main", DOCS_TREE, "wt/checkout", true, false, null]);
   assert.ok(!world.traffic.some((r) => r.path.includes("/chat/doc")));
   await desk.agree(s);
   assert.equal(desk.get().listed!.docs.length, 11);
-  // Another branch there: what was read is put away, and it asks again.
+  // Another branch there: what was read is put away, and the new place is shown only when a person asks.
   mock.branch = "fix/rounding";
+  const before = docsAsked(world.traffic);
   await desk.refresh();
-  assert.deepEqual([desk.get().listed, desk.get().agreed, desk.get().source?.branch], [null, false, "fix/rounding"]);
+  assert.deepEqual([desk.get().listed, desk.get().agreed, desk.get().source, docsAsked(world.traffic)], [null, false, null, before]);
+  await desk.find();
+  assert.deepEqual([desk.get().agreed, desk.get().source?.branch, docsAsked(world.traffic)], [false, "fix/rounding", before]);
+});
+
+/** All the panel or an app could call, by itself or with what it kept from before. */
+async function pokeAll(desk: DocsDesk, old?: { source: Parameters<DocsDesk["agree"]>[0]; change?: Change; review?: Review }) {
+  await desk.refresh(); await desk.openDoc("path:README.md"); await desk.check(); await desk.reviewAsk({ k: "update", ids: ["how-orders-flow"] });
+  if (old) await desk.agree(old.source);
+  if (old?.change) await desk.review(old.change);
+  if (old?.review) await desk.confirm(old.review, () => assert.fail("words were handed over"));
+}
+
+test("no request at all before a person asks, and none to the docs before their yes", async () => {
+  const clock = manualClock(), { world } = createDocsDemo({ clock }), book = createDocs({ link: world.link, desktop: (id) => createDesktopClient(world.link, id) });
+  for (const chat of [DOC_CHATS.main, DOC_CHATS.worktree]) {
+    const desk = book.open(IDS.studio, chat), begun = world.traffic.length;
+    await pokeAll(desk);
+    book.suspend(); book.saw(IDS.studio, "admin");
+    clock.step(3_600_000);
+    await pokeAll(desk);
+    assert.equal(world.traffic.length, begun);
+    await desk.find();
+    const s = desk.get().source!;
+    // Also in the main checkout itself: which desktop, project and folder, and then it waits.
+    assert.deepEqual([s.desktop, s.project, s.folder, desk.get().agreed, desk.get().listed], ["Studio", "/shop", "/home/you/work/shop", false, null]);
+    assert.match(trustLine(s), /project you trust.*Studio.*overwrite.*outside the project/s);
+    const shown = world.traffic.length;
+    await pokeAll(desk);
+    await desk.agree({ ...s });                                  // one that only looks like it
+    desk.decline();
+    await pokeAll(desk, { source: s });                          // the one said no to
+    assert.deepEqual([world.traffic.length, docsAsked(world.traffic), desk.get().source], [shown, 0, null]);
+    desk.close();
+  }
+  // Who can't be let in or told apart is never asked for docs.
+  for (const act of [(x: ReturnType<typeof demo>) => x.d.setLevel("work"), (x: ReturnType<typeof demo>) => { x.world.impostors.add(IDS.studio); }, (x: ReturnType<typeof demo>) => x.d.removeDevice(), (x: ReturnType<typeof demo>) => { x.mock.cwd.set(DOC_CHATS.main, "/elsewhere"); }]) {
+    const x = demo();
+    act(x);
+    await x.desk.find();
+    await pokeAll(x.desk);
+    assert.deepEqual([x.desk.get().source, docsAsked(x.world.traffic)], [null, 0]);
+    assert.ok(x.desk.get().problem);
+  }
+});
+
+test("a visit ends with its reason, and nothing is asked until another begins", async () => {
+  const ends: [string, (x: ReturnType<typeof demo>) => DocsDesk | void][] = [
+    ["no", (x) => x.desk.decline()], ["app left", (x) => x.book.suspend()], ["level not known", (x) => x.book.saw(IDS.studio, null)], ["less access", (x) => x.book.saw(IDS.studio, "work")],
+    ["unpaired", (x) => x.book.forget(IDS.studio)], ["all unpaired", (x) => x.book.forget(null)],
+    ["panel closed", (x) => { x.desk.close(); }], ["panel back", (x) => { x.desk.close(); return x.book.open(IDS.studio, DOC_CHATS.main); }],
+    ["another chat", (x) => { x.desk.close(); return x.book.open(IDS.studio, DOC_CHATS.worktree); }], ["another desktop", (x) => { x.desk.close(); return x.book.open(IDS.attic, DOC_CHATS.main); }]];
+  for (const [name, act] of ends) {
+    const x = demo();
+    await reading(x.desk);
+    const change = add(x.desk), source = x.desk.get().source!;
+    await x.desk.review(change);
+    const review = x.desk.get().review!, sent = x.world.traffic.length, desk = act(x) || x.desk, v = desk.get();
+    assert.deepEqual([name, v.agreed, v.source, v.listed, v.open, v.review, v.comments.length], [name, false, null, null, null, null, 0]);
+    await pokeAll(desk, { source, change, review });
+    assert.deepEqual([name, x.world.traffic.length], [name, sent]);
+  }
+  // Coming back: the place is shown anew, and the yes from before doesn't count for it.
+  const x = demo(), was = await visit(x.desk), n = docsAsked(x.world.traffic);
+  x.book.suspend();
+  assert.ok(x.desk.get().away);
+  await x.desk.find();
+  await x.desk.agree(was);
+  assert.deepEqual([x.desk.get().agreed, docsAsked(x.world.traffic)], [false, n]);
+  await x.desk.agree(x.desk.get().source!);
+  assert.ok(x.desk.get().listed && !x.desk.get().away);
+});
+
+test("a visit that ends halfway sends nothing more, and an unanswered change stays unsure", async () => {
+  // While the place is being looked for, and between that look and the list.
+  for (const step of ["find", "agree"] as const) {
+    const x = demo();
+    if (step === "agree") await x.desk.find();
+    const going = step === "find" ? x.desk.find() : x.desk.agree(x.desk.get().source!);
+    x.book.suspend();
+    const sent = x.world.traffic.length;
+    await going;
+    assert.deepEqual([step, x.world.traffic.length, docsAsked(x.world.traffic), x.desk.get().source, x.desk.get().listed], [step, sent, 0, null, null]);
+  }
+  const x = demo();
+  await reading(x.desk);
+  await x.desk.review(add(x.desk));
+  let sent = 0;
+  x.world.lose("reply", (r) => { if (!posts([r], "put")) return false; x.book.suspend(); sent = x.world.traffic.length; return true; });
+  const got = await x.desk.confirm(x.desk.get().review!);
+  assert.ok(got.ok && got.value.k === "unsure");
+  assert.deepEqual([posts(x.world.traffic, "put"), x.world.traffic.length - sent <= 1, x.desk.get().outcome?.k, x.desk.get().comments.length], [1, true, "unsure", 0]);
+  assert.equal(posts(x.world.traffic.slice(-1), "put"), 1);      // the change was the last thing to leave
+  await visit(x.desk);
+  await x.desk.check();
+  assert.deepEqual([x.desk.get().outcome?.k, posts(x.world.traffic, "put")], ["done", 1]);
 });
 
 test("where the folder can't be told, nothing is read", async () => {
   const { world, desk, mock } = demo();
   for (const [cwd, kind] of [["/home/you/work/elsewhere", "source/unclear"], ["/home/you/work/shop/vendor", "source/unclear"]] as const) {
     mock.cwd.set(DOC_CHATS.main, cwd);
-    await desk.refresh();
+    await desk.find();
     assert.equal(why({ ok: false, problem: desk.get().problem }), kind);
   }
   assert.ok(!world.traffic.some((r) => r.path.includes("/chat/doc")));
   // The place changes while a document is on its way: its text isn't shown.
   mock.cwd.delete(DOC_CHATS.main);
-  await desk.refresh();
+  await visit(desk);
   mock.before("chat/doc-read", () => { mock.branch = "other"; });
   await desk.openDoc("path:README.md");
-  assert.deepEqual([desk.get().open, desk.get().listed, desk.get().source?.branch], [null, null, "other"]);
+  assert.deepEqual([desk.get().open, desk.get().listed, desk.get().source, desk.get().agreed], [null, null, null, false]);
 });
 
 test("only documents of the list are asked for, by what they are", async () => {
@@ -214,6 +314,9 @@ test("a lost reply is looked up and never sent again", async () => {
     desk.close();                    // it outlives the screen
     const again = book.open(IDS.studio, DOC_CHATS.main);
     assert.equal(again.get().outcome?.k, "unsure");
+    const sent = world.traffic.length;
+    await again.check();             // and is looked for only inside a visit
+    assert.equal(world.traffic.length, sent);
     again.dismiss();                 // a person lets it go, and may start over
     await reading(again);
     assert.equal(why(await again.review(add(again))), "ok");
@@ -223,8 +326,7 @@ test("a lost reply is looked up and never sent again", async () => {
 
 test("asking for pages hands over words and sends nothing", async () => {
   const x = demo(DOC_CHATS.worktree), { desk, world } = x;
-  await desk.refresh();
-  await desk.agree(desk.get().source!);
+  await visit(desk);
   assert.equal(why(await desk.reviewAsk({ k: "update", ids: ["the-till"] })), "not_done/changed");      // it isn't out of date
   await desk.reviewAsk({ k: "update", ids: ["how-orders-flow"] });
   const r = desk.get().review!;
@@ -239,7 +341,7 @@ test("asking for pages hands over words and sends nothing", async () => {
 });
 
 test("the client says what each refusal means", async () => {
-  const { world, d } = demo(), client = createDocsClient(world.link, IDS.studio);
+  const { world, d } = demo(), client = createDocsClient(world.link, IDS.studio, () => true);
   assert.equal(why(await client.list("nobody")), "unavailable/missing");
   assert.equal(why(await client.list("../x")), "invalid");
   d.lacks.add("docs");
