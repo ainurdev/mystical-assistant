@@ -667,6 +667,30 @@ test("the same chat id on two desktops: a yes for one is none for the other", as
   }
 });
 
+test("a draft is there again after the app was killed, in its own desktop's chat only, and goes with an unpaired desktop", async () => {
+  const specs = demoDesktops();
+  specs.find((d) => d.id === IDS.laptop)!.chats[0]!.chat.id = IDS.shortChat;
+  const k = setup({}, memory(), specs);
+  k.world.pairNow(IDS.studio, { network: "lan", level: "admin", kind: "mine" });
+  k.world.pairNow(IDS.laptop, { network: "tailscale", level: "admin", kind: "mine" });
+  const at = async (id: string) => opened(k, IDS.shortChat, id), [a, b] = [await at(IDS.studio), await at(IDS.laptop)];
+  a.setDraft("held words"); // no flush, no farewell: what a kill leaves is what each letter stored
+  b.setDraft("other words");
+  await k.clock.pass(0);
+  const key = see(a).draft.key;
+  // Who fills a draft from elsewhere: other words are another prompt, the same words the same one.
+  a.setDraft("held words");
+  assert.equal(see(a).draft.key, key);
+  k.sessions = k.start();
+  const [a2, b2] = [await at(IDS.studio), await at(IDS.laptop)];
+  assert.deepEqual([see(a2).draft, see(b2).draft.text], [{ text: "held words", key }, "other words"]);
+  a2.setDraft("new words");
+  assert.notEqual(see(a2).draft.key, key);
+  await k.sessions.forget(IDS.studio);
+  const [a3, b3] = [await at(IDS.studio), await at(IDS.laptop)];
+  assert.deepEqual([see(a3).draft.text, see(b3).draft.text, k.posts("/run")], ["", "other words", 0]);
+});
+
 test("a chat from an editor has no known mode until one is picked by hand", async () => {
   const specs = demoDesktops();
   specs[0]!.chats.find((c) => c.chat.id === IDS.editorChat)!.chat.permission_mode = null;

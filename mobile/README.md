@@ -69,7 +69,7 @@ Only `index.ts` may load `src/dev/`, and with it `contract/`, and only when the 
 ## Checks
 
 ```sh
-npm run check                # types, and the tests of the app, the themes and the client
+npm run check                # what each surface can do against the source, types, and the tests of the app, the themes and the client
 npm run check:production     # no sample data in a release, Android and iOS bundles
 ```
 

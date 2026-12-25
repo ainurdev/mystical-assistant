@@ -49,13 +49,26 @@ const link: NodeLink = { ...world.link, async request(r) {
   return world.link.request(r);
 } };
 
+/** The sample desktops begin anew with the app, so by default what the phone keeps of their chats does too: drafts,
+ *  its own chats and folders. The app itself keeps them (AsyncStorage). The switch does as well, to try a restart. */
 const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mystical.sessions") || k.startsWith("mystical.pins");
+const KEEP = "mock-keep-chats";
+let keeps = false;
+const asked = AsyncStorage.getItem(KEEP).then((x) => { keeps = x === "1"; });
+const memory = (k: string) => ours(k) && !keeps;
 const storage: KeyValue = {
-  getItem: async (k) => (ours(k) ? chats.get(k) ?? null : AsyncStorage.getItem(`mock.${k}`)),
-  setItem: async (k, v) => { if (ours(k)) chats.set(k, v); else await AsyncStorage.setItem(`mock.${k}`, v); },
-  removeItem: async (k) => { if (ours(k)) chats.delete(k); else await AsyncStorage.removeItem(`mock.${k}`); },
-  getAllKeys: async () => [...chats.keys()],
+  async getItem(k) { await asked; return memory(k) ? chats.get(k) ?? null : AsyncStorage.getItem(`mock.${k}`); },
+  async setItem(k, v) { await asked; if (memory(k)) chats.set(k, v); else await AsyncStorage.setItem(`mock.${k}`, v); },
+  async removeItem(k) { await asked; if (memory(k)) chats.delete(k); else await AsyncStorage.removeItem(`mock.${k}`); },
+  async getAllKeys() { await asked; return keeps ? (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith("mock.")).map((k) => k.slice(5)) : [...chats.keys()]; },
 };
+/** On, what is in memory is written down first, so nothing typed before is lost by it. Off removes it. */
+async function keepChats(on: boolean): Promise<void> {
+  if (on) for (const [k, v] of chats) await AsyncStorage.setItem(`mock.${k}`, v);
+  else for (const k of await AsyncStorage.getAllKeys()) if (k.startsWith("mock.") && ours(k.slice(5))) await AsyncStorage.removeItem(k);
+  await AsyncStorage.setItem(KEEP, on ? "1" : "0");
+  keeps = on;
+}
 
 /** Replies to lose, once each. */
 const armed = new Set<string>();
@@ -88,6 +101,7 @@ function Tools() {
         <PickRow kind="switch" label="Another machine answers for Laptop" on={world.impostors.has(IDS.laptop)} onPress={flip(world.impostors, IDS.laptop)} />
         <PickRow kind="switch" label="Studio has this phone on its list" on={!!level}
           onPress={act(() => { if (level) studio.removeDevice(); else world.pairNow(IDS.studio, DEMO_PAIRING.studio.grant); })} />
+        <PickRow kind="switch" label="Laptop lets this phone do everything" on={world.desktop(IDS.laptop).device?.level === "admin"} onPress={act(() => world.desktop(IDS.laptop).setLevel(world.desktop(IDS.laptop).device?.level === "admin" ? "work" : "admin"))} />
         <PickRow kind="switch" label="Attic server can't say a chat's mode" on={attic.lacks.has("session")} onPress={flip(attic.lacks, "session")} />
         {lose("Lose the reply to the next new chat", /api\/sessions$/)}
         {lose("Lose the reply to the next message", /api\/run$/)}
@@ -104,6 +118,7 @@ function Tools() {
         {(["work", "run"] as const).map((to) => (
           <PickRow key={to} kind="switch" label={`In 30 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 30_000); }} />
         ))}
+        <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
       </Group>
