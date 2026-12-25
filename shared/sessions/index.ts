@@ -52,6 +52,8 @@ export interface ListedChat {
   copyOf?: string;
   /** The Butler's task it was made for, by the desktop's own list. */
   task?: TaskOf;
+  /** The plugin whose job it is, by the desktop's own list. Only for grouping: it says nothing about how that runs. */
+  plugin?: string;
   madeHere: boolean;
   /** Why this phone can't write in it, or null. */
   readOnly: ReturnType<typeof readOnly>;
@@ -92,6 +94,8 @@ export interface SessionsOptions {
   /** A chat's reads and writes tell how its desktop is doing. `removed`: that desktop itself said it unpaired this phone. */
   onLink?(nodeId: string, state: LinkState | "removed", problem: Problem | null): void;
   everyMs?: number;
+  /** Whose job a listed chat is, and what to call it there. Never asked about a teammate's. Without it no chat is grouped. */
+  jobOf?(chat: Chat): { plugin: string; title: string } | null;
 }
 export interface Sessions {
   /** The same object for the same chat while it is open. Opens it. */
@@ -165,12 +169,12 @@ export function createSessions(o: SessionsOptions): Sessions {
       if (lane === "ask") lane = "work"; // a card there is the desktop's to answer
     } else theirs.delete(at(nodeId, c.id));
     // What run it is, is for full access only.
-    const run = kind === "device_run" && rights.level === "admin" ? hostedEntry(nodeId, c) : null;
+    const run = kind === "device_run" && rights.level === "admin" ? hostedEntry(nodeId, c) : null, job = kind || !rights.readChats ? null : o.jobOf?.(c);
     return {
     ...(!kind && shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
     ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
     ...(!kind && taskOf(c) ? { task: taskOf(c)! } : {}),
-    nodeId, id: c.id, title: run?.title ?? titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !closed ? { branch: c.branch } : {}),
+    nodeId, id: c.id, ...(job ? { plugin: job.plugin } : {}), title: run?.title ?? job?.title ?? titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !closed ? { branch: c.branch } : {}),
     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
     };

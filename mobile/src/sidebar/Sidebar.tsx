@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { IconName } from "./icons";
 import { useGlow } from "../themeEffects/glow";
 import { useLook } from "./look";
-import { buildList, countsIn, emptyLine, keyOf, sameChat, scopeOf, workspacesOf, type Counts, type Item } from "./model";
+import { asksIn, buildList, countsIn, emptyLine, keyOf, pluginAsks, sameChat, scopeOf, workspacesOf, type Counts, type Item } from "./model";
 import type { Sheet } from "./nav";
 import { ConnectionRow, Emblem, Icon, IconButton, MachineDot, Tap, TAP, Txt, Button, useNow, WorkspaceAvatar } from "./parts";
 import { ButlerRow, ButlersHead, ChatRow, GroupHead, Head, LaneHead, LimitNote, ProjectRow, rowAge } from "./rows";
@@ -117,7 +117,7 @@ export function Sidebar(p: SidebarProps) {
       <MachineRow machines={data.machines} picked={scope.machine} onPick={(id) => set({ machine: id })} />
       <Cap data={data} scope={scope} onSheet={onSheet} bell={!!p.has?.notifications} drawBell={p.has?.bell} actions={!!p.has?.actions} titleRef={p.titleRef} />
       {machine && <ConnectionRow machine={machine} now={now} onPress={p.has?.machine ? () => onSheet({ k: "machine", id: machine.id }) : undefined} />}
-      <Tabs tab={prefs.tab} counts={countsIn(data, scope)} onPick={(tab) => { setFind(""); set({ tab }); }} />
+      <Tabs tab={prefs.tab} counts={countsIn(data, scope)} jobs={pluginAsks(data, scope)} onPick={(tab) => { setFind(""); set({ tab }); }} />
       <SearchRow find={find} onFind={setFind} onOptions={() => onSheet({ k: "options" })} onNew={() => onSheet({ k: "new" })} />
     </View>
   );
@@ -187,7 +187,7 @@ function Cap({ data, scope, onSheet, bell, drawBell, actions, titleRef }: { data
   const machine = data.machines.find((m) => m.id === scope.machine), all = machine ? workspacesOf(machine) : [];
   const here = all.find((w) => w.id === scope.workspace) ?? null;
   // What waits in this desktop's other workspaces. On All nothing is out of sight.
-  const news = all.filter((w) => w.id !== here?.id).map((w) => countsIn(data, { machine: machine!.id, workspace: w.id }))
+  const news = all.filter((w) => w.id !== here?.id).map((w) => ({ machine: machine!.id, workspace: w.id })).map((s) => ({ ...countsIn(data, s), ask: asksIn(data, s) }))
     .reduce((a, b) => ({ ask: a.ask + b.ask, done: a.done + b.done, work: a.work + b.work }), { ask: 0, done: 0, work: 0 });
   const tight = width / scale < (bell && actions ? 400 : 360), name = here?.name ?? "All";
   return (
@@ -216,15 +216,16 @@ function Cap({ data, scope, onSheet, bell, drawBell, actions, titleRef }: { data
   );
 }
 
-function Tabs({ tab, counts, onPick }: { tab: Tab; counts: Counts; onPick: (t: Tab) => void }) {
+function Tabs({ tab, counts, jobs, onPick }: { tab: Tab; counts: Counts; /** Plugin chats that wait for you. */ jobs: number; onPick: (t: Tab) => void }) {
   const { c, theme, scale, width } = useLook();
   const two = width / scale < 300;      // the words no longer fit four across
   return (
     <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: two ? "wrap" : "nowrap", gap: 2, marginHorizontal: 16, padding: 3, borderRadius: theme.radius.m, backgroundColor: c.well }}>
       {TABS.map(({ tab: k, icon, label }) => {
-        const on = tab === k, numbers = k === "attention" ? ([[counts.ask, c.ask], [counts.done, c.acc], [counts.work, c.ok]] as const).filter(([n]) => n > 0) : [];
+        const on = tab === k, of: Counts = k === "attention" ? counts : { ask: k === "plugins" ? jobs : 0, done: 0, work: 0 };
+        const numbers = ([[of.ask, c.ask], [of.done, c.acc], [of.work, c.ok]] as const).filter(([n]) => n > 0);
         return (
-          <Tap key={k} role="tab" state={{ selected: on }} label={`${label}${numbers.length ? `, ${said(counts)}` : ""}`} onPress={() => onPick(k)}
+          <Tap key={k} role="tab" state={{ selected: on }} label={`${label}${numbers.length ? `, ${said(of)}` : ""}`} onPress={() => onPick(k)}
             style={{ flexGrow: 1, flexBasis: two ? "45%" : 0, minHeight: 50, paddingVertical: 5, alignItems: "center", justifyContent: "center", gap: 3, borderRadius: theme.radius.s, backgroundColor: on ? c.sel : "transparent" }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
               <Icon name={icon} size={18} color={on ? c.acc : c.txd} />

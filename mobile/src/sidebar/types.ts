@@ -76,7 +76,7 @@ export interface Chat extends ChatRef {
   starred?: boolean;
   /** The Butler's task it was made for: that Butler's chat id there, and the task's number. */
   task?: { butler: string; n: number };
-  /** The plugin that started it ("Rivendell"). It lists under Plugins only. */
+  /** The plugin that started it, as its heading ("Rivendell jobs"). It lists under Plugins only. */
   plugin?: string;
 }
 

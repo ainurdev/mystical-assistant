@@ -1,7 +1,7 @@
 /* node --import ./shared/themes/extless.mjs --test 'mobile/src/sidebar/*.check.ts' */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ageOf, buildList, tidy, connectionLine, countsIn, DEFAULT_PREFS, emptyLine, scopeOf, toPrefs, type Item } from "./model";
+import { ageOf, buildList, tidy, asksIn, connectionLine, countsIn, DEFAULT_PREFS, emptyLine, pluginAsks, scopeOf, toPrefs, type Item } from "./model";
 import { HOME, leaveMachine, pushSheet, showChat, showDetail, stepBack } from "./nav";
 import type { Chat, Machine, SidebarData, SidebarPrefs } from "./types";
 
@@ -63,6 +63,16 @@ test("plugin chats stay under Plugins; a chat of an unlisted project still shows
   const d = data({ machines: [m("a")], chats: [chat("a", "j", { plugin: "Rivendell" }), chat("a", "x", { project: "/new/one" })] });
   assert.deepEqual(shape(list(d, { tab: "plugins" })), ["(head)", "j"]);
   assert.deepEqual(shape(list(d, { tab: "projects" })), ["{a:one}", "x"]);
+});
+
+test("a plugin chat that waits is counted once, on its own tab, first in it, and in its own workspace", () => {
+  const job = (machine: string, id: string, o: Partial<Chat> = {}) => chat(machine, id, { plugin: "Rivendell jobs", ...o });
+  const d = data({ chats: [job("a", "new", { at: 900, starred: true }), job("a", "asks", { at: 1, lane: "ask" }), chat("a", "mine", { lane: "ask" }), job("a", "asks2", { workspace: "home", lane: "ask" }), job("b", "asks", { lane: "ask" }), job("b", "unseen", { lane: undefined })] });
+  const at = (machine: string | null, workspace: string | null = "default") => [countsIn(d, { machine, workspace }).ask, pluginAsks(d, { machine, workspace }), asksIn(d, { machine, workspace })];
+  assert.deepEqual([at("a"), at("a", "home"), at("b"), at(null, null)], [[1, 1, 2], [0, 1, 1], [0, 1, 1], [1, 3, 4]]);
+  assert.deepEqual(shape(list(d, { machine: "a", tab: "plugins" })), ["(head)", "asks", "new"]);
+  for (const tab of ["attention", "recent", "projects"] as const) assert.deepEqual(shape(list(d, { machine: "a", tab })).filter((x) => /^(new|asks|mine)/.test(x)), ["mine"]);
+  assert.deepEqual(shape(list(d, { machine: "a" }, "asks")), ["(head)", "asks"], "a search finds it too");
 });
 
 test("a desktop that holds its chats back says so, and never passes for empty or idle", () => {

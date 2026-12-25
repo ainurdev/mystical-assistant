@@ -15,7 +15,7 @@ import { useHold } from "../chatLinks/holds";
 import { lookOf, ScreenRecovery } from "../screenRecovery";
 import { ChatFrame, DetailFrame, DETAIL_TABS, Layer, type DetailTab } from "./frames";
 import { LookProvider, useLook, type Fonts } from "./look";
-import { chatKey, countsIn, keyOf, sameChat, tidy } from "./model";
+import { asksIn, chatKey, keyOf, sameChat, tidy } from "./model";
 import { dropSheets, HOME, leaveMachine, pushSheet, showChat, showDetail, stepBack, type NavState, type Sheet } from "./nav";
 import { NewChatBody, NewChatFoot, useNewChat, type KeptStart } from "./NewChat";
 import { focusOn, PressedCtx } from "./parts";
@@ -187,7 +187,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
     const open = [state.chat?.machine, ...state.sheets.map((s) => (s.k === "machine" || s.k === "jobs" ? s.id : undefined))];
     for (const id of open) if (id !== undefined && !machines.some((m) => m.id === id)) live.current.leave(id);
   }, [loading, machines, state]);
-  const waiting = countsIn(data, { machine: null, workspace: null }).ask - (at?.chat?.lane === "ask" && !at.chat.plugin ? 1 : 0);
+  const waiting = asksIn(data, { machine: null, workspace: null }) - (at?.chat?.lane === "ask" ? 1 : 0);
   const retry = at?.machine && onRetry ? () => onRetry(at.machine!.id) : undefined;
   const where = at && { machine: at.machine, project: at.project?.name, branch: at.chat?.branch, onRetry: retry };
 

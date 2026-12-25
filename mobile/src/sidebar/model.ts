@@ -104,6 +104,13 @@ export function countsIn(data: SidebarData, scope: Scope): Counts {
   return n;
 }
 
+/** Plugin chats that wait for you. The Plugins tab says how many, since no other tab lists them. */
+export function pluginAsks(data: SidebarData, scope: Scope): number {
+  return data.chats.filter((c) => c.plugin && c.lane === "ask" && within(c, scope)).length;
+}
+/** All that waits for you there, whichever tab it is under: for a mark on the way to it. */
+export const asksIn = (data: SidebarData, scope: Scope): number => countsIn(data, scope).ask + pluginAsks(data, scope);
+
 export type Item =
   | { t: "butlers"; key: string }
   | { t: "butler"; key: string; pin: ButlerPin; project: Project; machine?: Machine }
@@ -206,7 +213,8 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
 
   if (prefs.tab === "plugins") {
     split("plugins", (g) => {
-      const mine = data.chats.filter((c) => c.plugin && g.has(c)).sort(byRank);
+      // The ones that wait come first: this is the only list they are in.
+      const waits = (c: Chat) => Number(c.lane === "ask"), mine = data.chats.filter((c) => c.plugin && g.has(c)).sort((a, b) => waits(b) - waits(a) || byRank(a, b));
       return [...new Set(mine.map((c) => c.plugin!))].sort().flatMap((name) => {
         const rows = mine.filter((c) => c.plugin === name);
         return [{ t: "head" as const, key: `plugin:${g.key}:${name}`, label: name, count: rows.length }, ...rows.map((c) => row(c))];

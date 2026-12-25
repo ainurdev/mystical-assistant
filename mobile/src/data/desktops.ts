@@ -16,6 +16,7 @@ import type { Level, Mystical, NodeLink, PairedNode, Problem } from "../../../sh
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { tellApart } from "../../../shared/profiles/index.ts";
 import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../../../shared/projects/index.ts";
+import { jobChat } from "../../../shared/rivendellJobs/index.ts";
 import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
 import { sidebarMachine, sidebarProjects } from "../projects/lists.ts";
 import { createPlaces, nameOf, placeStart, type Places } from "../projects/places.ts";
@@ -104,7 +105,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
   }
 
   const sessions = createSessions({
-    app, storage, clock: o.clock, everyMs: o.everyMs,
+    app, storage, clock: o.clock, everyMs: o.everyMs, jobOf: jobChat,
     onLink(id, state, problem) {
       const at = reads.get(id)?.machine;
       if (!at || state === "away" || state === "opening") return;

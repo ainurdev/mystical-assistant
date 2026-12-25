@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEMO_PAIRING, IDS } from "../../../contract/mock/index.ts";
 import { createProjectsDemo } from "../../../contract/projects/mock.ts";
+import { addRivendellJobs, demoRivendellJobs, JOBS } from "../../../contract/rivendellJobs/mock.ts";
 import { createMystical } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
@@ -175,4 +176,22 @@ test("a desktop where a change isn't over yet gets no new chat, and two of one n
   const names = d.data().machines.map((m) => m.name);
   assert.deepEqual([names[0], /^Studio \(id [0-9a-f]{6}\)$/.test(names[1]!)], ["Studio (192.168.1.20)", true]);
   await d.sessions.suspend();
+});
+
+test("a job's chat is grouped by the desktop's own rule, copies too, and is never named by its prompt", async () => {
+  const demo = createProjectsDemo({ paired: ["studio", "laptop"], latencyMs: 0 }), all = demoRivendellJobs(); addRivendellJobs(demo.world, all);
+  const rows = demo.world.desktop(studio)["chats"], as = (id: string, o: object) => rows.set(id, { chat: { ...rows.get(IDS.shortChat)!.chat, id, title: "A client's private words", device: null, team: null, job: null, ...o } as never, turns: [], events: [] });
+  const far = "9".repeat(32), copy = (id: string, origin: string | null) => as(id, { origin: `mirror:${far}`, mirror: { node: far, origin, project: "/x" } });
+  as("dup", { origin: "rivendell:team" }); as("old", { origin: "terminal", job: { kind: "review" } }); as("folder", { origin: "terminal", project: "/.bridge_uploads/video-c4be1518" });
+  as("lookalike", { origin: "rivendellx" }); as("plain", { origin: "dashboard", job: { untrusted: true } }); as("sent", { origin: "team:t1", team: { from: "x" }, job: { kind: "review" } });
+  copy("copied", "rivendell:team"); copy("copiedplain", "dashboard"); copy("copiedteam", "team:t1");
+  const p = await phone(memory(), demo), on = (id: string) => p.on(studio).chats.find((c) => c.id === id)!;
+  assert.deepEqual(["dup", "old", "folder", "copied", JOBS.question].map((id) => [on(id).plugin, on(id).title]), [["Rivendell jobs", "Rivendell job"], ["Rivendell jobs", "Review"], ["Rivendell jobs", "Rivendell job"], ["Rivendell jobs", "Rivendell job"], ["Rivendell jobs", "Free delivery bar in the basket"]]);
+  assert.deepEqual([on(JOBS.outside).title, on(JOBS.question).lane], ["Client health", "ask"], "Rivendell sent no name, and the desktop made one from the prompt");
+  assert.deepEqual(["lookalike", "plain", "sent", "copiedplain", "copiedteam", IDS.shortChat].map((id) => on(id).plugin), Array(6).fill(undefined));
+  assert.doesNotMatch(JSON.stringify(p.on(studio).chats.filter((c) => c.plugin)), /private|example\.com|token|untrusted|request/);
+  assert.deepEqual(p.on(laptop).chats.filter((c) => c.plugin).map((c) => [c.id, c.machine, c.lane]), [[JOBS.laptop, laptop, undefined]], "at work the group is known, and who waits isn't");
+  const asked = demo.world.traffic.length; demo.world.desktop(studio).setLevel("run"); await p.desktops.refresh();
+  assert.deepEqual([p.on(studio).chats, demo.world.traffic.slice(asked).some((r) => r.nodeId === studio && /sessions|running|rivendell/.test(r.path))], [[], false]);
+  await p.end();
 });
