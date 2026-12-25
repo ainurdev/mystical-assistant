@@ -56,9 +56,10 @@ export function Path({ children }: { children: string }) {
 }
 export const Acts = ({ children }: { children: ReactNode }) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 6 }}>{children}</View>;
 
-/** A row in a Group. With `open` it folds out what is inside it. */
-export function Row({ icon, title, sub, end, tone, first, open, spoken, mono, disabled, onPress, children }: {
-  icon?: IconName; title: string; sub?: string; end?: string; tone?: Tone; first?: boolean; open?: boolean; spoken?: string; mono?: boolean; disabled?: boolean; onPress?: () => void; children?: ReactNode;
+/** A row in a Group. With `open` it folds out what is inside it. It is said as it is read; `also` is said after that, never instead,
+    or somebody who presses by voice can't name what they see. */
+export function Row({ icon, title, sub, end, tone, first, open, also, mono, disabled, onPress, children }: {
+  icon?: IconName; title: string; sub?: string; end?: string; tone?: Tone; first?: boolean; open?: boolean; also?: string; mono?: boolean; disabled?: boolean; onPress?: () => void; children?: ReactNode;
 }) {
   const { c, scale } = useLook(), endColor = useTone(tone ?? "quiet"), tall = scale > 1.3;
   const inside = (
@@ -73,7 +74,7 @@ export function Row({ icon, title, sub, end, tone, first, open, spoken, mono, di
       {onPress && <Icon name={open ? "chevron-down" : "chevron-right"} size={18} />}
     </>
   );
-  const style = { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 12, paddingVertical: 8 } as const, label = spoken ?? [title, sub, end].filter(Boolean).join(", ");
+  const style = { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingHorizontal: 12, paddingVertical: 8 } as const, label = [title, sub, end, also].filter(Boolean).join(", ");
   return (
     <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: c.line }}>
       {onPress ? <Tap label={label} state={open === undefined ? undefined : { expanded: open }} disabled={disabled} onPress={onPress} style={style}>{inside}</Tap>

@@ -33,7 +33,7 @@ detail: (tab, at) => tab === "git" && at.machine && at.project
 - `folder` comes from the chat's row through `folderOf`, never from its branch. Null is right when it isn't known.
 - `onDraft` fills the message box. It must not send.
 - `onOpenFile` gives the whole `Place`: desktop, project, folder and branch. Pass all of it on. By project and path alone a file viewer can end up in the main checkout.
-- Pass no `proposed`. No desktop has what it names, and with it left out no write can leave the phone.
+- Pass no `proposed`. No desktop has what it names. With it left out the phone sends nothing that changes files, the index, a branch or a commit, and nothing that publishes. Fetch still works, see [Fetch](#fetch).
 - `memory` keeps drafts while the app runs, by desktop, folder and branch. They aren't stored. It drops them by itself when a desktop answers that this phone's access is gone, but the app has to say so when it learns it elsewhere.
 - In development: `createGitClient(link, id, { memory, proposed: PROPOSED })` with `PROPOSED` from `contract/git/mock.ts`, and only for a mock with `checked` on.
 - In `mobile/scripts/check-production.mjs`, add `createGitDemo`, `MockGit` and `git/checked` to `MOCK`. All three are only in `contract/git/mock.ts`. Not `ProposedChecked`: it is a type and is in no bundle.
@@ -53,7 +53,7 @@ A place that isn't there any more, or is on another branch, gives `stale`. The s
 |---|---|---|
 | Changes, diffs, history, branches, what comes in | yes | yes |
 | Pull request, checks, reviews, issues | yes, on a press | yes |
-| Ask the remote what is new (`git/fetch`) | yes, on a press | yes |
+| Ask the remote what is new (`git/fetch`). It updates remote-tracking refs, see [Fetch](#fetch) | yes, on a press | yes |
 | A drafted message | yes, after a warning | yes |
 | Hand a commit, a push or a pull request to the agent, as an unsent message | yes | not shown |
 | Stage, unstage, throw away | **no** | yes |
@@ -62,6 +62,15 @@ A place that isn't there any more, or is on another branch, gives `stale`. The s
 | Pull, merge, bring in the base | **no** | yes |
 
 `review` answers `unbound` for every **no**, before anything is sent. The screen has no button for it, says what to finish at the desktop and in which folder, and keeps the words.
+
+### Fetch
+
+Fetch is not read-only. At 89bc66d1 `POST git/fetch` runs `git fetch --quiet` in that folder (`bridge/git.py`, `fetch`), with the desktop's own login, 20 seconds at most, one at a time for a repository, and never a password prompt. It downloads what is new and moves the remote-tracking refs, such as `origin/main`, which every worktree of that repository shares. So "to bring in" can change for all of them.
+
+- **Run**, with real git on a throwaway repository (`effects.json`, "fetch"): the commit the folder is on, its changed and staged files and its local branches were as before, and it then counted one commit to bring in.
+- **Not run**: a repository whose own git settings give fetch more to do, such as pruning or writing to local branches. The route adds no flags, so those settings count.
+
+It merges nothing and publishes nothing. It isn't held to a review because it takes nothing the phone reviewed. A lost answer is not noted, and nobody sends it again but a person.
 
 ### Why
 
@@ -81,7 +90,7 @@ A write route of 89bc66d1 takes a folder, for some steps paths, and nothing to c
 
 Two happen without anybody changing anything. Git reads `[id].ts` as a pattern, so `i.ts` is staged, committed and thrown away with it. And a link stands for the file behind it.
 
-Read in the code, not run: none of these routes looks at a question the agent has open, and none answers one. A phone's push would go through beside it. Run: with the agent's level at "off", a commit and a push over these routes still run, since the level holds the agent only.
+Read in the code, not run: none of these routes looks at a question the agent has open, and none answers one. A phone's push would go through beside it. Run: with the agent's level at "off", a commit and a push over these routes still run. See [Levels](#levels).
 
 ### The proposed write
 
@@ -104,7 +113,14 @@ Only on a person's press: GitHub (`gh` runs there, and the desktop may send its 
 
 ## Levels
 
-Everything needs `work`. At `run` the screen says so and asks nothing. `git-level`, what the agent may do, needs `admin`. That setting holds the agent, never a person's own button, here as on the dashboard. This client doesn't change it, and answers no card.
+Everything needs `work`. At `run` the screen says so and asks nothing. Reading `git-level`, what the agent may do, needs `admin`. The desktop lets a device set that level for a chat it runs itself from `run` on, read in the code. This client doesn't change it, and answers no card.
+
+Two different questions, and neither answers the other:
+
+- **May this phone ask?** The desktop's pairing level for it, checked at the desktop for each request. All Git routes here need `work`, fetch too.
+- **May the agent commit or push by itself?** The agent's Git level: off, ask, commit or push. `bridge/gitlevel.py` puts it in the agent's own hooks, and says there that a person's dashboard buttons and terminal "don't pass through any of this". It doesn't hold fetch, for the agent either. It doesn't name phones. That the routes a phone uses don't look at it was run for commit and push, and read in the code for the others.
+
+So a level of "off" is not why this phone doesn't push, and "push" would not let it. Whether that level should ever count for a person's request is for the owner to decide. Nothing here assumes it.
 
 ## What the desktop can't do for a phone
 

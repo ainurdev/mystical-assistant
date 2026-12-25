@@ -51,7 +51,7 @@ function Files({ client, desktop, state, rows, side, label, busy, writes, onAsk,
       <Group>
         {rows.slice(0, shown).map((f, i) => (
           <Row key={f.path} first={!i} mono title={f.path} sub={fileSays(f)} end={f.nested ? undefined : `+${f.add} −${f.del}`} tone={f.conflict ? "bad" : "quiet"}
-            spoken={`${f.path}, ${fileSays(f)}, ${f.add} added, ${f.del} removed`} open={open === f.path} onPress={() => setOpen(open === f.path ? null : f.path)}>
+            also={[!f.nested && `${f.add} added, ${f.del} removed`, partly(f) && (side === "staged" ? "under Staged" : "under Not staged")].filter(Boolean).join(", ")} open={open === f.path} onPress={() => setOpen(open === f.path ? null : f.path)}>
             {open === f.path && (
               <>
                 <FileDiff client={client} desktop={desktop} state={state} file={f} />

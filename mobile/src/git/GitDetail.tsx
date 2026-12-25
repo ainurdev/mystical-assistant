@@ -192,7 +192,7 @@ function Panel({ client, level, machine, project, chatId, place, onPlace, onFind
       {s && (
         <>
           {left && (
-            <View accessibilityLabel={left.title} style={{ gap: 2, padding: 12, marginVertical: 6, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel }}>
+            <View style={{ gap: 2, padding: 12, marginVertical: 6, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel }}>
               <Txt w="700" color={c.txb} accessibilityRole="header">{left.title}</Txt>
               {left.lines.map((l) => <Note key={l}>{l}</Note>)}
             </View>
