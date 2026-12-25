@@ -2,7 +2,7 @@
 
 The client is [`shared/terminals/`](../../shared/terminals/index.ts), the panel is `mobile/src/terminals/`. This folder has the mock desktop terminals and the checks. **No release build may import `contract/`.**
 
-The desktop runs the shell. The phone draws what it prints and sends keys. **There is no live connection in the app yet:** that needs a native `TerminalStreams` ([`stream.ts`](../../shared/terminals/stream.ts)). Until then the panel lists terminals and can end one, and New and opening one are off, with the reason above them.
+The desktop runs the shell. The phone draws what it prints and sends keys. The live connection is the app's native `TerminalStreams` ([`stream.ts`](../../shared/terminals/stream.ts), in `mobile/modules/node-link`). Where a build has none, the panel lists terminals and can end one, and New and opening one are off, with the reason above them.
 
 Matched to `89bc66d19f20123f6aa4c453c54c87c7da88aed9`. T01 reads the numbers out of `bridge/`; the rest of the mock follows that code by hand.
 

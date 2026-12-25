@@ -33,7 +33,7 @@ A bare `missing` for the dashboard, the Mini App or the bot means that no way to
 - **Desktop:** `75978168`. The pairing work, `89bc66d1`, adds five words to `POST nodes`. They are in `coming`, so the list fits a tree with it and one without.
 - **Phone:** the app at `b40dc28b`, and each later step as it is wired. What was only driven by hand on the emulator stays at `check`. What later commits or other branches have is a slice in `slices`, by branch and commit, and not counted as available.
 - **Dashboard, Mini App and bot:** by reading the source. Nothing was driven for this list, and `test` says where to look, not that a behaviour is tested.
-- **Android's `emulator` lines:** the smoke run has the step, and `mobile/README.md` says that it was driven. It was run again at `c93e639b`, with the match for the sidebar button corrected.
+- **Android's `emulator` lines:** the smoke run has the step, and `mobile/README.md` says that it was driven. It was run again at `c93e639b`, with the match for the sidebar button corrected, and at `0b15bc79` with terminals, dev servers, computer use, load and the app's own check.
 
 ## Keeping it
 
