@@ -10,10 +10,11 @@ import { endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
-import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
+import { createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
 import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { createSettingsBook } from "../../../shared/settings/index.ts";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
@@ -25,7 +26,7 @@ import { createFileReferences } from "../fileReferences";
 import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
-import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+import { AgentPage, ProfilesPage } from "../profiles";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
@@ -38,8 +39,9 @@ import { WithNamedFiles } from "./Named";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
-import { Settings } from "./Settings";
+import { SettingsHub } from "../settings";
 import { shield } from "./shield";
+import { watchStanding } from "./standing";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
@@ -116,6 +118,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
     }
   });
+  /** What was read of each desktop's settings, in memory only. It goes with this phone's access, as soon as the lists hear of that. */
+  const settings = createSettingsBook(link);
+  watchStanding(desktops, (id, problem) => settings.deny(id, problem));
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -128,6 +133,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
+    if (id === null) settings.forgetAll(); else settings.forget(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
@@ -286,18 +292,12 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                   : link;
               },
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
-              settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
-                archived={data.machines.some((m) => m.state === "online") && <Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group>}
-                profiles={data.machines.some((m) => m.state === "online") && (
-                  <>
-                    <Label>Agent profiles</Label>
-                    <Group>{data.machines.filter((m) => m.state === "online").map((m, i) => {
-                      const level = desktops.level(m.id);
-                      return <LinkRow key={m.id} first={!i} label={`Profiles on ${m.name}`} sub={level && controlRights(level).profile ? undefined : "To look at: this phone's access doesn't change them"} onPress={() => setProfiles({ nodeId: m.id, on: true })} />;
-                    })}</Group>
-                  </>
-                )}
-                desktops={<PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />} />,
+              settings: () => <SettingsHub look={look} onLook={setLook} machines={data.machines} book={settings} tools={tools?.()}
+                links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }) }}
+                desktops={<>
+                  <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
+                  {data.machines.some((m) => m.state === "online") && <><Label>Chats</Label><Group><Go first icon="history" label="Archived chats" onPress={() => setArchived(true)} /></Group></>}
+                </>} />,
             }} />
         </ButlersProvider></SessionsProvider>
       </SafeAreaProvider>

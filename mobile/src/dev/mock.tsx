@@ -28,6 +28,7 @@ import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contrac
 import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import { addSettings } from "../../../contract/settings/mock.ts";
 import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { picker } from "../data/picker";
@@ -72,6 +73,7 @@ demoCopyMove(world, projects);
 addDeviceRuns(world);
 for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.projects.map((p) => [p, gitRepoOf(p)]));
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
+addSettings(world);
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
@@ -147,6 +149,7 @@ function Tools() {
         {lose("Lose the reply to the next change on a Butler's board", /api\/butler\//)}
         <PickRow kind="switch" label="Studio has its Experimental features on" on={studio.experimental} onPress={act(() => { studio.experimental = !studio.experimental; })} />
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
+        {lose("Lose the reply to the next change of a desktop's setting", /api\/(notices|aifeatures|savers)$/)}
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
