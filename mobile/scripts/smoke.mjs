@@ -40,8 +40,9 @@ function tap(what) {
 /** Scrolls down until it is there: a list, or at large text a sheet, is longer than the screen. */
 function reach(what) {
   for (let i = 0; i < 12; i++) {
-    const hit = screen().find((e) => what.test(e.says) || what.test(e.id));
+    const there = screen(), hit = there.find((e) => what.test(e.says) || what.test(e.id));
     if (hit) return hit;
+    if (there.some((e) => /^Show: /.test(e.says))) { tap(/^Show: /); continue; } // a long lane starts folded
     adb("shell", "input", "swipe", "540", "1900", "540", "900", "300");
     pause(400);
   }
@@ -49,6 +50,17 @@ function reach(what) {
 }
 const back = () => adb("shell", "input", "keyevent", "BACK");
 const type = (text) => { adb("shell", "input", "text", text.replaceAll(" ", "%s")); pause(500); };
+/** Whether each window of the app is kept out of screenshots. A Modal has one of its own. */
+function covered() {
+  const is = [];
+  let ours = false;
+  for (const line of adb("shell", "dumpsys", "window", "windows").toString().split("\n")) {
+    if (/Window #/.test(line)) ours = line.includes("com.ainurdev.mystical/");
+    else if (ours && /^ *fl=/.test(line)) is.push(/ SECURE/.test(line));
+  }
+  return is;
+}
+const must = (yes, what) => { if (!yes) throw new Error(what); };
 const step = (name) => console.log(`ok ${name}`);
 
 tap(/^All desktops$/);
@@ -119,6 +131,60 @@ home();
 tap(/^Clear search$/);
 step("Files and Git stay in the chat's own worktree, and a file Git names leads back to Git");
 
+find("basket on a real", /^Check the basket on a real screen, /);
+tap(/^About this chat$/);
+tap(/^Terminals$/);
+see(/^\/home\/you\/work\/\.worktrees\/shop\/fix-rounding$/);
+tap(/^New terminal in this worktree$/);
+tap(/^Line for zsh/);
+type("ask");
+tap(/^Send$/);
+see(/make one up/);
+must(covered().length === 2 && !covered().includes(true), "a terminal is covered before a protected line was asked for");
+tap(/^Line: write it here, then send it\. Change$/);
+tap(/^Protected: one line as dots/);
+see(/^Goes to sudo on Studio, in /);
+must(covered().length === 2 && !covered().includes(false), `the protected line can be pictured: ${covered()}`);
+tap(/^Protected line/);
+type("madeupwords");
+must(!screen().some((e) => /madeup/.test(e.says + e.text)), "the protected line can be read");
+tap(/^Send$/);
+see(/^Taken, and not shown\.$/);
+must(!screen().some((e) => /madeup/.test(e.says + e.text)), "the protected line is still there");
+back(); // the keyboard
+tap(/^End .*, asks first$/);
+tap(/^End terminal$/);
+tap(/^OK$/);
+see(/^Terminals on Studio$/);
+must(!covered().includes(true), "the cover stays after the terminal was left");
+step("a terminal opens in the chat's worktree, a protected line is covered and leaves nothing behind, and End ends it");
+
+tap(/^Dev servers$/);
+see(/^What runs now isn't known here$/);
+shot("dev-servers");
+tap(/^Computer$/);
+see(/^Another chat is driving Studio$/);
+shot("computer");
+back();
+see(/^Message to Studio$/);
+home();
+tap(/^Clear search$/);
+tap(/^Settings$/);
+tap(/^Studio\. /);
+see(/^Not checked yet\./);
+tap(/^Check load$/);
+see(/^Processor\. 42% in use/);
+shot("load");
+back();
+tap(/^Check the app/);
+see(/^Opening this page sends nothing\./);
+see(/^Studio, Works$/);
+shot("checks");
+back();
+see(/^This phone$/);
+back();
+step("dev servers and computer use say what they know, a load is read on a tap, and the app checks itself");
+
 tap(/^New chat$/);
 tap(/^Studio, /);
 reach(/^Message$/);
@@ -138,8 +204,10 @@ back();
 tap(/^Settings$/);
 const reads = reach(/^Contents of files asked for: /).says;
 if (!/: 2$/.test(reads)) throw new Error(`expected two files to be read, once each; got: ${reads}`);
+const looks = reach(/^mock-looks$/).text;
+if (!/^Loads 1, .*terminals attached 1, dev servers 0$/.test(looks)) throw new Error(`expected one load, one terminal and nothing of dev servers; got: ${looks}`);
 const writes = reach(/^mock-writes$/).text;
-if (writes !== "Studio git/worktree\nStudio sessions\nStudio run") throw new Error(`expected one worktree, one chat and one message, for Studio; got: ${writes}`);
+if (!/^Studio terminals\nStudio terminals\/[^/\n]+\/close\nStudio git\/worktree\nStudio sessions\nStudio run$/.test(writes)) throw new Error(`expected one terminal and its end, one worktree, one chat and one message, for Studio; got: ${writes}`);
 shot("writes");
 back();
-step("one worktree, one chat and one message left the phone, for the right desktop, and each opened file was read once");
+step("one terminal, one worktree, one chat and one message left the phone, for the right desktop, and each opened file was read once");

@@ -42,9 +42,9 @@ checks.clear(id: string | null): void           // in fresh(): forgotten or pair
 | Build | Declares | Asks a person |
 |---|---|---|
 | Debug, from its merged manifest at #62 | `ACCESS_LOCAL_NETWORK` and `SYSTEM_ALERT_WINDOW` from React Native's debug AAR; `INTERNET`, `ACCESS_WIFI_STATE`, `ACCESS_NETWORK_STATE`, `DETECT_SCREEN_CAPTURE` | React Native and Expo ask for `ACCESS_LOCAL_NETWORK` on Android 17 and later, to reach Metro. Refused, a desktop on the local network can be out of reach too |
-| Release, from its parts: no merged release manifest was there to read | The last four. React Native 0.88.2's release AAR declares none, and `node-link` and `app.json` add none | Nothing found: that code runs in debug builds only, and the app calls no permission request. The pickers it uses (`launchImageLibraryAsync`, `getDocumentAsync`) ask for none |
+| Release, from the built app (`aapt2 dump permissions`) with everything of #64 to #115 in it | The last four, and Android's own `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Nothing found: that code runs in debug builds only, and the app calls no permission request. The pickers it uses (`launchImageLibraryAsync`, `getDocumentAsync`) ask for none |
 
-`app.json` blocks the camera, microphone, storage and pictures permissions the libraries bring. So the page says "not known" on Android as on iPhone, and names the setting only if the phone lists it. Look again when a dependency, the target SDK or `app.json` changes, and read the merged **release** manifest once one is built.
+`app.json` blocks the camera, microphone, storage and pictures permissions the libraries bring. So the page says "not known" on Android as on iPhone, and names the setting only if the phone lists it. Look again when a dependency, the target SDK or `app.json` changes.
 
 **Release:** only `appChecks.check.ts` imports `contract/`. The patch's switch is in `src/dev/mock.tsx`. Add `"Studio answers, but its chats don't"` to `MOCK` in `check-production.mjs`.
 
