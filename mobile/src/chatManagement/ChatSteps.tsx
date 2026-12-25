@@ -135,7 +135,7 @@ function Look({ review, busy, onYes, onNo }: { review: ChatReview; busy: boolean
         <Fact name="Reaches">{scope}</Fact>
       </Group>
       <Label>Good to know</Label>
-      {chat.job && <Note>{`${jobNamed(chat, desktop)}${action.do === "rename" ? " The new name takes its place there. On this phone the chat keeps the job's." : ""}`}</Note>}
+      {chat.job && <Note>{`${jobNamed(chat, desktop)}${action.do === "rename" ? " The new name takes its place there. On this phone the chat keeps this one." : ""}`}</Note>}
       {notes.map((n) => <Note key={n}>{n}</Note>)}
       <Buttons no="Cancel" yes={busy ? `Asking ${desktop}…` : verb(action)} busy={busy} onNo={onNo} onYes={onYes} />
     </>

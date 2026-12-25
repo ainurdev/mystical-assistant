@@ -19,7 +19,7 @@
  * A write leaves once, for one confirmed review. When its answer is lost the chat is read, never
  * written again: `done` when it shows the change, else `unsure`, and a person decides.
  */
-import { problemOf, receivedChat, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
+import { continuedName, mayBePrompt, problemOf, receivedChat, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
 import { jobChat } from "../rivendellJobs/index.ts";
 import type { Lifecycle, ManagedRow, StatusRow } from "./wire.ts";
 
@@ -53,6 +53,8 @@ export interface ManagedChat {
   name: string;
   /** A Rivendell job's chat: `name` is the job's then, whatever the chat is called there. */
   job: boolean;
+  /** It goes on with a chat that a teammate sent, and `name` is this phone's for it (shared/node/copies.ts). `job` is set too: its title is handled the same. */
+  continued?: boolean;
   /** An archived chat whose row doesn't say whether it is a job's, and whose title can be one's prompt. `name` holds nothing of that title. */
   unsure?: boolean;
   /** The project's key there, and its name. */
@@ -119,20 +121,17 @@ export interface ManagerOptions {
 }
 
 /** What to call a chat on a screen: a job's by the rule of the lists (jobChat), any other by its own title. `row`: as in ManagerOptions. */
-export function screenName(c: Chat, row: Chat | null = null): { name: string; job: boolean } {
+export function screenName(c: Chat, row: Chat | null = null): { name: string; job: boolean; continued?: boolean } {
   const had = row?.id === c.id ? row as ManagedRow : null, mirror = c.mirror ?? had?.mirror, whole = { ...c, ...(mirror ? { mirror } : {}), ...(!("job" in c) && had?.job ? { job: had.job } : {}) };
   const job = receivedChat(whole) ? null : jobChat(whole);
   if (job) return { name: job.title, job: true };
+  const went = continuedName(c);
+  if (went) return { name: went, job: true, continued: true };
   // A copy whose original isn't known may be a job's.
   return { name: !mirror && (c.origin ?? "").startsWith("mirror:") ? "A chat of another machine" : c.title || "Untitled", job: false };
 }
 
-/**
- * GET history leaves `job` out. A chat that is a job's by that alone was filed so by the desktop's own backfill
- * (89bc66d1, bridge/rivendell_jobs.py and store.py rivendell_without_job), and it files only a title that opens like
- * this, and leaves it as it is. So this tells no job. It tells the titles that can't be one's prompt, which stay.
- */
-const MAY_BE_PROMPT = /^\s*you are /i;
+/** GET history leaves `job` out. What a chat is called whose title can then be a job's prompt (shared/node/copies.ts mayBePrompt). */
 const HELD: Record<string, string> = { terminal: "Terminal chat, name not shown", vscode: "Editor chat, name not shown" };
 const HELD_ANY = "Archived chat, name not shown";
 
@@ -235,7 +234,7 @@ export function createChatManager({ link, desktop, deviceId, local, row: listed 
   /** The same for a history's row. */
   const shelved = (c: ManagedRow, names: Record<string, string>): ManagedChat => {
     const chat = asChat(c, names), had = listed(c.id), says = "job" in c || (!!had && "job" in had);
-    return says || chat.job || receivedChat(c) || !MAY_BE_PROMPT.test(chat.name) ? chat : { ...chat, name: HELD[c.origin ?? ""] ?? HELD_ANY, unsure: true };
+    return says || chat.job || receivedChat(c) || !mayBePrompt(chat.name) ? chat : { ...chat, name: HELD[c.origin ?? ""] ?? HELD_ANY, unsure: true };
   };
   /** The desktop itself, and that this phone may manage chats there, asked now. */
   async function admitted(): Promise<ManageResult<string>> {

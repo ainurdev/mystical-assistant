@@ -11,7 +11,7 @@
  * An id means nothing without its desktop, so everything here takes both. Nothing in this
  * folder imports a mock, React or a platform API.
  */
-import { madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Desktop, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
+import { continuedName, madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Desktop, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
 import { hostedEntry } from "../deviceRuns/index.ts";
 import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
 import { editorActivity, type EditorActivity } from "./elsewhere.ts";
@@ -194,11 +194,12 @@ export function createSessions(o: SessionsOptions): Sessions {
     } else theirs.delete(at(nodeId, c.id));
     // What run it is, is for full access only.
     const run = kind === "device_run" && rights.level === "admin" ? hostedEntry(nodeId, c) : null, job = kind || !rights.readChats ? null : o.jobOf?.(c);
+    // The branch of a chat that goes on with a share can be made from its title (team.continue_plan): it goes where the title goes.
     return {
     ...(!kind && shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
     ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
     ...(!kind && taskOf(c) ? { task: taskOf(c)! } : {}),
-    nodeId, id: c.id, ...(job ? { plugin: job.plugin } : {}), title: run?.title ?? job?.title ?? titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !closed ? { branch: c.branch } : {}),
+    nodeId, id: c.id, ...(job ? { plugin: job.plugin } : {}), title: run?.title ?? job?.title ?? continuedName(c) ?? titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !closed && !continuedName(c) ? { branch: c.branch } : {}),
     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
     };

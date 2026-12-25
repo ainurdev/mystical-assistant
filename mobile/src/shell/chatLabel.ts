@@ -1,7 +1,7 @@
 /** What the Browser, Computer and Designs tabs call a chat. A chat's own title can be the first words of a job's prompt,
  *  so a job's chat gets the name the sidebar gives it (shared/rivendellJobs jobChat). Pure, and asks nothing: what can't
  *  be told from what the app holds gets no name. */
-import { receivedChat, titleOf, type Chat } from "../../../shared/node/index.ts";
+import { continuedName, receivedChat, titleOf, type Chat } from "../../../shared/node/index.ts";
 import { jobChat } from "../../../shared/rivendellJobs/index.ts";
 import type { OwnChat } from "../../../shared/teamShares/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
@@ -15,12 +15,15 @@ export function openLabel(now: Pick<Snapshot, "chat" | "title" | "received"> | n
   if (now.received) return now.title || listed;
   const mirror = now.chat.mirror ?? (row?.id === now.chat.id ? row.mirror : undefined), job = jobChat({ ...now.chat, mirror });
   if (job) return job.title;
+  const went = continuedName(now.chat) ?? (row?.id === now.chat.id ? continuedName(row) : null);
+  if (went) return went;
   if (!mirror && now.chat.origin?.startsWith("mirror:")) return listed;
   return now.title || at.chat?.title || at.ref.title || NO_NAME;
 }
 
 /** How to find a job's chat at its desktop, where it goes by its own title: this phone's name for it may not be there, and that isn't said. Undefined: its name is the same there. */
 export function rowSpot(row: Chat | null, label: string): string | undefined {
+  if (row && continuedName(row)) return `this chat (this phone calls it “${label}”; its name there differs)`;
   return row && !receivedChat(row) && jobChat(row) && row.title?.trim() !== label ? jobSpot(label) : undefined;
 }
 const jobSpot = (label: string) => `this chat, listed under Rivendell jobs (this phone calls it “${label}”; its name there may differ)`;
@@ -34,12 +37,12 @@ export function openName(now: Parameters<typeof openLabel>[0], row: Chat | null,
 
 /** The open chat, as the look at what sharing would include needs it: by its id, under the name it has on this phone. */
 export function shareOf(chat: Chat, row: Chat | null, at: { chat?: { title: string }; ref: { id: string; title?: string } }): OwnChat {
-  const mirror = chat.mirror ?? (row?.id === chat.id ? row.mirror : undefined), job = !!jobChat({ ...chat, mirror });
+  const mirror = chat.mirror ?? (row?.id === chat.id ? row.mirror : undefined), job = !!jobChat({ ...chat, mirror }) || !!continuedName(chat) || (row?.id === chat.id && !!continuedName(row));
   return { id: at.ref.id, title: openLabel({ chat, title: chat.title ?? "", received: null }, row, at), ...(job ? { job } : {}) };
 }
 
 /** The chat that made a board. `title`: what the board's desktop calls it, which doesn't say whose job it was. Null: no row of it, so nobody knows. */
 export function makerLabel(row: Chat | null, title: string): string | null {
   if (!row) return null;
-  return receivedChat(row) ? titleOf(row) ?? "" : jobChat(row)?.title ?? title;
+  return receivedChat(row) ? titleOf(row) ?? "" : jobChat(row)?.title ?? continuedName(row) ?? title;
 }

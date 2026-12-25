@@ -26,7 +26,7 @@
  * one in its version folder (design_board._read_page). Two pages that share a folder push each other's
  * versions out that way, so such a page is read when a person opens it, and never by the clock.
  */
-import { ASKS_NOTHING, resume, type CardRef, type Chat, type DesktopClient, type Level, type NodeLink, type Question } from "../node/index.ts";
+import { ASKS_NOTHING, continuedName, resume, type CardRef, type Chat, type DesktopClient, type Level, type NodeLink, type Question } from "../node/index.ts";
 import { createBoardsClient, endsAccess, no, stop, type BoardProblem, type BoardResult, type BoardsClient } from "./client.ts";
 import { askGuard, type FeedbackGate, type SendGuard, type Slip } from "./gate.ts";
 import { feedbackText, refLine } from "./message.ts";
@@ -408,7 +408,7 @@ export function createBoards(o: BoardsOptions): Boards {
       const mode = way.k === "turn" ? next : modeOf(seen.value.turn) === next && next !== "plan" ? next : null, place = (k: "cwd" | "branch") => textOf((row as Record<string, unknown> | undefined)?.[k]) ?? textOf((p.session as unknown as Record<string, unknown>)[k]);
       if (way.k === "turn" && chat.missing) return stop("folder");
       if (mode === null) return stop("mode");
-      const target: Target = { nodeId, desktop: at.value, chatId, title: jobChat(chat)?.title ?? (chat.title?.trim() || "New chat"), project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: place("cwd"), branch: place("branch"), free: ASKS_NOTHING.has(mode) };
+      const target: Target = { nodeId, desktop: at.value, chatId, title: jobChat(chat)?.title ?? continuedName(chat) ?? (chat.title?.trim() || "New chat"), project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: place("cwd"), branch: place("branch"), free: ASKS_NOTHING.has(mode) };
       const last = askGuard(o.guard, nodeId, chatId);
       if (last) return stop(last.why, last.message);
       return { ok: true, value: {

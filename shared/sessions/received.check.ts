@@ -253,3 +253,11 @@ test("which chats are jobs is forgotten for one desktop alone, and an answer ask
     await ask("a"); assert.equal(kind("a"), "review", "asked again, it says so again");
   }
 });
+
+test("a row's name, its forgetting and what a share told are looked up in memory: nothing is asked for any of them", async () => {
+  let asked = 0; const link = withholdReceived({ async request() { asked++; return { status: 200, body: { sessions: [{ id: "c1", origin: "dashboard", title: "SENTINEL", device: null, team: null, job: null }] } }; } });
+  const list = async (n: string) => ((await link.request({ nodeId: n, method: "GET", path: "/node/api/sessions" })).body as { sessions: Row[] }).sessions[0]!;
+  await list("a"); await list("b"); link.row("a", "c1"); link.continued("a", [{ chat: "c1", thread: "a".repeat(16) }, { chat: "c1", thread: "no thread" }]); assert.equal(asked, 2);
+  // Where the thread began isn't known, and the title doesn't open like a prompt: it stays.
+  assert.equal("name_here" in await list("a"), false); link.unname("a"); link.forget("b"); assert.equal(asked, 3);
+});
