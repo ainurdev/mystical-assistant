@@ -39,6 +39,7 @@ os.environ.update(
     CLAUDE_BIN=os.path.join(home, "no-claude"), CODEX_HOME=os.path.join(home, "codex"),
     TELEGRAM_BOT_TOKEN="12345:TESTTOKEN", ALLOWED_CHAT_IDS="555", DASH_TOKEN="test", MCP_SERVERS="",
     EXPLAIN_COMMANDS_ENABLE="0", MYSTICAL_UX_DIR=os.path.join(home, "ux"),
+    GIT_CEILING_DIRECTORIES=home,           # a temporary folder inside a repository is still "without git"
     GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="none",
     GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="main",
     GIT_AUTHOR_NAME="Sample", GIT_AUTHOR_EMAIL="sample@example.com", GIT_AUTHOR_DATE=WHEN,
@@ -96,6 +97,11 @@ def git(at, *a):
     subprocess.run(["git", "-C", at, *a], check=True, capture_output=True)
 
 
+def there(name, body):
+    """Something done at the desktop between two requests: seen, not asked, so it has no route and no status."""
+    log.append({"name": name, "body": body})
+
+
 def put(at, path, text, note=True):
     full = os.path.join(at, path)
     os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -103,7 +109,7 @@ def put(at, path, text, note=True):
         f.write(text)
     os.utime(full, (clock[0], clock[0]))
     if note:
-        log.append({"write": full, "text": text if len(text) < 5000 else f"{text[0]} x {len(text)}"})
+        there("a file written at the desktop", {"write": full, "text": text if len(text) < 5000 else f"{text[0]} x {len(text)}"})
 
 
 README = "# Shop\n\nA small shop, made up for a check.\n\nRun it with `make shop`.\n"
@@ -211,7 +217,7 @@ project_docs.outline(shop, {"title": "Shop", "pages": [
     {"title": "How orders flow", "group": "Core", "summary": "From basket to door", "sources": ["src/basket.py"]},
     {"id": "setup", "title": "Setup", "group": "Start"}]})
 project_docs.write_page(shop, {"id": "how-orders-flow", "markdown": "# Orders\n\nA basket becomes an order.\n\n```view\n{\"view\": \"table\", \"title\": \"Limits\", \"columns\": [{\"key\": \"a\"}], \"rows\": [{\"a\": \"ten\"}]}\n```"})
-log.append({"generated": True})
+there("the pages written at the desktop", {"generated": True})
 docs("the list with pages", "docs", {})
 docs("a page", "doc-read", {"id": "how-orders-flow"})
 docs("a page nobody wrote yet", "doc-read", {"id": "setup"})

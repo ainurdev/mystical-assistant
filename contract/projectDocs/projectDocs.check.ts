@@ -14,7 +14,7 @@ import { IDS, manualClock } from "../mock/index.ts";
 import { createDocsDemo, DOC_CHATS, DOCS_TREE } from "./mock.ts";
 
 type Body = Record<string, any>;
-interface Entry { name?: string; level: "run" | "work" | "admin"; method: "GET" | "POST"; path: string; sent?: Body; status: number; body: Body; write?: string; text?: string; generated?: true }
+interface Entry { name?: string; level: "run" | "work" | "admin"; method: "GET" | "POST"; path: string; sent?: Body; status: number; body: Body }
 const LOG = JSON.parse(readFileSync(new URL("./answers.json", import.meta.url), "utf8")) as Entry[];
 const said = (name: string): Body => { const e = LOG.find((x) => x.name === name); assert.ok(e, name); return e.body; };
 
@@ -27,8 +27,8 @@ test("the mock answers what the real handlers answered, request for request", ()
   const ids = new Map<string, string>();
   const plain = (x: unknown): unknown => JSON.parse(JSON.stringify(x, (k, v) => (["at", "edited", "written_at", "commit", "merged", "origin", "node"].includes(k) ? undefined : k === "text" && String(v).length > 5000 ? `${String(v)[0]} x ${[...String(v)].length}` : v)));
   for (const e of LOG) {
-    if (e.write) { if (e.write.endsWith("long.md")) m.writeThere("docs/long.md", "é".repeat(400 * 1024 + 5), said("the list with a new file").found[1].changed_at); else m.touchThere("src/basket.py"); continue; }
-    if (e.generated) { shelf.wiki = { title: "Shop", folder: ".mystical/wiki", pages: said("the list with pages").generated.pages.map(({ written: _w, changed: _c, commit: _m, ...p }: Body) => ({ ...p, ...(p.id === "setup" ? {} : { text: said("a page").text }) })) }; continue; }
+    if (!e.path && e.body.write) { if (e.body.write.endsWith("long.md")) m.writeThere("docs/long.md", "é".repeat(400 * 1024 + 5), said("the list with a new file").found[1].changed_at); else m.touchThere("src/basket.py"); continue; }
+    if (!e.path && e.body.generated === true) { shelf.wiki = { title: "Shop", folder: ".mystical/wiki", pages: said("the list with pages").generated.pages.map(({ written: _w, changed: _c, commit: _m, ...p }: Body) => ({ ...p, ...(p.id === "setup" ? {} : { text: said("a page").text }) })) }; continue; }
     if (/without git/.test(e.name!)) continue;      // the mock's projects all have git
     m.cwd.set(DOC_CHATS.main, /without a folder/.test(e.name!) ? "/home/you/work/gone" : "/home/you/work/shop");
     d.setLevel(e.level);
