@@ -97,21 +97,23 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const send = () => (mode.tone !== "unknown" ? go() : Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel" }, { text: "Send anyway", onPress: go }], { cancelable: true }));
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   return (
-    <View style={{ paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
+    // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
+    <View style={{ flexShrink: 0.01, paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
       {first && (
         <Txt testID="first-mode" size={13} lead={1.4} color={mode.tone === "asks" ? c.txm : c.warn} style={{ paddingHorizontal: 4, paddingBottom: 8 }}>
           {`${mode.label}. ${mode.text}${text.trim() && !now.draft.unsure && !now.busy ? " Your message isn't sent yet." : ""}`}
         </Txt>
       )}
       {!!note && !docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{note}</Txt>}
-      <View style={{ borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
+      <View style={{ flexShrink: 1, borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
         {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
         <TextInput testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
           onChangeText={session.setDraft} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
           placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
-          style={[{ minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
+          style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
-          <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 90, paddingLeft: extras?.options ? 0 : 10 }}>
+          {/* Beside Stop and Queue too little is left for what waits: at large text it once pushed Stop off the screen. */}
+          <View style={{ ...(live && extras?.options ? { width: "100%" } : { flexGrow: 1, flexShrink: 1, flexBasis: 90 }), paddingLeft: extras?.options ? 0 : 10 }}>
             {extras?.options ? extras.options(now, session) : !!now.chat && <Txt mono size={12} color={c.txd} lines={1}>{how}</Txt>}
           </View>
           {live && (

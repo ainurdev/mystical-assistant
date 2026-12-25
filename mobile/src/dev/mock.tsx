@@ -100,6 +100,7 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, remove the basket rules' worktree" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
         <PickRow kind="switch" label="Move the basket rules to the main checkout" on={false} onPress={act(() => projects.get(IDS.studio)!.moveChat(IDS.longChat, "/home/you/work/shop"))} />
         <PickRow kind="switch" label="Queue a prompt at Studio, in the reading list" on={false} onPress={act(() => { studio.queueThere(IDS.shortChat, "Queued at the desktop"); })} />
+        <PickRow kind="switch" label="Queue a Butler update at Studio, in the reading list" on={false} onPress={act(() => { studio.queueThere(IDS.shortChat, "A helper finished", true); })} />
         {(["work", "run"] as const).map((to) => (
           <PickRow key={to} kind="switch" label={`In 15 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 15_000); }} />
         ))}
