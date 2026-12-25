@@ -53,6 +53,11 @@ export class MockSetup {
     d.device = { id: "the-desktop-itself", name: "", network: "both", level: "admin", kind: "mine" }; d.clockOff = false;
     try { return !!id && this.plain({ deviceId: "the-desktop-itself", route: "lan" }, "GET", `/node/api/sessions/${id}?tail=1`, undefined).status === 200; } finally { d.device = had; d.clockOff = off; }
   }
+  /** With #84's automations behind this one, their answer stays whole: its modes, kinds and clock too. */
+  private listed(got: Reply): Reply {
+    const b = (got.status === 200 ? got.body : {}) as { automations?: MockSetup["automations"] };
+    return ok({ ...b, automations: [...this.automations, ...b.automations ?? []] });
+  }
   private board(id: string, tasks = this.tasks.get(id) ?? []): Reply {
     const b = this.butlers.get(id);
     if (!b && !tasks.length) return ok({ error: "This chat isn't a Butler.", butler: null, tasks: [] });
@@ -80,7 +85,7 @@ export class MockSetup {
     const info = this.plain(from, "GET", "/node/info", undefined);
     if (info.status !== 200) return info;
     const { level } = info.body as { level: string };
-    if (autos) return level !== "admin" ? no(403, `this device's access (${level}) doesn't include that`) : d.experimental ? ok({ automations: [...this.automations, ...(go().body as { automations?: MockSetup["automations"] }).automations ?? []] }) : no(409, OFF);
+    if (autos) return level !== "admin" ? no(403, `this device's access (${level}) doesn't include that`) : d.experimental ? this.listed(go()) : no(409, OFF);
     if (d.lacks.has("butler")) return no(404, "not found");
     if (!d.experimental) return no(409, OFF);
     const id = read ? decodeURIComponent(/(?:^|&)session=([^&]*)/.exec(search)?.[1] ?? "") : String(body.session_id ?? "");
