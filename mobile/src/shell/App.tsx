@@ -27,6 +27,7 @@ import { EventRowView, type EventRowViewProps } from "../eventRows";
 import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
 import { AgentPage, ProfilesPage } from "../profiles";
+import { createGitLevels, GitLevelPage, type GitTarget } from "../gitLevels";
 import { MarkdownText } from "../projectDocs";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
@@ -120,7 +121,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   });
   /** What was read of each desktop's settings, in memory only. It goes with this phone's access, as soon as the lists hear of that. */
   const settings = createSettingsBook(link);
-  watchStanding(desktops, (id, problem) => settings.deny(id, problem));
+  /** The Git levels of chats and projects. It only reads. */
+  const gitLevels = createGitLevels({ link, deviceId: async () => (await app.device()).deviceId });
+  watchStanding(desktops, (id, problem) => { settings.deny(id, problem); gitLevels.deny(id, problem); });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
@@ -134,6 +137,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     reports.forget(id);
     refs.forget(id);
     if (id === null) settings.forgetAll(); else settings.forget(id);
+    gitLevels.clear(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
@@ -172,6 +176,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
     // One of these pages at a time: iOS shows one modal.
     const [managing, setManaging] = useState<{ nodeId: string; chatId: string } | null>(null), [archived, setArchived] = useState(false), [copying, setCopying] = useState<{ nodeId: string; chatId: string } | null>(null);
+    const [git, setGit] = useState<{ nodeId: string; target: GitTarget } | null>(null), [gitThere, setGitThere] = useState<string | null>(null);
+    // Unpaired, its page goes for good: paired again, nothing opens by itself.
+    useEffect(() => { if (git && !data.machines.some((m) => m.id === git.nodeId)) setGit(null); }, [git, data.machines]);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
@@ -246,6 +253,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
+              {git && paired(git.nodeId) && <GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
+                onDesktopLevel={(id) => { setGit(null); setGitThere(id); nav.openSheet({ k: "settings" }); }} />}
               {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
@@ -279,7 +288,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                 : tab === "project"
                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
-                : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} /></Group>}
+                : <SessionTab at={at} above={<Group><Go first icon="star" label="Manage chat" sub="Star, rename, archive, copy or move" onPress={() => setManaging({ nodeId: at.ref.machine, chatId: at.ref.id })} />
+                      <Go icon="git-branch" label="May agents commit and push?" sub="Git access of this chat, its project and this desktop" onPress={() => setGit({ nodeId: at.ref.machine, target: { scope: "chat", chatId: at.ref.id } })} /></Group>}
                     of={<SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
@@ -292,7 +302,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                   : link;
               },
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
-              settings: () => <SettingsHub look={look} onLook={setLook} machines={data.machines} book={settings} tools={tools?.()}
+              settings: () => <SettingsHub look={look} onLook={setLook} machines={data.machines} book={settings} tools={tools?.()} start={gitThere} onStarted={() => setGitThere(null)}
                 links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }) }}
                 desktops={<>
                   <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
