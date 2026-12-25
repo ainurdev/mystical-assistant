@@ -30,12 +30,13 @@ export interface Step {
 }
 export type NoteTone = "plain" | "ok" | "bad" | "ask";
 export type Row =
-  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean }
+  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean; /** Sent from a person's own surface, by the desktop's record. Left out when nobody knows. */ person?: true }
   /** Added to a running turn. */
-  | { k: "added"; key: string; turn: string; text: string; auto: boolean }
+  | { k: "added"; key: string; turn: string; text: string; auto: boolean; person?: true }
   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
-  /** `answer`: said by the agent in a turn that is on record as ended well, by its row and by its events. Left out when nobody knows. */
-  | { k: "text"; key: string; turn: string; text: string; answer?: true }
+  /** `answer`: said by the agent in a turn that is on record as ended well, by its row and by its events. Left out when nobody knows.
+   *  `sound`: the turn's own row says that it ended well, and nothing against it. Neither is ever on a result's words. */
+  | { k: "text"; key: string; turn: string; text: string; answer?: true; sound?: true }
   | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
   /** Plans, checks, reports and the rest: shared/eventRows. */
   | { k: "event"; key: string; turn: string; row: EventRow }
@@ -44,6 +45,8 @@ export type Row =
 
 /** Text sent by Mystical itself or by a page, not by a person (bridge/sender.py). */
 const automatic = (by: string | null | undefined): boolean => !!by && /^(mystical:|browser$)/.test(by);
+/** Said by a person for sure: PEOPLE of bridge/sender.py. No sender at all proves nothing. */
+const person = (by: string | null | undefined): { person?: true } => (by && /^(?:dashboard|miniapp|telegram|native|you)$/.test(by) ? { person: true } : {});
 
 /** Enough to tell two events apart, without the fields a stored copy gains or loses. */
 function sign(e: RunEvent): string {
@@ -85,11 +88,11 @@ const BROKE = "An error came up here. Its details are on the desktop.";
 export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
   const events = withoutRunCommands(given, turn.runtime);      // a Run's command can hold a password
   const rows: Row[] = [];
-  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by) });
+  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by) });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
   let said = "";
-  const sure = !o.live && endedWell(turn) && answersIn(given) ? { answer: true as const } : {};
+  const sure = !o.live && endedWell(turn) && answersIn(given) ? { answer: true as const } : {}, sound = endedWell(turn) ? { sound: true as const } : {};
   const work = (key: string): Extract<Row, { k: "work" }> => {
     const last = rows.at(-1);
     if (last?.k === "work") return last;
@@ -108,7 +111,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
       case "text":
         if (!e.text.trim()) return;
         said = e.text.trim();
-        rows.push({ k: "text", key, turn: turn.id, text: e.text, ...sure });
+        rows.push({ k: "text", key, turn: turn.id, text: e.text, ...sure, ...sound });
         return;
       case "result":
         // The last thing said comes a second time as the result.
@@ -148,7 +151,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
         work(key).steps.push({ key, name: "Background work ended", text: `${e.text} (${e.state})`, state: e.state === "failed" ? "failed" : "done" });
         return;
       case "steer":
-        rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by) });
+        rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by), ...person(e.sent_by) });
         return;
       case "error": if (!o.ending) note(key, "bad", BROKE); return;
       case "stopped": if (!o.ending) note(key, "plain", "The turn was stopped."); return;

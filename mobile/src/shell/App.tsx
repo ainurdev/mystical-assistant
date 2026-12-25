@@ -15,6 +15,7 @@ import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
+import { createComposerSuggestions } from "../composerSuggestions";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
 import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
@@ -34,7 +35,9 @@ import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../cha
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
 import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
+import { accessAt, type AccessNow } from "./latest";
 import { WithNamedFiles } from "./Named";
+import { Suggestions } from "./ChatTools";
 import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -108,9 +111,15 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   };
   /** Words that are nowhere but in this phone's memory. */
   const wordsLost = (id: string): string | null => (desktops.data().projects.some((p) => p.machine === id && edits.unsaved(id, p.id).length) ? "Changes to files that you haven't saved there are lost." : null);
+  /** Commands, paths and names for the message being typed. It keeps nothing, and asks only on a press. */
+  const suggestions = createComposerSuggestions({ link });
+  /** What was read before a desktop took access away, lowered it or stopped being the paired one counts for nothing. */
+  const reach = new Map<string, AccessNow>(), endTools = (id: string) => { suggestions.forget(id); };
   const levels = new Map<string, Level | null>();
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); }
+      const may = accessAt(desktops, id);
+      if (reach.get(id) !== may) { reach.set(id, may); endTools(id); }
       // Off its list, or lowered: words about its files go. Another machine at its address only hides them (work.ts).
       const { problem } = desktops.contact(id);
       if (now === "run" || (problem && endsAccess(problem) && desktops.data().machines.find((m) => m.id === id)?.state === "removed")) { edits.forget(id); gitMemory.dropAccess(id); }
@@ -128,8 +137,9 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     copyMove.clear(id);
     reports.forget(id);
     refs.forget(id);
+    suggestions.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); levels.delete(x); reach.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); commands.get(x)?.forget(); commands.delete(x); void pins.forget(x); }
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
@@ -172,7 +182,8 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
     const extras = useMemo<ChatExtras>(() => {
       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
       return { ...own, events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
-        hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
+        hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</>,
+        suggest: (now, session, box) => <Suggestions key={`${now.nodeId}/${now.chatId}`} engine={suggestions} desktops={desktops} now={now} session={session} box={box} /> };
     }, []);
     /** One exact file that Git or an answer named, for the very chat it was named in. Closing it leads back to where it was named; any other way out forgets it. */
     const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "answer" } | null>(null);

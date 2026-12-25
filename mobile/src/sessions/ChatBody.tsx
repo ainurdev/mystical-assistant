@@ -7,6 +7,7 @@ import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstan
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import { mix } from "../../../shared/themes";
+import { useSuggestBox, type SuggestBox } from "../composerSuggestions";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { CardDock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
@@ -28,6 +29,8 @@ export interface ChatExtras {
   queue?: QueuePut;
   /** A line of its own over the composer, about the chat. */
   above?: (now: Snapshot) => ReactNode;
+  /** Commands, paths and names for the word at the caret, over the field. It puts text in the draft and sends nothing. */
+  suggest?: (now: Snapshot, session: ChatSession, box: SuggestBox) => ReactNode;
   /** In the chat's place, when it is a teammate's device run. */
   hosted?: (now: Snapshot) => ReactNode;
 }
@@ -100,7 +103,7 @@ function draftNote(now: Snapshot, desktop: string): string {
 function Composer({ session, now, desktop, bottom, extras }: { session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
   const { c, theme, face, scale } = useLook();
   const [focus, setFocus] = useState(false);
-  const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text;
+  const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
   const online = now.link === "online", docked = now.cards.length > 0, note = docked && now.notice ? "" : draftNote(now, desktop); // over a card there is room for one of the two, and the notice says it first
   const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
   const queue = extras?.queue, queueing = now.busy === "queue";
@@ -120,10 +123,11 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
         </Txt>
       )}
       {!!note && !docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{note}</Txt>}
+      {extras?.suggest?.(now, session, box)}
       <View style={{ flexShrink: 1, borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
         {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
-        <TextInput testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
-          onChangeText={session.setDraft} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+        <TextInput ref={box.field} testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
+          onChangeText={(t) => { box.typed(t); session.setDraft(t); }} onSelectionChange={box.moved} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
           placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
           style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
