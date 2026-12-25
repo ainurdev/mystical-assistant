@@ -74,11 +74,18 @@ export interface SendInput {
   /** Files as the picker gave them, sent after `images`. Together at most FILE_MAX_COUNT. */
   files?: Attachment[];
   /**
-   * Put the chat on this profile first, at `run` too. The desktop does that before it looks at the
-   * prompt: a send it then refuses or holds has changed the profile all the same. Leave it out to
-   * keep the chat's own. `confirmed` as in controls.chooseProfile.
+   * Put the chat on this profile first, at `run` too. Leave it out to keep the chat's own.
+   * `mode` as the person read it: it goes along, so that is what the chat runs in even when the
+   * profile was changed since. A profile that names no mode wants `permissionMode` or `confirmed`.
+   *
+   * The desktop moves the chat before it looks at the prompt, and saves the mode only once the
+   * turn has started. So a send that is then refused or held leaves the chat on the profile in
+   * whatever mode that gives: see `refetchChat` in SendResult.
    */
   profile?: Pick<Profile, "id" | "mode">;
+  /** With `profile`: the mode picked for the chat, over the profile's own. Without one, use controls.choose. */
+  permissionMode?: string;
+  /** The person said yes to commands running without a card, for the mode or the profile here. */
   confirmed?: boolean;
   /** After "held": the person said it belongs here. */
   force?: boolean;
@@ -93,6 +100,13 @@ export type Sent =
   /** Nothing started. Ask, then send with `force` or in a new chat. */
   | { state: "held"; reason: string; suggestedTitle: string };
 
+/**
+ * `refetchChat`: the profile this send named is, or may be, on the chat now, whatever became of
+ * the prompt. Forget the mode that was shown and any yes to it, read controls.settings(chatId)
+ * (or `chats`, for the profile), and show that before the next prompt. Nothing is put back.
+ */
+export type SendResult = Result<Sent> & { refetchChat?: true };
+
 export interface DesktopClient {
   readonly nodeId: string;
   /** Who we are there. Also the reachability check. Call it on every return to the app. */
@@ -106,7 +120,7 @@ export interface DesktopClient {
   running(): Promise<Result<Running>>;
   createChat(req: { project: string; title?: string }): Promise<Result<Chat>>;
   /** Starts or continues. The desktop may ask a model first whether the prompt fits: seconds, not milliseconds. */
-  send(input: SendInput): Promise<Result<Sent>>;
+  send(input: SendInput): Promise<SendResult>;
   /** `waitS` is used only when the desktop offers C6. */
   run(jobId: string, cursor?: number, opts?: { waitS?: number; list?: string }): Promise<Result<Run & ProposedRunMark>>;
   /** One tap, one call. `say` goes with a deny, `scope` with an allow the card offers it for. */
@@ -229,17 +243,26 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       const images = [...(input.images ?? []), ...(input.files ?? []).map(toDataUrl)];
       if (!input.prompt.trim() && !images.length) return bad("empty prompt");
       if (!/^[A-Za-z0-9_-]{8,64}$/.test(input.key)) return bad("a draft needs a key of 8 to 64 letters, digits, - or _");
-      const off = input.profile && (isId(input.profile.id) ? profileNeedsWord(input.profile, input.confirmed) : "not a profile");
+      const mode = input.permissionMode ?? (input.profile?.mode || undefined);
+      const off = input.profile ? (isId(input.profile.id) ? profileNeedsWord({ mode: mode ?? "" }, input.confirmed) : "not a profile")
+        : mode !== undefined ? "a mode goes along with a profile only: pick it with choose" : null;
       if (off) return bad(off);
       const keyed = features.has("run_key");
-      const body = { session_id: input.chatId, project: input.project, prompt: input.prompt, ...(input.profile ? { profile_id: input.profile.id } : {}), ...(input.force ? { force: true } : {}), ...(keyed ? { key: input.key } : {}) };
+      const body = { session_id: input.chatId, project: input.project, prompt: input.prompt,
+        // Without pick_once the desktop takes a prompt that names no model, mode or effort for a person who wants none:
+        // it clears those set by hand, and the next prompt runs in the profile's mode (server.py _run, save_pick).
+        ...(input.profile ? { profile_id: input.profile.id, ...(mode ? { permission_mode: mode } : {}) } : { pick_once: true }),
+        ...(input.force ? { force: true } : {}), ...(keyed ? { key: input.key } : {}) };
       const why = refuseFiles(images, body);
       if (why) return bad(why);
       const got = await api<RunAnswer>("POST", "run", (b) => b.suggest_new === true || (typeof b.job_id === "string" && typeof b.session_id === "string"),
         { ...body, ...(images.length ? { images } : {}) });
-      if (!got.ok) return got.problem.kind === "uncertain" ? { ok: false, problem: { ...got.problem, keyed } } : got;
+      // These never got as far as the profile: nothing was sent, or the desktop turned this phone away first.
+      const untouched = !got.ok && ["unreachable", "wrong_machine", "address", "not_paired", "refused", "access"].includes(got.problem.kind);
+      const refetch = input.profile && !untouched ? { refetchChat: true as const } : {};
+      if (!got.ok) return { ok: false, problem: got.problem.kind === "uncertain" ? { ...got.problem, keyed } : got.problem, ...refetch };
       const v = got.value;
-      return { ok: true, value: "suggest_new" in v
+      return { ok: true, ...refetch, value: "suggest_new" in v
         ? { state: "held", reason: v.reason, suggestedTitle: v.suggested_title }
         : { state: "started", jobId: v.job_id, chatId: v.session_id } };
     },
