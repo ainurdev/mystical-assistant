@@ -39,7 +39,7 @@ function tap(what) {
 }
 /** Scrolls down until it is there: a list, or at large text a sheet, is longer than the screen. */
 function reach(what) {
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 24; i++) {
     const there = screen(), hit = there.find((e) => what.test(e.says) || what.test(e.id));
     if (hit) return hit;
     if (there.some((e) => /^Show: /.test(e.says))) { tap(/^Show: /); continue; } // a long lane starts folded
@@ -91,6 +91,17 @@ function find(words, chat) {
   tap(chat);
   see(/^About this chat$/);
 }
+/** The tabs beside a chat are a strip wider than the screen: it goes to the end, then back. */
+const TABS = /^(Session|Files|Terminals|Git|Project|Docs|Dev servers|Computer|Usage|Automations)$/;
+function tab(name) {
+  for (let i = 0; i < 12; i++) {
+    const there = screen().filter((e) => e.taps && TABS.test(e.says)), it = there.find((e) => e.says === name);
+    if (it && it.x > 60 && it.x < 1020) return tap(new RegExp(`^${name}$`));
+    if (there.length) adb("shell", "input", "swipe", i % 6 < 3 ? "850" : "250", `${there[0].y}`, i % 6 < 3 ? "250" : "850", `${there[0].y}`, "300");
+    pause(800);
+  }
+  throw new Error(`no tab: ${name}`);
+}
 const home = () => { back(); see(/^New chat$/); };
 
 find("One file", /^One file it named, /);
@@ -114,9 +125,9 @@ step("a turn that failed says why, without the error's own words");
 find("basket on a real", /^Check the basket on a real screen, /);
 see(/^Device runs of this chat: /);
 tap(/^About this chat$/);
-tap(/^Files$/);
+tab("Files");
 see(/^Worktree, on fix\/rounding$/);
-tap(/^Git$/);
+tab("Git");
 see(/^A worktree of Shop, on Studio$/);
 tap(/^src\/basket\.ts, changed/);
 reach(/^Open file$/);
@@ -133,7 +144,7 @@ step("Files and Git stay in the chat's own worktree, and a file Git names leads 
 
 find("basket on a real", /^Check the basket on a real screen, /);
 tap(/^About this chat$/);
-tap(/^Terminals$/);
+tab("Terminals");
 see(/^\/home\/you\/work\/\.worktrees\/shop\/fix-rounding$/);
 tap(/^New terminal in this worktree$/);
 tap(/^Line for zsh/);
@@ -159,10 +170,10 @@ see(/^Terminals on Studio$/);
 must(!covered().includes(true), "the cover stays after the terminal was left");
 step("a terminal opens in the chat's worktree, a protected line is covered and leaves nothing behind, and End ends it");
 
-tap(/^Dev servers$/);
+tab("Dev servers");
 see(/^What runs now isn't known here$/);
 shot("dev-servers");
-tap(/^Computer$/);
+tab("Computer");
 see(/^Another chat is driving Studio$/);
 shot("computer");
 back();
@@ -185,6 +196,58 @@ see(/^This phone$/);
 back();
 step("dev servers and computer use say what they know, a load is read on a tap, and the app checks itself");
 
+tap(/^All desktops$/);
+tap(/^Notifications/);
+see(/^Mark 6 as read…$/);
+shot("bell");
+reach(/^Quiet hours$/);
+tap(/^Quiet hours$/);
+tap(/^Quiet hours, Off/);
+see(/^Change Quiet hours\?$/); see(/Studio \(5d10aa\)$/);
+shot("quiet-hours-review");
+tap(/^Change it on Studio$/);
+see(/^Changed on Studio$/);
+tap(/^Done$/);
+see(/^Quiet hours, On/);
+back();
+see(/^Preferences$/); // one page at a time: a press during a slide is lost
+back();
+see(/^Paired desktops$/);
+pause(600);
+back();
+see(/^New chat$/);
+step("the bell marks nothing by being read, and leads to the one place that changes a desktop's quiet hours, once, after a review");
+
+find("early apples", /^Press the early apples, /);
+tap(/^Usage limit: the desktop asks what to do\. /);
+tap(/^Review waiting for the reset$/);
+see(/^Wait for the reset$/); see(/It was there just now\./);
+shot("limit-review");
+tap(/^Cancel$/);
+see(/^Review keeping it stopped$/);
+back();
+tap(/^About this chat$/);
+tap(/^May agents commit and push\?/);
+see(/^Agents and Git in this chat$/); see(/^What holds now: Ask each time/);
+back();
+tap(/^When does this chat compact\?/);
+see(/^When this chat compacts$/); see(/^Set now: Not set/);
+shot("compact");
+back();
+tab("Automations");
+see(/^New automation$/); see(/an automation doesn't: it runs in its project's main checkout/i);
+shot("automations");
+tap(/^What it sends$/);
+see(/^Quiet hours: on, 22:30 to 07:30/);
+tab("Usage");
+see(/^This chat at a usage limit/); see(/^Read limits from Studio$/);
+shot("usage");
+back();
+see(/^Message to Studio$|^Reply$/);
+home();
+tap(/^Clear search$/);
+step("a limit's review sends nothing by itself, and the Git level, the compact point, the automations and the usage of a chat are its own desktop's");
+
 tap(/^New chat$/);
 tap(/^Studio, /);
 reach(/^Message$/);
@@ -206,8 +269,10 @@ const reads = reach(/^Contents of files asked for: /).says;
 if (!/: 2$/.test(reads)) throw new Error(`expected two files to be read, once each; got: ${reads}`);
 const looks = reach(/^mock-looks$/).text;
 if (!/^Loads 1, .*terminals attached 1, dev servers 0$/.test(looks)) throw new Error(`expected one load, one terminal and nothing of dev servers; got: ${looks}`);
+const providers = reach(/^mock-provider-reads$/).text;
+if (!/: 0$/.test(providers)) throw new Error(`a look at usage made Studio ask a provider: ${providers}`);
 const writes = reach(/^mock-writes$/).text;
-if (!/^Studio terminals\nStudio terminals\/[^/\n]+\/close\nStudio git\/worktree\nStudio sessions\nStudio run$/.test(writes)) throw new Error(`expected one terminal and its end, one worktree, one chat and one message, for Studio; got: ${writes}`);
+if (!/^Studio terminals\nStudio terminals\/[^/\n]+\/close\nStudio notices\nStudio git\/worktree\nStudio sessions\nStudio run$/.test(writes)) throw new Error(`expected one terminal and its end, one change of quiet hours, one worktree, one chat and one message, for Studio; got: ${writes}`);
 shot("writes");
 back();
-step("one terminal, one worktree, one chat and one message left the phone, for the right desktop, and each opened file was read once");
+step("one terminal, one change of a setting, one worktree, one chat and one message left the phone, for the right desktop, and each opened file was read once");
