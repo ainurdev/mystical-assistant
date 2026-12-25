@@ -2,11 +2,13 @@
    line by line, so there is no second version of it to trust. Android back is Cancel. */
 import { Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { some, type Review } from "../../../shared/usage/index.ts";
 import { Button, Txt, useLook } from "../sidebar";
 import { Note } from "./parts";
 
 export function ShareReview({ review, desktop, onCancel, onShare }: { review: Review; desktop: string; onCancel: () => void; onShare: () => void }) {
+  useHold(true);
   const { c, still, theme } = useLook(), inset = useSafeAreaInsets();
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onCancel} statusBarTranslucent navigationBarTranslucent>

@@ -2,15 +2,17 @@
  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
 import { addNetworkStateListener, useNetworkState } from "expo-network";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AppState, useColorScheme, View } from "react-native";
+import { AppState, Linking, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { createModelHandoff } from "../../../shared/actionPalette/index.ts";
 import { createBackgroundClient, type BackgroundClient } from "../../../shared/backgroundControls/index.ts";
 import { createBrowserLooks } from "../../../shared/browserView/index.ts";
 import { createButlers } from "../../../shared/butler/index.ts";
+import { createLinkInbox } from "../../../shared/chatLinks/index.ts";
 import { createComputerLooks } from "../../../shared/computerStatus/index.ts";
 import { createDesktopLoads } from "../../../shared/desktopLoad/index.ts";
 import { createDesignSystemsClient, type DesignSystemsClient } from "../../../shared/designSystems/index.ts";
-import { endsAccess } from "../../../shared/deviceRuns/index.ts";
+import { chatAt, endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
 import { createPictures } from "../../../shared/gallery/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
@@ -26,11 +28,13 @@ import { pinWorktrees, type Checkout } from "../../../shared/projects/index.ts";
 import { createSettingsBook } from "../../../shared/settings/index.ts";
 import { createTerminalsClient, type TerminalsClient } from "../../../shared/terminals/index.ts";
 import { afterPick, toEffects, type Effects } from "../../../shared/themeEffects/index.ts";
-import { themeOf } from "../../../shared/themes";
+import { themeOf, type Theme } from "../../../shared/themes";
 import build from "../../app.json";
 import { AppChecksPage, createAppChecks, phoneNet } from "../appChecks";
 import { createMapClient, type MapClient } from "../../../shared/projectMap/index.ts";
+import { ActionPalette } from "../actionPalette";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
+import { ChatLinkPage, linkHolds, useAppDrawn, useHold, useStarting } from "../chatLinks";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
 import { ButlerPanel, BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
@@ -52,6 +56,7 @@ import { createGitLevels, GitLevelPage, type GitTarget } from "../gitLevels";
 import { createLimits, LimitPage } from "../limitRecovery";
 import { AppearanceProvider, ProjectAppearance, ProjectMark } from "../projectAppearance";
 import { MarkdownText, type DrawView } from "../projectDocs";
+import { AppRecovery, lookOf, ScreenRecovery } from "../screenRecovery";
 import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
 import { ReleaseNotesPage, useReleaseNotes } from "../releaseNotes";
 import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, type ChatExtras } from "../sessions";
@@ -238,7 +243,16 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   const compact = createAutoCompact({ link: whileLetIn(link, access.barred), blocked: controls.blocked });
   /** What a chat does at a usage limit. Its own word of an answer that is on its way outlives the app, so it gets the real storage, and the app's one set of holds. */
   const limits = createLimits({ link, locked: access.locked, barred: access.barred, folder: pins.mayRun, held: holds.blocked, store: storage });
+  // Heard here and not in a screen: Android can take the screen away and make it again under running code, and Root draws App anew after a fault.
+  // Whose chat it is, the app's own lists have said already: nothing is asked for a link.
+  const links = createLinkInbox({ holds: linkHolds, place: (id, chat) => chatAt(id, chat, placed.rows).k === "ordinary" });
+  links.listen({
+    initial: () => Linking.getInitialURL(), startIsFresh: false,
+    onLink: (f) => { Linking.addEventListener("url", ({ url }) => f(url)); },
+    onLeave: (f) => { AppState.addEventListener("change", (s) => { if (s === "background") f(); }); },
+  });
   const fresh = (id: string | null) => {
+    links.forget(id);
     placed.forget(id);
     boards.forget(id);
     pictures.forget(id);
@@ -258,11 +272,14 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     gitLevels.clear(id);
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); levels.delete(x); turnedAway.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); maps.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); void pins.forget(x); }
+    handoff.forget(id);
     void desktops.clear(id).then(desktops.refresh);
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
   let last: NavState = HOME, picks = 0;
-  const start: KeptStart = {};
+  const start: KeptStart = {}, handoff = createModelHandoff();
+  /** What it wore last, and whether that is the standard look because the picked one failed. */
+  let dressed: Theme | null = null, standard = false;
   places.subscribe(() => { picks++; });
   const pairing = createPairing({ app, forgetAll: node.forgetAll, onPaired: (n) => fresh(n.id), onMoved: desktops.retry, onForgotten: fresh });
 
@@ -283,13 +300,18 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     return [value, useCallback((next: T) => { setValue(next); void keep.save(key, next); }, [key])];
   }
 
-  return function App() {
+  function App() {
     const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook), [effects, setEffects] = useKept<Effects>("effects", toEffects);
-    const light = useColorScheme() === "light", theme = worn(look ?? toLook(null), light);
+    const light = useColorScheme() === "light", theme = worn((standard ? null : look) ?? toLook(null), light);
+    dressed = theme;
     const fonts = useFonts(theme), nav = useSidebarNav(last, (now) => { last = now; });
     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
     useSyncExternalStore(places.subscribe, () => picks);
     const found = useTranscripts(controls, data), notes = useReleaseNotes(data.machines);
+    useAppDrawn();
+    useStarting(!prefs || !look || !effects);
+    useHold(nav.state.sheets.length > 0);
+    const linkUp = useSyncExternalStore(links.subscribe, links.get) !== null, linkNote = useSyncExternalStore(links.subscribe, links.note);
     // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
     const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
     const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
@@ -313,12 +335,18 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     const closeQueue = useCallback(() => setQueueOf(null), []);
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
+    const stands = (p: { nodeId: string } | null) => !!p && data.machines.some((m) => m.id === p.nodeId);
+    const closeAgent = () => { setAgent((a) => a && { ...a, on: false }); setLimitSeq((n) => n + 1); };
+    // Also for a page that failed: its stand-in is no Modal and can't hold links back itself. Every page in `over` belongs in these two.
+    // The palette asks the same at a press: nothing it opens may come up under one of them.
+    const paged = archived || checking || stands(managing) || stands(copying) || stands(git) || stands(compacts) || [limit, queueOf].some((p) => isOpen(p) && stands(p));
+    useHold(paged || (!!notes.machine && notes.on) || [agent, profiles, next].some((p) => p?.on && stands(p)));
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     /** Null too while another machine answers there, or this phone was turned away: `level` alone keeps the last word. */
     const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
-      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
+      const own = chatExtras(controls, { handoff, onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
         ...(pasting.can ? { onPaste: ({ nodeId, chatId, project, access, desktop }) => { if (project !== null && access === "drive" && lets(nodeId)) void pasting.start({ nodeId, chatId }, project, desktop?.info.name ?? "that desktop"); } } : {}) });
       return { ...own, events: EVENTS, local: pasting.local, waits: pasting.waits, field: (now, session, caret) => <MessagePictures desk={pasting} now={now} session={session} caret={caret} />, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
         hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
@@ -327,7 +355,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     const [asked, setAsked] = useState<{ chat: string; file: FileTarget; from: "git" | "map" | "answer" } | null>(null);
     const askedFor = nav.state.chat && nav.state.detail === "files" ? `${nav.state.chat.machine}/${nav.state.chat.id}` : null;
     useEffect(() => { if (asked && asked.chat !== askedFor) setAsked(null); }, [asked, askedFor]);
-    const [pulled, setPulled] = useState(false);
+    const [pulled, setPulled] = useState(false), [cleared, setCleared] = useState(0);
 
     useEffect(() => {
       let timer: ReturnType<typeof setInterval> | undefined, net = "";
@@ -383,39 +411,51 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     const wear = (l: LookPrefs) => {
       const next = afterPick(effects, family, themeOf(l.theme).family);
       if (next !== effects) setEffects(next);
+      standard = false;
       setLook(l);
     };
     /** Codes, keys, access, reviews and rules are read without anything over them. */
-    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || !!compacts || !!limit || top === "notifications";
+    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || !!compacts || !!limit || !!next?.on || linkUp || top === "notifications";
     return (
       <SafeAreaProvider>
         <AppearanceProvider value={marks}><TileCtx.Provider value={ProjectMark}>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
           <ThemeEffects theme={theme} effects={effects} plain={plain} covered={!!top}>
           <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={{ ...data, chats: withStars(data.chats, manage.stars) }} prefs={prefs} onPrefs={setPrefs} details={TABS}
-            onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
+            onSearch={found.onSearch} transcripts={found.transcripts} cleared={cleared} kept={start}
             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
             over={<>
               <EffectsLayer />
-              {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => { setAgent({ ...agent, on: false }); setLimitSeq((n) => n + 1); }}
-                onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
-              {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
-              {managing && paired(managing.nodeId) && <ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />}
-              {copying && paired(copying.nodeId) && <CopyMovePage key={`${copying.nodeId}/${copying.chatId}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
+              {agent && paired(agent.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[agent.nodeId, "agent", agent.chatId]} open={agent.on} look={lookOf({ theme })} desktop={nameAt(agent.nodeId)}
+                back={{ label: "Close", onPress: closeAgent }} draw={() => (<AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={closeAgent}
+                onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />)} />}
+              {profiles && paired(profiles.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[profiles.nodeId, "profiles"]} open={profiles.on} look={lookOf({ theme })} desktop={nameAt(profiles.nodeId)}
+                back={{ label: "Close", onPress: () => setProfiles({ ...profiles, on: false }) }} draw={() => (<ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />)} />}
+              {managing && paired(managing.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[managing.nodeId, "manage", managing.chatId]} look={lookOf({ theme })} desktop={nameAt(managing.nodeId)}
+                back={{ label: "Close", onPress: () => setManaging(null) }} draw={() => (<ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />)} />}
+              {copying && paired(copying.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[copying.nodeId, "copy", copying.chatId]} look={lookOf({ theme })} desktop={nameAt(copying.nodeId)}
+                back={{ label: "Close", onPress: () => setCopying(null) }} draw={() => (<CopyMovePage key={`${copying.nodeId}/${copying.chatId}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
                 onBack={() => { setManaging(copying); setCopying(null); }} onClose={() => setCopying(null)}
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
-                onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />}
-              <AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking}
-                onClose={() => setChecking(false)} onConnection={(id) => { setChecking(false); connection(id); }} />
-              {git && paired(git.nodeId) && <GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
-                onDesktopLevel={(id) => { setGit(null); settingsAt(id, "git"); }} />}
-              {notes.machine && <ReleaseNotesPage link={link} machine={notes.machine} level={desktops.level(notes.machine.id)} open={notes.on} onClose={notes.close} />}
-              {compacts && paired(compacts.nodeId) && <AutoCompactPage compact={compact} {...compacts} desktop={nameAt(compacts.nodeId)} barred={access.barred(compacts.nodeId)} onClose={() => setCompacts(null)} />}
-              {limit && isOpen(limit) && paired(limit.nodeId) && <LimitPage limits={limits} {...limit} desktop={nameAt(limit.nodeId)} barred={access.locked(limit.nodeId)} onClose={() => setLimit(null)}
-                links={{ onReviewLogin: (c) => setAgent({ ...c, start: null, on: true }), onQueue: setQueueOf, onUsage: () => nav.openDetail("usage") }} />}
-              {queueOf && isOpen(queueOf) && paired(queueOf.nodeId) && <QueueOf controls={controls} {...queueOf} desktop={nameAt(queueOf.nodeId)} onClose={closeQueue} />}
-              {next && paired(next.nodeId) && <NextStepsPage client={suggestionsOn(next.nodeId)} project={next} desktop={nameAt(next.nodeId)} level={levelNow(next.nodeId)} online={data.machines.some((m) => m.id === next.nodeId && m.state === "online")}
+                onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />)} />}
+              <ScreenRecovery kind="page" shape="cover" at={["checks"]} open={checking} look={lookOf({ theme })}
+                back={{ label: "Close", onPress: () => setChecking(false) }} draw={() => (<AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking}
+                onClose={() => setChecking(false)} onConnection={(id) => { setChecking(false); connection(id); }} />)} />
+              {git && paired(git.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[git.nodeId, "git"]} look={lookOf({ theme })} desktop={nameAt(git.nodeId)}
+                back={{ label: "Close", onPress: () => setGit(null) }} draw={() => (<GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
+                onDesktopLevel={(id) => { setGit(null); settingsAt(id, "git"); }} />)} />}
+              {notes.machine && <ScreenRecovery kind="page" shape="cover" at={[notes.machine.id, "notes"]} open={notes.on} look={lookOf({ theme })} desktop={notes.machine.name}
+                back={{ label: "Close", onPress: notes.close }} draw={() => (<ReleaseNotesPage link={link} machine={notes.machine!} level={desktops.level(notes.machine!.id)} open={notes.on} onClose={notes.close} />)} />}
+              {compacts && paired(compacts.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[compacts.nodeId, "compact", compacts.chatId]} look={lookOf({ theme })} desktop={nameAt(compacts.nodeId)}
+                back={{ label: "Close", onPress: () => setCompacts(null) }} draw={() => (<AutoCompactPage compact={compact} {...compacts} desktop={nameAt(compacts.nodeId)} barred={access.barred(compacts.nodeId)} onClose={() => setCompacts(null)} />)} />}
+              {limit && isOpen(limit) && paired(limit.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[limit.nodeId, "limit", limit.chatId]} look={lookOf({ theme })} desktop={nameAt(limit.nodeId)}
+                back={{ label: "Close", onPress: () => setLimit(null) }} draw={() => (<LimitPage limits={limits} {...limit} desktop={nameAt(limit.nodeId)} barred={access.locked(limit.nodeId)} onClose={() => setLimit(null)}
+                links={{ onReviewLogin: (c) => setAgent({ ...c, start: null, on: true }), onQueue: setQueueOf, onUsage: () => nav.openDetail("usage") }} />)} />}
+              {queueOf && isOpen(queueOf) && paired(queueOf.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[queueOf.nodeId, "queue", queueOf.chatId]} look={lookOf({ theme })} desktop={nameAt(queueOf.nodeId)}
+                back={{ label: "Close", onPress: closeQueue }} draw={() => (<QueueOf controls={controls} {...queueOf} desktop={nameAt(queueOf.nodeId)} onClose={closeQueue} />)} />}
+              {next && paired(next.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[next.nodeId, "next", next.id]} open={next.on} look={lookOf({ theme })} desktop={nameAt(next.nodeId)}
+                back={{ label: "Close", onPress: () => setNext({ ...next, on: false }) }} draw={() => (<NextStepsPage client={suggestionsOn(next.nodeId)} project={next} desktop={nameAt(next.nodeId)} level={levelNow(next.nodeId)} online={data.machines.some((m) => m.id === next.nodeId && m.state === "online")}
                 listed={data.projects.some((p) => p.machine === next.nodeId && p.id === next.id)} open={next.on} onClose={() => setNext({ ...next, on: false })}
                 onWrite={(r) => {
                   const { nodeId: machine, project } = r.board, no = blocked(r, desktops.data(), levelNow(machine), start);
@@ -424,8 +464,10 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                   setNext({ ...next, on: false });
                   nav.closeSheets(); nav.openSheet({ k: "new", machine, project, words: r.words });
                   return null;
-                }} />}
-              {archived && <ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />}
+                }} />)} />}
+              {archived && <ScreenRecovery kind="page" shape="cover" at={["archived"]} look={lookOf({ theme })} back={{ label: "Close", onPress: () => setArchived(false) }} draw={() => (<ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />)} />}
+              <ScreenRecovery kind="page" shape="cover" at={["link", linkNote]} open={linkUp} look={lookOf({ theme })} onDown={(down) => { if (down) links.failed(); }}
+                draw={() => <ChatLinkPage inbox={links} data={data} latest={desktops.data} onOpenChat={nav.openChat} />} />
             </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={(id) => { marks.retry(id); desktops.retry(id); }}
             refreshing={pulled} onRefresh={() => { setPulled(true); for (const m of data.machines) marks.retry(m.id); void desktops.refresh().finally(() => setPulled(false)); }}
@@ -509,6 +551,10 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                   ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}>{load}<InScroller>{link}</InScroller></DesktopPanel>
                   : <Body><InScroller>{link}</InScroller>{load}</Body>;
               },
+              actions: () => <ActionPalette nav={nav} data={data} latest={desktops.data} controls={controls} handoff={handoff} tab={TABS[0]?.key ?? null}
+                onRecent={() => { setPrefs({ ...prefs, tab: "recent" }); setCleared((n) => n + 1); }}
+                placed={(m, id) => desktops.own({ machine: m, id }) || chatAt(m, id, placed.rows).k === "ordinary"}
+                covered={() => !!links.get() || paged || (!!notes.machine && notes.on) || [agent, profiles, next].some((p) => !!p?.on && stands(p))} />,
               bell: (of, open) => <NoticesBell book={notices} of={of.filter((id) => desktops.level(id) === "admin" && !barred(id))} onPress={() => { if (!last.sheets.length) open(); }} />,
               notifications: () => <NoticesSheet book={notices} machines={data.machines} start={nav.state.detail === "automations" ? nav.state.chat?.machine : prefs.machine} barred={barred}
                 // Its chat was looked up after the press: by now the sheet may be closed, or the desktop shut.
@@ -531,6 +577,15 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
         </ButlersProvider></SessionsProvider>
         </TileCtx.Provider></AppearanceProvider>
       </SafeAreaProvider>
+    );
+  }
+
+  /** Drawn anew after a fault, App finds its place, drafts and sends where they always are: out here. */
+  return function Root() {
+    return (
+      <AppRecovery draw={() => <App />} look={() => lookOf(dressed && { theme: dressed })}
+        atHome={() => !last.chat && !last.sheets.length} onHome={() => { last = HOME; }} onPlainLook={() => { standard = true; }}
+        onAppState={(now) => { if (now === "active") sessions.resume(); else { void sessions.suspend(); notices.rest(); checks.cut(); void node.disconnect?.().catch(() => {}); } }} />
     );
   };
 }

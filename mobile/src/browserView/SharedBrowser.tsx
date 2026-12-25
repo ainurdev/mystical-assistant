@@ -8,6 +8,7 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import {
   BEFORE, cantLook, desktopSteps, DIALOGS, EMPTY, explain, goneLine, headline, plainPlace, PRIVATE, sayProblem, scope, SHARED, tabTitle, targetKey, WHY_NO_PICTURE,
   type BrowserLooks, type BrowserSeen, type BrowserTab, type BrowserTarget,
@@ -70,6 +71,7 @@ export function SharedBrowserPanel({ looks, target, desktop, chat, project, shie
 }
 
 export function SharedBrowserSheet({ onClose, ...rest }: SharedBrowserProps & { onClose: () => void }) {
+  useHold(true);
   const { c, still } = useLook(), inset = useSafeAreaInsets();
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>

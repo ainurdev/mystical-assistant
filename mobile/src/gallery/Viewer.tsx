@@ -12,6 +12,7 @@ import {
   type AccessibilityActionEvent, type GestureResponderEvent, type HostInstance,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import {
   endTouch, FIT, fitScale, labelOf, moveTouch, nudge, sayWhy, titleOf, toggleAt, touch, clampPan,
   type Got, type Picture, type Point, type Stage, type Touch, type View as Seen,
@@ -139,6 +140,7 @@ function Open({ picture: p, label, many, hand, onStep, onZoomed, onReady }: {
 }
 
 export function Viewer({ all, first, onClose }: { all: readonly Picture[]; first: number; onClose: () => void }) {
+  useHold(true);
   const { c, height, still } = useLook(), inset = useSafeAreaInsets();
   const [i, setI] = useState(first), [zoomed, setZoomed] = useState(false), [ready, setReady] = useState(false);
   const hand = useRef<Hand | null>(null), head = useRef<HostInstance>(null);

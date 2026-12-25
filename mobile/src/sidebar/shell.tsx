@@ -11,6 +11,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BackHandler, Keyboard, StatusBar, View, type HostInstance } from "react-native";
 import type { Theme } from "../../../shared/themes";
+import { useHold } from "../chatLinks/holds";
+import { lookOf, ScreenRecovery } from "../screenRecovery";
 import { ChatFrame, DetailFrame, DETAIL_TABS, Layer, type DetailTab } from "./frames";
 import { LookProvider, useLook, type Fonts } from "./look";
 import { chatKey, countsIn, keyOf, sameChat, tidy } from "./model";
@@ -66,6 +68,8 @@ export interface Slots {
   notifications?: () => ReactNode;
   /** Draws the bell in the cap, for the desktops the sidebar shows. Without it a plain one stands there. */
   bell?: (of: readonly string[], open: () => void) => ReactNode;
+  /** The actions and models, found by their words. */
+  actions?: () => ReactNode;
   /** A desktop's connection: its route, access and address. */
   machine?: (m: Machine) => ReactNode;
   /** How a new chat runs (model, permissions, attachments), beside its Start button. */
@@ -94,6 +98,8 @@ export interface SidebarShellProps {
   onRetry?: (machine: string) => void;
   onSearch?: (query: string, scope: Scope) => void;
   transcripts?: TranscriptResult;
+  /** Another number ends the sidebar's search. */
+  cleared?: number;
   onRefresh?: () => void;
   refreshing?: boolean;
 }
@@ -112,8 +118,13 @@ function useHeld<T>(v: T | null): [T | null, () => void] {
 type Depth = "chat" | "detail" | "sheet";
 type Spot = RefObject<HostInstance | null>;
 
-function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, onRefresh, refreshing }: SidebarShellProps) {
-  const { c } = useLook();
+function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, cleared, onRefresh, refreshing }: SidebarShellProps) {
+  const look = useLook(), { c } = look, plain = useMemo(() => lookOf(look), [look]);
+  /** A sheet whose body failed has no foot either: nothing may be started without its picks in view. */
+  const [bodyDown, setBodyDown] = useState(false);
+  /** A stand-in is no Modal and no sheet, but a link mustn't cover it either: somebody is finding the way on. */
+  const [listDown, setListDown] = useState(false), [chatDown, setChatDown] = useState(false), [tabDown, setTabDown] = useState(false);
+  useHold(listDown || chatDown || tabDown);
   const data = useMemo(() => tidy(given), [given]);
   const { state } = nav, sheet = state.sheets.at(-1) ?? null;
   const [chat, dropChat] = useHeld(state.chat), [tab, dropTab] = useHeld(state.detail), [shown, dropSheet] = useHeld<Sheet>(sheet);
@@ -183,49 +194,62 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
   });
 
   const machineOf = shown?.k === "machine" ? data.machines.find((m) => m.id === shown.id) : undefined;
-  const sheetView = ((): { title: string; body: ReactNode; foot?: ReactNode; alert?: string; tall?: boolean; own?: boolean } | null => {
+  const sheetView = ((): { title: string; body: () => ReactNode; foot?: () => ReactNode; alert?: string; tall?: boolean; own?: boolean } | null => {
     switch (shown?.k) {
-      case "workspaces": return { title: "Workspaces", body: <WorkspacePicker data={data} prefs={prefs} onPrefs={onPrefs} onDone={nav.closeSheets} /> };
-      case "options": return { title: "List options", body: <ListOptions prefs={prefs} onPrefs={onPrefs} /> };
-      case "new": return { title: "New chat", tall: true, alert: fresh.error, body: <NewChatBody data={data} chat={fresh} />, foot: <NewChatFoot chat={fresh} options={slots.runOptions?.(fresh.machine, fresh.project)} /> };
-      case "settings": return { title: "Settings", tall: true, own: true, body: slots.settings() };
-      case "pairing": return { title: "Pair a desktop", tall: true, own: true, body: slots.pairing() };
-      case "notifications": return { title: "Notifications", tall: true, own: true, body: slots.notifications?.() };
-      case "machine": return { title: machineOf?.name ?? "Desktop", tall: true, own: true, body: machineOf ? slots.machine?.(machineOf) : null };
+      case "workspaces": return { title: "Workspaces", body: () => <WorkspacePicker data={data} prefs={prefs} onPrefs={onPrefs} onDone={nav.closeSheets} /> };
+      case "options": return { title: "List options", body: () => <ListOptions prefs={prefs} onPrefs={onPrefs} /> };
+      case "new": return { title: "New chat", tall: true, alert: fresh.error, body: () => <NewChatBody data={data} chat={fresh} />, foot: () => <NewChatFoot chat={fresh} options={slots.runOptions?.(fresh.machine, fresh.project)} /> };
+      case "settings": return { title: "Settings", tall: true, own: true, body: () => slots.settings() };
+      case "pairing": return { title: "Pair a desktop", tall: true, own: true, body: () => slots.pairing() };
+      case "notifications": return { title: "Notifications", tall: true, own: true, body: () => slots.notifications?.() };
+      case "actions": return { title: "Actions", tall: true, own: true, body: () => slots.actions?.() };
+      case "machine": return { title: machineOf?.name ?? "Desktop", tall: true, own: true, body: () => (machineOf ? slots.machine?.(machineOf) : null) };
       default: return null;
     }
   })();
 
   const covered = !!state.chat || !!sheet;
-  const has = { notifications: !!slots.notifications, bell: slots.bell, machine: !!slots.machine };
+  const has = { notifications: !!slots.notifications, bell: slots.bell, actions: !!slots.actions, machine: !!slots.machine };
   return (
     <PressedCtx.Provider value={pressed}>
       <StatusBar barStyle={theme.light ? "dark-content" : "light-content"} />
       <View style={{ flex: 1, overflow: "hidden", backgroundColor: c.canvas }}>
         <View style={{ flex: 1 }} accessibilityElementsHidden={covered} importantForAccessibility={covered ? "no-hide-descendants" : "auto"}>
-          <Sidebar data={data} prefs={prefs} onPrefs={onPrefs} open={chat} onOpen={nav.openChat} onSheet={nav.openSheet} onSearch={onSearch}
-            transcripts={transcripts} onRefresh={onRefresh} refreshing={refreshing} has={has} titleRef={titles.home} />
+          <ScreenRecovery kind="list" onDown={setListDown} at={["home"]} look={plain} shape="cover" hidden={covered}
+            ways={[{ label: "New chat", onPress: () => nav.openSheet({ k: "new" }) }, { label: "Settings", onPress: () => nav.openSheet({ k: "settings" }) }]}
+            draw={() => (
+              <Sidebar data={data} prefs={prefs} onPrefs={onPrefs} open={chat} onOpen={nav.openChat} onSheet={nav.openSheet} onSearch={onSearch}
+                transcripts={transcripts} cleared={cleared} onRefresh={onRefresh} refreshing={refreshing} has={has} titleRef={titles.home} />
+            )} />
         </View>
         {at && where && (
           <Layer open={!!state.chat} hidden={!!state.detail || !!sheet} onBack={nav.back} onForward={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}
             onShown={() => { if (!sheet && !state.detail) focusOn(titles.chat); }} onGone={() => { dropChat(); giveBack("chat"); }}>
             <ChatFrame {...where} title={at.chat?.title ?? at.ref.title ?? "Chat"} titleRef={titles.chat} waiting={waiting}
-              onBack={nav.back} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
-              <View key={chatKey(at.ref)} style={{ flex: 1 }}>{slots.chat(at)}</View>
+              onBack={nav.back} onActions={slots.actions && (() => nav.openSheet({ k: "actions" }))} onDetails={slots.detail && details[0] ? () => nav.openDetail(details[0]!.key) : undefined}>
+              <View key={chatKey(at.ref)} style={{ flex: 1 }}>
+                <ScreenRecovery kind="chat" onDown={setChatDown} at={[at.ref.machine, at.ref.id]} look={plain} desktop={at.machine?.name} hidden={!!state.detail || !!sheet}
+                  back={{ label: "Back to the sidebar", onPress: nav.back }} draw={() => slots.chat(at)} />
+              </View>
             </ChatFrame>
           </Layer>
         )}
         {at && where && tab && slots.detail && (
           <Layer open={!!state.detail} hidden={!!sheet} onBack={nav.back} onShown={() => { if (!sheet) focusOn(titles.detail); }} onGone={() => { dropTab(); if (state.chat) giveBack("detail"); }}>
             <DetailFrame {...where} titleRef={titles.detail} tabs={details} tab={tab} onTab={nav.openDetail} onBack={nav.back}>
-              <View key={keyOf(chatKey(at.ref), tab)} style={{ flex: 1 }}>{slots.detail(tab, at)}</View>
+              <View key={keyOf(chatKey(at.ref), tab)} style={{ flex: 1 }}>
+                <ScreenRecovery kind="panel" onDown={setTabDown} at={[at.ref.machine, at.ref.id, tab]} look={plain} desktop={at.machine?.name} hidden={!!sheet}
+                  back={{ label: "Back to the chat", onPress: nav.back }} draw={() => slots.detail?.(tab, at)} />
+              </View>
             </DetailFrame>
           </Layer>
         )}
         {sheetView && (
-          <SheetFrame open={!!sheet} title={sheetView.title} titleRef={titles.sheet} back={state.sheets.length > 1} tall={sheetView.tall} scroll={!sheetView.own} foot={sheetView.foot} alert={sheetView.alert}
-            onBack={nav.back} onClose={nav.closeSheets} onShown={() => focusOn(titles.sheet)} onGone={() => { dropSheet(); giveBack("sheet"); }}>
-            {sheetView.body}
+          <SheetFrame open={!!sheet} title={sheetView.title} titleRef={titles.sheet} back={state.sheets.length > 1} tall={sheetView.tall} scroll={!sheetView.own} alert={sheetView.alert}
+            onBack={nav.back} onClose={nav.closeSheets} onShown={() => focusOn(titles.sheet)} onGone={() => { dropSheet(); giveBack("sheet"); }}
+            foot={sheetView.foot && !bodyDown && <ScreenRecovery kind="start" at={["start"]} open={!!sheet} look={plain} draw={sheetView.foot} />}>
+            <ScreenRecovery kind={shown?.k === "new" ? "new" : "sheet"} at={[shown?.k, shown?.k === "machine" ? shown.id : null]} open={!!sheet} look={plain} shape={sheetView.own ? "fill" : "flow"}
+              back={{ label: state.sheets.length > 1 ? "Back" : "Close", onPress: nav.back }} onDown={setBodyDown} draw={sheetView.body} />
           </SheetFrame>
         )}
         {over}

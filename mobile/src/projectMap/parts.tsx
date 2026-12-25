@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Modal, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
 
 export const COLUMN = { width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16 } as const;
@@ -46,6 +47,7 @@ export function Buttons({ children }: { children: ReactNode }) {
 
 /** A page over everything. Android's Back and the arrow go one page back, the cross leaves the map. */
 export function Page({ title, where, onBack, onClose, children }: { title: string; where: string; onBack: () => void; onClose: () => void; children: ReactNode }) {
+  useHold(true);
   const { c, still } = useLook(), inset = useSafeAreaInsets();
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onBack} statusBarTranslucent navigationBarTranslucent supportedOrientations={["portrait", "landscape"]}>

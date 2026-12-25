@@ -4,7 +4,7 @@ import { sameChat } from "./model";
 import type { OpenChat } from "./types";
 
 export type Sheet =
-  | { k: "workspaces" } | { k: "options" } | { k: "settings" } | { k: "notifications" } | { k: "pairing" }
+  | { k: "workspaces" } | { k: "options" } | { k: "settings" } | { k: "notifications" } | { k: "pairing" } | { k: "actions" }
   | { k: "machine"; id: string }
   /** A new chat, in this project when you came from its row. */
   | { k: "new"; machine?: string; project?: string; /** For an empty message only: what is written there stays. */ words?: string };

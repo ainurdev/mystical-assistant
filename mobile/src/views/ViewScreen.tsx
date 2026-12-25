@@ -6,6 +6,7 @@
    what it does is decided by the book (shared/views/book.ts), which looks again first. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, FlatList, Modal, ScrollView, View } from "react-native";
+import { useHold } from "../chatLinks/holds";
 import {
   CLOSED, PLAIN, createViewShare, cellText, hostOf, keptOn, kindName, readView, sameView, sayViewsProblem, sheetOf, show, sizeOf, turn,
   type Col, type DataEv, type DiffMode, type Format, type Kept, type Payload, type Review, type Row, type ShareAsk, type Shown, type Sort, type ViewsBook, type ViewsProblem,
@@ -43,6 +44,7 @@ type Step = { k: "view" } | { k: "sort" } | { k: "keep" } | { k: "remove" } | { 
 type As = "drawing" | "steps" | "table" | "list";
 
 export function ViewScreen({ open, place, onClose }: { open: Opened; place: ViewsPlace; onClose: () => void }) {
+  useHold(true);
   const { still, scale } = useLook(), { machine, book } = place, read = useMemo(() => readView(open.raw), [open.raw]);
   const [trail, setTrail] = useState<Step[]>([{ k: "view" }]), at = trail.at(-1)!;
   const [sort, setSort] = useState<Sort | null>(null), [q, setQ] = useState(""), [format, setFormat] = useState<Format>("csv");

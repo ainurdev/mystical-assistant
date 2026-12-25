@@ -11,8 +11,12 @@ import type { EventRowViewProps } from "../eventRows";
 import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import type { Picture } from "../../../shared/gallery/index.ts";
 import { Glyph, TAP } from "./glyph";
+import { guarded } from "../screenRecovery";
 import { picturesByRow, type ByRow } from "./pictureRows";
-import { AllPictures, RowView } from "./rows";
+import { AllPictures, RowView as Row } from "./rows";
+
+/** An entry that can't be drawn doesn't take the chat with it. */
+const RowView = guarded("row", Row, (p) => [p.row.key]);
 
 /** What goes on right now, in a line. Null between turns. */
 export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "work" | "ask" | "watch" | "lost" } | null {

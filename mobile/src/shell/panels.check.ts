@@ -47,6 +47,7 @@ test("the app is put together as this file puts it together", () => {
   assert.match(src, /checks\.subscribe\(\(\) => \{ const id = loads\.get\(\)\.nodeId; if \(id !== null && shutOut\(checks\.get\(\)\[id\]\?\.link\?\.value\) && \(loads\.get\(\)\.last \|\| loads\.get\(\)\.asking\)\) loads\.forget\(id\); \}\);/);
   for (const x of ["checks.clear(id)", "computers.forget(id)", "loads.forget(id)", "terminals.delete(x)"]) assert.ok(src.includes(x), x);
   assert.equal(src.match(/checks\.cut\(\);\s+(?:if \(state === "background"\) void |await )node\.disconnect/g)?.length, 2, "its own cuts are no news of a desktop");
+  assert.match(src, /void sessions\.suspend\(\); notices\.rest\(\); checks\.cut\(\); void node\.disconnect/, "nor are they while the app itself can't be drawn");
   assert.match(src, /createTerminalsClient\(link, id, streams\)/);
 });
 

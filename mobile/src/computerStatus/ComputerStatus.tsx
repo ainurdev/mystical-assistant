@@ -10,6 +10,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import {
   age, cantLook, EMPTY, explain, facts, headline, isOld, OLD_MS, sayProblem, stopWays, targetKey, TURN_STOP, wasThen, WHY_NO_STOP,
   type ComputerLooks, type ComputerTarget, type Sighting,
@@ -61,6 +62,7 @@ export function ComputerStatusPanel({ looks, target, desktop, chat }: ComputerSt
 
 /** Over a chat. Android's back closes it. */
 export function ComputerStatusSheet({ onClose, ...rest }: ComputerStatusProps & { onClose: () => void }) {
+  useHold(true);
   const { c, still } = useLook(), inset = useSafeAreaInsets();
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>

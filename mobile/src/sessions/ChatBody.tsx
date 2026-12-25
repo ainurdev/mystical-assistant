@@ -8,14 +8,19 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import type { Picture, Place } from "../../../shared/gallery/index.ts";
 import { mix } from "../../../shared/themes";
+import { linkHolds } from "../chatLinks/holds";
+import { guarded } from "../screenRecovery";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
-import { CardDock, Held } from "./Cards";
+import { CardDock as Dock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
 import { ActivityGone, useActivity, type ActivityFrom } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
 import { Plain } from "../themeEffects/stage";
 import { Transcript } from "./Transcript";
+
+/** A card that can't be drawn is said to be there, and the next one is drawn anew. */
+const CardDock = guarded("card", Dock, (p) => [p.now.nodeId, p.now.chatId, p.now.cards[0]?.key], (p) => p.desktop);
 
 /** What another part of the app adds to the composer. What isn't given isn't drawn. */
 export interface ChatExtras {
@@ -125,7 +130,11 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const unsure = mode.tone === "unknown" || mode.tone === "unread", first = online && !!now.chat && now.access === "drive" && now.mode.now && (now.turn.state === "none" || unsure);
   const shown = now.mode.key, go = () => void (adding ? session.add({ shown }) : session.send({ shown }));
   // A mode nobody can name needs its own yes, and not only a line above the field.
-  const send = () => (mode.tone !== "unknown" ? go() : Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel" }, { text: "Send anyway", onPress: go }], { cancelable: true }));
+  const send = () => {
+    if (mode.tone !== "unknown") return go();
+    const free = linkHolds.hold();
+    Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel", onPress: free }, { text: "Send anyway", onPress: () => { free(); go(); } }], { cancelable: true, onDismiss: free });
+  };
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   return (
     // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
