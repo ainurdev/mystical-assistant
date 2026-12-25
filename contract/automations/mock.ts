@@ -130,7 +130,8 @@ export class MockAutomations {
     if (got.status !== 200 && got.status !== 501) return got;
     const i = this.soon.findIndex((s) => s.sub === sub);
     if (i >= 0) { this.soon.splice(i, 1)[0]!.act(); return this.handle(from, method, path, sent); }
-    if (got.status === 200) return ok(this.filled(sub, method, got.body as Record<string, unknown>));
+    // Chat management's mock answers the listing with its own few rows. A desktop has one list, and it is this one.
+    if (got.status === 200 && !(method === "GET" && sub === "automations")) return ok(this.filled(sub, method, got.body as Record<string, unknown>));
     const shape = sub.replace(/^sessions\/[^/]+\/wait$/, "sessions/<id>/wait"), need = AUTO_ROUTES.find((r) => r.method === method && r.path === shape)?.level;
     if (!need) return got;
     const level = this.desktop.device!.level;

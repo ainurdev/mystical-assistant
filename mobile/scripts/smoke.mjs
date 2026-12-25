@@ -236,7 +236,9 @@ shot("compact");
 back();
 tab("Automations");
 see(/^New automation$/); see(/an automation doesn't: it runs in its project's main checkout/i);
+reach(/^Morning look/);
 shot("automations");
+for (let i = 0; i < 4 && !screen().some((e) => /^What it sends$/.test(e.says)); i++) { adb("shell", "input", "swipe", "540", "900", "540", "1900", "300"); pause(400); }
 tap(/^What it sends$/);
 see(/^Quiet hours: on, 22:30 to 07:30/);
 tab("Usage");

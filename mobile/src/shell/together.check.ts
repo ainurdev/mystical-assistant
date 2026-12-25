@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { addAutoCompact } from "../../../contract/autoCompact/mock.ts";
 import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
+import { addChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addAutomations, demoAutomations } from "../../../contract/automations/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { addGit, demoGit } from "../../../contract/git/mock.ts";
@@ -51,7 +52,7 @@ async function setup() {
   world.desktop(L).setLevel("admin");
   (places[S]!.cwd ??= {})[C] = TREE;
   // In the order of src/dev/mock.tsx.
-  addProjects(world, places); addProfiles(world); addReports(world); addDeviceRuns(world, clock); addGit(world, demoGit());
+  addProjects(world, places); addProfiles(world); addChatManagement(world); addReports(world); addDeviceRuns(world, clock); addGit(world, demoGit());
   const autosThere = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])), clock);
   addReleaseNotes(world, clock);
   const settingsThere = addSettings(world); demoGitLevels(world, settingsThere);
@@ -105,6 +106,11 @@ test("a chat's short row keeps its agent through every mock before it, so its co
   assert.ok(point.ok && point.value.state !== "closed", JSON.stringify(point)); assert.ok(level.ok && level.value.state === "known" && level.value.agent === "claude", JSON.stringify(level));
 });
 
+test("a desktop has one list of automations, also behind the mock of chat management, which lists some too", async () => {
+  const k = await setup(), there = val(await k.autos.on(S).open());
+  assert.ok(JSON.stringify(there).includes("Morning look"), JSON.stringify(there).slice(0, 400));
+});
+
 test("a lockout shuts all of them, silence after it opens none, and let in again nothing is asked before a person does", async () => {
   for (const how of ["removed", "another machine", "lowered", "only silent"] as const) {
     const k = await setup(), desk = k.world.desktop(S), lost = how !== "only silent";
@@ -131,6 +137,6 @@ test("the app hears of an access before the parts that ask about it, and the dev
   const inOrder = (s: string, of: string[]) => { const at = of.map((x) => { const i = s.indexOf(x); assert.ok(i >= 0, x); return i; }); assert.deepEqual(at, [...at].sort((a, b) => a - b)); };
   inOrder(app, ["= followAccess(", "createAutos({", "= access.barred;", "notices.shut(id, bar)", "watchStanding("]);
   assert.match(app, /locked: access\.locked \}\)/); assert.equal(app.match(/createSettingsBook\(link\)/g)!.length, 1);
-  inOrder(mock, ["addProjects(world", "addAutomations(world", "demoGitLevels(world, addSettings(world))", "addNotices(world", "addLimits(world)", "addUsage(world)", "demoAutoCompact(world)", "sameFigures(world"]);
+  inOrder(mock, ["addProjects(world", "demoChatManagement(world)", "addAutomations(world", "demoGitLevels(world, addSettings(world))", "addNotices(world", "addLimits(world)", "addUsage(world)", "demoAutoCompact(world)", "sameFigures(world"]);
   assert.ok(!/\badd[A-Z]\w*\(world/.test(mock.slice(mock.indexOf("sameFigures(world"))), "nothing after it");
 });
