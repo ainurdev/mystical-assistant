@@ -52,6 +52,9 @@ assert f"FILE_MAX_COUNT = {config.UPLOAD_MAX_COUNT};" in attach, "UPLOAD_MAX_COU
 assert f"BODY_MAX_BYTES = {node_peer.MAX_BODY // 1024 // 1024} * 1024 * 1024;" in attach, "MAX_BODY"
 modes = controls.split("CLAUDE_MODES", 1)[1].split("];", 1)[0]
 assert set(re.findall(r'id: "(\w+)"', modes)) == config.MINIAPP_PERMISSION_MODES, "permission modes"
+from bridge import models as claude_models  # noqa: E402
+names = controls.split("CLAUDE_MODELS", 1)[1].split("];", 1)[0]
+assert [{"id": i, "label": n} for i, n in re.findall(r'id: "(\w+)", label: "(\w+)"', names)] == claude_models._fallback(), "models"
 efforts = controls.split("CLAUDE_EFFORTS", 1)[1].split("].map", 1)[0]
 assert set(re.findall(r'"(\w+)"', efforts)) == config.MINIAPP_EFFORTS, "efforts"
 

@@ -52,7 +52,7 @@ socket.socket.connect = socket.socket.connect_ex = _no_network
 socket.create_connection = socket.getaddrinfo = _no_network
 sys.path.insert(0, root)
 
-from bridge import acp_agents, aifeatures, config, experimental, models, node_peer, node_trust, paths, profiles, queue_manager, relevance, runner, store  # noqa: E402
+from bridge import aifeatures, config, experimental, models, node_peer, node_trust, paths, profiles, queue_manager, relevance, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -225,11 +225,7 @@ ask("an operation nobody has", "POST", "queue/nope", {"session_id": cid})
 runner.get_job(job).proc = Child()
 
 # ── models and settings ─────────────────────────────────────────────────────
-ask("the models", "GET", "state", None, "run")
 ask("the profiles", "GET", "profiles", None, "run")
-pick = lambda cat, *names: {"category": cat, "type": "select", "options": [{"value": n.lower().replace(" ", "-"), "name": n} for n in names]}  # noqa: E731
-acp_agents.remember_options("codex", "", [pick("model", "Demo Large", "Demo Small"), pick("thought_level", "Low", "High")], None)
-ask("the other agents", "GET", "acp/agents", None, "run")
 ask("a model picked", "POST", "session/settings", {"session_id": cid, "model": "claude-haiku-5-5", "pick": "model"}, "run")
 ask("a mode picked", "POST", "session/settings", {"session_id": cid, "permission_mode": "plan", "pick": "permission_mode"}, "run")
 ask("an effort picked", "POST", "session/settings", {"session_id": cid, "effort": "high", "pick": "effort"}, "run")

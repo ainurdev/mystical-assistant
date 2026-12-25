@@ -6,7 +6,7 @@
  * answers are held to its shapes, so neither can drift with the other. The rest is behaviour.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BODY_MAX_BYTES, checkQueued, controlRights, createDesktopClient, createMystical, FILE_MAX_BYTES, FILE_MAX_COUNT, messageKey, pageAt, refuseFiles, retryable, wireName,
   type Attachment, type Chat, type ControlResult, type DesktopClient, type LinkResponse, type NodeLink, type QueueItem } from "../shared/node/index.ts";
@@ -113,8 +113,6 @@ test("the client asks what the bridge takes, and reads what it answers", async (
   assert.equal(val(await against("the history", (d) => d.controls.history({ archived: true }))).filter((c) => c.archived).length, 1);
 
   // models, settings, files
-  assert.equal(val(await against("the models", (d) => d.controls.choices(chat))).models[0]!.id, "claude-opus-5-5");
-  assert.equal(val(await against("the other agents", (d) => d.controls.choices({ agent: "codex" }))).modes.length, 4);
   val(await against("the profiles", (d) => d.controls.profiles()));
   assert.equal(val(await against("a model picked", (d) => d.controls.choose(chat.id, { model: "claude-haiku-5-5" }))).applied, true);
   assert.equal(val(await against("a mode picked", (d) => d.controls.choose(chat.id, { permissionMode: "plan" }))).permissionMode, "plan");
@@ -285,9 +283,7 @@ test("the mock answers with the bridge's statuses, words and fields, and no fiel
   await like("allowed", "POST", `run/${job}/respond`, { request_id: "req-1", behavior: "allow" });
   await like("answered twice", "POST", `run/${job}/respond`, { request_id: "req-1", behavior: "allow" });
 
-  await like("the models", "GET", "state");
   await like("the profiles", "GET", "profiles");
-  await like("the other agents", "GET", "acp/agents");
   await like("a model picked", "POST", "session/settings", { session_id: cid, model: "claude-haiku-5-5", pick: "model" });
   await like("an effort nobody has", "POST", "session/settings", { session_id: cid, effort: "huge", pick: "effort" });
   await like("a model nobody has", "POST", "session/settings", { session_id: cid, model: "nope", pick: "model" });
@@ -540,6 +536,40 @@ function setup(o: Parameters<typeof createDemoWorld>[0] = {}) {
   return { clock, world, app, d: app.desktop(IDS.studio), desk: world.desktop(IDS.studio), posts };
 }
 const chatOf = async (d: DesktopClient, id: string) => val(await d.chats()).sessions.find((c) => c.id === id)!;
+
+test("what a chat can be set to is never asked: no route that tells keys, sign-ins or command lines", async () => {
+  // A desktop that would answer anything. Whatever reaches it is on the list.
+  const asked: string[] = [];
+  const link: NodeLink = {
+    async request(r) { asked.push(`${r.method} ${r.path}`); return { status: 200, body: { presets: [], options: {}, accounts: [], models: [], permission_mode: "bypassPermissions" } }; },
+    async bytes(r) { asked.push(`BYTES ${r.path}`); return { status: 200, contentType: "image/png", base64: "" }; },
+  };
+  const c = createDesktopClient(link, "a".repeat(32)).controls;
+  for (const agent of ["codex", "kimi", "gemini", "opencode", "Claude", "claude ", "one a newer desktop has"]) for (const account of [undefined, "", "a_key", "gone"]) {
+    const got = await c.choices({ agent, account });
+    assert.deepEqual([kind(got), why(got), "value" in got], ["unavailable", "app", false], `${agent} on ${account}`);
+  }
+  for (const agent of ["", null, undefined]) assert.equal(kind(await c.choices({ agent } as unknown as Chat)), "invalid");
+  for (const account of [undefined, "", "2", "gone"]) {
+    const got = val(await c.choices({ agent: "claude", account }));
+    assert.equal(got.defaultMode, null, "nobody said it, so it isn't made up");
+    assert.deepEqual([got.models.map((m) => m.id), got.modes.length, got.efforts.length], [["opus", "sonnet", "haiku", "fable"], 6, 5]);
+    got.models[0]!.label = "changed by a screen";
+    got.modes.length = 0;
+  }
+  assert.equal(val(await c.choices({ agent: "claude" })).models[0]!.label, "Opus");
+  assert.deepEqual(asked, []);
+
+  // Nor by anything else here: no source of shared/node names one of them as a route.
+  const dir = new URL("../shared/node/", import.meta.url);
+  for (const f of readdirSync(dir)) {
+    const code = readFileSync(new URL(f, dir), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    assert.doesNotMatch(code, /["'`](acp\/|accounts\b|state["'`?]|usage\b|provider-usage|sysinfo|settings["'`?])/, f);
+  }
+  // The names it offers are ones a desktop takes.
+  const { d } = setup(), chat = await chatOf(d, IDS.shortChat);
+  for (const m of val(await d.controls.choices(chat)).models) assert.equal(val(await d.controls.choose(chat.id, { model: m.id })).applied, true, m.id);
+});
 
 test("a queue: in order, once each, with its files, and over a restart", async () => {
   const { d, desk, clock } = setup();

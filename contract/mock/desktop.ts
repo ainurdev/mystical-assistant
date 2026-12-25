@@ -64,7 +64,7 @@ export const covers = (network: Network, route: Transport): boolean =>
   network === route || (network === "both" && route !== "cloudflare");
 
 const ROUTES: [method: string, path: RegExp, level: Level][] = [
-  ["GET", /^(projects|run\/[0-9a-f]{8,64}|state|profiles|acp\/agents|attachment)$/, "run"],
+  ["GET", /^(projects|run\/[0-9a-f]{8,64}|profiles|attachment)$/, "run"],
   ["POST", /^(run|run\/[0-9a-f]{8,64}\/(respond|interrupt|steer)|sessions|session\/settings)$/, "run"],
   ["GET", /^sessions(\/[A-Za-z0-9_-]+)?$/, "work"],
   ["GET", /^(running|queue|chats-search|chat-search|history|flow)$/, "admin"],
@@ -76,13 +76,6 @@ export const levelFor = (method: string, sub: string): Level | null =>
 
 export const MODELS: Option[] = [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" }];
 const ALIASES = ["opus", "sonnet", "haiku", "fable"];
-/** An agent that isn't Claude, with what it said it offers. */
-const AGENTS = {
-  presets: [{ id: "codex", label: "Codex", installed: true, default_mode: "auto",
-    modes: [{ value: "read-only", name: "Read only" }, { value: "ask", name: "Ask first" }, { value: "auto", name: "Auto" }, { value: "full-access", name: "Full access" }] }],
-  accounts: [],
-  options: { "codex|": { model: [{ value: "demo-large", name: "Demo Large" }, { value: "demo-small", name: "Demo Small" }], mode: [], effort: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] } },
-};
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", webm: "video/webm", mp4: "video/mp4", mov: "video/quicktime" };
 
 const no = (status: number, error: string, more: object = {}): Reply => ({ status, body: { error, ...more } });
@@ -430,9 +423,7 @@ export class MockDesktop {
         turn_count: turns.length, last_activity: turns.at(-1)?.started ?? c.updated }));
       return ok({ sessions: rows.sort((a, b) => b.last_activity - a.last_activity) });
     }
-    if (sub === "state") return ok({ project: { rel: this.spec.projects[0] ?? "/", name: "work" }, permission_mode: this.fallbackMode, models: MODELS });
     if (sub === "profiles") return ok({ profiles: this.spec.profiles ?? [], default: null, project_defaults: this.spec.projectDefaults ?? {}, providers: [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }] });
-    if (sub === "acp/agents") return ok(AGENTS);
     if (sub === "attachment") {
       const f = this.files.get(q.get("path") ?? "");
       // Its folder names a turn, and so a chat. A steered file's names nothing, and no device gets it back.
