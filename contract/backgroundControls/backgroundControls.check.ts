@@ -32,7 +32,7 @@ const FRESH: b.FolderSeen = { ok: true, folder: null, branch: null, basis: "fres
 function demo(o: Partial<b.BackgroundOptions> = {}, commands: MockCommand[] = [BUILD, WATCH], turn: { answered?: boolean; capS?: number } = { answered: true }) {
   const clock = manualClock(), world = createDemoWorld({ clock, latencyMs: 0 }), all = addBackground(world), there = all.get(S)!, desk = world.desktop(S), store = memory();
   const job = there.start(C, commands, turn), had: b.BackgroundOptions = { deviceId: async () => (await world.pairing.self()).deviceId, own: async () => null, folder: async () => FRESH, held: () => null, store, now: clock.now, ...o };
-  const make = (more: Partial<b.BackgroundOptions> = {}) => b.createBackgroundClient(world.link, createDesktopClient(world.link, S), { ...had, ...more });
+  const make = (more: Partial<b.BackgroundOptions> = {}, link: NodeLink = world.link) => b.createBackgroundClient(link, createDesktopClient(link, S), { ...had, ...more });
   const events = () => desk["jobs"].get(job)!.events, at = { nodeId: S, project: "/notes", chatId: C };
   /** As the row makes it: from its key and its event. */
   const ref = (id = "t1", nth = 0): b.CommandRef => {
@@ -243,8 +243,8 @@ test("B10 what can start a turn asks #70 and #74, and what can't doesn't", async
     const d = demo(o);
     assert.equal(why(await d.c.review(d.ref(), ON)), "unsafe", name);
     d.desk.queueThere(C, "Next");
-    assert.equal(why(await d.c.review(d.ref(), STOP)), "ok", `${name}: another command keeps the turn open`);
-    // The last one: also with an empty queue, a paused one, and one that can't be read.
+    assert.equal(why(await d.c.review(d.ref(), STOP)), "unsafe", `${name}: also while another command runs`);
+    // Also the last one, with an empty queue, a paused one, and one that can't be read.
     for (const queue of ["empty", "paused", "waits", "unreadable"]) {
       const l = demo(o, [BUILD]);
       if (queue === "paused") l.desk.pauseQueue(C, true);
@@ -289,7 +289,10 @@ test("B11 whose chat it is: the desktop's own only at full access, at run only t
   assert.deepEqual([r.title, r.blindToChat, r.command.state], ["", true, "running"]);
   assert.equal(why(await own.review(d.ref(), ON)), "unsafe");
   assert.match(own.cannot(ON, r)!, /which folder/);
-  assert.equal(end(await own.apply(val(await own.review(d.ref(), STOP)), YES)), "asked");
+  assert.match(own.cannot(STOP, r)!, /which folder.*Stop it on the desktop/);
+  assert.equal(why(await own.review(d.ref(), STOP)), "unsafe");
+  d.there.there(d.job, "t1", "on");
+  assert.equal(end(await own.apply(val(await own.review(d.ref(), OFF)), YES)), "done");
   assert.equal(why(await d.make({ own: async () => ({ project: "/notes", turn: "f".repeat(32) }) }).read(d.ref())), "over");
   assert.equal(why(await d.make({ own: async () => ({ project: "/shop", turn: d.job }) }).read(d.ref())), "access");
   for (const more of [{ origin: `mirror:${"9".repeat(32)}` }, { node: "9".repeat(32) }]) {
@@ -299,7 +302,7 @@ test("B11 whose chat it is: the desktop's own only at full access, at run only t
   }
 });
 
-test("B17 a stop that can free the chat: what changed between the review and the request, and two stops at once", async () => {
+test("B17 a stop: what changed between the review and the request", async () => {
   // The hold and the folder are looked at after the turn is read again, and the hold once more right before the request.
   const cases: [string, (at: { held: boolean; folder: b.FolderSeen }, d: Demo) => void, string][] = [
     ["a hold", (s) => { s.held = true; }, "stale"], ["the folder is gone", (s) => { s.folder = { ok: false, why: "gone" }; }, "stale"], ["the folder can't be read", (s) => { s.folder = { ok: false, why: "unverified" }; }, "stale"],
@@ -316,21 +319,42 @@ test("B17 a stop that can free the chat: what changed between the review and the
   const h = demo({ held: () => late, folder: async () => { if (++folders === 2) late = true; return FRESH; } }, [BUILD]);
   assert.equal(end(await h.c.apply(val(await h.c.review(h.ref(), STOP)), YES)), "stale");
   assert.deepEqual([folders, h.sent()], [2, []]);
-  // Of two, each looks harmless beside the other. Once one was asked to stop, the other is the last.
-  const worktree: Partial<b.BackgroundOptions> = { folder: async () => ({ ok: false, why: "queue" }) };
-  const t = demo(worktree), one = val(await t.c.review(t.ref("t1"), STOP)), two = val(await t.c.review(t.ref("t2"), STOP));
-  assert.equal(end(await t.c.apply(one, YES)), "asked");
-  assert.equal(end(await t.c.apply(two, YES)), "stale");
-  assert.equal(why(await t.c.review(t.ref("t2"), STOP)), "unsafe");
-  assert.equal(t.sent().length, 1);
-  const p = demo(worktree), both = [val(await p.c.review(p.ref("t1"), STOP)), val(await p.c.review(p.ref("t2"), STOP))];
-  await Promise.all(both.map((x) => p.c.apply(x, YES)));
-  assert.ok(p.sent().length < 2, "at the same moment");
-  // A lost one counts as asked too, also after the app was closed.
-  const l = demo(worktree), first = val(await l.c.review(l.ref("t1"), STOP));
-  l.world.lose("request");
-  assert.equal(end(await l.c.apply(first, YES)), "unsure");
-  assert.equal(why(await l.make().review(l.ref("t2"), STOP)), "unsafe");
+});
+
+test("B19 the other command ends before this stop arrives: its folder and hold were looked at, or it never left", async () => {
+  assert.deepEqual(kept.rests_on["the other one was stopped before this stop arrived"], { "taken all the same": true, "commands left": 0, "still waits": false });
+  assert.deepEqual(kept.rests_on["the other one finished before this stop arrived"], { "taken all the same": true });
+  const WORKTREE: Partial<b.BackgroundOptions> = { folder: async () => ({ ok: false, why: "queue" }) }, HELD: Partial<b.BackgroundOptions> = { held: () => ({}) };
+  for (const how of ["stopped at the desktop", "finished"] as const) for (const [name, o] of [["checked", {}], ["worktree", WORKTREE], ["hold", HELD]] as const) {
+    const d = demo(o); let folders = 0;
+    // On its way: the last read said that t2 runs, and it ends before the request is there.
+    const link: NodeLink = { ...d.world.link, async request(r) {
+      if (r.method === "POST" && r.path.endsWith("/respond")) { if (how === "finished") d.there.finish(d.job, "t2"); else { d.there.there(d.job, "t2", "stop"); d.clock.step(STOP_MS + 1); } d.desk.queueThere(C, "Next"); }
+      return d.world.link.request(r);
+    } };
+    const c = d.make({ folder: async (...a) => { folders++; return o === WORKTREE ? WORKTREE.folder!(...a) : FRESH; } }, link), before = d.desk.turnsOf(C).length, v = await c.review(d.ref(), STOP);
+    if (name !== "checked") { assert.ok(!v.ok && v.problem.kind === "unsafe" && /Stop it on the desktop instead/.test(v.problem.message)); assert.deepEqual(d.sent(), []); continue; }
+    assert.equal(val(v).seen.others, 1);
+    assert.match(b.reviewWords(val(v), T).facts.map((x) => x[1]).join(" "), /one other command\. If nothing else runs any more when this stop arrives, the turn ends and the chat is free/);
+    assert.match(b.reviewWords(val(v), T).cares.join(" "), /can start a turn by itself/);
+    assert.equal(end(await c.apply(val(v), YES)), "asked");
+    assert.deepEqual([folders, d.sent().length], [2, 1], "looked at for the review and once more before the request");
+    if (how === "finished") continue;       // the agent is awake again, and its turn ends when it is done
+    d.clock.step(STOP_MS + GRACE_MS + 1);
+    assert.equal(why(await d.c.read(d.ref())), "over");
+    assert.equal(d.desk.turnsOf(C).length, before + 1, "the chat got free and the prompt started, in the folder that was checked");
+  }
+  // Two phones, neither of which knows of the other, at the same moment.
+  for (const o of [{}, WORKTREE]) {
+    const d = demo(o), one = d.make({ store: memory() }), two = d.make({ store: memory() }), before = d.desk.turnsOf(C).length;
+    const r: [b.BackgroundResult<b.Review>, b.BackgroundResult<b.Review>] = [await one.review(d.ref("t1"), STOP), await two.review(d.ref("t2"), STOP)];
+    if (o === WORKTREE) { assert.deepEqual([r.map(why), d.sent()], [["unsafe", "unsafe"], []]); continue; }
+    assert.deepEqual((await Promise.all([one.apply(val(r[0]), YES), two.apply(val(r[1]), YES)])).map(end), ["asked", "asked"]);
+    d.desk.queueThere(C, "Next");
+    d.clock.step(STOP_MS + GRACE_MS + 1);
+    assert.equal(why(await d.c.read(d.ref())), "over");
+    assert.equal(d.desk.turnsOf(C).length, before + 1);
+  }
 });
 
 test("B18 what starts in a chat that gets free is so on the real desktop, and no read here would show it all", async () => {
@@ -351,7 +375,7 @@ test("B18 what starts in a chat that gets free is so on the real desktop, and no
   assert.equal(why(await d.make({ folder: async () => ({ ok: false, why: "queue" }) }).review(d.ref(), STOP)), "unsafe");
   d.desk.setLevel("run");
   const own = d.make({ own: async () => ({ project: "/notes", turn: d.job }), folder: async () => ({ ok: false, why: "unverified" }) });
-  assert.match(own.cannot(STOP, val(await own.read(d.ref())))!, /last one.*Stop it on the desktop/);
+  assert.match(own.cannot(STOP, val(await own.read(d.ref())))!, /prompt could start.*Stop it on the desktop/);
   assert.equal(why(await own.review(d.ref(), STOP)), "unsafe");
   assert.deepEqual(d.sent(), []);
   // Without a storage at all nothing goes.

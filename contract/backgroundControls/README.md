@@ -37,15 +37,15 @@ The client can send these three bodies and nothing else: no words, no start, no 
 |---|---|---|
 | Message on | Yes | Yes, and again right before the request |
 | Message off | No: it only takes something away | No |
-| Stop, another command still runs in that turn | No: the turn stays open | No |
-| Stop of the last one | Yes, whatever the queue says | Yes, and again right before the request |
+| Stop, whatever the queue says and whatever else runs | Yes | Yes, and again right before the request |
 
-**Why the queue doesn't decide.** Stopping the last command ends the turn, and then the desktop starts what waits. The phone can't rule that out:
+**Why every stop.** When a turn's last command is stopped the turn ends, and then the desktop starts what waits. The phone can't rule that out:
 
 - The queue needs `admin` (403 below it), and the desktop's owner can queue in a chat this phone made. After an access change a queue that was seen isn't any more.
 - With an empty queue the next step of a goal, a flow or a review still starts there. It is queued only when the turn has ended.
+- Another command that still runs doesn't help. The desktop takes a stop by its id and never looks whether one is left. The other can finish, or be stopped at the desktop or from a second phone, after the last read and before the request.
 
-So a stop of the last command is refused, with steps for the desktop, in a chat with its own worktree (`mayQueue` says no) and at `run` (no folder can be read). It works in a chat of the project's main checkout at `work` and `admin`. The queue is still read at `admin`, for the review's words and so that a change makes it stale. A command this phone asked to stop doesn't count as one that still runs, also when that reply was lost.
+So a stop is refused, with steps for the desktop, in a chat with its own worktree (`mayQueue` says no) and at `run` (no folder can be read). It works in a chat of the project's main checkout at `work` and `admin`. The queue is still read at `admin`, for the review's words and so that a change makes it stale. The number of others is only for the words.
 
 A guard that is missing or throws counts as a no.
 
@@ -74,9 +74,10 @@ In `mobile/src/dev/mock.tsx` only, after the parts that add turns: `addBackgroun
 
 ## Limits
 
-- At `run` a desktop shows no chat, so its folder can't be checked: no message on, and no stop of a turn's last command. Stopping one of several and message off work.
-- In a chat with its own worktree the last command can only be stopped on the desktop.
-- If the other command ends by itself, or somebody stops it at the desktop, right after this phone's stop, the turn ends too. That end isn't this stop's own and isn't guarded, as with every turn that ends.
+- At `run` a desktop shows no chat, so its folder can't be checked: no message on and no stop. Only message off works.
+- In a chat with its own worktree commands can only be stopped on the desktop.
+- A turn that ends without a stop from here, as when its commands finish, starts what waits too. That is the desktop's own and no part of this.
+- The folder and hold are true when they were read. A folder changed at the desktop while the request is on its way isn't seen. Only a desktop that checks them itself could close that.
 - **Ids.** The desktop finds the turn by its own id (a random uuid, also the job's) and the command by the `task_id` of the agent's program, inside that turn only. The same `task_id` in another turn is another command and isn't reached. After a restart the turn's id answers 404. Twice in one turn isn't seen in any of the desktop's code or tests; the desktop takes the id as it comes and would keep the newer one, so the client refuses the older row. Only a reuse between the last read and the request could reach the newer one.
 - 409 means "ended" and "couldn't be passed on" alike. The client reads again to tell them apart.
 - The message can be turned on for a chat whose agent, login or folder changes later, before the wait runs out. The review says that the turn runs with what the chat has then.
@@ -97,6 +98,6 @@ Not done yet. Android, 360 dp wide, with the mock. Studio, "Tidy the reading lis
 10. Go to the home screen with a review open and come back: the review is gone.
 11. Lower Studio to Work with the page open: its content goes.
 12. Queue a prompt at Studio, then review a stop: it says that the prompt starts by itself.
-    In a chat with its own worktree, stop one of two: allowed. The last one: refused, with the steps for the desktop.
-    Lower Studio to Run, in a chat this phone made: the last one's button is off and says why.
+    In a chat with its own worktree a stop is refused, with the steps for the desktop.
+    Lower Studio to Run, in a chat this phone made: the stop's button is off and says why.
 13. Unpair with the page open: the page closes.

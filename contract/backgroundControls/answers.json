@@ -13,6 +13,8 @@
   "a new prompt while the agent works": false,
   "a turn that waits holds its chat": true,
   "a chat gets free with an empty queue and a goal": {"goes on": true, "surface": "goal", "sent_by": "mystical:goal", "prompts": 1},
+  "the other one was stopped before this stop arrived": {"taken all the same": true, "commands left": 0, "still waits": false},
+  "the other one finished before this stop arrived": {"taken all the same": true},
   "the same id in two turns": {"told": [1, 0]},
   "the same id twice in one turn: what it names": ["Newer"],
   "the longest wait, in seconds": [7200.0, 7200, 60]
@@ -44,6 +46,6 @@
 {"name": "queue of the phone's own chat at run", "level": "run", "method": "GET", "path": "/node/api/queue?session=chat_hidden", "status": 403, "body": {"error": "this device's access (run) doesn't include that"}, "connections": 0},
 {"name": "queue of the phone's own chat at work", "level": "work", "method": "GET", "path": "/node/api/queue?session=chat_hidden", "status": 403, "body": {"error": "this device's access (work) doesn't include that"}, "connections": 0},
 {"name": "queue of the phone's own chat at admin", "level": "admin", "method": "GET", "path": "/node/api/queue?session=chat_hidden", "status": 200, "body": {"paused": false, "waiting": ["queued"]}, "connections": 0},
-{"name": "stop after a restart", "level": "admin", "method": "POST", "path": "/node/api/run/00000000000000000000000000000010/respond", "sent": {"request_id": "bg:t1", "behavior": "deny"}, "status": 404, "body": {"error": "not found"}, "connections": 0}
+{"name": "stop after a restart", "level": "admin", "method": "POST", "path": "/node/api/run/00000000000000000000000000000012/respond", "sent": {"request_id": "bg:t1", "behavior": "deny"}, "status": 404, "body": {"error": "not found"}, "connections": 0}
 ]
 }

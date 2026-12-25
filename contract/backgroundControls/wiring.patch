@@ -245,7 +245,7 @@
 +  assert.ok(now.rows.some((r) => r.k === "work" && r.steps.some((x) => x.name === "Bash" && x.text === "npm test")));
 +});
 +
-+test("in a chat with its own worktree nothing is done that could start a turn: no message, no stop of the last command", async () => {
++test("in a chat with its own worktree nothing is done that could start a turn: no message and no stop", async () => {
 +  const k = await setup(), p = createProjectsClient(k.pins.link, S);
 +  await k.app.desktop(S).connect();
 +  const trees = await p.checkouts("/shop");
@@ -255,7 +255,7 @@
 +  const job = k.there.start(made.value.id, [CMD, { ...CMD, id: "t2" }], { answered: true });
 +  const { ref } = await k.open(made.value.id), on = await k.c.review(ref, { do: "notice", on: true });
 +  assert.ok(!on.ok && /worktree/.test(on.problem.message));
-+  assert.ok((await k.c.review(ref, { do: "stop" })).ok, "the other one keeps the turn open");
++  assert.ok(!(await k.c.review(ref, { do: "stop" })).ok, "the other one can end before this stop arrives");
 +  k.there.there(job, "t2", "stop");
 +  k.clock.step(1000);
 +  const last = await k.c.review(ref, { do: "stop" });
@@ -281,12 +281,12 @@
 +  const { ref } = await k.open(made.value.id);
 +  k.desk.setLevel("run");
 +  await s.open();
-+  const r = await k.c.review(ref, { do: "stop" });
-+  assert.equal(val(r).seen.blindToChat, true);
-+  assert.equal((await k.c.apply(val(r), YES)).state, "asked");
-+  // The other one is the last now. This access shows no folder, so it can't be checked where a prompt would run.
-+  const e = k.desk["jobs"].get(job)!.events, i = e.findIndex((x) => (x as { id?: string }).id === "t2");
-+  const other = await k.c.review(refOf({ nodeId: S, project: "/notes", chatId: made.value.id }, { key: `${job}:${i}`, turn: job }, e[i]!)!, { do: "stop" });
-+  assert.ok(!other.ok && other.problem.kind === "unsafe");
++  const r = val(await k.c.read(ref));
++  assert.equal(r.blindToChat, true);
++  // This access shows no folder, so it can't be checked where a prompt would run.
++  const stop = await k.c.review(ref, { do: "stop" });
++  assert.ok(!stop.ok && stop.problem.kind === "unsafe");
++  k.there.there(job, "t1", "on");
++  assert.equal((await k.c.apply(val(await k.c.review(ref, { do: "notice", on: false })), YES)).state, "done");
 +  assert.equal(k.answers(), 1);
 +});

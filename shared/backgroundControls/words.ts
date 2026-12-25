@@ -1,5 +1,5 @@
 /** What the row and the page say. No text of a desktop goes in but the chat's title: a command is told by its kind and number, never by its line or the agent's words for it. */
-import { frees, type Act, type BackgroundProblem, type Outcome, type Reading, type Review } from "./client.ts";
+import type { Act, BackgroundProblem, Outcome, Reading, Review } from "./client.ts";
 import type { Command, End } from "./command.ts";
 
 export type Tone = "quiet" | "ok" | "care" | "bad";
@@ -41,12 +41,12 @@ export function reviewWords(v: Review, t: At): ReviewWords {
   const facts: ReviewWords["facts"] = [["Which", `${commandName(c)} of this turn`], ["Where", `${t.desktop}, project ${r.ref.project.replace(/^\//, "")}`]];
   if (act.do === "stop") {
     const after = r.turn === "working" ? "The agent goes on with its turn. It isn't told now."
-      : r.others ? `The agent isn't woken. Its turn goes on waiting for ${r.others === 1 ? "one other command" : `${r.others} other commands`}.`
+      : r.others ? `The agent isn't woken. Its turn goes on waiting for ${r.others === 1 ? "one other command" : `${r.others} other commands`}. If nothing else runs any more when this stop arrives, the turn ends and the chat is free.`
         : "The agent isn't woken for it. Its turn ends within about a minute, and the chat is free.";
     return { title: `Stop this ${what(c)}?`, button: "Stop it", cares: [
       "What it was doing is cut off where it is. It can't be taken up again from here.",
       ...(r.queued ? [`${r.queued === 1 ? "A prompt waits" : `${r.queued} prompts wait`} in this chat's queue. When the turn has ended, the next one starts by itself.`] : []),
-      ...(frees(r) && !r.queued ? [`${r.queued === null ? "This phone can't see whether a prompt waits in this chat's queue. One that does" : "A goal or flow this chat works on"} can start a turn by itself when this one has ended.`] : [])],
+      ...(!r.queued ? [`${r.queued === null ? "This phone can't see whether a prompt waits in this chat's queue. One that does" : "A goal or flow this chat works on"} can start a turn by itself when this one has ended.`] : [])],
       facts: [...facts, ["After", after], ["Not touched", "The chat, its other commands, and every other chat."]] };
   }
   if (act.on) {

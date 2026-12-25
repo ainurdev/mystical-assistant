@@ -273,6 +273,14 @@ goals.create(ids["goal"], "Invented goal")
 n = len(queued)
 went_on = goals.continue_after_turn(g)
 rests["a chat gets free with an empty queue and a goal"] = {"goes on": went_on, "surface": queued[-1]["surface"], "sent_by": queued[-1]["sent_by"], "prompts": len(queued) - n}
+o = chat("other first", said, answered=True)
+ends(o, "t2", "stopped")
+took_it = o.background("t1", stop=True)                  # as the phone sent it while t2 still ran
+ends(o, "t1", "stopped")
+rests["the other one was stopped before this stop arrived"] = {"taken all the same": took_it, "commands left": len(o.bg_tasks), "still waits": o.bg_waiting()}
+o = chat("other finished", said, answered=True)
+ends(o, "t2", "completed")
+rests["the other one finished before this stop arrived"] = {"taken all the same": o.background("t1", stop=True)}
 x, y = chat("one turn", said[:1]), chat("another turn", said[:1])
 x.background("t1", stop=True)
 rests["the same id in two turns"] = {"told": [len(x.proc.lines), len(y.proc.lines)]}
