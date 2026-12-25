@@ -22,7 +22,7 @@ import { createPlaces, nameOf, placeStart, type Places } from "../projects/place
 import type { ButlerPin, ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
 import { aboutLink, chatsOf, troubleOf } from "./rows";
 
-interface Read { machine: Machine; projects: Project[]; chats: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level; contact: Contact; /** What runs there now, by chat. Null: not read. */ busy: ReadonlySet<string> | null }
+interface Read { machine: Machine; projects: Project[]; chats: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level; contact: Contact; /** What runs there now, by chat. Null: not read. */ busy: ReadonlySet<string> | null; /** Which wait for a usage limit there, as last said: silence leaves it. */ limited: ReadonlySet<string> | null }
 const UNKNOWN: Contact = { desktop: null, problem: null, readAt: null };
 
 /** What a person is asked before a new chat's first message goes out. */
@@ -45,6 +45,8 @@ export interface Desktops {
   /** How that desktop answered last, and whether it said that something runs in a chat there. Null: not known. */
   contact(machine: string): Contact;
   busy(at: ChatRef): boolean | null;
+  /** Whether it says that chat waits for a usage limit or for credits. False as well when that isn't known. */
+  limited(at: ChatRef): boolean;
   /** Whether this phone remembers making that chat, in this pairing. */
   own(at: ChatRef): boolean;
   subscribe(changed: () => void): () => void;
@@ -89,7 +91,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
   const set = (id: string, part: Partial<Omit<Read, "machine">> & { machine?: Partial<Machine> }) => {
     const r = reads.get(id);
     if (!r) return;
-    reads.set(id, { contact: part.contact ?? r.contact, busy: part.busy === undefined ? r.busy : part.busy, level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, butlers: part.butlers ?? r.butlers, own: part.own ?? r.own, machine: { ...r.machine, ...part.machine } });
+    reads.set(id, { contact: part.contact ?? r.contact, busy: part.busy === undefined ? r.busy : part.busy, limited: part.limited === undefined ? r.limited : part.limited, level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, butlers: part.butlers ?? r.butlers, own: part.own ?? r.own, machine: { ...r.machine, ...part.machine } });
     publish();
   };
 
@@ -97,7 +99,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
   function failed(id: string, p: Problem) {
     const { state, trouble } = troubleOf(p);
     const was = reads.get(id)?.contact ?? UNKNOWN, contact = { ...was, problem: p, ...(state === "removed" ? { desktop: null } : {}) };
-    set(id, state === "removed" ? { contact, busy: null, projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, machine: { state, trouble } });
+    set(id, state === "removed" ? { contact, busy: null, limited: null, projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, machine: { state, trouble } });
   }
 
   const sessions = createSessions({
@@ -131,7 +133,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     set(id, {
       // A list that wasn't read leaves the age of the last one.
       contact: { desktop: hello.value, problem: chats.ok ? null : chats.problem.kind === "access" ? chats.problem : null, readAt: chats.ok ? now() : before.contact.readAt, ...(chats.ok && chats.value.stale ? { saved: true } : {}) },
-      busy: chats.ok ? chats.value.busy : null, level, projects, ...(pins ? { butlers: pins } : {}), ...(chats.ok ? { own: new Set(chats.value.chats.filter((c) => c.madeHere).map((c) => c.id)) } : {}),
+      busy: chats.ok ? chats.value.busy : null, ...(chats.ok ? { limited: chats.value.limited } : chats.problem.kind === "access" ? { limited: null } : {}), level, projects, ...(pins ? { butlers: pins } : {}), ...(chats.ok ? { own: new Set(chats.value.chats.filter((c) => c.madeHere).map((c) => c.id)) } : {}),
       // A read that failed at the desktop leaves the last list; one it refuses leaves nothing of it.
       chats: chats.ok ? chatsOf(chats.value.chats, projects, gone, order) : chats.problem.kind === "access" ? [] : before.chats,
       machine: {
@@ -162,7 +164,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     for (const n of paired) {
       const had = reads.get(n.id);
       reads.set(n.id, had ? { ...had, machine: { ...had.machine, via: n.endpoint.transport } }
-        : { projects: [], chats: [], contact: UNKNOWN, busy: null, machine: { id: n.id, name: n.name, state: "unknown", via: n.endpoint.transport, workspaces: [] } });
+        : { projects: [], chats: [], contact: UNKNOWN, busy: null, limited: null, machine: { id: n.id, name: n.name, state: "unknown", via: n.endpoint.transport, workspaces: [] } });
     }
     listed = true;
     publish();
@@ -175,6 +177,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     data: () => seen,
     contact: (id) => reads.get(id)?.contact ?? UNKNOWN,
     busy: (at) => reads.get(at.machine)?.busy?.has(at.id) ?? null,
+    limited: (at) => !!reads.get(at.machine)?.limited?.has(at.id),
     own: (at) => !!reads.get(at.machine)?.own?.has(at.id),
     subscribe(f) { listeners.add(f); return () => { listeners.delete(f); }; },
     refresh,

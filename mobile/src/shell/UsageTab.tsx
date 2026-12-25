@@ -4,13 +4,14 @@ import { useState } from "react";
 import { View } from "react-native";
 import type { Level } from "../../../shared/node/index.ts";
 import { useChatSession } from "../sessions";
-import { Button, Txt, useLook, type ChatContext } from "../sidebar";
+import { Go } from "../chatManagement";
+import { Button, Group, Txt, useLook, type ChatContext } from "../sidebar";
 import { UsageDetail, type UsageBook } from "../usage";
 import { figuresShut, type Access } from "./figures";
 
 const LEVELS: Level[] = ["run", "work", "admin"];
 
-export function UsageTab({ at, book, access, level, names }: { at: ChatContext; book: UsageBook; access: Access; level: Level | null; /** Project key to name, on that desktop. */ names: Record<string, string> }) {
+export function UsageTab({ at, book, access, level, names, onLimit }: { at: ChatContext; book: UsageBook; access: Access; level: Level | null; /** Project key to name, on that desktop. */ names: Record<string, string>; /** What happens at a usage limit in this chat. It asks no provider. */ onLimit: () => void }) {
   const { c } = useLook(), { machine, ref, project } = at, open = useChatSession(ref.machine, ref.id), lock = access.locked(ref.machine);
   const [asked, setAsked] = useState(true), [was, setWas] = useState(level);
   if (lock && asked) setAsked(false);
@@ -23,5 +24,11 @@ export function UsageTab({ at, book, access, level, names }: { at: ChatContext; 
       <Button label={`Show usage on ${machine.name}`} onPress={() => setAsked(true)} />
     </View>
   );
-  return <UsageDetail book={book} machine={machine} project={project?.id ?? ref.project ?? ""} chatId={ref.id} names={names} />;
+  return (
+    <View style={{ flex: 1 }}>
+      {/* At "run" the desktop tells nothing of it. */}
+      {level !== "run" && <View style={{ paddingHorizontal: 16, paddingTop: 14 }}><Group><Go first icon="history" label="This chat at a usage limit" sub={`What ${machine.name} does by itself, and what you can answer`} onPress={onLimit} /></Group></View>}
+      <View style={{ flex: 1 }}><UsageDetail book={book} machine={machine} project={project?.id ?? ref.project ?? ""} chatId={ref.id} names={names} /></View>
+    </View>
+  );
 }

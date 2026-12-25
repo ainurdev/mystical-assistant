@@ -28,6 +28,8 @@ export interface ChatExtras {
   queue?: QueuePut;
   /** A line of its own over the composer, about the chat. */
   above?: (now: Snapshot) => ReactNode;
+  /** That line has a usage limit in it, so the turn's own end gives no advice about it. */
+  limitRow?: boolean;
   /** In the chat's place, when it is a teammate's device run. */
   hosted?: (now: Snapshot) => ReactNode;
 }
@@ -200,7 +202,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
           <Button label="Try again" onPress={() => void session.open()} />
         </View>
       )}
-      <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} />
+      <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} limitRow={extras?.limitRow} />
       {activity.gone && !stuck && now.link === "online" && <ActivityGone onRead={() => void session.open()} />}
       <Line now={now} session={session} desktop={desktop} />
       {!now.cards.length && !keys && extras?.above?.(now)}

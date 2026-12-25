@@ -19,6 +19,7 @@ import { withButlers } from "../../../contract/butler/index.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
+import { addLimits, LIMIT_CHATS, limitChats, stopLimitChats } from "../../../contract/limitRecovery/mock.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
 import { addDeviceRuns, RUNS } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
@@ -49,7 +50,7 @@ specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === IDS.edit
 const studioSpec = specs.find((d) => d.id === IDS.studio)!, careful = studioSpec.profiles!.find((p) => p.id === "p_careful")!;
 studioSpec.profiles = [...studioSpec.profiles!, { ...careful, id: "p_second", name: "Careful, second login", account: "2" }];
 Object.assign(studioSpec.chats.find((c) => c.chat.id === IDS.shortChat)!.chat, { profile_id: "p_careful", permission_mode: null });
-studioSpec.chats.push(...namedChats(Date.now() / 1000));
+studioSpec.chats.push(...namedChats(Date.now() / 1000), ...limitChats(Date.now() / 1000));
 /** Two chats of teammates at Studio, and an ordinary one on Laptop with the id of one of them. */
 addReceived(studioSpec);
 const laptopSpec = specs.find((d) => d.id === IDS.laptop)!;
@@ -65,7 +66,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
 const places = demoProjects(), git = demoGit();
 /** Works where Git has changed files. */
 const rounding = places[IDS.studio]!.cwd![RUNS.asked] = git[IDS.studio]!["/shop"]!.trees[0]!.path;
-places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
+places[IDS.studio]!.cwd![LIMIT_CHATS.asks] = places[IDS.studio]!.cwd![NAMED.tree] = "/home/you/work/.worktrees/shop/wt-checkout";
 for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
 const projects = addProjects(world, places), profiles = addProfiles(world), cards = addCardDetails(world), butler = wake(world).studio, background = addBackground(world);
 addDocs(world);
@@ -77,6 +78,9 @@ for (const [id, d] of world.desktops) git[id] ??= Object.fromEntries(d.spec.proj
 const gits = addGit(world, git), files = addFiles(world, demoFiles({ saves: true })), named = new MockNamedFiles(world.desktop(IDS.studio));
 /** The mock's own turn of "One file it named", whose row changes without a new event. */
 const oneNamed = world.desktop(IDS.studio)["chats"].get("f11e0003".padEnd(32, "c"))!.turns[0]!;
+const limits = addLimits(world);
+stopLimitChats(limits, Date.now() / 1000);
+// The last of all: both read the chats as the others left them.
 const usage = addUsage(world), compacts = demoAutoCompact(world);
 sameFigures(world, usage, compacts);
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
@@ -84,9 +88,14 @@ let waitsIn: string | null = null;
 
 /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
 let slow = false;
+/** The next answer to a limit takes this long to be told: time to close the app while it is on its way. */
+let slowLimit = false;
+const isLimit = /api\/notices$|\/policy$/;
 const link: NodeLink = { ...world.link, async request(r) {
   if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
-  return world.link.request(r);
+  const got = await world.link.request(r);
+  if (slowLimit && r.method === "POST" && isLimit.test(r.path)) { slowLimit = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
+  return got;
 } };
 
 /** The sample desktops begin anew with the app, so by default what the phone keeps of their chats does too: drafts,
@@ -154,6 +163,12 @@ function Tools() {
         <PickRow kind="switch" label="In 15 seconds, answer the Butler's first request at Studio" on={false} onPress={() => { setTimeout(() => studio.answerThere(butler.task(1).session!, "deny"), 15_000); }} />
         {lose("Lose the reply to the next compact point", /\/autocompact$/)}
         <PickRow kind="switch" label="In 15 seconds, set the button drawer to compact at 500,000" on={false} onPress={() => { setTimeout(() => compacts.get(IDS.studio)!.points.set(COMPACT_CHATS.full, "500000"), 15_000); }} />
+        {lose("Lose the reply to the next answer to a limit", isLimit)}
+        <PickRow kind="switch" label="The next answer to a limit takes 20 seconds" on={slowLimit} onPress={act(() => { slowLimit = !slowLimit; })} />
+        <PickRow kind="switch" label="In 15 seconds, the early apples reach a newer limit" on={false} onPress={() => { setTimeout(() => limits.get(IDS.studio)!.stop(LIMIT_CHATS.asks, { slot: 2, since: Date.now() / 1000, at: Date.now() / 1000 + 9000, offer: [{ slot: 3, label: "Account 3 (80% left)" }] }), 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, the limit of the early apples is over" on={false} onPress={() => { setTimeout(() => limits.get(IDS.studio)!.reset(LIMIT_CHATS.asks), 15_000); }} />
+        <PickRow kind="switch" label="Queue a prompt at Studio, behind the early apples" on={false} onPress={act(() => { studio.pauseQueue(LIMIT_CHATS.asks, true); studio.queueThere(LIMIT_CHATS.asks, "Then the pears"); })} />
+        <PickRow kind="switch" label="In 15 seconds, remove the worktree of the early apples" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
