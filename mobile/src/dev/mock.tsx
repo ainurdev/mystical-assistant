@@ -10,8 +10,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useState } from "react";
 import { LogBox } from "react-native";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
-import type { Level } from "../../../shared/node/index.ts";
+import { addProfiles } from "../../../contract/profiles/mock.ts";
+import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+import type { Level, NodeLink } from "../../../shared/node/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
+import { picker } from "../data/picker";
 import type { Parts } from "../parts";
 import { Group, Label, PickRow, Txt, useLook } from "../sidebar";
 
@@ -23,6 +26,10 @@ const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
 twin.chat.id = IDS.shortChat;
 /** As on a real desktop: no mode is stored for a chat that only an editor has run. */
 specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === IDS.editorChat)!.chat.permission_mode = null;
+/** A chat on a profile, and that profile's twin on another Claude login: the same mode, somebody else's account. */
+const studioSpec = specs.find((d) => d.id === IDS.studio)!, careful = studioSpec.profiles!.find((p) => p.id === "p_careful")!;
+studioSpec.profiles = [...studioSpec.profiles!, { ...careful, id: "p_second", name: "Careful, second login", account: "2" }];
+Object.assign(studioSpec.chats.find((c) => c.chat.id === IDS.shortChat)!.chat, { profile_id: "p_careful", permission_mode: null });
 /** Studio: everything. Laptop: reads all, drives its own. Attic server: a guest there. Old tower isn't paired. */
 const world = createMockWorld(specs, { latencyMs: 80 });
 for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
@@ -30,8 +37,19 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
   world.desktop(IDS[name]).openCode(grant, code, true);
   if (name !== "tower") world.pairNow(IDS[name], grant);
 }
+// Each stands in front of the one before it, so projects come first.
+const places = demoProjects();
+for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+const projects = addProjects(world, places), profiles = addProfiles(world);
 
-const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mystical.sessions");
+/** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+let slow = false;
+const link: NodeLink = { ...world.link, async request(r) {
+  if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
+  return world.link.request(r);
+} };
+
+const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mystical.sessions") || k.startsWith("mystical.pins");
 const storage: KeyValue = {
   getItem: async (k) => (ours(k) ? chats.get(k) ?? null : AsyncStorage.getItem(`mock.${k}`)),
   setItem: async (k, v) => { if (ours(k)) chats.set(k, v); else await AsyncStorage.setItem(`mock.${k}`, v); },
@@ -75,6 +93,13 @@ function Tools() {
         {lose("Lose the reply to the next message", /api\/run$/)}
         {lose("Lose the reply to the next answer", /\/respond$/)}
         {lose("Lose the reply to the next pairing", "pair")}
+        {lose("Lose the reply to the next change of agent or profile", /session\/profile$|api\/profiles$/)}
+        {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
+        <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
+        <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
+        <PickRow kind="switch" label="In 15 seconds, remove the basket rules' worktree" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
+        <PickRow kind="switch" label="Move the basket rules to the main checkout" on={false} onPress={act(() => projects.get(IDS.studio)!.moveChat(IDS.longChat, "/home/you/work/shop"))} />
+        <PickRow kind="switch" label="Queue a prompt at Studio, in the reading list" on={false} onPress={act(() => { studio.queueThere(IDS.shortChat, "Queued at the desktop"); })} />
         {(["work", "run"] as const).map((to) => (
           <PickRow key={to} kind="switch" label={`In 15 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 15_000); }} />
         ))}
@@ -91,4 +116,5 @@ function Tools() {
   );
 }
 
-export const mock: Parts = { node: { link: world.link, pairing: world.pairing }, storage, tools: () => <Tools /> };
+void profiles;
+export const mock: Parts = { node: { link, pairing: world.pairing }, storage, picker, tools: () => <Tools /> };

@@ -1,23 +1,24 @@
 /* npm run check, in mobile/. The real client and chat engine over contract/'s pretend desktops. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDemoWorld, DEMO_PAIRING, IDS } from "../../../contract/mock/index.ts";
+import { DEMO_PAIRING, IDS } from "../../../contract/mock/index.ts";
+import { createProjectsDemo } from "../../../contract/projects/mock.ts";
 import { createMystical } from "../../../shared/node/index.ts";
+import { pinWorktrees } from "../../../shared/projects/index.ts";
 import type { KeyValue } from "../../../shared/sessions/index.ts";
 import { createDesktops, type Confirm, type Question } from "./desktops";
-import { projectsOf } from "./rows";
 
 const { studio, laptop, attic } = IDS;
 function memory(): KeyValue & { data: Map<string, string> } {
   const data = new Map<string, string>();
   return { data, getItem: async (k) => data.get(k) ?? null, setItem: async (k, v) => { data.set(k, v); }, removeItem: async (k) => { data.delete(k); }, getAllKeys: async () => [...data.keys()] };
 }
-async function phone(storage = memory(), world = createDemoWorld({ paired: ["studio", "laptop", "attic"], latencyMs: 0 })) {
-  const app = createMystical(world), desktops = createDesktops(app, storage, { everyMs: 5 });
+async function phone(storage = memory(), demo = createProjectsDemo({ paired: ["studio", "laptop", "attic"], latencyMs: 0 })) {
+  const { world, projects } = demo, pins = pinWorktrees(world.link, storage), app = createMystical({ link: pins.link, pairing: world.pairing }), desktops = createDesktops(app, storage, { link: pins.link, everyMs: 5 });
   await desktops.refresh();
   const on = (id: string) => ({ machine: desktops.data().machines.find((m) => m.id === id), chats: desktops.data().chats.filter((c) => c.machine === id), projects: desktops.data().projects.filter((p) => p.machine === id) });
   const writes = (path: string) => world.traffic.filter((r) => r.method === "POST" && r.path === `/node/api/${path}`).map((r) => r.nodeId);
-  return { app, world, desktops, storage, on, writes, end: () => desktops.sessions.suspend() };
+  return { demo, pins, trees: projects, app, world, desktops, storage, on, writes, end: () => desktops.sessions.suspend() };
 }
 const yes: Confirm = async () => "send";
 const ask = (machine: string, text = "Say hello", project = "/shop") => ({ machine, workspace: "default", project, worktree: false, text });
@@ -29,7 +30,8 @@ test("each desktop shows what it allows, and nothing of another", async () => {
   assert.deepEqual(on(laptop).chats.map((c) => [c.title, c.lane]), [["Try the new checkout", undefined]], "at work, who is busy isn't known");
   assert.deepEqual([on(laptop).machine?.lists, on(attic).machine?.lists, on(attic).chats], ["all", "own", []]);
   assert.deepEqual(on(studio).projects.map((p) => p.name), ["Shop", "notes", "weather"]);
-  assert.deepEqual(projectsOf("m", { projects: ["/a", "/b"], names: {}, hidden: ["/b"], remotes: {} }).map((p) => p.id), ["/a"]);
+  assert.deepEqual([on(studio).machine?.workspace, on(studio).projects.map((p) => p.workspace), on(studio).chats.find((c) => c.project === "/shop")?.workspace], ["w-client00", ["w-client00", "default", "default"], "w-client00"]);
+  assert.deepEqual([on(laptop).machine?.canWorktree, on(laptop).machine?.workspaces, on(attic).machine?.canWorktree], [true, [], false]);
 });
 
 test("silence keeps what was read, less access drops it, and only 'unpaired' empties a list", async () => {
@@ -63,7 +65,7 @@ test("one chat and one message, for the desktop that was picked, after a yes to 
   assert.equal(s.getSnapshot().draft.text, "Back it up", "and the chat keeps the message");
   await desktops.refresh();
   assert.deepEqual(on(attic).chats.map((c) => c.id), [kept.id], "a guest sees the chat it started");
-  await assert.rejects(desktops.start({ ...ask(studio), worktree: true }, yes), /can't make a worktree/);
+  await assert.rejects(desktops.start({ ...ask(attic, "x", "/backups"), worktree: true }, yes));
   assert.equal(writes("sessions").length, 2);
   await end();
 });
@@ -91,11 +93,11 @@ test("a message whose reply is lost is listed as unclear, also after a restart o
   assert.match(row(one).title, /^May not have been sent: /);
   assert.equal(row(one).lane, undefined);
   await one.end();
-  const two = await phone(one.storage, one.world);
+  const two = await phone(one.storage, one.demo);
   assert.match(row(two).title, /^May not have been sent: /);
   assert.equal(one.writes("run").length, 1);
   one.world.lose("reply", (r) => r.path === "/node/api/sessions");
-  await assert.rejects(two.desktops.start(ask(laptop), yes), /Laptop may have made an empty chat, but your message wasn't sent/);
+  await assert.rejects(two.desktops.start(ask(laptop), yes), /may or may not have been done.* Your message wasn't sent/);
   assert.equal(one.writes("run").length, 1);
 });
 
@@ -132,4 +134,45 @@ test("paired anew or forgotten: nothing from before comes back, also not from an
   await desktops.clear(null);
   assert.deepEqual([...storage.data.keys()].filter((k) => k.startsWith("mystical.sessions")), []);
   await end();
+});
+
+test("a new chat works in exactly the checkout that was picked, or isn't made", async () => {
+  const { desktops, trees, writes, world, end } = await phone(), shop = trees.get(studio)!, asked: Question[] = [], say: Confirm = async (q) => { asked.push(q); return "send"; };
+  const list = await desktops.projects(studio).checkouts("/shop");
+  assert.ok(list.ok);
+  const tree = list.value.checkouts.find((c) => c.branch === "wt/checkout")!;
+  desktops.places.pick(tree);
+  await assert.rejects(desktops.start(ask(studio), say), /also "Main checkout"/);
+  const a = await desktops.start({ ...ask(studio), worktree: true }, say);
+  assert.deepEqual([asked.at(-1)!.worktree, shop.ranIn.at(-1)], ["wt/checkout", { chatId: a.id, folder: tree.path }]);
+  await desktops.start({ ...ask(studio, "Round the totals"), worktree: true }, say);
+  assert.match(asked.at(-1)!.worktree!, /^wt\/round-the-totals/);
+  await desktops.start(ask(studio), say);
+  assert.equal(asked.at(-1)!.worktree, null);
+  // Gone between the pick and Start: no other folder, no chat, no message.
+  const had = [writes("sessions").length, writes("run").length];
+  desktops.places.pick(tree);
+  const repo = shop.repos.get("/shop")!;
+  repo.trees = repo.trees.filter((t) => t.branch !== "wt/checkout");
+  await assert.rejects(desktops.start({ ...ask(studio), worktree: true }, say), /isn't there any more/);
+  assert.deepEqual([writes("sessions").length, writes("run").length], had);
+  // And its chat there gets nothing either, while Stop would still go.
+  const s = await desktops.sessions.session(studio, a.id);
+  s.setDraft("Go on");
+  assert.equal(await s.send(), false);
+  assert.deepEqual([writes("run").length, s.getSnapshot().draft.text], [had[1], "Go on"]);
+  assert.equal(world.traffic.some((r) => r.path.includes("worktree/remove")), false);
+  await end();
+});
+
+test("a desktop where a change isn't over yet gets no new chat, and two of one name are told apart without a route", async () => {
+  const demo = createProjectsDemo({ paired: ["studio", "attic"], latencyMs: 0 }), { world } = demo, app = createMystical(world);
+  world.desktop(attic).spec.name = "Studio";
+  const d = createDesktops(app, memory(), { link: world.link, everyMs: 5, guard: { blocked: () => "Wait.", born: () => {} } });
+  await d.refresh();
+  await assert.rejects(d.start(ask(studio), yes), /Nothing was started. Wait/);
+  assert.equal(world.traffic.filter((r) => r.path.endsWith("/run")).length, 0);
+  const names = d.data().machines.map((m) => m.name);
+  assert.deepEqual([names[0], /^Studio \(id [0-9a-f]{6}\)$/.test(names[1]!)], ["Studio (192.168.1.20)", true]);
+  await d.sessions.suspend();
 });

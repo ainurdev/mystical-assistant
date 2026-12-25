@@ -4,4 +4,4 @@ export { createPairing, type Pairing, type PairingParts, type VaultState } from 
 export { PairDesktop, type PairDesktopProps } from "./PairDesktop";
 export { DesktopConnection, type DesktopConnectionProps } from "./DesktopConnection";
 export { PairedDesktops } from "./PairedDesktops";
-export type { Shield } from "./bits";
+export { InScroller, type Shield } from "./bits";

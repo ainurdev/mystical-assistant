@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to"];
+const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login"];
 const REAL = "Pair a desktop to start";
 
 function bundles(platform, ...more) {

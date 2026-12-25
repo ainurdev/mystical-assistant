@@ -15,7 +15,7 @@ import { ChatFrame, DetailFrame, DETAIL_TABS, Layer, type DetailTab } from "./fr
 import { LookProvider, useLook, type Fonts } from "./look";
 import { chatKey, countsIn, keyOf, sameChat, tidy } from "./model";
 import { dropSheets, HOME, leaveMachine, pushSheet, showChat, showDetail, stepBack, type NavState, type Sheet } from "./nav";
-import { NewChatBody, NewChatFoot, useNewChat } from "./NewChat";
+import { NewChatBody, NewChatFoot, useNewChat, type KeptStart } from "./NewChat";
 import { focusOn, PressedCtx } from "./parts";
 import { ListOptions, SheetFrame, WorkspacePicker } from "./sheets";
 import { Sidebar } from "./Sidebar";
@@ -33,11 +33,14 @@ export interface SidebarNav {
   back: () => boolean;
 }
 
-/** Where the app is. Make it once above the shell: a notification or a link opens a chat with it. */
-export function useSidebarNav(initial: NavState = HOME): SidebarNav {
-  const [state, setState] = useState(initial);
+/** Where the app is. Make it once above the shell: a notification or a link opens a chat with it.
+ *  `moved` hears each step, for an app that outlives its screen: Android builds the screen anew
+ *  when the text size changes, and `initial` then puts you back. */
+export function useSidebarNav(initial: NavState = HOME, moved?: (now: NavState) => void): SidebarNav {
+  const [state, setState] = useState(initial), told = useRef(moved);
+  useEffect(() => { told.current = moved; });
   const at = useRef(state);
-  const go = useCallback((next: NavState) => { at.current = next; setState(next); }, []);
+  const go = useCallback((next: NavState) => { at.current = next; setState(next); told.current?.(next); }, []);
   return useMemo(() => ({
     state,
     openChat: (c) => go(showChat(at.current, c)),
@@ -75,6 +78,12 @@ export interface SidebarShellProps {
   prefs: SidebarPrefs;
   onPrefs: (next: SidebarPrefs) => void;
   slots: Slots;
+  /** The checkout picked for the next chat there, which then counts instead of "Where it edits". */
+  placeOf?: (machine: string, project: string) => { name: string; main: boolean } | null;
+  /** Pages that open over all of it, such as a review. Mounted once, with the theme. */
+  over?: ReactNode;
+  /** Holds the new chat's words and picks while the screen is built anew. The same object each time. */
+  kept?: KeptStart;
   /** The panel's tabs; every one the desktop has when left out. */
   details?: DetailTab[];
   /** Starts a chat on its desktop. Resolve with the chat to open it, or throw an Error whose
@@ -101,7 +110,7 @@ function useHeld<T>(v: T | null): [T | null, () => void] {
 type Depth = "chat" | "detail" | "sheet";
 type Spot = RefObject<HostInstance | null>;
 
-function Shell({ nav, theme, prefs, onPrefs, slots, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, onRefresh, refreshing }: SidebarShellProps) {
+function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details = DETAIL_TABS, data: given, onStart, onRetry, onSearch, transcripts, onRefresh, refreshing }: SidebarShellProps) {
   const { c } = useLook();
   const data = useMemo(() => tidy(given), [given]);
   const { state } = nav, sheet = state.sheets.at(-1) ?? null;
@@ -163,7 +172,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, details = DETAIL_TABS, data:
   const where = at && { machine: at.machine, project: at.project?.name, branch: at.chat?.branch, onRetry: retry };
 
   const fresh = useNewChat({
-    data, prefs, onStart, seed: sheet?.k === "new" ? sheet : null,
+    data, prefs, onStart, kept, placeOf, seed: sheet?.k === "new" ? sheet : null,
     // Only from the sheet it was started in: you may have gone to read something else meanwhile.
     onStarted: (ref, r) => { if (live.current.state.sheets.at(-1)?.k === "new") live.current.openChat({ ...ref, project: r.project, title: r.text.split("\n")[0]!.slice(0, 80) }); },
   });
@@ -214,6 +223,7 @@ function Shell({ nav, theme, prefs, onPrefs, slots, details = DETAIL_TABS, data:
             {sheetView.body}
           </SheetFrame>
         )}
+        {over}
       </View>
     </PressedCtx.Provider>
   );

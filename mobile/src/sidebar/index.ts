@@ -9,6 +9,7 @@
    Needs react-native-svg and react-native-safe-area-context, and Metro watching ../shared.
    A desktop that lets this phone run chats but not list them has `lists: "own"`; see types.ts for
    what else a field left out means. */
+export type { KeptStart } from "./NewChat";
 export { SidebarShell, useSidebarNav, type ChatContext, type SidebarNav, type SidebarShellProps, type Slots } from "./shell";
 export { ChatFrame, DetailFrame, DETAIL_TABS, type DetailTab, type FrameProps } from "./frames";
 export { HOME, type NavState, type Sheet } from "./nav";

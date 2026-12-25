@@ -41,5 +41,5 @@ export async function placeStart(client: ProjectsClient, places: Places, desktop
   const got = await placeChat(client, r.project, where);
   if (got.ok) { if (places.get(client.nodeId, r.project) === picked) places.clear(client.nodeId, r.project); return got; }
   if (got.made) places.pick(got.made);
-  throw new Error(sayProjectProblem(got.problem, desktop) + (got.made ? ` The worktree ${nameOf(got.made)} was made. Start again uses that one.` : ""));
+  throw new Error(sayProjectProblem(got.problem, desktop) + (got.problem.kind === "uncertain" ? " Your message wasn't sent." : "") + (got.made ? ` The worktree ${nameOf(got.made)} was made. Start again uses that one.` : ""));
 }

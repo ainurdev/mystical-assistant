@@ -1,13 +1,18 @@
 /* The pieces the three pairing screens share: a field, a step list, an outcome, a fact. */
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { AccessibilityInfo, AppState, Platform, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon, Tap, Txt, useLook, type IconName } from "../sidebar";
 import type { Words } from "./words";
 
+const Inside = createContext(false);
+/** For a page that scrolls already: what is in it brings no scroller of its own. */
+export function InScroller({ children }: { children: ReactNode }) { return <Inside.Provider value>{children}</Inside.Provider>; }
 /** The body of a sheet that scrolls by itself, clear of the bottom edge and any keyboard. */
 export function Body({ children }: { children: ReactNode }) {
+  const inside = useContext(Inside);
   const inset = useSafeAreaInsets();
+  if (inside) return <View>{children}</View>;
   return (
     <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: inset.bottom + 24 }}>{children}</ScrollView>
   );

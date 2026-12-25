@@ -8,25 +8,37 @@
    Chats belong to `sessions` (shared/sessions): it makes, sends, follows and remembers them, and is
    the only thing here that does. Starting one puts a person between "make a chat" and "send the
    message", because only the made chat says what it may do without asking. On a no the message is
-   that chat's draft.
+   that chat's draft. Where the chat works is settled before it exists (projects/places.ts).
 
    `clear` ends an old pairing: its record goes at once, and nothing of that desktop is read or
    started until its drafts are erased. An answer to a question from before is dropped (`era`). */
-import type { Mystical, Problem } from "../../../shared/node/index.ts";
+import type { Level, Mystical, NodeLink, PairedNode, Problem } from "../../../shared/node/index.ts";
+import { tellApart } from "../../../shared/profiles/index.ts";
+import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../../../shared/projects/index.ts";
 import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
+import { sidebarMachine, sidebarProjects } from "../projects/lists.ts";
+import { createPlaces, nameOf, placeStart, type Places } from "../projects/places.ts";
 import type { ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
-import { aboutLink, chatsOf, projectsOf, troubleOf } from "./rows";
+import { aboutLink, chatsOf, troubleOf } from "./rows";
 
-interface Read { machine: Machine; projects: Project[]; chats: Chat[] }
+interface Read { machine: Machine; projects: Project[]; chats: Chat[]; level?: Level }
 
 /** What a person is asked before a new chat's first message goes out. */
 export interface Question {
   machine: string; project: string; mode: ModeWords;
+  /** The worktree it works in. Null: the project's main checkout. */
+  worktree: string | null;
 }
 export type Confirm = (q: Question) => Promise<"send" | "check" | "no">;
 
 export interface Desktops {
   sessions: Sessions;
+  /** Which checkout was picked for the next chat. */
+  places: Places;
+  /** A desktop's projects, worktrees and workspaces. The same one until it is cleared. */
+  projects(machine: string): ProjectsClient;
+  /** What that desktop last let this phone do. Null: not known yet. */
+  level(machine: string): Level | null;
   data(): SidebarData;
   subscribe(changed: () => void): () => void;
   /** Read every desktop again. Resolves when each has answered or failed. */
@@ -41,23 +53,34 @@ export interface Desktops {
 
 const FAILED: { ok: false; problem: Problem } = { ok: false, problem: { kind: "desktop", message: "this phone's storage" } };
 
-export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Clock; everyMs?: number } = {}): Desktops {
+export function createDesktops(app: Mystical, storage: KeyValue, o: {
+  /** `pins.link`, never the bare one: it is what keeps a chat's prompts in its folder. */
+  link: NodeLink;
+  /** Why no chat may be started there now, and what to call when one was made. */
+  guard?: { blocked(nodeId: string): string | null; born(nodeId: string, chat: PlacedChat, askedAt: number): void };
+  clock?: Clock; everyMs?: number;
+}): Desktops {
   const now = () => (o.clock?.now() ?? Date.now()) / 1000;
   let order: string[] = [], listed = false, seen: SidebarData, clearing: Promise<void> = Promise.resolve();
   const reads = new Map<string, Read>(), busy = new Map<string, Promise<void>>(), eras = new Map<string, number>();
   const listeners = new Set<() => void>();
+  const clients = new Map<string, ProjectsClient>(), places = createPlaces();
+  let nodes: PairedNode[] = [];
+  const projectsAt = (id: string) => { let c = clients.get(id); if (!c) clients.set(id, c = createProjectsClient(o.link, id)); return c; };
   const era = (id: string) => eras.get(id) ?? 0;
 
   const publish = () => {
     const all = order.flatMap((id) => reads.get(id) ?? []);
-    seen = { machines: all.map((r) => r.machine), projects: all.flatMap((r) => r.projects), chats: all.flatMap((r) => r.chats), butlers: [], loading: !listed };
+    // Two of one name are told apart by a home address or an id, never by a Cloudflare one.
+    const named = nodes.map((n) => ({ ...n, name: reads.get(n.id)?.machine.name ?? n.name }));
+    seen = { machines: all.map((r) => ({ ...r.machine, name: tellApart(named, r.machine.id) })), projects: all.flatMap((r) => r.projects), chats: all.flatMap((r) => r.chats), butlers: [], loading: !listed };
     listeners.forEach((f) => f());
   };
   publish();
   const set = (id: string, part: Partial<Omit<Read, "machine">> & { machine?: Partial<Machine> }) => {
     const r = reads.get(id);
     if (!r) return;
-    reads.set(id, { projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, machine: { ...r.machine, ...part.machine } });
+    reads.set(id, { level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, machine: { ...r.machine, ...part.machine } });
     publish();
   };
 
@@ -68,7 +91,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Cl
   }
 
   const sessions = createSessions({
-    app, storage, ...o,
+    app, storage, clock: o.clock, everyMs: o.everyMs,
     onLink(id, state, problem) {
       const at = reads.get(id)?.machine;
       if (!at || state === "away" || state === "opening") return;
@@ -79,22 +102,27 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Cl
   });
 
   async function readOne(id: string): Promise<void> {
-    const d = app.desktop(id), of = era(id), here = () => reads.has(id) && era(id) === of;
+    const d = app.desktop(id), p = projectsAt(id), of = era(id), here = () => reads.has(id) && era(id) === of;
     const hello = await d.connect();
     if (!here()) return;
     if (!hello.ok) return failed(id, hello.problem);
-    const [projects, chats] = await Promise.all([d.projects(), sessions.chats(id).catch(() => FAILED)]);
+    const { level } = hello.value.rights;
+    const [list, spaces, chats] = await Promise.all([p.projects(), level === "admin" ? p.workspaces() : null, sessions.chats(id).catch(() => FAILED)]);
     if (!here()) return;
-    for (const got of [projects, chats]) if (!got.ok && aboutLink(got.problem)) return failed(id, got.problem);
-    const before = reads.get(id)!, hidden = projects.ok ? projects.value.hidden : [];
+    for (const got of [list, chats]) if (!got.ok && aboutLink(got.problem as Problem)) return failed(id, got.problem as Problem);
+    const before = reads.get(id)!, spaced = spaces?.ok ? spaces.value : null;
+    // Workspaces that couldn't be read this once leave the lists as they were, not all in Default.
+    const keepAll = !list.ok || (!!spaces && !spaced && before.projects.length > 0);
+    const projects = keepAll ? before.projects : sidebarProjects(list.value, spaced);
+    const gone = list.ok ? list.value.projects.map((x) => x.key).filter((key) => !projects.some((x) => x.id === key)) : [];
     set(id, {
-      projects: projects.ok ? projectsOf(id, projects.value) : before.projects,
+      level, projects,
       // A read that failed at the desktop leaves the last list; one it refuses leaves nothing of it.
-      chats: chats.ok ? chatsOf(chats.value.chats, hidden, order) : chats.problem.kind === "access" ? [] : before.chats,
+      chats: chats.ok ? chatsOf(chats.value.chats, projects, gone, order) : chats.problem.kind === "access" ? [] : before.chats,
       machine: {
         name: hello.value.info.name, state: "online", trouble: undefined, seen: now(),
         lists: chats.ok ? chats.value.lists : hello.value.rights.readChats ? "all" : "own",
-        canStart: true, canWorktree: false,     // POST sessions takes no worktree
+        canStart: true, ...(keepAll && spaces ? { canWorktree: sidebarMachine(level, null).canWorktree } : sidebarMachine(level, spaced)),
       },
     });
   }
@@ -113,6 +141,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Cl
     let paired;
     try { paired = await app.machines(); } catch { return; }     // the phone's own list; try again on the next read
     if (at !== clearing) return refresh();                       // forgotten or paired meanwhile: ask again
+    nodes = paired;
     order = paired.map((n) => n.id);
     for (const id of [...reads.keys()]) if (!order.includes(id)) reads.delete(id);
     for (const n of paired) {
@@ -126,7 +155,8 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Cl
   }
 
   return {
-    sessions,
+    sessions, places, projects: projectsAt,
+    level: (id) => reads.get(id)?.level ?? null,
     data: () => seen,
     subscribe(f) { listeners.add(f); return () => { listeners.delete(f); }; },
     refresh,
@@ -138,15 +168,21 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Cl
     },
     async start(r, confirm) {
       await clearing;
-      const at = reads.get(r.machine)?.machine, of = era(r.machine);
+      const at = seen.machines.find((m) => m.id === r.machine), of = era(r.machine);
       if (!at) throw new Error("That desktop isn't paired with this phone. Nothing was sent.");
-      if (r.worktree) throw new Error("This app can't make a worktree yet. Nothing was sent.");
+      const held = o.guard?.blocked(r.machine);
+      if (held) throw new Error(`Nothing was started. ${held}`);
       const project = reads.get(r.machine)!.projects.find((p) => p.id === r.project)?.name ?? r.project;
-      const got = await sessions.start({ nodeId: r.machine, project: r.project, text: r.text, async confirm(made) {
+      // The empty chat first, in exactly the checkout that was meant, or an Error with why not.
+      const askedAt = o.clock?.now() ?? Date.now(), placed = await placeStart(projectsAt(r.machine), places, at.name, r);
+      if (era(r.machine) !== of) throw new Error("That desktop isn't paired with this phone any more. Nothing was sent.");
+      o.guard?.born(r.machine, placed.chat, askedAt);
+      const worktree = placed.checkout && !placed.checkout.main ? nameOf(placed.checkout) : null;
+      const got = await sessions.start({ nodeId: r.machine, project: r.project, text: r.text, make: async () => ({ ok: true, value: placed.chat }), async confirm(made) {
         for (;;) {
           const { link, mode } = made.getSnapshot();
           if (link !== "online" || era(r.machine) !== of) return false;
-          const said = await confirm({ machine: at.name, project, mode: sayMode(mode.id, at.name, mode) });
+          const said = await confirm({ machine: at.name, project, worktree, mode: sayMode(mode.id, at.name, mode) });
           if (said === "no" || era(r.machine) !== of) return false;
           if (said === "check") { await made.recheck(); continue; }
           if (await made.send({ shown: mode.key })) return true;
@@ -160,7 +196,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: { clock?: Cl
       return { machine: r.machine, id: got.chatId };
     },
     clear(id) {
-      for (const x of id === null ? [...reads.keys()] : [id]) { eras.set(x, era(x) + 1); reads.delete(x); busy.delete(x); }
+      for (const x of id === null ? [...reads.keys()] : [id]) { eras.set(x, era(x) + 1); reads.delete(x); busy.delete(x); clients.delete(x); places.clear(x); }
       publish();
       return (clearing = clearing.then(() => (id === null ? sessions.forgetAll() : sessions.forget(id))).catch(() => {}));
     },

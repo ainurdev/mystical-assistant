@@ -1,16 +1,22 @@
 /** The app put together: the sidebar as home, over the data of the paired desktops, with the chat,
  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
 import { addNetworkStateListener } from "expo-network";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AppState, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { createMystical } from "../../../shared/node/index.ts";
+import { controlRights, createMystical } from "../../../shared/node/index.ts";
+import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+import { pinWorktrees } from "../../../shared/projects/index.ts";
+import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
-import { createPairing, DesktopConnection, PairDesktop, PairedDesktops } from "../pairing";
+import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
 import type { Parts } from "../parts";
-import { ChatBody, SessionDetail, SessionsProvider } from "../sessions";
-import { DETAIL_TABS, SidebarShell, toPrefs, useSidebarNav, type SidebarPrefs } from "../sidebar";
+import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+import { ChatBody, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
+import { DETAIL_TABS, Group, HOME, Label, SidebarShell, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+import { FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -20,11 +26,30 @@ import { shield } from "./shield";
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
 /** The right panel's tabs that are built. */
-const TABS = DETAIL_TABS.filter((t) => t.key === "session");
+const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project");
 
-export function createApp({ node, storage, tools }: Parts) {
-  const app = createMystical(node), keep = keepIn(storage), desktops = createDesktops(app, storage), { sessions } = desktops;
-  const fresh = (id: string | null) => { void desktops.clear(id).then(desktops.refresh); };
+export function createApp({ node, storage, picker, tools }: Parts) {
+  // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
+  // could leave without its chat's folder being looked at.
+  const pins = pinWorktrees(node.link, storage), base = createMystical({ link: pins.link, pairing: node.pairing });
+  const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
+  const reviews = new Map<string, ProfilesClient>();
+  const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), chatThere: (id, chat) => profilesOn(id).chat(chat) });
+  /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
+  const profilesOn = (id: string): ProfilesClient => {
+    let c = reviews.get(id);
+    if (!c) reviews.set(id, c = controls.holding(createProfilesClient(pins.link, base.desktop(id))));
+    return c;
+  };
+  const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link: pins.link, guard: controls }), { sessions, places } = desktops;
+  const fresh = (id: string | null) => {
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
+    void desktops.clear(id).then(desktops.refresh);
+  };
+  // Android builds the screen anew when the text size changes, and this outlives it.
+  let last: NavState = HOME, picks = 0;
+  const start: KeptStart = {};
+  places.subscribe(() => { picks++; });
   const pairing = createPairing({ app, forgetAll: node.forgetAll, onPaired: (n) => fresh(n.id), onMoved: desktops.retry, onForgotten: fresh });
 
   /** On another network an old connection may hang for a minute. Every chat starts over, as after the background. */
@@ -46,8 +71,18 @@ export function createApp({ node, storage, tools }: Parts) {
   return function App() {
     const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook);
     const light = useColorScheme() === "light", theme = worn(look ?? toLook(null), light);
-    const fonts = useFonts(theme), nav = useSidebarNav();
+    const fonts = useFonts(theme), nav = useSidebarNav(last, (now) => { last = now; });
     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
+    useSyncExternalStore(places.subscribe, () => picks);
+    const found = useTranscripts(controls, data);
+    // A review is one chat's or one desktop's; `on` false keeps it while it slides away.
+    const [agent, setAgent] = useState<{ nodeId: string; chatId: string; start: { id: string | null } | null; on: boolean } | null>(null);
+    const [profiles, setProfiles] = useState<{ nodeId: string; on: boolean } | null>(null);
+    const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
+    const extras = useMemo<ChatExtras>(() => {
+      const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
+      return { ...own, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
+    }, []);
     const [pulled, setPulled] = useState(false);
 
     useEffect(() => {
@@ -85,20 +120,55 @@ export function createApp({ node, storage, tools }: Parts) {
     }, [prefs, data, setPrefs]);
 
     if (!prefs || !look) return <View style={{ flex: 1, backgroundColor: theme.c.canvas }} />;
+    const paired = (id: string) => data.machines.some((m) => m.id === id);
+    const newIn = (machine: string, project: string) => { nav.closeSheets(); nav.openSheet({ k: "new", machine, project }); };
     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
     return (
       <SafeAreaProvider>
         <SessionsProvider sessions={sessions}>
           <SidebarShell nav={nav} theme={theme} fonts={fonts} data={data} prefs={prefs} onPrefs={setPrefs} details={TABS}
+            onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
+            placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
+            over={<>
+              {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
+                onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
+              {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
+            </>}
             onStart={(q) => desktops.start(q, confirmStart)} onRetry={desktops.retry}
             refreshing={pulled} onRefresh={() => { setPulled(true); void desktops.refresh().finally(() => setPulled(false)); }}
             slots={{
-              chat: (at) => <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name}
-                onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />,
-              detail: (_tab, at) => <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />,
-              machine: (m) => <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} />,
+              chat: (at) => (
+                <>
+                  <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
+                    onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
+                  <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
+                </>
+              ),
+              detail: (tab, at) => (tab === "project"
+                ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
+                    workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
+                : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
+              runOptions: (m, p) => {
+                const level = m && desktops.level(m.id);
+                return m && p && level ? <WorktreeChoice client={desktops.projects(m.id)} level={level} desktop={m.name} project={p} places={places} /> : null;
+              },
+              machine: (m) => {
+                const link = <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} />, level = desktops.level(m.id);
+                return m.state === "online" && level
+                  ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}><InScroller>{link}</InScroller></DesktopPanel>
+                  : link;
+              },
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
               settings: () => <Settings look={look} onLook={setLook} tools={tools?.()}
+                profiles={data.machines.some((m) => m.state === "online") && (
+                  <>
+                    <Label>Agent profiles</Label>
+                    <Group>{data.machines.filter((m) => m.state === "online").map((m, i) => {
+                      const level = desktops.level(m.id);
+                      return <LinkRow key={m.id} first={!i} label={`Profiles on ${m.name}`} sub={level && controlRights(level).profile ? undefined : "To look at: this phone's access doesn't change them"} onPress={() => setProfiles({ nodeId: m.id, on: true })} />;
+                    })}</Group>
+                  </>
+                )}
                 desktops={<PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />} />,
             }} />
         </SessionsProvider>

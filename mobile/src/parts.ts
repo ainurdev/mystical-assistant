@@ -6,14 +6,19 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ReactNode } from "react";
 import { nodeLink, type NodeLinkModule } from "../modules/node-link/index.ts";
+import type { FilePicker } from "./controls";
+import { clearPicked, picker } from "./data/picker";
 import type { KeyValue } from "../../shared/sessions/index.ts";
 
 export interface Parts {
   node: Pick<NodeLinkModule, "link" | "pairing"> & Partial<NodeLinkModule>;
   /** Ids, drafts and settings. Never a transcript, a code or a key. */
   storage: KeyValue;
+  /** The phone's own pickers. */
+  picker: FilePicker;
   /** Development only: controls under the phone's settings. */
   tools?: () => ReactNode;
 }
 
-export const production: Parts = { node: nodeLink, storage: AsyncStorage };
+clearPicked();
+export const production: Parts = { node: nodeLink, storage: AsyncStorage, picker };

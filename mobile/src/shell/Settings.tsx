@@ -14,7 +14,7 @@ function nameOf(t: ThemeData, follow: boolean): string {
   return follow || !t.twin ? name : `${name}, ${t.light ? "day" : "night"}`;
 }
 
-export function Settings({ look, onLook, desktops, tools }: { look: LookPrefs; onLook: (l: LookPrefs) => void; desktops: ReactNode; tools?: ReactNode }) {
+export function Settings({ look, onLook, desktops, profiles, tools }: { look: LookPrefs; onLook: (l: LookPrefs) => void; desktops: ReactNode; profiles?: ReactNode; tools?: ReactNode }) {
   const { theme } = useLook();
   const inset = useSafeAreaInsets();
   // While it follows the phone, a pair is one choice.
@@ -23,6 +23,7 @@ export function Settings({ look, onLook, desktops, tools }: { look: LookPrefs; o
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: inset.bottom + 20 }}>
       {desktops}
+      {profiles}
       <Label>Look</Label>
       <Group>
         <PickRow first kind="switch" label="Follow the phone's day and night" sub="Themes made for one of them stay as they are" on={look.follow}

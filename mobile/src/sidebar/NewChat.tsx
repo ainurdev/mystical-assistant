@@ -4,7 +4,7 @@
    words. It is kept in memory only. A start that fails keeps them too, and nothing here tries
    again by itself: whether the desktop got the message is the app's to know, so the line shown
    is the one `onStart` threw. */
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, TextInput, View } from "react-native";
 import { useLook } from "./look";
 import { routeOf, scopeOf, workspacesOf } from "./model";
@@ -15,12 +15,15 @@ import type { ChatRef, Machine, Project, Scope, SidebarData, SidebarPrefs, Start
 export interface NewChat {
   text: string; setText: (s: string) => void;
   machine: Machine | null; project: Project | null; worktree: boolean;
+  /** Picked beside Start: it counts instead of `worktree`. */
+  place: { name: string; main: boolean } | null;
   pick: (part: { machine?: string; project?: string; worktree?: boolean }) => void;
   projects: Project[];
   busy: boolean; error: string; ready: boolean;
   start: () => void;
 }
 
+const NOTHING: KeptStart = {};
 const canStart = (m: Machine) => m.state === "online" && m.canStart !== false;
 
 interface Picked { machine?: string; project?: string; worktree?: boolean }
@@ -44,16 +47,24 @@ function settle(p: Picked, data: SidebarData, scope: Scope): Picked {
   return machine === p.machine && project === p.project ? p : { ...p, machine, project };
 }
 
+/** What outlives the screen. `sending`: a start had left when the screen went, so how it ended was never shown. */
+export interface KeptStart { text?: string; picked?: Picked; seed?: { machine?: string; project?: string } | null; sending?: boolean }
+
 /** `seed` is where the sheet was opened from. A new seed is a new pick; the words stay, and so
  *  does a failed start's line, which may have come while the sheet was closed. */
-export function useNewChat({ data, prefs, seed, onStart, onStarted }: {
+export function useNewChat({ data, prefs, seed, onStart, onStarted, placeOf, kept = NOTHING }: {
   data: SidebarData; prefs: SidebarPrefs; seed: { machine?: string; project?: string } | null;
   onStart: (r: StartRequest) => Promise<ChatRef>;
   onStarted: (chat: ChatRef, r: StartRequest) => void;
+  placeOf?: (machine: string, project: string) => { name: string; main: boolean } | null;
+  kept?: KeptStart;
 }): NewChat {
-  const [text, setText] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [picked, setPicked] = useState<Picked>({});
-  const [from, setFrom] = useState(seed);
+  const [text, setText] = useState(kept.text ?? ""), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(() => (kept.sending ? "The screen was built anew while this was being started. Look for it in the list before you start it again." : ""));
+  const [picked, setPicked] = useState<Picked>(kept.picked ?? {});
+  // Rebuilt under an open sheet, the same seed isn't a new pick.
+  const [from, setFrom] = useState(() => (kept.seed && seed && kept.seed.machine === seed.machine && kept.seed.project === seed.project ? seed : kept.seed === undefined ? seed : null));
+  useEffect(() => { if (kept !== NOTHING) Object.assign(kept, { text, picked, seed: from }); });
   const scope = useMemo(() => scopeOf(data.machines, prefs), [data.machines, prefs]);
   // The desktop and project are settled once, when the sheet opens (or when the lists arrive).
   // Worked out afresh each time, a desktop dropping out or a chat finishing would move the work
@@ -66,23 +77,25 @@ export function useNewChat({ data, prefs, seed, onStart, onStarted }: {
   const projects = useMemo(() => projectsOn(picked.machine, data, scope), [picked.machine, data, scope]);
   const project = projects.find((p) => p.id === picked.project) ?? null;
   const worktree = machine?.canWorktree !== false && picked.worktree !== false;
+  const place = (machine && project && placeOf?.(machine.id, project.id)) || null;
   const ready = !!machine && canStart(machine) && !!project && !!text.trim() && !busy;
 
   const sending = useRef(false);        // two taps in one frame both see busy as false
   const start = () => {
     if (!ready || !machine || !project || sending.current) return;
-    const r: StartRequest = { machine: machine.id, workspace: project.workspace, project: project.id, worktree, text: text.trim() };
-    sending.current = true;
+    const r: StartRequest = { machine: machine.id, workspace: project.workspace, project: project.id, worktree: place ? !place.main : worktree, text: text.trim() };
+    sending.current = kept.sending = true;
     setBusy(true); setError("");
     onStart(r).then((chat) => {
+      if (kept.text?.trim() === r.text) kept.text = "";
       setText((t) => (t.trim() === r.text ? "" : t));
       onStarted(chat, r);
     }, (e: unknown) => {
       setError(e instanceof Error && e.message ? e.message : `${machine.name} didn't confirm it. Check there before you start it again.`);
-    }).finally(() => { sending.current = false; setBusy(false); });
+    }).finally(() => { sending.current = kept.sending = false; setBusy(false); });
   };
   return {
-    text, setText: (s) => { setText(s); setError(""); }, machine, project, worktree, projects, busy, error, ready, start,
+    text, setText: (s) => { setText(s); setError(""); }, machine, project, worktree, place, projects, busy, error, ready, start,
     pick: (part) => setPicked((p) => (part.machine && part.machine !== p.machine ? { machine: part.machine } : { ...p, ...part })),
   };
 }
@@ -134,8 +147,10 @@ export function NewChatBody({ data, chat }: { data: SidebarData; chat: NewChat }
           ) : <Txt size={13.5} color={c.txd}>{q ? `No project on ${machine.name} matches "${find.trim()}".` : `${machine.name} has no projects yet.`}</Txt>}
           {found.length > SHOWN && <Txt size={13} color={c.txd} style={{ paddingTop: 8, paddingHorizontal: 2 }}>{`${found.length - SHOWN} more. Type a name to find one.`}</Txt>}
           <Label>Where it edits</Label>
-          {machine.canWorktree === false ? (
-            <Txt size={13.5} color={c.txm} lead={1.45}>{`In the main checkout on ${machine.name}. This app can't make a worktree yet.`}</Txt>
+          {chat.place ? (
+            <Txt size={13.5} color={c.txm} lead={1.45}>{`In ${chat.place.main ? "the main checkout" : `the worktree ${chat.place.name}`} on ${machine.name}, as you picked beside Start.`}</Txt>
+          ) : machine.canWorktree === false ? (
+            <Txt size={13.5} color={c.txm} lead={1.45}>{`In the main checkout on ${machine.name}. This phone's access there doesn't include worktrees.`}</Txt>
           ) : (
             <Group radio label="Where it edits">
               <PickRow first label="New worktree" sub="On its own branch" on={chat.worktree} onPress={() => chat.pick({ worktree: true })} />

@@ -27,9 +27,14 @@
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
         "android.permission.VIBRATE"
       ]
     },
-    "plugins": ["expo-font"]
+    "plugins": [
+      "expo-font",
+      ["expo-image-picker", { "photosPermission": false, "cameraPermission": false, "microphonePermission": false }]
+    ]
   }
 }
