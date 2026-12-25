@@ -103,7 +103,10 @@ test("lowered while it is open: it stays closed, and opens no wider when the acc
   const l = await k.start().chats(IDS.studio);
   assert.ok(l.ok);
   const row = l.value.chats.find((c) => c.id === DEVICE_RUN)!; // its own title is what the teammate asked
-  assert.deepEqual([row.title, row.project, "branch" in row], ["A teammate's run", "", false]);
+  assert.deepEqual([row.title, row.project, "branch" in row], ["A teammate's device run", "", false]);
+  k.world.desktop(IDS.studio).setLevel("work");
+  const less = await k.start().chats(IDS.studio);
+  assert.equal(less.ok && less.value.chats.find((c) => c.id === DEVICE_RUN)!.title, "A teammate's run", "what run it is, is for full access");
   assert.deepEqual(k.pages(), []);
   assert.equal(k.writes().length, 0);
 });
@@ -141,4 +144,99 @@ test("whose chat it is can't be read: nothing leaves, nothing opens, and what wa
     assert.deepEqual(await k.studio.controls.searchChats(MARK), { ok: true, value: [] });
     assert.deepEqual([k.writes(), k.pages()], [[], []]);
   }
+});
+
+// ── What a row says, and what it leaves open ─────────────────────────────────
+
+const WORDS = "INVENTED-WORDS";
+type Row = Record<string, unknown>;
+const NEITHER = { device: null, team: null };
+/** Two desktops of rows alone. `history`: as that route has them, without device, team and mirror. */
+function rowsOnly(at: Record<string, { list?: Row[]; brief?: Row[]; history?: Row[] }>) {
+  const asked: string[] = [], whole = (r: Row): Row => ({ title: `${WORDS} title`, project: `/${WORDS}`, branch: WORDS, cwd: `/${WORDS}`, updated: 1, archived: 0, ...r });
+  const link = withholdReceived({ async request({ nodeId, path }) {
+    asked.push(`${nodeId} ${path.replace("/node/api/", "")}`);
+    const d = at[nodeId]!, sub = path.replace("/node/api/", "").split("?")[0]!, id = /[=/]([A-Za-z0-9]+)$/.exec(path)?.[1], all = [...(d.list ?? []), ...(d.brief ?? [])], one = all.find((r) => r.id === id);
+    if (sub === "sessions") return { status: 200, body: { sessions: (d.list ?? []).map(whole) } };
+    if (sub === "session/brief") return one ? { status: 200, body: { session: whole(one) } } : { status: 404, body: { error: "gone" } };
+    if (sub === "history") return { status: 200, body: { sessions: (d.history ?? []).map(whole) } };
+    if (sub === "chats-search") return { status: 200, body: { hits: [...all, ...(d.history ?? [])].map((r) => ({ session_id: r.id, title: WORDS, project: `/${WORDS}`, at: 1, snippet: WORDS, kind: "text", turn_id: "t", seq: 1 })) } };
+    if (sub.startsWith("sessions/")) { const { mirror: _m, ...row } = one ?? {}; return { status: 200, body: { session: whole({ id: sub.slice(9), ...row }), turns: [{ prompt: WORDS }], events: [], next_cursor: 0, has_older: false } }; }
+    return { status: 200, body: { ok: true } };
+  } });
+  const get = (nodeId: string, sub: string) => link.request({ nodeId, method: "GET", path: `/node/api/${sub}` }).then((r) => r.body as any), post = (nodeId: string, id: string) => link.request({ nodeId, method: "POST", path: "/node/api/run", body: { session_id: id } });
+  return { link, asked, get, post };
+}
+/** What each origin is, on a whole row. */
+const ORDINARY: Row[] = [{ origin: "dashboard" }, { origin: "vscode" }, { origin: "terminal" }, { origin: "node:x" }, { origin: "bridge", ...NEITHER }, { origin: null, ...NEITHER }, { origin: "mirror:m", mirror: { node: "m", origin: "vscode" } }];
+const UNPLACED: Row[] = [{ origin: "new-kind:1", ...NEITHER }, { origin: "new-kind:1" }, { origin: "dashboard", device: { request: "r" }, team: null }, { origin: "dashboard", device: null, team: { by: "x" } }, { origin: "bridge", device: { request: "r" }, team: null }, { origin: "mirror:m", ...NEITHER, mirror: { node: "m", origin: null } }, { origin: "mirror:m", ...NEITHER, mirror: null }];
+
+test("an editor's, a terminal's, an adopted and a Telegram chat stay ordinary; one that can't be placed stays closed until a row places it", async () => {
+  for (const [rows, open] of [[ORDINARY, true], [UNPLACED, false]] as const) for (const [i, r] of rows.entries()) for (const loaded of [true, false]) {
+    const k = rowsOnly({ a: { [i % 2 ? "list" : "brief"]: [{ id: "c1", ...NEITHER, ...r }] } }), what = `${JSON.stringify(r)} loaded: ${loaded}`;
+    if (loaded) await k.get("a", "sessions");
+    const page = await k.get("a", "sessions/c1"), sent = await k.post("a", "c1"), hits = (await k.get("a", "chats-search?q=x&limit=5")).hits;
+    assert.equal(page.turns.length === 1, open, what);
+    assert.equal(sent.status, open ? 200 : 400, what);
+    assert.equal(k.asked.some((x) => x.includes("sessions/c1") || x.endsWith(" run")), open, what);
+    assert.deepEqual(hits.map((h: any) => [h.snippet, h.title]), [open ? [WORDS, WORDS] : ["", "A chat this phone can't place"]], what);
+    if (!open) assert.doesNotMatch(JSON.stringify([page, hits, await k.get("a", "sessions"), await k.get("a", "session/brief?session=c1")]), new RegExp(WORDS), what);
+  }
+  const later: Row = { id: "c1", origin: "new-kind:1", ...NEITHER }, k = rowsOnly({ a: { list: [later] } });
+  assert.equal((await k.post("a", "c1")).status, 400);
+  later.origin = "dashboard";
+  await k.get("a", "sessions");
+  assert.equal((await k.post("a", "c1")).status, 200, "its desktop places it now");
+  later.origin = "device-run:x";
+  await k.get("a", "sessions");
+  later.origin = "dashboard";
+  await k.get("a", "sessions");
+  assert.equal((await k.post("a", "c1")).status, 400, "a teammate's once is a teammate's");
+});
+
+test("one id on two desktops: a run on one, an ordinary chat on the other, whichever was read first", async () => {
+  for (const order of [["a", "b"], ["b", "a"]]) for (const loaded of [true, false]) {
+    const k = rowsOnly({ a: { list: [{ id: "c1", ...NEITHER, origin: "device-run:x", device: { request: "r1", by: "Sam", outcome: null } }] }, b: { list: [{ id: "c1", ...NEITHER, origin: "dashboard" }] } });
+    if (loaded) for (const n of order) await k.get(n, "sessions");
+    assert.deepEqual([(await k.post(order[0]!, "c1")).status, (await k.post(order[1]!, "c1")).status], order[0] === "a" ? [400, 200] : [200, 400]);
+    assert.equal((k.link.rows("a")[0]!.device as Row).request, "r1");
+    assert.deepEqual(k.link.rows("b"), [{ id: "c1", origin: "dashboard", ...NEITHER }]);
+    k.link.forget("a");
+    assert.deepEqual([k.link.rows("a").length, k.link.rows("b").length], [0, 1]);
+  }
+});
+
+test("a history's row alone doesn't prove an ordinary chat: each is asked about, and stays without a name while nobody says", async () => {
+  const rows = [{ id: "adopted", origin: "bridge" }, { id: "telegram", origin: null }, { id: "hosted", origin: "device-run:x" }, { id: "unsaid", origin: "bridge" }, { id: "mine", origin: "dashboard" }];
+  const k = rowsOnly({ a: { history: rows, brief: [{ id: "adopted", origin: "bridge", ...NEITHER }, { id: "telegram", origin: null, ...NEITHER }, { id: "unsaid", origin: "bridge" }] } });
+  const got = (await k.get("a", "history?archived=1")).sessions as Row[], named = (id: string) => got.find((r) => r.id === id)!.title === `${WORDS} title`;
+  assert.deepEqual(rows.map((r) => named(r.id)), [true, true, false, false, true]);
+  assert.ok(!k.asked.some((x) => x.includes("brief") && /hosted|mine/.test(x)), "what says itself isn't asked about");
+  assert.deepEqual([(await k.post("a", "unsaid")).status, (await k.post("a", "telegram")).status], [400, 200]);
+});
+
+test("a chat that can't be placed closes in the app too, and its draft is still there once it can", async () => {
+  let origin: string | null = "new-kind:1";
+  const k = setup(true, (_p, b) => { for (const c of [b?.session, ...(b?.sessions ?? [])]) if (c?.id === IDS.shortChat && origin) c.origin = origin; });
+  k.data.clear();
+  origin = null;
+  const one = k.start(), s = await one.session(IDS.studio, IDS.shortChat);
+  await breathe();
+  s.setDraft("half a thought");
+  await one.suspend();
+  origin = "new-kind:1";
+  const app = createMystical({ link: withholdReceived(k.link), pairing: k.world.pairing });
+  const two = createSessions({ app, storage: { getItem: async (x) => k.data.get(x) ?? null, setItem: async (x, v) => void k.data.set(x, v), removeItem: async (x) => void k.data.delete(x), getAllKeys: async () => [...k.data.keys()] }, clock: { now: () => T0, sleep: () => new Promise<void>(() => {}) } });
+  const l = await two.chats(IDS.studio), t = await two.session(IDS.studio, IDS.shortChat);
+  await breathe();
+  assert.ok(l.ok);
+  const row = l.value.chats.find((c) => c.id === IDS.shortChat)!, see = t.getSnapshot();
+  assert.deepEqual([row.title, row.project, row.readOnly], ["A chat this phone can't place", "", "received"]);
+  assert.deepEqual([see.received, see.draft.text, see.rows, await t.send()], ["unplaced", "", [], false]);
+  two.release(t);
+  origin = null;
+  const l2 = await two.chats(IDS.studio), u = await two.session(IDS.studio, IDS.shortChat);
+  await breathe();
+  assert.ok(l2.ok);
+  assert.deepEqual([u.getSnapshot().received, u.getSnapshot().draft.text], [null, "half a thought"]);
 });

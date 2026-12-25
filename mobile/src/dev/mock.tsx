@@ -18,6 +18,7 @@ import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/
 import { demoCopyMove } from "../../../contract/chatCopyMove/mock.ts";
 import { demoChatManagement } from "../../../contract/chatManagement/mock.ts";
 import { addReports } from "../../../contract/chatReports/mock.ts";
+import { addDeviceRuns } from "../../../contract/deviceRuns/mock.ts";
 import { withEvents } from "../../../contract/eventRows/mock.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addProfiles } from "../../../contract/profiles/mock.ts";
@@ -60,6 +61,7 @@ addDocs(world);
 addReports(world);
 demoChatManagement(world);
 demoCopyMove(world, projects);
+addDeviceRuns(world);
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 

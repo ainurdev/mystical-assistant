@@ -352,7 +352,8 @@ export class MockDesktop {
   private brief(c: Chat): Chat {
     const p = this.profile(c.profile_id);
     const agent = p?.agent ?? "claude";
-    return { ...c, agent, account: p?.account ?? "", model: c.model || p?.model || null, effort: c.effort || p?.effort || null,
+    // A real list says both of every chat, null of an ordinary one.
+    return { device: null, team: null, ...c, agent, account: p?.account ?? "", model: c.model || p?.model || null, effort: c.effort || p?.effort || null,
       permission_mode: c.permission_mode || p?.mode || (agent === "claude" ? this.fallbackMode : "auto"),
       overrides: p ? (["model", "permission_mode", "effort"] as const).filter((k) => c[k]) : [] };
   }
@@ -603,7 +604,7 @@ function num(v: unknown): number | undefined {
 function page(c: MockChat, agent: string | undefined, cursor: number, tail?: number, before?: number): object {
   // The stored row, not the list's: a screen that takes agent or mirror from here finds nothing on a real desktop either.
   const { agent: _a, mirror: _m, branch: _b, missing: _g, account: _c, overrides: _o, asked: _k, ...row } = c.chat;
-  const session = { ...row, node: row.node || null };
+  const session = { device: null, team: null, ...row, node: row.node || null };
   /** What ran a turn is on every row. */
   const ran = (t: Turn): Turn => ({ runtime: agent && agent !== "claude" ? `acp:${agent}` : null, ...t });
   const fresh = c.events.filter((e) => e.seq >= cursor);

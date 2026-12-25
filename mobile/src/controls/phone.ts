@@ -23,6 +23,7 @@ import { barredBy } from "./press.ts";
 import { createQueue, type Queue, type QueueGuard } from "./queue.ts";
 import { createStore, type Store } from "./store.ts";
 import { elsewhere, noPaths } from "./words.ts";
+import type { Lists } from "../../../shared/deviceRuns/index.ts";
 import { createTranscriptSearch, type TranscriptSearch } from "./search.ts";
 
 export interface PhoneControls {
@@ -32,6 +33,8 @@ export interface PhoneControls {
   /** The composer's `extras.queue`. */
   put: QueuePut;
   transcripts: TranscriptSearch;
+  /** What is known of a desktop's chats, every field as it came: "not said" and null differ (shared/deviceRuns/guard.ts). Never to be drawn. */
+  lists: Lists;
   /** A chat's queue; the same one for the same chat until its desktop is forgotten. */
   queue(nodeId: string, chat: Chat): Queue;
   /** The desktop's list row of a chat as last read: the only place that says which agent runs it, and the mode where its profile decides. */
@@ -95,6 +98,8 @@ export function createPhoneControls(o: {
   holds?: Holds & Partial<Pick<KeptGuard, "ready" | "saved">>;
   /** Reads one chat past every list: ProfilesClient.chat. Without it a chat the lists leave out stays held after a change. */
   chatThere?(nodeId: string, chatId: string): ReturnType<ProfilesClient["chat"]>;
+  /** withholdReceived(…).rows. Without it a search hit says nothing and opens nothing. */
+  lists?: Lists;
   now?(): number;
 }): PhoneControls {
   const clock = o.now ?? Date.now, holds: Holds & Partial<Pick<KeptGuard, "ready" | "saved">> = o.holds ?? createHolds({ now: clock });
@@ -298,7 +303,8 @@ export function createPhoneControls(o: {
         (r) => (r.state === "queued" ? "sent" : r.state === "refused" ? "kept" : "unsure"));
       return "refused" in got ? { state: "refused", message: `Not queued. ${got.refused}` } : got;
     },
-    transcripts: createTranscriptSearch({ client, async level(nodeId) {
+    lists: o.lists ?? (() => null),
+    transcripts: createTranscriptSearch({ client, lists: o.lists ?? (() => null), async level(nodeId) {
       const known = desks.get(nodeId);
       if (known) return known.rights.level;
       const got = await client(nodeId).connect();

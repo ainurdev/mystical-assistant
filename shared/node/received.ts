@@ -9,30 +9,60 @@
  * Not these: a sent chat the owner went on with ("Continue here") is a new chat of the owner's with an
  * origin of its own, and a run this side asked for stays in the chat that asked.
  *
+ * A third kind stands beside them: "unplaced", a chat whose row doesn't say what it is (shared/deviceRuns/guard.ts
+ * chatKind). An origin a newer desktop writes, or fields that speak against each other, can hide a teammate's
+ * chat, so it is closed the same way until a row says that it is an ordinary one.
+ *
  * `readOnly` and shared/sessions make such a chat a closed page. `withholdReceived` is the second lock,
  * under every client of the app: what was said and done there reaches no screen, and nothing goes to it.
  */
+import { chatKind, UNKNOWN_TITLE } from "../deviceRuns/guard.ts";
 import type { LinkRequest, LinkResponse, NodeLink } from "./link.ts";
 
-export type Received = "team" | "device_run";
-export function received(origin: unknown): Received | null {
+export type Received = "team" | "device_run" | "unplaced";
+type Row = { origin?: string | null; mirror?: { origin?: string | null } | null };
+export function received(origin: unknown): Exclude<Received, "unplaced"> | null {
   const kind = typeof origin === "string" ? /^(team|device-run)(?=:|$)/.exec(origin)?.[1] : undefined;
   return kind === "team" ? "team" : kind ? "device_run" : null;
 }
-/** The same of a chat's row, a copy's origin on its own machine included. */
-export const receivedChat = (c: { origin?: string | null; mirror?: { origin?: string | null } | null }): Received | null => received(c.origin) ?? received(c.mirror?.origin);
+/**
+ * What a row says of its chat. "silent": nothing, because it is only a part of one. A list's row and a brief say
+ * `device` and `team`, null too, and of a copy what it is a copy of; a history's row and a chat's page leave some out.
+ */
+function kindOf(c: Row): Received | "ordinary" | "silent" {
+  const theirs = received(c.origin) ?? received(c.mirror?.origin);
+  if (theirs) return theirs;
+  if (chatKind(c) === "ordinary") return "ordinary";
+  const copy = typeof c.origin === "string" && c.origin.startsWith("mirror:"), whole = "device" in c && "team" in c && (!copy || "mirror" in c);
+  return whole || (typeof c.origin === "string" && !copy && c.origin !== "bridge") ? "unplaced" : "silent";
+}
+/** Whether a chat's row says that it isn't this person's own: a teammate's, a copy of one, or one that can't be placed. */
+export const receivedChat = (c: Row): Received | null => { const kind = kindOf(c); return kind === "ordinary" || kind === "silent" ? null : kind; };
 
-/** What a chat may be called. A hosted run's title is the first line of its asker's words, so it is never shown, nor its folder and branch. */
-export const titleOf = (c: Parameters<typeof receivedChat>[0] & { title: string | null }): string | null => (receivedChat(c) === "device_run" ? "A teammate's run" : c.title);
+const HOSTED_TITLE = "A teammate's run";
+/** What a chat may be called. A hosted run's title is the first line of its asker's words, so it is never shown, nor its folder and branch. The same goes for one that can't be placed. */
+export const titleOf = (c: Row & { title: string | null }): string | null => { const kind = receivedChat(c); return kind === "device_run" ? HOSTED_TITLE : kind === "unplaced" ? UNKNOWN_TITLE : c.title; };
 
+export const UNPLACED_REFUSAL = "This phone can't tell what that chat is, so nothing was sent to it. Look at it on the desktop.";
 export const RECEIVED_REFUSAL = "That chat is a teammate's and read only here. Nothing was sent to it.";
 
 type Body = Record<string, unknown>;
 const isObject = (x: unknown): x is Body => typeof x === "object" && x !== null && !Array.isArray(x);
 const list = (x: unknown): Body[] => (Array.isArray(x) ? x.filter(isObject) : []);
-/** All that is kept of such a chat's row. */
-const KEPT = ["id", "title", "project", "origin", "mirror", "created", "updated", "archived"];
+/** All that is kept of such a chat's row, and of a hosted run's facts: what shared/deviceRuns reads. */
+const KEPT = ["id", "title", "project", "origin", "mirror", "created", "updated", "archived", "device", "team"], FACTS = ["request", "instance", "by", "repo", "sha", "pr", "outcome"];
+const only = (x: Body, keys: readonly string[]): Body => Object.fromEntries(keys.filter((k) => k in x).map((k) => [k, x[k]]));
+/** Of an ordinary chat's row, only what says that it is one. */
+const PLACE = ["id", "origin", "mirror", "device", "team"];
 const refusedBy = (r: LinkResponse) => r.status === 401 || r.status === 403 || r.status === 404;
+
+/** What was learned of the chats of each desktop, for shared/deviceRuns: `rows` is its `Lists`. Never to be drawn. */
+export interface Placed {
+  rows(nodeId: string): readonly Record<string, unknown>[];
+  /** Goes with a pairing. Null: all of them. */
+  forget(nodeId: string | null): void;
+}
+const MOST_BRIEFS = 40;
 
 /**
  * Give this one to everything that reads or writes chats.
@@ -40,24 +70,32 @@ const refusedBy = (r: LinkResponse) => r.status === 401 || r.status === 403 || r
  * The desktop hands out a hosted run's whole record at "work" already, so whose chat it is has to be known
  * BEFORE its page is asked for: from the desktop's list, else from its brief, which hold no word of what was
  * said. A teammate's page is then answered here, empty, and never asked. When neither tells, nothing goes.
- * A desktop's word on a chat counts wherever it stood; once a teammate's, it stays that.
+ * A desktop's word on a chat counts wherever it stood; once a teammate's, it stays that. One that couldn't be
+ * placed opens once a whole row places it.
  */
-export function withholdReceived(link: NodeLink): NodeLink {
-  /** "<desktop>/<chat>": its row when it is a teammate's, else false. */
-  const chats = new Map<string, Body | false>(), turns = new Set<string>(), listing = new Map<string, Promise<LinkResponse>>();
+export function withholdReceived(link: NodeLink): NodeLink & Placed {
+  /** "<desktop>/<chat>": what it is, and the little that is kept of its row. */
+  const chats = new Map<string, { kind: Received | "ordinary"; row: Body }>(), turns = new Set<string>(), listing = new Map<string, Promise<LinkResponse>>();
   const at = (nodeId: string, id: unknown) => `${nodeId}/${String(id)}`;
-  const isTheirs = (nodeId: string, id: unknown) => !!chats.get(at(nodeId, id));
-  /** A hosted run's row, without its asker's words, its folder and its branch. */
-  const bare = (row: unknown): unknown => {
-    if (!isObject(row) || receivedChat(row as { origin?: string | null }) !== "device_run") return row;
-    const { branch: _b, cwd: _c, work_cwd: _w, ...rest } = row;
-    return { ...rest, title: "A teammate's run", project: "" };
+  const kindAt = (nodeId: string, id: unknown) => chats.get(at(nodeId, id))?.kind;
+  /** Not one to read or write: a teammate's, or not known to be anybody's. */
+  const isTheirs = (nodeId: string, id: unknown) => { const kind = kindAt(nodeId, id); return !!kind && kind !== "ordinary"; };
+  /** A hosted run's row, without its asker's words, its folder and its branch. One that can't be placed keeps no more. */
+  const bare = (nodeId: string, row: unknown): unknown => {
+    if (!isObject(row)) return row;
+    const said = kindOf(row as Row), had = kindAt(nodeId, row.id), kind = said === "ordinary" || said === "silent" ? had ?? (said === "silent" && "origin" in row ? "unplaced" : said) : said;
+    if (kind !== "device_run" && kind !== "unplaced") return row;
+    const { branch: _b, cwd: _c, work_cwd: _w, job: _j, goal: _g, spun_from: _s, butler_of: _o, ...rest } = row, d = isObject(row.device) ? row.device : null;
+    const facts = d && { ...only(d, FACTS), ...(isObject(d.task) ? { task: only(d.task, ["key"]) } : {}) };
+    return { ...rest, title: kind === "device_run" ? HOSTED_TITLE : UNKNOWN_TITLE, project: "", ...(d ? { device: facts } : {}) };
   };
   const learn = (nodeId: string, row: unknown) => {
     if (!isObject(row) || typeof row.id !== "string" || !("origin" in row)) return;
-    const k = at(nodeId, row.id);
-    if (receivedChat(row as { origin?: string | null })) { const r = bare(row) as Body; chats.set(k, Object.fromEntries(KEPT.filter((x) => x in r).map((x) => [x, r[x]]))); }
-    else if (!chats.get(k)) chats.set(k, false);
+    const k = at(nodeId, row.id), kind = kindOf(row as Row), had = chats.get(k)?.kind, theirs = had === "team" || had === "device_run";
+    if (kind === "silent" || (theirs && (kind === "ordinary" || kind === "unplaced"))) return;
+    // A part of a row doesn't take back what a whole one couldn't place.
+    if (kind === "ordinary" && had === "unplaced" && !("device" in row)) return;
+    chats.set(k, { kind, row: kind === "ordinary" ? only(row, PLACE) : only(bare(nodeId, row) as Body, KEPT) });
   };
   const take = (nodeId: string, body: unknown) => { if (isObject(body)) { learn(nodeId, body.session); for (const s of list(body.sessions)) learn(nodeId, s); } };
   async function look(nodeId: string, sub: string): Promise<LinkResponse> {
@@ -78,7 +116,14 @@ export function withholdReceived(link: NodeLink): NodeLink {
     const rows = await all;
     if (chats.has(at(nodeId, id)) || refusedBy(rows)) return;
     const one = await look(nodeId, `session/brief?session=${id}`);
-    if (!chats.has(at(nodeId, id)) && one.status !== 404) throw unread();
+    if (chats.has(at(nodeId, id)) || one.status === 404) return;
+    if (one.status !== 200 || !isObject(one.body) || !isObject(one.body.session)) throw unread();
+    chats.set(at(nodeId, id), { kind: "unplaced", row: { id } }); // its row is there, and doesn't say
+  }
+  /** A history's row leaves out what tells an editor's or Telegram's chat from another machine's: each is asked about once, some at a time. The rest stays without a name until it was. */
+  async function placeRest(nodeId: string, rows: Body[]): Promise<void> {
+    const open = rows.filter((s) => typeof s.id === "string" && !chats.has(at(nodeId, s.id)));
+    await Promise.all(open.slice(0, MOST_BRIEFS).map((s) => settle(nodeId, String(s.id)).catch(() => {})));
   }
   function parts(r: Pick<LinkRequest, "path"> & { method?: string; body?: unknown }) {
     const [path = "", query = ""] = r.path.split("?", 2), sub = path.replace("/node/api/", ""), body = isObject(r.body) ? r.body : {};
@@ -90,29 +135,34 @@ export function withholdReceived(link: NodeLink): NodeLink {
   }
   /** Null: it may go. */
   async function refuse(nodeId: string, r: Parameters<typeof parts>[0]): Promise<LinkResponse | null> {
-    const { sub, ids, turn } = parts(r), off = { status: 400, body: { error: RECEIVED_REFUSAL } };
-    if (turn && turns.has(at(nodeId, turn))) return off;
+    const { sub, ids, turn } = parts(r), off = (error: string) => ({ status: 400, body: { error } });
+    if (turn && turns.has(at(nodeId, turn))) return off(RECEIVED_REFUSAL);
     if (sub === "session/brief") return null; // its row, and nothing said in it
     for (const id of ids) await settle(nodeId, id);
-    return ids.some((id) => isTheirs(nodeId, id)) ? off : null;
+    const theirs = ids.find((id) => isTheirs(nodeId, id));
+    return theirs === undefined ? null : off(kindAt(nodeId, theirs) === "unplaced" ? UNPLACED_REFUSAL : RECEIVED_REFUSAL);
   }
 
-  const made: NodeLink = {
+  const made: NodeLink & Placed = {
+    rows: (nodeId) => [...chats].flatMap(([k, c]) => (k.startsWith(`${nodeId}/`) ? [c.row] : [])),
+    forget(nodeId) { for (const k of [...chats.keys()]) if (nodeId === null || k.startsWith(`${nodeId}/`)) chats.delete(k); for (const k of [...turns]) if (nodeId === null || k.startsWith(`${nodeId}/`)) turns.delete(k); },
     async request(r) {
       const { nodeId } = r, no = await refuse(nodeId, r);
       if (no) return no;
       const { sub, page } = parts(r);
       if (page && r.method === "GET") {
         await settle(nodeId, page);
-        const row = chats.get(at(nodeId, page));
+        const row = isTheirs(nodeId, page) && chats.get(at(nodeId, page))!.row;
         if (row) return { status: 200, body: { session: row, turns: [], events: [], next_cursor: 0, has_older: false } };
       }
       const got = await link.request(r);
       take(nodeId, got.body);
       if (!isObject(got.body)) return got;
-      const body = { ...got.body, ...("session" in got.body ? { session: bare(got.body.session) } : {}), ...(Array.isArray(got.body.sessions) ? { sessions: got.body.sessions.map(bare) } : {}) } as Body, theirs = (x: Body) => isTheirs(nodeId, x.session_id);
+      if (sub === "history") await placeRest(nodeId, list(got.body.sessions));
+      const body = { ...got.body, ...("session" in got.body ? { session: bare(nodeId, got.body.session) } : {}), ...(Array.isArray(got.body.sessions) ? { sessions: got.body.sessions.map((s) => bare(nodeId, s)) } : {}) } as Body, theirs = (x: Body) => isTheirs(nodeId, x.session_id);
       // The page itself says otherwise than the list did: that counts too.
-      if (page && isTheirs(nodeId, page)) return { ...got, body: { session: chats.get(at(nodeId, page)), turns: [], events: [], next_cursor: 0, has_older: false } };
+      if (page && r.method === "GET" && got.status === 200 && !chats.has(at(nodeId, page))) chats.set(at(nodeId, page), { kind: "unplaced", row: { id: page } });
+      if (page && isTheirs(nodeId, page)) return { ...got, body: { session: chats.get(at(nodeId, page))!.row, turns: [], events: [], next_cursor: 0, has_older: false } };
       if (sub === "running") {
         for (const j of list(body.jobs)) if (theirs(j)) turns.add(at(nodeId, j.job_id));
         const ours = (x: unknown) => (Array.isArray(x) ? x.filter((y) => !isObject(y) || !theirs(y)) : x);
@@ -121,7 +171,8 @@ export function withholdReceived(link: NodeLink): NodeLink {
       }
       if (sub === "chats-search" && Array.isArray(body.hits)) {
         const hits = list(body.hits), sure = await Promise.all(hits.map((h) => settle(nodeId, String(h.session_id)).then(() => chats.has(at(nodeId, h.session_id)), () => false)));
-        return { ...got, body: { ...body, hits: hits.filter((h, i) => sure[i] && !theirs(h)) } };
+        // Of a chat that can't be placed only that something was found, for a line that says so.
+        return { ...got, body: { ...body, hits: hits.filter((h, i) => sure[i] && (!theirs(h) || kindAt(nodeId, h.session_id) === "unplaced")).map((h) => (theirs(h) ? { session_id: h.session_id, title: UNKNOWN_TITLE, project: "", at: h.at, snippet: "" } : h)) } };
       }
       return { ...got, body };
     },

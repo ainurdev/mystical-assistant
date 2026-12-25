@@ -118,6 +118,8 @@ export interface TranscriptHit extends ChatRef {
   workspace: string; project: string; title: string; at: Seconds;
   snippet: string;
   turn?: string; seq?: number | null;
+  /** This phone can't tell what the chat is: draw `title` as it is here, and open nothing. */
+  opens?: false;
 }
 
 /** Which chats a search covers. `machine` null: every desktop, every workspace. */

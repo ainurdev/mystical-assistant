@@ -6,6 +6,7 @@
  * for all there is.
  */
 import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
+import { safeHit, safePrompt, withoutRunDetails, type Lists } from "../../../shared/deviceRuns/index.ts";
 import { frameOf } from "../../../shared/eventRows/index.ts";
 import type { Scope, SidebarData, TranscriptHit, TranscriptResult } from "../sidebar/types";
 import { createStore, type Store } from "./store.ts";
@@ -15,8 +16,8 @@ export interface TranscriptSearch extends Store<TranscriptResult | undefined> {
   search(query: string, scope: Scope, data: Pick<SidebarData, "machines" | "chats" | "projects">): Promise<void>;
 }
 
-/** `level`: this phone's level on a desktop, asked there when it isn't known yet. */
-export function createTranscriptSearch(o: { client(nodeId: string): DesktopClient; level(nodeId: string): Promise<string | null> }): TranscriptSearch {
+/** `level`: this phone's level on a desktop, asked there when it isn't known yet. `lists`: what is known of its chats, without which no hit there is placed or opens. */
+export function createTranscriptSearch(o: { client(nodeId: string): DesktopClient; level(nodeId: string): Promise<string | null>; lists: Lists }): TranscriptSearch {
   const store = createStore<TranscriptResult | undefined>(undefined);
   let latest = 0;
   return {
@@ -41,9 +42,12 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
           for (const h of got.value) {
             const workspace = spaceOf(h);
             if (h.nodeId !== m.id || (scope.machine !== null && scope.workspace !== null && workspace !== scope.workspace)) continue;
-            found.set(h.message ? messageKey(h.message) : `${h.nodeId}/${h.chatId}`, {
-              machine: h.nodeId, id: h.chatId, workspace, project: h.project ?? "", title: h.title ?? "Untitled chat", at: h.at ?? 0, snippet: h.snippet,
-              ...(h.message ? { turn: h.message.turnId, seq: h.message.seq } : {}),
+            // Nothing below reads `h` again but for its ids.
+            const s = safeHit(h, o.lists);
+            if (!s) continue;
+            found.set(s.message ? messageKey(s.message) : `${h.nodeId}/${h.chatId}`, {
+              machine: h.nodeId, id: h.chatId, workspace, project: s.project ?? "", title: s.title ?? "Untitled chat", at: s.at ?? 0, snippet: s.snippet,
+              ...(s.message ? { turn: s.message.turnId, seq: s.message.seq } : {}), ...(s.opens ? {} : { opens: false as const }),
             });
           }
         } else missed.push(m.name);
@@ -57,6 +61,8 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
 /** A message with what stands round it in its turn. */
 export interface Found {
   prompt: string;
+  /** Mystical sent the prompt, as with a device run's report. */
+  byMystical: boolean;
   /** What was said in that turn up to the message. `steps`: work between, counted. `other`: added by another agent or by Mystical. */
   parts: { key: string; who: "you" | "agent" | "other"; text: string; hit: boolean; steps: number }[];
   /** The prompt itself is the hit. */
@@ -68,24 +74,26 @@ export async function readMessage(client: DesktopClient, ref: MessageRef): Promi
   if (client.nodeId !== ref.nodeId) return { ok: false, problem: { kind: "invalid", message: "that message is on another desktop" } };
   const got = await client.chat(ref.chatId, pageAt(ref));
   if (!got.ok) return got;
-  if (receivedChat(got.value.session)) return { ok: false, problem: { kind: "invalid", message: "This is a teammate's chat. It is read on the desktop itself." } };
-  const turn = got.value.turns.find((t) => t.id === ref.turnId);
+  const theirs = receivedChat(got.value.session);
+  if (theirs) return { ok: false, problem: { kind: "invalid", message: theirs === "unplaced" ? "This phone can't tell what this chat is. Look at it on the desktop itself." : "This is a teammate's chat. It is read on the desktop itself." } };
+  const row = got.value.turns.find((t) => t.id === ref.turnId);
   const gone = { ok: false as const, problem: { kind: "not_found" as const, message: "that message isn't there" } };
-  if (!turn) return gone;
-  if (ref.seq === null) return { ok: true, value: { prompt: turn.prompt, promptHit: true, parts: [] } };
+  if (!row) return gone;
+  const all = got.value.events.filter((e) => e.turn_id === ref.turnId && (ref.seq === null || e.seq <= ref.seq));
+  const { turn, events } = withoutRunDetails(row, all), { byMystical } = safePrompt(row);
+  if (ref.seq === null) return { ok: true, value: { prompt: turn.prompt, byMystical, promptHit: true, parts: [] } };
   const parts: Found["parts"] = [];
   let steps = 0;
-  for (const e of got.value.events) {
-    if (e.turn_id !== ref.turnId || e.seq > ref.seq) continue;
-    const x = e as { text?: unknown; result?: unknown }, hit = e.seq === ref.seq;
+  for (const e of events as typeof all) {
+    const x = e as { sent_by?: unknown; text?: unknown; result?: unknown }, hit = e.seq === ref.seq;
     const text = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null;
     if (typeof text !== "string" || !text.trim()) { if (e.type === "tool") steps++; continue; }
     // The last thing said comes a second time as the result.
     if (hit && parts.at(-1)?.text.trim() === text.trim()) { parts.at(-1)!.hit = true; continue; }
-    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type !== "steer" ? "agent" : frameOf(text) ? "other" : "you", text, hit, steps });
+    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type !== "steer" ? "agent" : x.sent_by === "mystical:device" || frameOf(text) ? "other" : "you", text, hit, steps });
     steps = 0;
   }
-  return parts.some((p) => p.hit) ? { ok: true, value: { prompt: turn.prompt, promptHit: false, parts } } : gone;
+  return parts.some((p) => p.hit) ? { ok: true, value: { prompt: turn.prompt, byMystical, promptHit: false, parts } } : gone;
 }
 
 /** `text` cut where the words are, for marking them. */

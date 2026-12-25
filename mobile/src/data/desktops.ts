@@ -13,6 +13,7 @@
    `clear` ends an old pairing: its record goes at once, and nothing of that desktop is read or
    started until its drafts are erased. An answer to a question from before is dropped (`era`). */
 import type { Level, Mystical, NodeLink, PairedNode, Problem } from "../../../shared/node/index.ts";
+import type { Contact } from "../../../shared/deviceRuns/index.ts";
 import { tellApart } from "../../../shared/profiles/index.ts";
 import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../../../shared/projects/index.ts";
 import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
@@ -21,7 +22,8 @@ import { createPlaces, nameOf, placeStart, type Places } from "../projects/place
 import type { ButlerPin, ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
 import { aboutLink, chatsOf, troubleOf } from "./rows";
 
-interface Read { machine: Machine; projects: Project[]; chats: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level }
+interface Read { machine: Machine; projects: Project[]; chats: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level; contact: Contact; /** What runs there now, by chat. Null: not read. */ busy: ReadonlySet<string> | null }
+const UNKNOWN: Contact = { desktop: null, problem: null, readAt: null };
 
 /** What a person is asked before a new chat's first message goes out. */
 export interface Question {
@@ -40,6 +42,9 @@ export interface Desktops {
   /** What that desktop last let this phone do. Null: not known yet. */
   level(machine: string): Level | null;
   data(): SidebarData;
+  /** How that desktop answered last, and whether it said that something runs in a chat there. Null: not known. */
+  contact(machine: string): Contact;
+  busy(at: ChatRef): boolean | null;
   /** Whether this phone remembers making that chat, in this pairing. */
   own(at: ChatRef): boolean;
   subscribe(changed: () => void): () => void;
@@ -84,14 +89,15 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
   const set = (id: string, part: Partial<Omit<Read, "machine">> & { machine?: Partial<Machine> }) => {
     const r = reads.get(id);
     if (!r) return;
-    reads.set(id, { level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, butlers: part.butlers ?? r.butlers, own: part.own ?? r.own, machine: { ...r.machine, ...part.machine } });
+    reads.set(id, { contact: part.contact ?? r.contact, busy: part.busy === undefined ? r.busy : part.busy, level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, butlers: part.butlers ?? r.butlers, own: part.own ?? r.own, machine: { ...r.machine, ...part.machine } });
     publish();
   };
 
   /** Only its own word that this phone is off its list empties the lists. Drafts stay until you forget it. */
   function failed(id: string, p: Problem) {
     const { state, trouble } = troubleOf(p);
-    set(id, state === "removed" ? { projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { machine: { state, trouble } });
+    const was = reads.get(id)?.contact ?? UNKNOWN, contact = { ...was, problem: p, ...(state === "removed" ? { desktop: null } : {}) };
+    set(id, state === "removed" ? { contact, busy: null, projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, machine: { state, trouble } });
   }
 
   const sessions = createSessions({
@@ -123,7 +129,9 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     const pins = level === "admin" && o.butlers ? await o.butlers(id, (key) => projects.find((x) => x.id === key)?.workspace ?? "default").catch(() => null) : [];
     if (!here()) return;
     set(id, {
-      level, projects, ...(pins ? { butlers: pins } : {}), ...(chats.ok ? { own: new Set(chats.value.chats.filter((c) => c.madeHere).map((c) => c.id)) } : {}),
+      // A list that wasn't read leaves the age of the last one.
+      contact: { desktop: hello.value, problem: chats.ok ? null : chats.problem.kind === "access" ? chats.problem : null, readAt: chats.ok ? now() : before.contact.readAt, ...(chats.ok && chats.value.stale ? { saved: true } : {}) },
+      busy: chats.ok ? chats.value.busy : null, level, projects, ...(pins ? { butlers: pins } : {}), ...(chats.ok ? { own: new Set(chats.value.chats.filter((c) => c.madeHere).map((c) => c.id)) } : {}),
       // A read that failed at the desktop leaves the last list; one it refuses leaves nothing of it.
       chats: chats.ok ? chatsOf(chats.value.chats, projects, gone, order) : chats.problem.kind === "access" ? [] : before.chats,
       machine: {
@@ -154,7 +162,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     for (const n of paired) {
       const had = reads.get(n.id);
       reads.set(n.id, had ? { ...had, machine: { ...had.machine, via: n.endpoint.transport } }
-        : { projects: [], chats: [], machine: { id: n.id, name: n.name, state: "unknown", via: n.endpoint.transport, workspaces: [] } });
+        : { projects: [], chats: [], contact: UNKNOWN, busy: null, machine: { id: n.id, name: n.name, state: "unknown", via: n.endpoint.transport, workspaces: [] } });
     }
     listed = true;
     publish();
@@ -165,6 +173,8 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     sessions, places, projects: projectsAt,
     level: (id) => reads.get(id)?.level ?? null,
     data: () => seen,
+    contact: (id) => reads.get(id)?.contact ?? UNKNOWN,
+    busy: (at) => reads.get(at.machine)?.busy?.has(at.id) ?? null,
     own: (at) => !!reads.get(at.machine)?.own?.has(at.id),
     subscribe(f) { listeners.add(f); return () => { listeners.delete(f); }; },
     refresh,

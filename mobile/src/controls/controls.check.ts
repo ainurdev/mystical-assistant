@@ -23,7 +23,7 @@ const S = IDS.studio, C = IDS.shortChat;
 
 async function setup(o: Parameters<typeof createDemoWorld>[0] = {}, queueTarget: QueueGuard = () => ({ state: "exact" })) {
   const clock = manualClock(), world = createDemoWorld({ clock, latencyMs: 0, ...o });
-  const app = createMystical(world), controls = createPhoneControls({ app, queueTarget, now: clock.now });
+  const app = createMystical(world), controls = createPhoneControls({ app, queueTarget, now: clock.now, lists: (n) => [...world.desktop(n)["chats"].values()].map((c) => ({ device: null, team: null, ...c.chat })) });
   const d = controls.app.desktop(S);
   await d.connect();
   const row = async (id: string): Promise<Chat> => { const got = await d.chats(); assert.ok(got.ok); return got.value.sessions.find((c) => c.id === id)!; };

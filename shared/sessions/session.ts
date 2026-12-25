@@ -16,11 +16,12 @@
  * A desktop's refusal always wins over the rights worked out here.
  */
 import {
-  checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf,
+  checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
+import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
 import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
@@ -98,6 +99,10 @@ export interface Snapshot {
   /** last_turn: this phone's access doesn't include the chat's history, only its own newest turn. */
   history: "full" | "last_turn";
   rows: Row[];
+  /** The turns that sent a device run or got one's report, as they came, for shared/deviceRuns sentRuns and never to be drawn. `partial`: earlier turns aren't loaded. Null: none. */
+  runs: { turns: readonly TurnRead[]; partial: boolean } | null;
+  /** When the chat was last read, epoch seconds by this phone's clock. */
+  readAt: number | null;
   older: "none" | "more" | "loading";
   turn: TurnView;
   cards: CardView[];
@@ -204,7 +209,8 @@ export function createSession(o: SessionDeps): ChatSession {
   let busy: Snapshot["busy"] = null, held: Snapshot["held"] = null, notice: Notice | null = null;
   let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
   let rows: Row[] = [];
-  const folded = new Map<string, { of: string; rows: Row[] }>();
+  const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null }>();
+  let runs: readonly TurnRead[] = [], readAt: number | null = null;
   let snap: Snapshot | null = null;
   /** Once a teammate's, always: no later read makes it ours. */
   let sealed: Received | null = null, summary: Chat | null = null;
@@ -222,7 +228,7 @@ export function createSession(o: SessionDeps): ChatSession {
     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
     const first = older === "none" ? 0 : turns.find((t) => by.get(t.id)?.some((e) => e.type !== ACTIVITY))?.seq ?? 0; // a late card can join a turn that isn't read yet
     const auto = checkIns(turns);
-    const next: Row[] = [];
+    const next: Row[] = [], sent: TurnRead[] = [];
     for (const t of turns) {
       if (t.seq < first) continue;
       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
@@ -230,19 +236,22 @@ export function createSession(o: SessionDeps): ChatSession {
       const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}/${t.status}/${t.runtime}`;
       let have = folded.get(t.id);
       if (have?.of !== of) {
-        const all = joinActivity(own, now, joinLive), { quiet, events } = auto.has(t.id) ? hush(t, all) : { quiet: false, events: all };
-        folded.set(t.id, have = { of, rows: quiet ? [] : keepSame(have?.rows ?? [], foldTurn(t, events, { live: going })) });
+        // Joined first, since that tells two events apart by words the next step takes out.
+        const all = joinActivity(own, now, joinLive), run = { turn: t, events: all, live: going }, { turn: shown, events: clean } = withoutRunDetails(t, all);
+        const { quiet, events } = auto.has(t.id) ? hush(shown, clean) : { quiet: false, events: clean };
+        folded.set(t.id, have = { of, rows: quiet ? [] : keepSame(have?.rows ?? [], foldTurn(shown, events, { live: going })), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
       }
       next.push(...have.rows);
+      if (have.run) sent.push(have.run);
     }
-    rows = next;
+    rows = next; runs = sent;
   }
 
   function wipe(): void {
     chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = [];
     folded.clear();
     past.clear();
-    rows = [];
+    rows = []; runs = []; readAt = null;
   }
 
   function setCards(jobId: string, run: Pick<Run, "pending">): void {
@@ -253,7 +262,8 @@ export function createSession(o: SessionDeps): ChatSession {
     });
   }
 
-  /** Whether a row says it is a teammate's. Then all but its name goes, a draft too, and stays gone. */
+  /** Whether a row says it is a teammate's. Then all but its name goes, a draft too, and stays gone. One that can't be
+   *  placed may yet turn out to be this person's: it closes the same way, and what is stored of it stays, unseen. */
   function seal(row: Chat): boolean {
     const kind = sealed ?? receivedChat(row);
     if (!kind) return false;
@@ -264,8 +274,7 @@ export function createSession(o: SessionDeps): ChatSession {
     summary = { id, title: titleOf(row), project: kind === "team" ? project : "", updated, archived, origin, ...(mirror ? { mirror } : {}) };
     choice = null; toldWho = null; modeRead = false; modeFailed = false; held = null; notice = null;
     draft = { text: "", key: o.newKey() };
-    shelf.putDraft(chatId, null);
-    shelf.dropOwn(chatId);
+    if (kind !== "unplaced") { shelf.putDraft(chatId, null); shelf.dropOwn(chatId); }
     return true;
   }
   if (o.received) seal(o.received);
@@ -297,6 +306,7 @@ export function createSession(o: SessionDeps): ChatSession {
     if (g !== gen) return;
     if (got) return lost(got, g, tries);
     setLink("online");
+    readAt = clock.now() / 1000;
     draw();
     changed();
     if (draft.unsure && !busy) await settleDraft();
@@ -484,6 +494,7 @@ export function createSession(o: SessionDeps): ChatSession {
         const mark = () => [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key + explainMark(c.ref.card)).join()].join("|"), was = mark();
         adopt(jobId, run, fresh);
         if (was === mark()) return;
+        readAt = clock.now() / 1000;
         draw();
         changed();
       },
@@ -531,8 +542,9 @@ export function createSession(o: SessionDeps): ChatSession {
       if (access === "drive" && rowOf(got.value) !== rowThen) return load(true); // its mode or profile was changed there
       const before = `${cursor}/${turns.length}/${turn.state}/${chat?.title}/${chat?.permission_mode}`;
       take(got.value);
+      readAt = clock.now() / 1000;
       if (access !== "drive") turn = newest ? { ...IDLE, id: newest.id, state: newest.status === "running" ? "live" : "ended", started: newest.started } : IDLE;
-      if (before === `${cursor}/${turns.length}/${turn.state}/${chat?.title}/${chat?.permission_mode}`) continue;
+      if (before === `${cursor}/${turns.length}/${turn.state}/${chat?.title}/${chat?.permission_mode}`) { if (runs.length) changed(); continue; }
       draw();
       changed();
     }
@@ -545,7 +557,7 @@ export function createSession(o: SessionDeps): ChatSession {
   function ready(): boolean {
     if (busy || closed) return false;
     if (link !== "online") say("warn", `Not connected to ${desktop?.info.name ?? "the desktop"}. Nothing was sent.`);
-    else if (sealed) say("warn", RECEIVED_REFUSAL);
+    else if (sealed) say("warn", sealed === "unplaced" ? UNPLACED_REFUSAL : RECEIVED_REFUSAL);
     else if (access !== "drive") say("warn", "This phone may only read this chat.");
     else return true;
     changed();
@@ -843,7 +855,7 @@ export function createSession(o: SessionDeps): ChatSession {
       nodeId: client.nodeId, chatId, link, problem, desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
-      rows, older, turn, cards, draft, busy, held, notice,
+      rows, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, cards, draft, busy, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },

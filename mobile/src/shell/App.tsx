@@ -28,7 +28,7 @@ import { ChatBody, Markdown, SessionDetail, SessionsProvider, useChatSession, ty
 import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
-import { ButlerLine, ButlerShell, DocsTab, FoundMessage, ProjectTab, SessionTab, WithReports, WorktreeNote } from "./Chat";
+import { ButlerLine, ButlerShell, DocsTab, FoundMessage, Hosted, ProjectTab, SentLine, SessionTab, WithReports, WorktreeNote } from "./Chat";
 import { confirmStart } from "./confirm";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
@@ -58,12 +58,12 @@ function WithBackground({ client, desktop, chatId, children }: { client: Backgro
 export function createApp({ node, storage, picker, tools }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
-  const pins = pinWorktrees(withholdReceived(quietLink(node.link)), storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
+  const placed = withholdReceived(quietLink(node.link)), pins = pinWorktrees(placed, storage), link = ruleless(pins.link), base = createMystical({ link, pairing: node.pairing });
   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
   const whole = createMystical({ link: pins.link, pairing: node.pairing });
   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
   const reports = createReports({ link }), reviews = new Map<string, ProfilesClient>();
-  const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), chatThere: (id, chat) => profilesOn(id).chat(chat) });
+  const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), lists: placed.rows, chatThere: (id, chat) => profilesOn(id).chat(chat) });
   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
   const profilesOn = (id: string): ProfilesClient => {
     let c = reviews.get(id);
@@ -102,6 +102,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   const fresh = (id: string | null) => {
+    placed.forget(id);
     copyMove.clear(id);
     reports.forget(id);
     void manage.clear(id);
@@ -146,7 +147,8 @@ export function createApp({ node, storage, picker, tools }: Parts) {
     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
     const extras = useMemo<ChatExtras>(() => {
       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
-      return { ...own, events: EVENTS, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
+      return { ...own, events: EVENTS, above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
+        hosted: (now) => <Hosted desktops={desktops} lists={placed.rows} now={now} />, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
     }, []);
     const [pulled, setPulled] = useState(false);
 

@@ -1,17 +1,20 @@
 /* What the app adds round an open chat: a message a search led to, where the chat works, and the
    Project tab. Each reads the open chat itself, so it can't speak for another one. */
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { View } from "react-native";
 import { butlerOf, isButlerRow } from "../../../shared/butler/index.ts";
 import { ButlerStrip, useButlerTabs } from "../butler";
 import { ChatReports, gateOf, type RenderText, type Reports } from "../chatReports";
-import { MessageSheet, targetOf, useStore, type PhoneControls } from "../controls";
+import { MessageSheet, targetOf, useStore, type PhoneControls, type QueueView } from "../controls";
+import type { Desktops } from "../data/desktops";
+import { HostedRun, SentRuns } from "../deviceRuns";
 import { ProjectDocs } from "../projectDocs";
 import { ProjectDetail } from "../projects";
 import { draftInto } from "./docs";
 import { useChatSession } from "../sessions";
 import { DETAIL_TABS, SidebarShell, Txt, useLook, type ChatContext, type SidebarShellProps } from "../sidebar";
 import { createStore } from "../controls/store.ts";
+import { hostedEntry, sentRuns, type Lists } from "../../../shared/deviceRuns/index.ts";
 import type { DocsBook } from "../../../shared/projectDocs/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
 import type { PlacedChat, Pin, Pins } from "../../../shared/projects/index.ts";
@@ -20,6 +23,8 @@ import type { Level } from "../../../shared/node/index.ts";
 
 /** No chat is open. */
 const NO_ROW: ReturnType<PhoneControls["rowOf"]> = createStore(null);
+
+const NO_QUEUE = createStore<QueueView | null>(null);
 
 /** The shell, with the Butler tab where the open chat is one. Under <ButlersProvider>. */
 export function ButlerShell({ controls, details = DETAIL_TABS, ...p }: SidebarShellProps & { controls: PhoneControls }) {
@@ -45,6 +50,20 @@ export function WithReports({ reports, at, desktop, renderText, children }: { re
   const open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null;
   const gate = !now || now.received || now.access === "received" ? null : gateOf({ access: now.access, level: now.desktop?.rights.level, chat: now.chat as PlacedChat | null });
   return <ChatReports reports={reports} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} gate={gate} renderText={renderText}>{children}</ChatReports>;
+}
+
+/** A teammate's device run, from what the app has already read of its row. It asks for nothing. */
+export function Hosted({ desktops, lists, now }: { desktops: Desktops; lists: Lists; now: Snapshot }) {
+  const { nodeId, chatId } = now, data = useSyncExternalStore(desktops.subscribe, desktops.data);
+  const row = lists(nodeId)?.find((r) => (r as { id?: unknown }).id === chatId), name = data.machines.find((m) => m.id === nodeId)?.name ?? "That desktop";
+  return <HostedRun machine={{ id: nodeId, name }} run={hostedEntry(nodeId, row)?.run ?? null} contact={desktops.contact(nodeId)} busy={desktops.busy({ machine: nodeId, id: chatId })} />;
+}
+
+/** Over the composer: the device runs this chat asked for, and what waits in its queue of them. */
+export function SentLine({ controls, now, desktop }: { controls: PhoneControls; now: Snapshot; desktop: string }) {
+  const { nodeId, chatId, runs, chat } = now, queue = useStore(chat && now.access === "drive" ? controls.queue(nodeId, chat) : NO_QUEUE), items = queue?.list?.items;
+  const all = useMemo(() => (runs || items?.length ? sentRuns({ nodeId, chatId }, runs?.turns ?? [], { queue: items ?? [], partial: runs?.partial ?? false }) : null), [nodeId, chatId, runs, items]);
+  return <SentRuns machine={{ id: nodeId, name: desktop }} chatId={chatId} runs={all} problem={now.problem} readAt={now.readAt} />;
 }
 
 /** What the phone knows of the folder. For a chat it was never told of, such as one just made, the desktop is asked once. */
@@ -74,7 +93,7 @@ export function WorktreeNote({ pins, now, desktop }: { pins: Pins; now: Snapshot
 
 export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { at: ChatContext; client: ProjectsClient; level: Level | null; pins: Pins; workspace?: string; onNewChat: (c: Checkout) => void }) {
   const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
-  if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>This chat is a teammate's. It belongs to none of your projects.</Txt>;
+  if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>{open.now.received === "unplaced" ? "This phone can't tell what this chat is, so it shows no project for it." : "This chat is a teammate's. It belongs to none of your projects."}</Txt>;
   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
   return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} />;
 }

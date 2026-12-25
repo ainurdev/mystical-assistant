@@ -24,6 +24,7 @@ export function sayProblem(p: Problem, desktop: string): string {
 
 /** In place of a teammate's chat, which this app doesn't show. */
 export function receivedWords(kind: Received, desktop: string): string {
+  if (kind === "unplaced") return `${desktop} doesn't say what this chat is, so it stays closed here and nothing in it is shown. It may be a teammate's. Look at it on ${desktop}.`;
   return kind === "team" ? `A teammate sent this chat, so it is read only and nothing in it is shown here. Read it on ${desktop}. To work on it, use Continue here there: that makes a chat of your own.`
     : `This is a teammate's run on ${desktop}. It is read only, and it can hold their code and settings, so nothing in it is shown here. Read it on ${desktop}.`;
 }

@@ -112,15 +112,16 @@ export type Item =
   | { t: "head"; key: string; label: string; count: number }
   | { t: "project"; key: string; project: Project; machine?: Machine; shut: boolean; count: number; lanes: ShownLane[] }
   | { t: "chat"; key: string; chat: Chat; project: Project; machine?: Machine; lane: ShownLane;
-      dot: boolean; named: boolean; inset: boolean; said?: string; target?: Target }
+      dot: boolean; named: boolean; inset: boolean; said?: string; target?: Target;
+      /** It can't be told what it is, so a tap does nothing. */ dead?: true }
   /** This desktop lets the phone list only the chats it started. */
   | { t: "limit"; key: string; machine: Machine };
 
-/** Chats of teammates belong to none of your projects: their rows name "", and nothing starts there. */
+/** Chats of teammates, and those this phone can't place, belong to none of your projects: their rows name "", and nothing starts there. */
 export const NO_PROJECT = "";
 /** A project the list doesn't have, so a chat's row can still name it. */
 const stray = (machine: string, workspace: string, id: string): Project =>
-  ({ machine, workspace, id, name: id === NO_PROJECT ? "From teammates" : id.split("/").filter(Boolean).pop() ?? id });
+  ({ machine, workspace, id, name: id === NO_PROJECT ? "Read only here" : id.split("/").filter(Boolean).pop() ?? id });
 
 interface Group { key: string; machine: string; workspace: string; up: boolean; has: (x: { machine: string; workspace: string }) => boolean }
 
@@ -194,8 +195,8 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
       if (said.size) {
         items.push({ t: "head", key: `said:${g.key}`, label: "Said in a chat", count: said.size });
         for (const h of [...said.values()].reverse()) {
-          const chat = known.get(chatKey(h)) ?? { ...h, lane: "idle" as const };
-          items.push(row(chat, { said: h.snippet, target: h.turn ? { turn: h.turn, seq: h.seq ?? null, q: find.trim() } : undefined }));
+          const dead = h.opens === false, chat = (dead ? undefined : known.get(chatKey(h))) ?? { ...h, lane: "idle" as const };
+          items.push(row(chat, { ...(dead ? { dead } : {}), said: h.snippet, target: h.turn ? { turn: h.turn, seq: h.seq ?? null, q: find.trim() } : undefined }));
         }
       }
       return items;

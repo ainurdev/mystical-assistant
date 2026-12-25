@@ -9,6 +9,7 @@ import { helperCard, type HelperCard } from "../../../shared/node/index.ts";
 import { asking, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { fade, mix } from "../../../shared/themes";
 import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words } from "../cardDetails";
+import { SendRunNote } from "../deviceRuns";
 import { Button, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import { TAP } from "./glyph";
 import { Markdown } from "./Markdown";
@@ -141,6 +142,8 @@ function Permission({ view, session, now, desktop, count, folded, words, tall, o
       )}>
       <Txt size={16} w="700" color={c.txb} lead={1.35}>{helpers ? "Start helpers?" : d.title}</Txt>
       {helpers ? <Helpers card={helpers} desktop={desktop} /> : <DetailsBody parts={d} card={view.ref.card} asked={a} prose={(text) => <Markdown text={text} />} />}
+      {/* In the part that has to be scrolled through before a yes. */}
+      <SendRunNote card={view.ref.card} desktop={desktop} />
     </Shell>
   );
 }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { TextInput, View } from "react-native";
 import type { Chat, QueueItem } from "../../../shared/node/index.ts";
+import { withoutReport } from "../../../shared/deviceRuns/index.ts";
 import { sayMode } from "../../../shared/sessions/index.ts";
 import { Button, Icon, Label, Tap, Txt, useLook } from "../sidebar";
 import { LinkRow, Note, Sheet, TAP, useStore } from "./parts";
@@ -111,17 +112,19 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
   };
 
   const row = (i: QueueItem, at: number, first: boolean) => {
+    // `i` is what is acted on. What came back from a device run is only told of, and not to be edited here: the editor would show it.
+    const drawn = withoutReport(i), report = drawn !== i;
     if (edit?.item.id === i.id) return editor(edit);
     const isOpen = shown === i.id, place = i.status === "queued" ? `${at + 1}` : "";
     const below = waiting[at + 1];
     const sub = [
-      i.status === "running" ? "Running now" : i.status === "failed" ? (i.error ? `Didn't finish: ${i.error}` : "Didn't finish") : i.status === "done" ? "Done" : "",
+      i.status === "running" ? "Running now" : i.status === "failed" ? (drawn.error ? `Didn't finish: ${drawn.error}` : "Didn't finish") : i.status === "done" ? "Done" : "",
       i.files ? `with ${plural(i.files, "file")}` : "", i.automatic ? "queued by Mystical" : "",
     ].filter(Boolean).join(", ");
-    const words = i.label ?? i.text;
+    const words = drawn.label ?? drawn.text;
     const canUp = i.status === "queued" && at > 0 && takes(i, "reorder"), canDown = i.status === "queued" && !!below && takes(below, "reorder");
     const removes = takes(i, "remove") && (i.status === "queued" || i.automatic === false);
-    const any = takes(i, "rewrite") || takes(i, "steer") || removes || takes(i, "cancel") || takes(i, "retry") || takes(i, "move") || canUp || canDown;
+    const any = (takes(i, "rewrite") && !report) || takes(i, "steer") || removes || takes(i, "cancel") || takes(i, "retry") || takes(i, "move") || canUp || canDown;
     return (
       <View key={i.id} style={{ borderTopWidth: first ? 0 : 1, borderTopColor: c.line }}>
         <Tap label={[place && `Number ${place}`, words, sub].filter(Boolean).join(", ")} hint={any ? "Shows what you can do with it" : undefined} state={{ expanded: isOpen, busy: now.busy === i.id }}
@@ -137,7 +140,7 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
         {isOpen && (sure?.id === i.id ? second(i, sure) : any ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
             {takes(i, "steer") && <Button label={live ? "Add to the work now" : "Send now"} disabled={held} onPress={() => void queue.sendNow(i)} />}
-            {takes(i, "rewrite") && <Button label="Edit" disabled={stuck || !!edit} onPress={() => { queue.dismiss(); setEdit({ item: i, text: i.text, changed: false }); }} />}
+            {takes(i, "rewrite") && !report && <Button label="Edit" disabled={stuck || !!edit} onPress={() => { queue.dismiss(); setEdit({ item: i, text: i.text, changed: false }); }} />}
             {takes(i, "bump") && at > 1 && <Button label="Make it the first" disabled={stuck} onPress={() => void queue.first(i)} />}
             {canUp && <Button label="Move up" disabled={stuck} onPress={() => void queue.move(i, "up")} />}
             {canDown && <Button label="Move down" disabled={stuck} onPress={() => void queue.move(i, "down")} />}

@@ -290,12 +290,12 @@ test("only the desktop's own word erases a pairing; the address changes only whe
   assert.equal((await why(attic)).kind, "address");
 });
 
-test("the mock's levels are routes.json, and shared/node needs nothing from here", () => {
+test("the mock's levels are routes.json, and shared/node needs nothing from here, and of the rest only what tells whose chat a row is", () => {
   const { routes } = JSON.parse(readFileSync(new URL("./routes.json", import.meta.url), "utf8")) as { routes: { method: string; path: string; level: string }[] };
   for (const r of routes) assert.equal(levelFor(r.method, r.path.replace("{id}", "0123abcd")), r.level, r.path);
   assert.equal(levelFor("GET", "files/read"), null);
   const dir = new URL("../shared/node/", import.meta.url);
   for (const f of readdirSync(dir)) {
-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export)[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$/, f);
+    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export)[^;]*? from "([^"]+)"/gm)) if (f !== "received.ts" || from !== "../deviceRuns/guard.ts") assert.match(from ?? "", /^\.\/[a-z]+\.ts$/, f);
   }
 });

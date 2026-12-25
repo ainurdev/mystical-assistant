@@ -399,13 +399,15 @@ test("C12 unsent words and staged files outlive archive and reopen; a file in do
 test("C13 nothing else a reply carries is shown or logged", async (t) => {
   const secret = "PRIVATE-RULE", out: unknown[] = [], logs = (["log", "warn", "error", "info", "debug"] as const).map((k) => t.mock.method(console, k, () => {}));
   const { there, studio, desk } = demo();
-  const fields = { chat_config: secret, disabled_tools: secret, fallback_policy: secret, handoff: secret, note: secret, team: { note: secret } };
+  const fields = { chat_config: secret, disabled_tools: secret, fallback_policy: secret, handoff: secret, note: secret };
+  /** `team` stands on every row too, and is null but on a chat a teammate sent. */
+  const more = (r: { origin?: unknown }) => ({ ...r, ...fields, device: null, team: String(r.origin).startsWith("team:") ? { note: secret } : null });
   /** On every row and page, as a desktop sends them, and in the words of a refused write. */
   const inner = desk.handle.bind(desk);
   desk.handle = (from, method, path, sent) => {
     const got = inner(from, method, path, sent), b = got.body as Record<string, any>;
     if (got.status !== 200) return { status: got.status, body: { ...b, ...(method === "POST" ? { error: secret } : {}) } };
-    return { status: 200, body: { ...b, ...(b.session ? { session: { ...b.session, ...fields } } : {}), ...(Array.isArray(b.sessions) ? { sessions: b.sessions.map((r: object) => ({ ...r, ...fields })) } : {}) } };
+    return { status: 200, body: { ...b, ...(b.session ? { session: more(b.session) } : {}), ...(Array.isArray(b.sessions) ? { sessions: b.sessions.map(more) } : {}) } };
   };
   out.push(await studio.look(CHAT));
   const r = val(await studio.review(CHAT, DONE));

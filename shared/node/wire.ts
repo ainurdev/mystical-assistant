@@ -42,6 +42,9 @@ export interface Chat {
   project: string;
   /** Who made it: "dashboard", "vscode", "node:<device id>", … */
   origin?: string | null;
+  /** A list's row and a brief say both of every chat, null of an ordinary one. Read by shared/deviceRuns only. */
+  device?: unknown;
+  team?: unknown;
   /** Another machine's chat, only copied here. This desktop won't let a device drive it. */
   mirror?: { node: string; origin?: string | null; project?: string };
   /** The machine its turns run on, when that isn't this desktop. In a ChatPage it is the stored JSON text, whose `id` is "" for a chat that came back. */
@@ -77,6 +80,8 @@ export interface Turn {
   sent_by?: string | null;
   /** What ran it: null for Claude on its default login, "claude:1", "acp:codex". Left out by a row this phone made itself. */
   runtime?: string | null;
+  /** Why it failed, with status "error" only. For endingOf() of shared/turnOutcomes: `detail` can be an exception's own text, so it is never shown. */
+  outcome?: { code?: string; label?: string; detail?: string; agent?: string } | null;
   /** Paths on the desktop of the files sent with the prompt. Kept there about a week. */
   attachments?: string[];
   /** The outline, on a read with `tail` only. */

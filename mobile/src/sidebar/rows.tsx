@@ -22,7 +22,7 @@ export const ChatRow = memo(function ChatRow({ item, age, open, machines, showPr
   const { chat, project, machine, lane } = item, named = item.named && showProject;
   const quiet = open ? c.txm : c.txd;
   return (
-    <Tap role="button" state={{ selected: open }}
+    <Tap role="button" state={{ selected: open }} disabled={item.dead}
       label={spoken([chat.title, laneSays(lane), chat.ended && `the last turn ${chat.ended === "failed" ? "failed" : "was stopped"}`,
         machine && `on ${machine.name}${machine.state === "online" ? "" : ", not answering"}`, `project ${project.name}`,
         chat.branch && `branch ${chat.branch}`, chat.starred && "starred", spokenAge(age), item.said && `says: ${item.said}`])}

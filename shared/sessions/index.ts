@@ -12,6 +12,7 @@
  * folder imports a mock, React or a platform API.
  */
 import { madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
+import { hostedEntry } from "../deviceRuns/index.ts";
 import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
 import { createSession, type ChatSession, type Clock, type LinkState } from "./session.ts";
 import { openShelf, pruneShelves, type KeyValue, type Shelf } from "./shelf.ts";
@@ -61,6 +62,8 @@ export interface ChatList {
   lists: "all" | "own";
   /** The desktop is still building its list. Ask again soon. */
   stale: boolean;
+  /** The chats it says something runs in. Null: not read. */
+  busy: ReadonlySet<string> | null;
 }
 export interface StartInput {
   nodeId: string; project: string; text: string;
@@ -113,7 +116,7 @@ export function createSessions(o: SessionsOptions): Sessions {
   const { app, storage } = o, clock = o.clock ?? realClock, newKey = o.newKey ?? randomKey;
   const open = new Map<string, { session: ChatSession; users: number }>();
   const shelves = new Map<string, Promise<Shelf>>();
-  /** Teammates' chats as a list named them, so that opening one is never a guess. */
+  /** Teammates' chats, and those that can't be placed, as a list named them, so that opening one is never a guess. */
   const theirs = new Map<string, Chat>();
   const at = (nodeId: string, chatId: string) => `${nodeId}/${chatId}`;
   let away = false, first: Promise<string> | null = null;
@@ -144,18 +147,19 @@ export function createSessions(o: SessionsOptions): Sessions {
   }
 
   const listed = (nodeId: string, deviceId: string, rights: Rights, shelf: Shelf, c: Chat & { workspace?: unknown }, lane: ListedChat["lane"]): ListedChat => {
-    const kind = receivedChat(c), hosted = kind === "device_run";
+    const kind = receivedChat(c), closed = kind === "device_run" || kind === "unplaced";
     if (kind) {
       theirs.set(at(nodeId, c.id), c);
-      shelf.putDraft(c.id, null);
-      shelf.dropOwn(c.id);
+      if (kind !== "unplaced") { shelf.putDraft(c.id, null); shelf.dropOwn(c.id); }
       if (lane === "ask") lane = "work"; // a card there is the desktop's to answer
-    }
+    } else theirs.delete(at(nodeId, c.id));
+    // What run it is, is for full access only.
+    const run = kind === "device_run" && rights.level === "admin" ? hostedEntry(nodeId, c) : null;
     return {
-    ...(shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
+    ...(!kind && shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
     ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
     ...(!kind && taskOf(c) ? { task: taskOf(c)! } : {}),
-    nodeId, id: c.id, title: titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !hosted ? { branch: c.branch } : {}),
+    nodeId, id: c.id, title: run?.title ?? titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !closed ? { branch: c.branch } : {}),
     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
     };
@@ -181,14 +185,14 @@ export function createSessions(o: SessionsOptions): Sessions {
       if (!who.ok) return who;
       const { rights } = who.value;
       if (!rights.readChats) {
-        return { ok: true, value: { rights, lists: "own", stale: false, chats: shelf.ownChats().map((c) =>
+        return { ok: true, value: { rights, lists: "own", stale: false, busy: null, chats: shelf.ownChats().map((c) =>
           listed(nodeId, deviceId, rights, shelf, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
       }
       const [got, running] = await Promise.all([client.chats(), rights.seeRunning ? client.running() : null]);
       if (!got.ok) return got;
       const states = running?.ok ? running.value.status : null; // the list is worth showing without its badges
       const lane = (id: string): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, id); const s = states[id]?.state; return s === undefined ? "idle" : LANES[s]; };
-      return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale,
+      return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale, busy: states && new Set(Object.keys(states)),
         chats: got.value.sessions.filter((c) => !c.archived).map((c) => listed(nodeId, deviceId, rights, shelf, c, lane(c.id))) } };
     },
     async start({ nodeId, project, text, shownMode, confirm, make: given }) {

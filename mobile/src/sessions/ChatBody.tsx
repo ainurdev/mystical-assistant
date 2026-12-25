@@ -26,6 +26,10 @@ export interface ChatExtras {
   options?: (now: Snapshot, session: ChatSession) => ReactNode;
   /** One write to the desktop's queue. The session guards it: see ChatSession.queue. */
   queue?: QueuePut;
+  /** A line of its own over the composer, about the chat. */
+  above?: (now: Snapshot) => ReactNode;
+  /** In the chat's place, when it is a teammate's device run. */
+  hosted?: (now: Snapshot) => ReactNode;
 }
 /** `project` and `title` are empty where only the id is known: a helper's chat, opened from a record of it. */
 export interface OpenedChat { nodeId: string; chatId: string; project: string; title: string }
@@ -177,6 +181,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
     session.dismissHeld();
     onOpenChat?.({ nodeId, chatId: got.chatId, project: now.chat.project, title: text.split("\n")[0]?.slice(0, 80) ?? "" });
   };
+  if (now.received === "device_run" && extras?.hosted) return <View testID="chat" style={{ flex: 1 }}>{extras.hosted(now)}</View>;
   if (now.received) {
     return (
       <View testID="chat" style={{ flex: 1, justifyContent: "flex-end" }}>
@@ -198,6 +203,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
       <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} />
       {activity.gone && !stuck && now.link === "online" && <ActivityGone onRead={() => void session.open()} />}
       <Line now={now} session={session} desktop={desktop} />
+      {!now.cards.length && !keys && extras?.above?.(now)}
       {now.access === "read" || now.access === "mirror" || now.access === "none" ? <ReadOnly now={now} desktop={desktop} bottom={bottom} /> : (
         <>
           {!!trouble && !!now.held && <Txt size={13.5} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{trouble}</Txt>}
