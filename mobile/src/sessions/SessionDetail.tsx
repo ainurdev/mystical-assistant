@@ -17,7 +17,7 @@ const LINK: Record<Snapshot["link"], string> = { opening: "Connecting", online: 
 const AGENTS: Record<string, string> = { claude: "Claude", codex: "Codex" };
 const sayAgent = ({ agent, account }: { agent: string; account: string }) => (agent ? `${AGENTS[agent] ?? agent}. ${loginName(agent, account)}` : "Not named");
 
-export function SessionDetail({ nodeId, chatId, machineName, children }: { nodeId: string; chatId: string; machineName?: string; /** What other parts of the app offer for this chat. Not there for a teammate's, or one not known yet. */ children?: ReactNode }) {
+export function SessionDetail({ nodeId, chatId, machineName, above, children }: { nodeId: string; chatId: string; machineName?: string; /** What can be done to this chat, first. Under the same rule as `children`, and it scrolls along: at large text it is longer than the screen. */ above?: ReactNode; /** What other parts of the app offer for this chat. Not there for a teammate's, or one not known yet. */ children?: ReactNode }) {
   const { c } = useLook();
   const at = useChatSession(nodeId, chatId);
   if (!at.session) return null;
@@ -30,8 +30,10 @@ export function SessionDetail({ nodeId, chatId, machineName, children }: { nodeI
     ["This phone, in this chat", ACCESS[now.access]], [`This phone, on ${name}`, now.desktop ? LEVEL[now.desktop.rights.level] : "Not known yet"],
     ...(now.madeHere ? [["Started", `On this phone. ${name} doesn't notify you about it, and doesn't carry it on after a restart.`] as [string, string]] : []),
   ];
+  const ours = !now.received && ["drive", "read", "mirror"].includes(now.access);
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28 }}>
+      {above && ours && <View style={{ paddingTop: 14 }}>{above}</View>}
       <Label>This session</Label>
       <Group>
         {rows.map(([k, v], i) => (
@@ -41,7 +43,7 @@ export function SessionDetail({ nodeId, chatId, machineName, children }: { nodeI
         ))}
       </Group>
       <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{now.received ? receivedWords(now.received, name) : `The agent works on ${name} with that computer's rights, not on this phone.`}</Txt>
-      {children && !now.received && ["drive", "read", "mirror"].includes(now.access) && <View style={{ gap: 8, paddingTop: 14, alignItems: "flex-start" }}>{children}</View>}
+      {children && ours && <View style={{ gap: 8, paddingTop: 14, alignItems: "flex-start" }}>{children}</View>}
     </ScrollView>
   );
 }

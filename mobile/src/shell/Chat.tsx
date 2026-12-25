@@ -1,7 +1,6 @@
 /* What the app adds round an open chat: a message a search led to, where the chat works, and the
    Project tab. Each reads the open chat itself, so it can't speak for another one. */
 import { useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
-import { View } from "react-native";
 import { butlerOf, isButlerRow } from "../../../shared/butler/index.ts";
 import { ButlerStrip, useButlerTabs } from "../butler";
 import { ChatReports, gateOf, type RenderText, type Reports } from "../chatReports";
@@ -96,12 +95,6 @@ export function ProjectTab({ at, client, level, pins, workspace, onNewChat }: { 
   if (open.session && open.now.received) return <Txt color={c.txm} style={{ padding: 16 }}>{open.now.received === "unplaced" ? "This phone can't tell what this chat is, so it shows no project for it." : "This chat is a teammate's. It belongs to none of your projects."}</Txt>;
   if (!at.machine || !at.project || !level) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
   return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} />;
-}
-
-/** The Session tab, with what can be done to the chat above it. A teammate's chat, or one not known yet, has nothing to press. */
-export function SessionTab({ at, above, of }: { at: ChatContext; above: ReactNode; of: ReactNode }) {
-  const open = useChatSession(at.ref.machine, at.ref.id), ours = !!open.session && !open.now.received && ["drive", "read", "mirror"].includes(open.now.access);
-  return <View style={{ flex: 1 }}>{ours && <View style={{ paddingHorizontal: 14, paddingTop: 14 }}>{above}</View>}<View style={{ flex: 1 }}>{of}</View></View>;
 }
 
 /** The docs of the chat's project. `on` false takes the panel away at once, and with it the visit: it is never kept out of sight. */
