@@ -1,0 +1,1692 @@
+{
+ "answers": [
+  {
+   "body": {
+    "default": null,
+    "profiles": [],
+    "project_defaults": {},
+    "providers": [
+     {
+      "id": "claude",
+      "label": "Claude"
+     }
+    ]
+   },
+   "level": "run",
+   "method": "GET",
+   "name": "no profiles",
+   "path": "/node/api/profiles",
+   "status": 200
+  },
+  {
+   "body": {
+    "session": {
+     "account": "",
+     "agent": "claude",
+     "archived": 0,
+     "asked": null,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "id": "00000000000000000000000000000000",
+     "job": null,
+     "lifecycle": null,
+     "missing": false,
+     "model": null,
+     "node": "",
+     "origin": "node:00000000000000000000000000000001",
+     "overrides": [],
+     "permission_mode": "bypassPermissions",
+     "profile_id": null,
+     "project": "/shop",
+     "slot": 1,
+     "spun_from": null,
+     "style": null,
+     "takes_style": false,
+     "team": null,
+     "title": null,
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "run",
+   "method": "POST",
+   "name": "a new chat without a profile",
+   "path": "/node/api/sessions",
+   "sent": {
+    "project": "/shop"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "this device's access (work) doesn't include that"
+   },
+   "level": "work",
+   "method": "POST",
+   "name": "made below admin",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "create",
+    "mode": "default",
+    "name": "Careful"
+   },
+   "status": 403
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile": {
+     "account": "",
+     "agent": "claude",
+     "effort": "",
+     "id": "p_00000002",
+     "mode": "default",
+     "model": "claude-haiku-5-5",
+     "name": "Careful",
+     "style": "",
+     "tools": null
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "the first profile",
+   "path": "/node/api/profiles",
+   "sent": {
+    "account": "",
+    "action": "create",
+    "agent": "claude",
+    "effort": "",
+    "mode": "default",
+    "model": "claude-haiku-5-5",
+    "name": "Careful"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "default": "p_00000002",
+    "profiles": [
+     {
+      "account": "",
+      "agent": "claude",
+      "effort": "",
+      "id": "p_00000002",
+      "mode": "default",
+      "model": "claude-haiku-5-5",
+      "name": "Careful",
+      "style": "",
+      "tools": null
+     }
+    ],
+    "project_defaults": {},
+    "providers": [
+     {
+      "id": "claude",
+      "label": "Claude"
+     }
+    ]
+   },
+   "level": "run",
+   "method": "GET",
+   "name": "the first is the default",
+   "path": "/node/api/profiles",
+   "status": 200
+  },
+  {
+   "body": {
+    "session": {
+     "account": "",
+     "agent": "claude",
+     "archived": 0,
+     "asked": null,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "id": "00000000000000000000000000000003",
+     "job": null,
+     "lifecycle": null,
+     "missing": false,
+     "model": "claude-haiku-5-5",
+     "node": "",
+     "origin": "node:00000000000000000000000000000001",
+     "overrides": [],
+     "permission_mode": "default",
+     "profile_id": "p_00000002",
+     "project": "/shop",
+     "slot": 1,
+     "spun_from": null,
+     "style": null,
+     "takes_style": false,
+     "team": null,
+     "title": null,
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "run",
+   "method": "POST",
+   "name": "a new chat on that default",
+   "path": "/node/api/sessions",
+   "sent": {
+    "project": "/shop"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile": {
+     "account": "",
+     "agent": "claude",
+     "effort": "",
+     "id": "p_00000004",
+     "mode": "",
+     "model": "",
+     "name": "Plain",
+     "style": "",
+     "tools": null
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "one without a mode",
+   "path": "/node/api/profiles",
+   "sent": {
+    "account": "",
+    "action": "create",
+    "agent": "claude",
+    "effort": "",
+    "mode": "",
+    "model": "",
+    "name": "Plain"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile": {
+     "account": "",
+     "agent": "codex",
+     "effort": "",
+     "id": "p_00000005",
+     "mode": "ask",
+     "model": "",
+     "name": "Codex",
+     "style": "",
+     "tools": null
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "one for Codex",
+   "path": "/node/api/profiles",
+   "sent": {
+    "account": "",
+    "action": "create",
+    "agent": "codex",
+    "effort": "",
+    "mode": "ask",
+    "model": "",
+    "name": "Codex"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "a profile named 'Careful' already exists"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a name that is taken",
+   "path": "/node/api/profiles",
+   "sent": {
+    "account": "",
+    "action": "create",
+    "agent": "claude",
+    "effort": "",
+    "mode": "default",
+    "model": "",
+    "name": "Careful"
+   },
+   "status": 400
+  },
+  {
+   "body": {
+    "error": "name must be 1-32 characters"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "no name",
+   "path": "/node/api/profiles",
+   "sent": {
+    "account": "",
+    "action": "create",
+    "agent": "claude",
+    "effort": "",
+    "mode": "default",
+    "model": "",
+    "name": " "
+   },
+   "status": 400
+  },
+  {
+   "body": {
+    "error": "no usable Claude account in slot '7'"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a login nobody has",
+   "path": "/node/api/profiles",
+   "sent": {
+    "account": "7",
+    "action": "create",
+    "agent": "claude",
+    "effort": "",
+    "mode": "default",
+    "model": "",
+    "name": "Elsewhere"
+   },
+   "status": 400
+  },
+  {
+   "body": {
+    "error": "unknown permission mode 'sometimes'"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a mode nobody has",
+   "path": "/node/api/profiles",
+   "sent": {
+    "account": "",
+    "action": "create",
+    "agent": "claude",
+    "effort": "",
+    "mode": "sometimes",
+    "model": "",
+    "name": "Odd"
+   },
+   "status": 400
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile": {
+     "account": "",
+     "agent": "claude",
+     "effort": "",
+     "id": "p_00000002",
+     "mode": "acceptEdits",
+     "model": "claude-haiku-5-5",
+     "name": "Careful",
+     "style": "Explanatory",
+     "tools": [
+      "WebSearch"
+     ]
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "only the mode changed",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "update",
+    "id": "p_00000002",
+    "mode": "acceptEdits"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "A profile's agent can't change; make a new profile"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "another agent for a profile",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "update",
+    "agent": "codex",
+    "id": "p_00000002"
+   },
+   "status": 400
+  },
+  {
+   "body": {
+    "error": "no such profile"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "an edit of one that's gone",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "update",
+    "id": "p_none",
+    "mode": "plan"
+   },
+   "status": 404
+  },
+  {
+   "body": {
+    "error": "this device's access (run) doesn't include that"
+   },
+   "level": "run",
+   "method": "POST",
+   "name": "an edit below admin",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "update",
+    "id": "p_00000002",
+    "mode": "plan"
+   },
+   "status": 403
+  },
+  {
+   "body": {
+    "default": "p_00000004",
+    "ok": true
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "the default picked",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "default",
+    "id": "p_00000004"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "no such profile"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a default nobody has",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "default",
+    "id": "p_none"
+   },
+   "status": 404
+  },
+  {
+   "body": {
+    "ok": true,
+    "project_defaults": {
+     "/shop": "p_00000005"
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a project's own",
+   "path": "/node/api/project/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "project": "/shop"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "this device's access (work) doesn't include that"
+   },
+   "level": "work",
+   "method": "POST",
+   "name": "a project's own below admin",
+   "path": "/node/api/project/profile",
+   "sent": {
+    "profile_id": "p_00000002",
+    "project": "/shop"
+   },
+   "status": 403
+  },
+  {
+   "body": {
+    "error": "no such profile"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a project's own nobody has",
+   "path": "/node/api/project/profile",
+   "sent": {
+    "profile_id": "p_none",
+    "project": "/shop"
+   },
+   "status": 400
+  },
+  {
+   "body": {
+    "ok": true,
+    "project_defaults": {
+     "/nowhere": "p_00000005",
+     "/shop": "p_00000005"
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a project that isn't there",
+   "path": "/node/api/project/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "project": "/nowhere"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "default": "p_00000004",
+    "profiles": [
+     {
+      "account": "",
+      "agent": "claude",
+      "effort": "",
+      "id": "p_00000002",
+      "mode": "acceptEdits",
+      "model": "claude-haiku-5-5",
+      "name": "Careful",
+      "style": "Explanatory",
+      "tools": [
+       "WebSearch"
+      ]
+     },
+     {
+      "account": "",
+      "agent": "claude",
+      "effort": "",
+      "id": "p_00000004",
+      "mode": "",
+      "model": "",
+      "name": "Plain",
+      "style": "",
+      "tools": null
+     },
+     {
+      "account": "",
+      "agent": "codex",
+      "effort": "",
+      "id": "p_00000005",
+      "mode": "ask",
+      "model": "",
+      "name": "Codex",
+      "style": "",
+      "tools": null
+     }
+    ],
+    "project_defaults": {
+     "/nowhere": "p_00000005",
+     "/shop": "p_00000005"
+    },
+    "providers": [
+     {
+      "id": "claude",
+      "label": "Claude"
+     }
+    ]
+   },
+   "level": "run",
+   "method": "GET",
+   "name": "the profiles, with defaults",
+   "path": "/node/api/profiles",
+   "status": 200
+  },
+  {
+   "body": {
+    "session": {
+     "account": "",
+     "agent": "codex",
+     "archived": 0,
+     "asked": null,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "id": "00000000000000000000000000000006",
+     "job": null,
+     "lifecycle": null,
+     "missing": false,
+     "model": null,
+     "node": "",
+     "origin": "node:00000000000000000000000000000001",
+     "overrides": [],
+     "permission_mode": "ask",
+     "profile_id": "p_00000005",
+     "project": "/shop",
+     "slot": null,
+     "spun_from": null,
+     "style": null,
+     "takes_style": false,
+     "team": null,
+     "title": null,
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "run",
+   "method": "POST",
+   "name": "a new chat on the project's own",
+   "path": "/node/api/sessions",
+   "sent": {
+    "project": "/shop"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "ok": true,
+    "project_defaults": {
+     "/nowhere": "p_00000005"
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a project's own taken off",
+   "path": "/node/api/project/profile",
+   "sent": {
+    "profile_id": "",
+    "project": "/shop"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "session": {
+     "account": "",
+     "agent": "claude",
+     "archived": 0,
+     "asked": 1800000000,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [
+      "WebSearch"
+     ],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "id": "00000000000000000000000000000007",
+     "job": null,
+     "lifecycle": null,
+     "missing": false,
+     "model": "claude-haiku-5-5",
+     "node": "",
+     "origin": "dashboard",
+     "overrides": [
+      "permission_mode"
+     ],
+     "permission_mode": "plan",
+     "profile_id": "p_00000002",
+     "project": "/shop",
+     "slot": 1,
+     "spun_from": null,
+     "style": "Explanatory",
+     "takes_style": true,
+     "team": null,
+     "title": "Basket rules",
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "one chat",
+   "path": "/node/api/session/brief?session=00000000000000000000000000000007",
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "this device's access (work) doesn't include that"
+   },
+   "level": "work",
+   "method": "GET",
+   "name": "one chat below admin",
+   "path": "/node/api/session/brief?session=00000000000000000000000000000007",
+   "status": 403
+  },
+  {
+   "body": {
+    "error": "not found"
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "one chat that's gone",
+   "path": "/node/api/session/brief?session=nochat",
+   "status": 404
+  },
+  {
+   "body": {
+    "error": "The experimental features are off. Turn them on in Settings."
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "a look with Experimental off",
+   "path": "/node/api/session/handoff?session=00000000000000000000000000000007&profile=p_00000005",
+   "status": 409
+  },
+  {
+   "body": {
+    "error": "This session already ran on another agent. Start a new session with that profile."
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a move with Experimental off",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "session_id": "00000000000000000000000000000007"
+   },
+   "status": 409
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile_id": "p_00000005",
+    "session": {
+     "account": "",
+     "agent": "codex",
+     "archived": 0,
+     "asked": null,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "id": "00000000000000000000000000000008",
+     "job": null,
+     "lifecycle": null,
+     "missing": false,
+     "model": null,
+     "node": "",
+     "origin": "dashboard",
+     "overrides": [],
+     "permission_mode": "ask",
+     "profile_id": "p_00000005",
+     "project": "/shop",
+     "slot": null,
+     "spun_from": null,
+     "style": null,
+     "takes_style": false,
+     "team": null,
+     "title": "Never ran",
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a chat that never ran",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "session_id": "00000000000000000000000000000008"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "budget": 140000,
+    "fits": true,
+    "from": "Claude",
+    "needs_dialog": true,
+    "recent": 2,
+    "refusal": null,
+    "resumes": false,
+    "to": "Codex",
+    "tokens": 27,
+    "turns": 2,
+    "with_tools": 27
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "a look",
+   "path": "/node/api/session/handoff?session=00000000000000000000000000000007&profile=p_00000005",
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "no such profile"
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "a look at one that's gone",
+   "path": "/node/api/session/handoff?session=00000000000000000000000000000007&profile=p_none",
+   "status": 404
+  },
+  {
+   "body": {
+    "budget": 140000,
+    "fits": true,
+    "from": "Claude",
+    "needs_dialog": false,
+    "recent": 0,
+    "refusal": null,
+    "resumes": false,
+    "to": "Codex",
+    "tokens": 0,
+    "turns": 0,
+    "with_tools": 0
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "a look at a chat that never ran",
+   "path": "/node/api/session/handoff?session=00000000000000000000000000000009&profile=p_00000005",
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "A turn is running. Change this after it finishes."
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a move while a turn runs",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "scope": "whole",
+    "session_id": "00000000000000000000000000000007"
+   },
+   "status": 409
+  },
+  {
+   "body": {
+    "budget": 140000,
+    "fits": true,
+    "from": "Claude",
+    "needs_dialog": true,
+    "recent": 1,
+    "refusal": "A Rivendell job stays on its own agent.",
+    "resumes": false,
+    "to": "Codex",
+    "tokens": 9,
+    "turns": 1,
+    "with_tools": 9
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "a look at a job's chat",
+   "path": "/node/api/session/handoff?session=0000000000000000000000000000000a&profile=p_00000005",
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "A Rivendell job stays on its own agent."
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a move of a job's chat",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "scope": "whole",
+    "session_id": "0000000000000000000000000000000a"
+   },
+   "status": 409
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile_id": "p_00000005",
+    "session": {
+     "account": "",
+     "agent": "codex",
+     "archived": 0,
+     "asked": 1800000000,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "caps": {
+      "ask": "gateway",
+      "bg_tasks": false,
+      "block": true,
+      "compact": true,
+      "duplicate": false,
+      "goals": true,
+      "native_ask": false,
+      "skills_prefix": "$",
+      "steer": "native",
+      "subagents": "events",
+      "system_prompt": true,
+      "tools_switch": false,
+      "usage": true
+     },
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "helpers": {
+      "held": false,
+      "helpers": "ask",
+      "max_agents": 5,
+      "max_hops": 20,
+      "per_account": 3
+     },
+     "id": "00000000000000000000000000000007",
+     "job": null,
+     "lifecycle": null,
+     "member": null,
+     "missing": false,
+     "model": null,
+     "node": "",
+     "origin": "dashboard",
+     "overrides": [],
+     "parent_session": null,
+     "permission_mode": "ask",
+     "profile_id": "p_00000005",
+     "project": "/shop",
+     "slot": null,
+     "spun_from": null,
+     "style": null,
+     "takes_style": false,
+     "team": null,
+     "title": "Basket rules",
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "moved, the last turns",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "scope": "recent",
+    "session_id": "00000000000000000000000000000007"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "budget": 140000,
+    "fits": true,
+    "from": "Codex",
+    "needs_dialog": true,
+    "recent": 1,
+    "refusal": null,
+    "resumes": true,
+    "to": "Claude",
+    "tokens": 12,
+    "turns": 1,
+    "with_tools": 12
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "a look back",
+   "path": "/node/api/session/handoff?session=00000000000000000000000000000007&profile=p_00000002",
+   "status": 200
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile_id": "p_00000002",
+    "session": {
+     "account": "",
+     "agent": "claude",
+     "archived": 0,
+     "asked": 1800000000,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "caps": {
+      "ask": "native",
+      "bg_tasks": true,
+      "block": true,
+      "compact": true,
+      "duplicate": true,
+      "goals": true,
+      "native_ask": true,
+      "skills_prefix": "/",
+      "steer": "native",
+      "subagents": "detailed",
+      "system_prompt": true,
+      "tools_switch": true,
+      "usage": true
+     },
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [
+      "WebSearch"
+     ],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "helpers": {
+      "held": false,
+      "helpers": "ask",
+      "max_agents": 5,
+      "max_hops": 20,
+      "per_account": 3
+     },
+     "id": "00000000000000000000000000000007",
+     "job": null,
+     "lifecycle": null,
+     "member": null,
+     "missing": false,
+     "model": "claude-haiku-5-5",
+     "node": "",
+     "origin": "dashboard",
+     "overrides": [],
+     "parent_session": null,
+     "permission_mode": "acceptEdits",
+     "profile_id": "p_00000002",
+     "project": "/shop",
+     "slot": 1,
+     "spun_from": null,
+     "style": "Explanatory",
+     "takes_style": true,
+     "team": null,
+     "title": "Basket rules",
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "moved back",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_00000002",
+    "scope": "whole",
+    "session_id": "00000000000000000000000000000007"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "budget": 140000,
+    "fits": true,
+    "from": "Claude",
+    "needs_dialog": true,
+    "recent": 1,
+    "refusal": null,
+    "resumes": false,
+    "to": "Codex",
+    "tokens": 10,
+    "turns": 1,
+    "with_tools": 10
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "a look at a helper",
+   "path": "/node/api/session/handoff?session=0000000000000000000000000000000b&profile=p_00000005",
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "A helper stays on the provider it was started on."
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a move of a helper",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "scope": "whole",
+    "session_id": "0000000000000000000000000000000b"
+   },
+   "status": 409
+  },
+  {
+   "body": {
+    "budget": 140000,
+    "fits": true,
+    "from": "Claude",
+    "needs_dialog": false,
+    "recent": 0,
+    "refusal": null,
+    "resumes": false,
+    "to": "Codex",
+    "tokens": 0,
+    "turns": 0,
+    "with_tools": 0
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "a look at a chat from the editor",
+   "path": "/node/api/session/handoff?session=0000000000000000000000000000000c&profile=p_00000005",
+   "status": 200
+  },
+  {
+   "body": {
+    "ok": true,
+    "profile_id": "p_00000005",
+    "session": {
+     "account": "",
+     "agent": "codex",
+     "archived": 0,
+     "asked": null,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "caps": {
+      "ask": "gateway",
+      "bg_tasks": false,
+      "block": true,
+      "compact": true,
+      "duplicate": false,
+      "goals": true,
+      "native_ask": false,
+      "skills_prefix": "$",
+      "steer": "native",
+      "subagents": "events",
+      "system_prompt": true,
+      "tools_switch": false,
+      "usage": true
+     },
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "helpers": {
+      "held": false,
+      "helpers": "ask",
+      "max_agents": 5,
+      "max_hops": 20,
+      "per_account": 3
+     },
+     "id": "0000000000000000000000000000000c",
+     "job": null,
+     "lifecycle": null,
+     "member": null,
+     "missing": false,
+     "model": null,
+     "node": "",
+     "origin": "vscode",
+     "overrides": [],
+     "parent_session": null,
+     "permission_mode": "ask",
+     "profile_id": "p_00000005",
+     "project": "/shop",
+     "slot": null,
+     "spun_from": null,
+     "style": null,
+     "takes_style": false,
+     "team": null,
+     "title": "From the editor",
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a move of a chat from the editor",
+   "path": "/node/api/session/profile",
+   "sent": {
+    "profile_id": "p_00000005",
+    "scope": "whole",
+    "session_id": "0000000000000000000000000000000c"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "Sessions on this profile already ran under its account; make a new profile for the other account"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "an agent's login after it ran",
+   "path": "/node/api/profiles",
+   "sent": {
+    "account": "other",
+    "action": "update",
+    "id": "p_00000005"
+   },
+   "status": 400
+  },
+  {
+   "body": {
+    "sessions": [
+     {
+      "account": "",
+      "agent": "codex",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [],
+      "effort": null,
+      "id": "0000000000000000000000000000000d",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": null,
+      "models": [],
+      "origin": "dashboard",
+      "overrides": [],
+      "permission_mode": "ask",
+      "profile_id": "p_00000005",
+      "project": "/shop",
+      "style": null,
+      "title": "On Codex",
+      "total_elapsed": 3,
+      "total_tokens": null,
+      "turn_count": 1,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "claude",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [
+       "WebSearch"
+      ],
+      "effort": null,
+      "id": "0000000000000000000000000000000e",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": "claude-haiku-5-5",
+      "models": [],
+      "origin": "dashboard",
+      "overrides": [],
+      "permission_mode": "acceptEdits",
+      "profile_id": "p_00000002",
+      "project": "/shop",
+      "style": "Explanatory",
+      "title": "On Careful",
+      "total_elapsed": 3,
+      "total_tokens": null,
+      "turn_count": 1,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "codex",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [],
+      "effort": null,
+      "id": "0000000000000000000000000000000c",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": null,
+      "models": [],
+      "origin": "vscode",
+      "overrides": [],
+      "permission_mode": "ask",
+      "profile_id": "p_00000005",
+      "project": "/shop",
+      "style": null,
+      "title": "From the editor",
+      "total_elapsed": 0,
+      "total_tokens": null,
+      "turn_count": 0,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "claude",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [
+       "WebSearch"
+      ],
+      "effort": null,
+      "id": "00000000000000000000000000000007",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": "claude-haiku-5-5",
+      "models": [],
+      "origin": "dashboard",
+      "overrides": [],
+      "permission_mode": "acceptEdits",
+      "profile_id": "p_00000002",
+      "project": "/shop",
+      "style": "Explanatory",
+      "title": "Basket rules",
+      "total_elapsed": 9,
+      "total_tokens": null,
+      "turn_count": 3,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "claude",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [
+       "WebSearch"
+      ],
+      "effort": null,
+      "id": "0000000000000000000000000000000a",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": "claude-haiku-5-5",
+      "models": [],
+      "origin": "rivendell:sample",
+      "overrides": [],
+      "permission_mode": "acceptEdits",
+      "profile_id": "p_00000002",
+      "project": "/shop",
+      "style": "Explanatory",
+      "title": "A job",
+      "total_elapsed": 3,
+      "total_tokens": null,
+      "turn_count": 1,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "claude",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [
+       "WebSearch"
+      ],
+      "effort": null,
+      "id": "00000000000000000000000000000009",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": "claude-haiku-5-5",
+      "models": [],
+      "origin": "dashboard",
+      "overrides": [],
+      "permission_mode": "acceptEdits",
+      "profile_id": "p_00000002",
+      "project": "/shop",
+      "style": "Explanatory",
+      "title": "Never ran either",
+      "total_elapsed": 0,
+      "total_tokens": null,
+      "turn_count": 0,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "codex",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [],
+      "effort": null,
+      "id": "00000000000000000000000000000008",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": null,
+      "models": [],
+      "origin": "dashboard",
+      "overrides": [],
+      "permission_mode": "ask",
+      "profile_id": "p_00000005",
+      "project": "/shop",
+      "style": null,
+      "title": "Never ran",
+      "total_elapsed": 0,
+      "total_tokens": null,
+      "turn_count": 0,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "codex",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [],
+      "effort": null,
+      "id": "00000000000000000000000000000006",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": null,
+      "models": [],
+      "origin": "node:00000000000000000000000000000001",
+      "overrides": [],
+      "permission_mode": "ask",
+      "profile_id": "p_00000005",
+      "project": "/shop",
+      "style": null,
+      "title": null,
+      "total_elapsed": 0,
+      "total_tokens": null,
+      "turn_count": 0,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "claude",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [
+       "WebSearch"
+      ],
+      "effort": null,
+      "id": "00000000000000000000000000000003",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": "claude-haiku-5-5",
+      "models": [],
+      "origin": "node:00000000000000000000000000000001",
+      "overrides": [],
+      "permission_mode": "acceptEdits",
+      "profile_id": "p_00000002",
+      "project": "/shop",
+      "style": "Explanatory",
+      "title": null,
+      "total_elapsed": 0,
+      "total_tokens": null,
+      "turn_count": 0,
+      "updated": 1800000000
+     },
+     {
+      "account": "",
+      "agent": "claude",
+      "archived": 0,
+      "created": 1800000000,
+      "disabled_tools": [],
+      "effort": null,
+      "id": "00000000000000000000000000000000",
+      "last_activity": 1800000000,
+      "lifecycle": null,
+      "model": null,
+      "models": [],
+      "origin": "node:00000000000000000000000000000001",
+      "overrides": [],
+      "permission_mode": "bypassPermissions",
+      "profile_id": null,
+      "project": "/shop",
+      "style": null,
+      "title": null,
+      "total_elapsed": 0,
+      "total_tokens": null,
+      "turn_count": 0,
+      "updated": 1800000000
+     }
+    ]
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "the chats that use them",
+   "path": "/node/api/history?archived=1",
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "this device's access (work) doesn't include that"
+   },
+   "level": "work",
+   "method": "POST",
+   "name": "removed below admin",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "delete",
+    "id": "p_00000005"
+   },
+   "status": 403
+  },
+  {
+   "body": {
+    "ok": true
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a Codex profile removed",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "delete",
+    "id": "p_00000005"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "no such profile"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "removed twice",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "delete",
+    "id": "p_00000005"
+   },
+   "status": 404
+  },
+  {
+   "body": {
+    "ok": true
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a Claude profile removed",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "delete",
+    "id": "p_00000002"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "session": {
+     "account": "",
+     "agent": "claude",
+     "archived": 0,
+     "asked": 1800000000,
+     "autocompact": null,
+     "branch": "",
+     "butler": false,
+     "caps": {
+      "ask": "native",
+      "bg_tasks": true,
+      "block": true,
+      "compact": true,
+      "duplicate": true,
+      "goals": true,
+      "native_ask": true,
+      "skills_prefix": "/",
+      "steer": "native",
+      "subagents": "detailed",
+      "system_prompt": true,
+      "tools_switch": true,
+      "usage": true
+     },
+     "created": 1800000000,
+     "ctx_tokens": null,
+     "ctx_window": 1000000,
+     "cwd": "/home/you/work/shop",
+     "device": null,
+     "disabled_tools": [],
+     "effort": null,
+     "ended": null,
+     "fallback_policy": null,
+     "goal": null,
+     "helpers": {
+      "held": false,
+      "helpers": "ask",
+      "max_agents": 5,
+      "max_hops": 20,
+      "per_account": 3
+     },
+     "id": "0000000000000000000000000000000d",
+     "job": null,
+     "lifecycle": null,
+     "member": null,
+     "missing": false,
+     "model": null,
+     "node": "",
+     "origin": "dashboard",
+     "overrides": [],
+     "parent_session": null,
+     "permission_mode": "auto",
+     "profile_id": null,
+     "project": "/shop",
+     "slot": 1,
+     "spun_from": null,
+     "style": null,
+     "takes_style": true,
+     "team": null,
+     "title": "On Codex",
+     "updated": 1800000000,
+     "work_cwd": null,
+     "worktree": ""
+    }
+   },
+   "level": "admin",
+   "method": "GET",
+   "name": "that chat now",
+   "path": "/node/api/session/brief?session=0000000000000000000000000000000d",
+   "status": 200
+  },
+  {
+   "body": {
+    "default": "p_00000004",
+    "profiles": [
+     {
+      "account": "",
+      "agent": "claude",
+      "effort": "",
+      "id": "p_00000004",
+      "mode": "",
+      "model": "",
+      "name": "Plain",
+      "style": "",
+      "tools": null
+     }
+    ],
+    "project_defaults": {},
+    "providers": [
+     {
+      "id": "claude",
+      "label": "Claude"
+     }
+    ]
+   },
+   "level": "run",
+   "method": "GET",
+   "name": "the profiles afterwards",
+   "path": "/node/api/profiles",
+   "status": 200
+  },
+  {
+   "body": {
+    "ok": true
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "the default removed",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "delete",
+    "id": "p_00000004"
+   },
+   "status": 200
+  },
+  {
+   "body": {
+    "default": null,
+    "profiles": [],
+    "project_defaults": {},
+    "providers": [
+     {
+      "id": "claude",
+      "label": "Claude"
+     }
+    ]
+   },
+   "level": "run",
+   "method": "GET",
+   "name": "none left",
+   "path": "/node/api/profiles",
+   "status": 200
+  },
+  {
+   "body": {
+    "error": "action must be create, update, delete or default"
+   },
+   "level": "admin",
+   "method": "POST",
+   "name": "a word it doesn't know",
+   "path": "/node/api/profiles",
+   "sent": {
+    "action": "copy",
+    "id": "p_none"
+   },
+   "status": 400
+  }
+ ],
+ "facts": {
+  "a chat whose Claude profile was removed": {
+   "effort": null,
+   "handoff": null,
+   "model": "claude-haiku-5-5",
+   "permission_mode": "acceptEdits",
+   "profile_id": null
+  },
+  "a chat whose Codex profile was removed": {
+   "effort": null,
+   "handoff": null,
+   "model": null,
+   "permission_mode": null,
+   "profile_id": null
+  },
+  "what the next turn is told": {
+   "account": "",
+   "from": "claude",
+   "scope": "recent",
+   "to": "codex"
+  }
+ },
+ "source": "89bc66d1"
+}
