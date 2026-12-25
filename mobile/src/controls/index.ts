@@ -3,13 +3,19 @@
 
      const controls = createPhoneControls({ app: mystical, picker, queueTarget }); // once, outside render
      const sessions = createSessions({ app: controls.app, storage });              // controls.app, not mystical
-     const extras = chatExtras(controls);
+     const extras = chatExtras(controls, { onReviewAgent: setAgentOf });          // ({ nodeId, chatId }) => void
 
      <ChatBody … extras={extras} />
      const found = useTranscripts(controls, data);
      <SidebarShell … onSearch={found.onSearch} transcripts={found.transcripts} />
      <MessageSheet … message={targetOf(at.ref)} words={at.ref.target?.q ?? ""} />  // over a chat a search opened
 
+     // Beside the chat, over `mystical`: controls.app refuses what this one is for.
+     const profiles = createProfilesClient(link, mystical.desktop(nodeId));       // shared/profiles, kept per desktop
+     <AgentPage client={profiles} … chatId={chatId} onMoved={(at) => { controls.moved(at); openAgain(at); }} />
+     <ProfilesPage client={profiles} … onTouched={({ nodeId, chatIds }) => chatIds.forEach((chatId) => controls.moved({ nodeId, chatId }))} />
+
+   Without `onReviewAgent` a chat can't change agent or login here, and the sheet says so.
    Unpairing goes through `controls.app.forget`, which also drops staged files.
    `queueTarget` is queueTargetFrom(pins), with shared/projects' pinWorktrees(link) also under
    `mystical`. It says whether a chat's queued prompt is sure to run in that
@@ -23,7 +29,7 @@ export type { ModeView, Modes } from "./mode.ts";
 export { targetOf, useTranscripts } from "./transcripts";
 export { FindInChat, MessageSheet, MessageView } from "./Find";
 export { QueueSheet } from "./QueueSheet";
-export { RunSheet } from "./RunSheet";
+export { RunSheet, type ReviewAgent } from "./RunSheet";
 export { AttachSheet, SentFiles, StagedFiles } from "./Files";
 export type { FilePicker, PickedFile, StagedFile, Tray, Trays } from "./tray.ts";
 export type { FolderPins, Queue, QueueGuard, QueueTarget, QueueView } from "./queue.ts";

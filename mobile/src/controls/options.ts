@@ -10,11 +10,14 @@
  * the new warning. Between that read and the switch a card can still arrive: the desktop has no
  * "only if nothing changed", so the warning says so.
  *
+ * A profile that would change the agent, or a login that isn't Claude's, is no pick at all: agent.ts.
+ *
  * No answer is taken at its word. A refused change can have been saved in part, and a saved one
  * can be refused by the agent, so the chat's row is read again before anything is said of it.
  */
 import type { Chat, ControlProblem, DesktopClient, Pick1, Profile } from "../../../shared/node/index.ts";
 import { sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
+import { agentChange, NO_AGENT, sameRunner, whoRuns, type Who } from "./agent.ts";
 import { sayControl } from "./words.ts";
 
 /** Commands may run without asking in it, as far as this app can tell. */
@@ -39,8 +42,10 @@ export function riskOf(now: { turn: Snapshot["turn"]; cards: Snapshot["cards"] }
 }
 export const sameRisk = (a: Risk, b: Risk): boolean => a.turn === b.turn && a.live === b.live && a.cards.join() === b.cards.join();
 
-export interface Kept { model: string | null; mode: string | null; effort: string | null; profile: string | null }
-/** `ask`: why the person has to look at the mode before anything more is sent, or null. */
+export interface Kept { model: string | null; mode: string | null; effort: string | null; profile: string | null; who?: Who | null }
+/** What a fresh look says of who runs the chat, and the profiles there. */
+export interface Identity { who: Who | null; profiles: Profile[]; problem: ControlProblem | null; /** The lists were read, and this chat isn't in them. */ absent?: boolean }
+/** `ask`: why the person has to look before anything more is sent, or null. */
 export type Picked =
   /** Saved for the chat. What a running turn made of it only its cards tell. */
   | { state: "set"; kept: Kept | null; ask: string | null }
@@ -50,6 +55,8 @@ export type Picked =
   | { state: "refused"; message: string; kept: Kept | null; ask: string | null }
   /** What the warning or the list said no longer holds. Nothing was sent. */
   | { state: "moved" }
+  /** It would change the agent or its login: for the review, not for here. Nothing was sent. */
+  | { state: "review" }
   /** No answer. */
   | { state: "unsure"; kept: Kept | null; ask: string | null };
 
@@ -67,31 +74,42 @@ export interface PickInput {
   was: Kept;
   /** Asks the desktop what the chat runs in now. */
   read(): Promise<Kept | null>;
+  /** Asks it who runs the chat. */
+  identity(): Promise<Identity>;
+  /** The write itself. Only called for a profile that keeps the agent and its login. */
+  bind: DesktopClient["controls"]["chooseProfile"];
   /** For a pick that `needsWord`: what its warning said. Without it such a pick is refused. */
   shown?: Risk;
 }
 
-export async function pickSetting({ client, chat, desktop, pick, reads, was, read, shown }: PickInput): Promise<Picked> {
+export async function pickSetting({ client, chat, desktop, pick, reads, was, read, identity, bind, shown }: PickInput): Promise<Picked> {
   const { controls } = client, risky = needsWord(pick);
   const not = (why: string): Picked => ({ state: "refused", message: `Nothing was sent. ${why}`, kept: null, ask: null });
   // Only the warning's own button may confirm, whatever came in.
   if (risky && !shown) return not("This needs a second look first.");
-  if ("profile" in pick && pick.profile) {
-    // Someone can have given it another mode since the list was read.
-    const now = await controls.profiles();
-    if (!now.ok) return not(sayControl(now.problem, desktop));
-    if (now.value.profiles.find((p) => p.id === pick.profile!.id)?.mode !== pick.profile.mode) return { state: "moved" };
+  const [there, look] = await Promise.all(["profile" in pick ? identity() : null, risky && shown ? sameNow(client, chat.id, shown, reads) : "same" as const]);
+  if (there && "profile" in pick) {
+    if (there.problem) return not(sayControl(there.problem, desktop));
+    const { profile } = pick, now = profile && there.profiles.find((p) => p.id === profile.id);
+    // Someone can have changed it since the list was read.
+    if (profile && (!now || now.mode !== profile.mode || now.agent !== profile.agent || now.account !== profile.account)) return { state: "moved" };
+    const change = agentChange(there.who, now ?? null);
+    if (change === "other") return { state: "review" };
+    if (change === "unknown") return not(NO_AGENT);
   }
-  if (risky && shown) {
-    const look = await sameNow(client, chat.id, shown, reads);
-    if (look === "moved") return { state: "moved" };
-    if (look !== "same") return not(look.why(desktop));
-  }
+  if (look === "moved") return { state: "moved" };
+  if (look !== "same") return not(look.why(desktop));
   const word = risky ? { confirmed: true } : {};
   if ("profile" in pick) {
-    const got = await controls.chooseProfile(chat, pick.profile, word);
+    const got = await bind(chat, pick.profile, word);
     if (!got.ok) return failed(got.problem);
     const kept = await read(), seen = pick.profile?.mode;
+    // The answer's own row is as good: it was written after the change.
+    const by = kept?.who ?? whoRuns(got.value, there!.profiles);
+    if (!sameRunner(there!.who, by)) {
+      const why = `This chat may run on another agent now. Somebody changed it on ${desktop} while you chose.`;
+      return kept ? { state: "other", kept, ask: why } : { state: "set", kept, ask: why };
+    }
     if (!kept) return { state: "set", kept, ask: `The profile was changed, but ${desktop} didn't say which mode that leaves.` };
     // What was agreed to is the mode on screen, or with none there, whatever it turned out to be.
     const strange = got.unconfirmedMode || (seen ? kept.mode !== seen : !shown);

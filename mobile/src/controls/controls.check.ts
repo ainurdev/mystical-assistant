@@ -21,13 +21,13 @@ const S = IDS.studio, C = IDS.shortChat;
 
 async function setup(o: Parameters<typeof createDemoWorld>[0] = {}, queueTarget: QueueGuard = () => ({ state: "exact" })) {
   const clock = manualClock(), world = createDemoWorld({ clock, latencyMs: 0, ...o });
-  const controls = createPhoneControls({ app: createMystical(world), queueTarget });
+  const app = createMystical(world), controls = createPhoneControls({ app, queueTarget });
   const d = controls.app.desktop(S);
   await d.connect();
   const row = async (id: string): Promise<Chat> => { const got = await d.chats(); assert.ok(got.ok); return got.value.sessions.find((c) => c.id === id)!; };
   const posts = (path = "") => world.traffic.filter((r) => r.method === "POST" && r.path.includes(path));
   const send = (prompt: string, key = "draft-0001") => d.send({ chatId: C, project: "/notes", prompt, key });
-  return { clock, world, desk: world.desktop(S), controls, d, row, posts, send, tray: () => controls.trays.of(S, C).get() };
+  return { clock, world, raw: app.desktop(S), desk: world.desktop(S), controls, d, row, posts, send, tray: () => controls.trays.of(S, C).get() };
 }
 /** `settings` asks the same route without a pick. */
 const changes = (posts: (path?: string) => { body?: unknown }[]) => posts("session/settings").filter((r) => "pick" in (r.body as object)).length;
@@ -290,8 +290,9 @@ test("settings and profiles: warned where the mode isn't known, and read back wh
   assert.ok(careful.state === "set" && careful.kept?.mode === "default" && careful.kept.profile === by("default").id);
   const open = await go({ profile: by("") }, { shown });
   assert.ok(open.state === "set" && open.kept?.mode === "auto" && !open.ask, "the fallback, as the desktop's list says it");
-  const other = await go({ profile: by("ask") }, { shown, was: { ...WAS, profile: by("").id } });
-  assert.ok(other.state === "refused" && !other.ask && other.kept?.profile === by("").id, "refused, and what it has now");
+  const wrote = posts("session/profile").length;
+  assert.equal((await go({ profile: by("ask") }, { shown, was: { ...WAS, profile: by("").id } })).state, "review", "another agent's");
+  assert.equal(posts("session/profile").length, wrote);
   await send("long");
   assert.equal((await go({ profile: by("bypassPermissions") }, { shown })).state, "moved", "a turn began under the warning");
 });
@@ -316,10 +317,12 @@ test("mode: after a refused send that named a profile, nothing leaves until the 
   const send = (prompt: string, key: string, more: object = {}) => d.send({ chatId: id, project: "/notes", prompt, key, ...more });
   await send("long", "draft-0001");
   assert.ok((await d.controls.choose(id, { permissionMode: "default" })).ok);
-  desk.setLevel("run"); // no list and no page there, only the settings
+  desk.setLevel("run"); // nothing there says which agent runs it
+  const early = await send("Now", "draft-0002", { profile: free, permissionMode: "default" });
+  assert.ok(!early.ok && /isn't certain which agent/.test(early.problem.message) && !m.get().ask);
+  desk.setLevel("admin");
   assert.ok(!(await send("Now", "draft-0002", { profile: free, permissionMode: "default" })).ok, "busy");
   assert.deepEqual([m.get().known?.mode, m.get().ask?.state], ["bypassPermissions", "read"], "the profile stayed, the mode that was picked didn't");
-  desk.setLevel("admin");
   await controls.trays.add(S, id, [png()]);
   const before = posts("run").length, queued = posts("queue/").length;
   clock.step(60_000);
@@ -338,16 +341,16 @@ test("mode: after a refused send that named a profile, nothing leaves until the 
 });
 
 test("mode: a profile change that is lost or came out otherwise is asked about; a failed read leaves it unknown", async () => {
-  const { controls, d, world, desk, row, send } = await setup();
+  const { controls, d, raw, world, desk, row, send } = await setup();
   const chat = await row(C), m = controls.modes.of(S, C), page = await d.chat(C, { tail: 1 }), got = await d.controls.profiles();
   assert.ok(page.ok && got.ok);
   const shown = { ...NONE, turn: page.value.turns.at(-1)!.id }, plain = got.value.profiles.find((p) => p.mode === "")!, careful = got.value.profiles.find((p) => p.mode === "default")!;
   desk.fallbackMode = "bypassPermissions";
   // Its reads go through, its one write loses the answer.
-  const choose = d.controls.chooseProfile;
-  d.controls.chooseProfile = (...a) => { world.lose("reply"); return choose(...a); };
+  const choose = raw.controls.chooseProfile;
+  raw.controls.chooseProfile = (...a) => { world.lose("reply"); return choose(...a); };
   const lost = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: plain }, shown });
-  d.controls.chooseProfile = choose;
+  raw.controls.chooseProfile = choose;
   assert.ok(lost.state === "unsure" && lost.ask);
   assert.deepEqual([m.get().known?.mode, m.get().ask?.state], ["bypassPermissions", "read"]);
   assert.ok(!(await send("Hello")).ok);
@@ -361,7 +364,7 @@ test("mode: a profile change that is lost or came out otherwise is asked about; 
   const safe = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
   assert.ok(safe.state === "set" && !safe.ask && !m.get().ask, "a pick that came out as shown settles it");
   // Loosened between the last look and the change.
-  d.controls.chooseProfile = (...a) => { desk.spec.profiles = desk.spec.profiles!.map((p) => (p.id === careful.id ? { ...p, mode: "bypassPermissions" } : p)); return choose(...a); };
+  raw.controls.chooseProfile = (...a) => { desk.spec.profiles = desk.spec.profiles!.map((p) => (p.id === careful.id ? { ...p, mode: "bypassPermissions" } : p)); return choose(...a); };
   await d.controls.choose(C, { permissionMode: "plan" });
   const loose = await controls.pick(S, chat, { desktop: "Studio", was: WAS, pick: { profile: careful } });
   assert.ok(loose.state !== "moved" && loose.ask && controls.modes.blocked(S, C));

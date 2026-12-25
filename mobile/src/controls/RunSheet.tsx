@@ -10,8 +10,12 @@ import { LinkRow, Note, Sheet, useStore } from "./parts";
 import { shownRun } from "./mode.ts";
 import type { PhoneControls } from "./phone.ts";
 import { waitingIn, type Queue } from "./queue.ts";
+import { agentChange, whoRuns } from "./agent.ts";
 import { FindInChat } from "./Find";
 import { elsewhere, plural, sayControl } from "./words.ts";
+
+/** Which chat to open AgentPage for. Nothing was changed yet, and no profile is chosen there. */
+export type ReviewAgent = (at: { nodeId: string; chatId: string }) => void;
 
 type Step = "all" | "mode" | "model" | "effort" | "profile" | "sure" | "find";
 const TITLE: Record<Step, string> = { all: "How it runs", mode: "Permissions", model: "Model", effort: "Effort", profile: "Profile", sure: "Before you switch", find: "Find in this chat" };
@@ -28,12 +32,14 @@ export function modelName(id: string | null | undefined, list?: readonly Option[
 const from = (p: Pick): Step => ("profile" in p ? "profile" : "mode");
 interface Lists { of: string; choices: Choices | null; profiles: Profiles | null; why: string | null }
 
-export function RunSheet({ controls, queue, now, session, desktop, open, onClose, onShowMessage }: {
+export function RunSheet({ controls, queue, now, session, desktop, open, onClose, onShowMessage, onReviewAgent }: {
   controls: PhoneControls; now: Snapshot; session: ChatSession; desktop: string;
   /** This chat's queue, where the phone may see it. */
   queue?: Queue | null; open: boolean; onClose: () => void;
   /** Takes you to a found message in the transcript. Without it the message is shown here. */
   onShowMessage?: Parameters<typeof FindInChat>[0]["onShow"];
+  /** Opens the review of a move to another agent or login. Without it such a move can't be made here. */
+  onReviewAgent?: ReviewAgent;
 }) {
   const { c } = useLook();
   const { nodeId, chatId, chat } = now, client = controls.app.desktop(nodeId);
@@ -43,7 +49,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
   const latest = useRef(now);
   useEffect(() => { latest.current = now; });
   const row = useStore(controls.rowOf(nodeId, chatId)), view = useStore(controls.modes.of(nodeId, chatId)), agent = row?.agent, account = row?.account;
-  const of = `${nodeId}/${chatId}/${agent ?? ""}`, ready = !!chat;
+  const of = `${nodeId}/${chatId}/${agent ?? ""}/${account ?? ""}`, ready = !!chat;
 
   useEffect(() => {
     if (!open || !ready) return;
@@ -84,6 +90,10 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
 
   const profiles = mine?.profiles?.profiles ?? [];
   const profileName = (id: string | null) => (id ? profiles.find((p) => p.id === id)?.name ?? "One this phone doesn't know" : "None");
+  const agentLabel = (id: string) => mine?.profiles?.providers?.find((a) => a.id === id)?.label ?? (id === "claude" ? "Claude" : id === "codex" ? "Codex" : id);
+  // Only for what the list offers. The desktop is asked again before anything is written.
+  const who = ask?.who === undefined ? whoRuns(row, mine?.profiles?.profiles) : ask.who;
+  const review = () => { close(); onReviewAgent?.({ nodeId, chatId }); };
   const pick = async (p: Pick, shown?: Risk) => {
     if (locked || !chat) return;
     setBusy(true);
@@ -95,6 +105,11 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
       setSaid({ tone: "warn", text: "Something changed there while you were choosing. Nothing was switched. Choose again if you still want to." });
       if ("profile" in p) void client.controls.profiles().then((r) => { if (r.ok) setLists((l) => l && { ...l, profiles: r.value }); });
       return setStep(from(p));
+    }
+    if (got.state === "review") {
+      setSaid({ tone: "warn", text: `That would move this chat to another agent or login, so nothing was changed. ${onReviewAgent ? "Use Change agent for it." : "This app can't do that here. Start a new chat to use that profile."}` });
+      if (chat) void controls.read(nodeId, chat);
+      return setStep("profile");
     }
     const { kept: k } = got;
     const words = k && ("model" in p ? modelName(k.model, choices?.models) : "effort" in p ? k.effort ?? "the agent's own" : "profile" in p ? `${profileName(k.profile)}, in ${modeWords(k.mode).label}` : modeWords(k.mode).label);
@@ -122,7 +137,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
     </Group>
   );
   const none = (what: string) => <Txt size={14} lead={1.45} color={c.txm}>{`This chat's agent hasn't told ${desktop} which ${what} it has.`}</Txt>;
-  const went = now.turn.state !== "none", away = !!chat && elsewhere(chat);
+  const away = !!chat && elsewhere(chat);
   const mayProfile = !!now.desktop && controlRights(now.desktop.rights.level).profile && !away;
   const target = risk && ("permissionMode" in risk.pick ? { mode: risk.pick.permissionMode, name: modeWords(risk.pick.permissionMode).label, live: risk.is.live }
     : "profile" in risk.pick ? { mode: risk.pick.profile?.mode ?? "", name: risk.pick.profile?.name ?? "no profile", live: false } : null);
@@ -141,8 +156,8 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
         {step !== "find" && !!why && <Note>{why}</Note>}
         {step === "all" && !!ask && (
           <View testID="mode-check" style={{ gap: 8, paddingBottom: 12 }}>
-            <Note tone="warn">{`${ask.why} ${ask.state === "reading" ? `Asking ${desktop} which mode it is in…` : ask.state === "unread" ? `${desktop} didn't say which mode it is in now.` : `It is in ${mode.label} now. ${mode.text}`} Nothing is sent until this is clear, and your message is kept.`}</Note>
-            {ask.state === "read" ? <Button label={`Go on in ${mode.label}`} disabled={locked} onPress={() => void accept()} />
+            <Note tone="warn">{`${ask.why} ${ask.state === "reading" ? `Asking ${desktop} ${ask.who === undefined ? "which mode it is in" : "which agent runs it, and in which mode"}…` : ask.state === "unread" ? `${desktop} didn't say ${ask.who === undefined ? "which mode it is in now" : "which agent and mode it has now"}.` : `${ask.who ? `${agentLabel(ask.who.agent)} runs it. ` : ""}It is in ${mode.label} now. ${mode.text}`} Nothing is sent until this is clear, and your message is kept.`}</Note>
+            {ask.state === "read" ? <Button label={`Go on ${ask.who ? `with ${agentLabel(ask.who.agent)} ` : ""}in ${mode.label}`} disabled={locked} onPress={() => void accept()} />
               : <Button label={ask.state === "reading" ? "Reading…" : "Read it again"} disabled={ask.state === "reading" || now.link !== "online"} onPress={() => void controls.modes.read(nodeId, chatId, chat)} />}
             {ask.state === "read" && <Txt size={14} color={c.txm} style={{ paddingHorizontal: 2 }}>Or choose another one under Permissions.</Txt>}
           </View>
@@ -155,6 +170,7 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
               <LinkRow label="Model" value={modelName(is.model, choices?.models)} disabled={!choices} onPress={() => setStep("model")} />
               <LinkRow label="Effort" value={is.effort ?? "The agent's own"} disabled={!choices} onPress={() => setStep("effort")} />
               {mayProfile && <LinkRow label="Profile" value={mine?.profiles || !is.profile ? profileName(is.profile) : "One it has set"} disabled={!mine?.profiles} onPress={() => setStep("profile")} />}
+              {mayProfile && !!onReviewAgent && <LinkRow label="Agent" value={who ? agentLabel(who.agent) : "Change agent"} disabled={locked} onPress={review} />}
             </Group>
             <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{!mine && ready ? `Reading the choices from ${desktop}…` : mode.text}</Txt>
             {!!mine?.why && <Note tone="warn">{mine.why}</Note>}
@@ -172,11 +188,14 @@ export function RunSheet({ controls, queue, now, session, desktop, open, onClose
         {step === "profile" && (
           <>
             <Group radio label="Profile">
-              <PickRow first label="None" sub={unsaid} on={!is.profile} disabled={locked} onPress={() => { if (is.profile) choose({ profile: null }); }} />
-              {profiles.map((p) => {
-                const other = went && !!agent && p.agent !== agent;
-                return <PickRow key={p.id} label={p.name} sub={other ? "For another agent. Start a new chat to use it." : [profileMode(p), p.model && modelName(p.model, choices?.models), p.effort].filter(Boolean).join(", ")} on={p.id === is.profile} disabled={locked || other}
-                  onPress={() => { if (p.id !== is.profile) choose({ profile: p }); }} />;
+              {[null, ...profiles].map((p, i) => {
+                const change = agentChange(who, p), on = p ? p.id === is.profile : !is.profile, login = !!who && (p?.agent ?? "claude") === who.agent;
+                const sub = on ? (p ? profileMode(p) : unsaid)
+                  : change === "unknown" ? "It isn't certain which agent runs this chat now, so this can't be chosen."
+                    : change === "other" ? `${p ? "" : "Without a profile Claude runs it. "}${login ? "Another login" : "Another agent"}: ${onReviewAgent ? "opens Change agent, which first shows what moves along." : "this app can't move a chat there. Start a new chat to use it."}`
+                      : p ? [profileMode(p), p.model && modelName(p.model, choices?.models), p.effort].filter(Boolean).join(", ") : unsaid;
+                return <PickRow key={p?.id ?? ""} first={!i} label={p?.name ?? "None"} sub={sub} on={on} disabled={locked || (!on && (change === "unknown" || (change === "other" && !onReviewAgent)))}
+                  onPress={() => { if (on) return; if (change === "other") review(); else choose({ profile: p }); }} />;
               })}
             </Group>
             <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>Used from the next turn on. The model, mode and effort set by hand in this chat are replaced. {queued}</Txt>

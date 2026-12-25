@@ -12,7 +12,7 @@ import { shownRun } from "./mode.ts";
 import type { PhoneControls } from "./phone.ts";
 import { waitingIn, type Queue } from "./queue.ts";
 import { QueueSheet } from "./QueueSheet";
-import { modelName, RunSheet } from "./RunSheet";
+import { modelName, RunSheet, type ReviewAgent } from "./RunSheet";
 import { elsewhere, plural } from "./words.ts";
 
 const EVERY_MS = 10_000;
@@ -61,8 +61,8 @@ function QueueLine({ queue, now, desktop, mode, controls }: { queue: Queue; now:
   );
 }
 
-export function ComposerControls({ controls, now, session, machineName, onShowMessage }: {
-  controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void;
+export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent }: {
+  controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent;
 }) {
   const { c, theme } = useLook();
   const { nodeId, chatId, chat } = now, desktop = now.desktop?.info.name ?? machineName ?? "The desktop";
@@ -109,13 +109,13 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
         )}
       </View>
       <AttachSheet picker={picker} tray={tray} trays={trays} nodeId={nodeId} chatId={chatId} desktop={desktop} open={open === "attach"} onClose={() => setOpen(null)} />
-      <RunSheet controls={controls} queue={queue} now={now} session={session} desktop={desktop} open={open === "run"} onClose={() => setOpen(null)} onShowMessage={onShowMessage} />
+      <RunSheet controls={controls} queue={queue} now={now} session={session} desktop={desktop} open={open === "run"} onClose={() => setOpen(null)} onShowMessage={onShowMessage} onReviewAgent={onReviewAgent} />
     </View>
   );
 }
 
 /** ChatBody's `extras`. Keep the result: a new one each time draws the composer anew. */
-export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void } = {}): ChatExtras {
+export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent } = {}): ChatExtras {
   return {
     options: (now, session) => <ComposerControls controls={controls} now={now} session={session} {...o} />,
     queue: controls.put,
