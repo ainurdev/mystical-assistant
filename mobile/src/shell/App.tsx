@@ -15,6 +15,8 @@ import { createDocs } from "../../../shared/projectDocs/index.ts";
 import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
 import { createSettingsBook } from "../../../shared/settings/index.ts";
+import { afterPick, toEffects, type Effects } from "../../../shared/themeEffects/index.ts";
+import { themeOf } from "../../../shared/themes";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
@@ -42,6 +44,7 @@ import { FilesTab, GitTab } from "./Work";
 import { useFonts } from "./fonts";
 import { toLook, worn, type LookPrefs } from "./look";
 import { SettingsHub } from "../settings";
+import { EffectsGroup, EffectsLayer, ThemeEffects } from "../themeEffects";
 import { shield } from "./shield";
 import { watchStanding } from "./standing";
 
@@ -166,7 +169,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
   }
 
   return function App() {
-    const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook);
+    const [prefs, setPrefs] = useKept<SidebarPrefs>("sidebar", toPrefs), [look, setLook] = useKept<LookPrefs>("look", toLook), [effects, setEffects] = useKept<Effects>("effects", toEffects);
     const light = useColorScheme() === "light", theme = worn(look ?? toLook(null), light);
     const fonts = useFonts(theme), nav = useSidebarNav(last, (now) => { last = now; });
     const data = useSyncExternalStore(desktops.subscribe, desktops.data);
@@ -228,7 +231,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
       if (JSON.stringify(next) !== JSON.stringify(prefs)) setPrefs(next);
     }, [prefs, data, setPrefs]);
 
-    if (!prefs || !look) return <View style={{ flex: 1, backgroundColor: theme.c.canvas }} />;
+    if (!prefs || !look || !effects) return <View style={{ flex: 1, backgroundColor: theme.c.canvas }} />;
     const paired = (id: string) => data.machines.some((m) => m.id === id);
     const newIn = (machine: string, project: string) => { nav.closeSheets(); nav.openSheet({ k: "new", machine, project }); };
     const steps = {
@@ -238,13 +241,24 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
       onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); },
     };
     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
+    const family = themeOf(look.theme).family, top = nav.state.sheets.at(-1)?.k;
+    /** AURORA comes with its effects; another of its colours keeps the switches as they are. */
+    const wear = (l: LookPrefs) => {
+      const next = afterPick(effects, family, themeOf(l.theme).family);
+      if (next !== effects) setEffects(next);
+      setLook(l);
+    };
+    /** Codes, keys, access, reviews and rules are read without anything over them. */
+    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on;
     return (
       <SafeAreaProvider>
         <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
+          <ThemeEffects theme={theme} effects={effects} plain={plain} covered={!!top}>
           <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={{ ...data, chats: withStars(data.chats, manage.stars) }} prefs={prefs} onPrefs={setPrefs} details={TABS}
             onSearch={found.onSearch} transcripts={found.transcripts} kept={start}
             placeOf={(m, p) => { const c = places.get(m, p); return c && { name: nameOf(c), main: c.main }; }}
             over={<>
+              <EffectsLayer />
               {agent && paired(agent.nodeId) && <AgentPage client={profilesOn(agent.nodeId)} desktop={nameAt(agent.nodeId)} chatId={agent.chatId} start={agent.start} open={agent.on} onClose={() => setAgent({ ...agent, on: false })}
                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />}
               {profiles && paired(profiles.nodeId) && <ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />}
@@ -304,7 +318,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                   : link;
               },
               pairing: () => <PairDesktop pairing={pairing} shield={shield} onDone={nav.closeSheets} onOpen={connection} />,
-              settings: () => <SettingsHub look={look} onLook={setLook} machines={data.machines} book={settings} tools={tools?.()} start={gitThere} onStarted={() => setGitThere(null)}
+              settings: () => <SettingsHub look={look} onLook={wear} effects={<EffectsGroup family={family} effects={effects} onEffects={setEffects} />} machines={data.machines} book={settings} tools={tools?.()} start={gitThere} onStarted={() => setGitThere(null)}
                 links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }) }}
                 desktops={<>
                   <PairedDesktops pairing={pairing} machines={data.machines} onOpen={connection} onPair={pair} />
@@ -313,6 +327,7 @@ export function createApp({ node, storage, picker, tools, unreleased }: Parts) {
                     <Group>{data.machines.filter((m) => m.state === "online").map((m, i) => <LinkRow key={m.id} first={!i} label={`What changed on ${m.name}`} onPress={() => notes.open(m.id)} />)}</Group></>}
                 </>} />,
             }} />
+          </ThemeEffects>
         </ButlersProvider></SessionsProvider>
       </SafeAreaProvider>
     );

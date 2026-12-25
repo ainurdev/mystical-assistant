@@ -30,6 +30,8 @@ export interface SettingsHubProps {
   /** The pairing panel's own list, with its way to pair another. */
   desktops: ReactNode;
   links?: HubLinks;
+  /** The picked theme's effects, under the theme: `EffectsGroup`. */
+  effects?: ReactNode;
   /** Development tools, last. */
   tools?: ReactNode;
   /** Opens at this desktop's Git level, for a page that led here. `onStarted`: it was heard, so opening the sheet again doesn't lead there again. */
@@ -41,7 +43,7 @@ const GONE_MS = 400;
 
 const STATE: Record<Machine["state"], string> = { online: "Notices, AI extras, savers, Git", connecting: "Connecting…", offline: "Doesn't answer now", removed: "It removed this phone", unknown: "Not reached yet" };
 
-export function SettingsHub({ look, onLook, machines, book, desktops, links = {}, tools, start = null, onStarted }: SettingsHubProps) {
+export function SettingsHub({ look, onLook, machines, book, desktops, links = {}, effects, tools, start = null, onStarted }: SettingsHubProps) {
   const inset = useSafeAreaInsets(), [open, setOpen] = useState<Open>(null);
   const now = useRef({ machines, onStarted }), waits = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => { now.current = { machines, onStarted }; });
@@ -62,6 +64,7 @@ export function SettingsHub({ look, onLook, machines, book, desktops, links = {}
       {desktops}
       <Label>This phone</Label>
       <Group><Row first title="Theme" sub={lookWords(look)} onPress={() => show("theme")} /></Group>
+      {effects}
       <Note>Text size and reduced motion follow this phone's own settings.</Note>
       {machines.length > 0 && (
         <View>

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { Animated, Easing, PanResponder, Platform, ScrollView, View, type HostInstance, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { IconName } from "./icons";
+import { useGlow } from "../themeEffects/glow";
 import { useLook } from "./look";
 import { ConnectionStrip, Icon, IconButton, kindIcon, MachineName, Tap, Txt, useNow } from "./parts";
 import type { Machine } from "./types";
@@ -42,13 +43,13 @@ export interface FrameProps {
 
 function Frame({ title, titleRef, machine, project, branch, onRetry, start, end, rail, children }: Omit<FrameProps, "onBack"> & { start: ReactNode; end?: ReactNode; rail?: ReactNode }) {
   const { c, scale } = useLook();
-  const inset = useSafeAreaInsets(), now = useNow();
+  const inset = useSafeAreaInsets(), now = useNow(), glow = useGlow();
   return (
     <View style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 2, minHeight: 56, padding: 4, borderBottomWidth: rail ? 0 : 1, borderBottomColor: c.line }}>
         {start}
         <View style={{ flex: 1, paddingHorizontal: 6, gap: 1 }}>
-          <Txt ref={titleRef} size={15.5} w="700" color={c.txb} lead={1.25} lines={scale > 1.3 ? 2 : 1} accessibilityRole="header">{title}</Txt>
+          <Txt ref={titleRef} size={15.5} w="700" color={c.txb} lead={1.25} lines={scale > 1.3 ? 2 : 1} accessibilityRole="header" style={glow}>{title}</Txt>
           <Where machine={machine} project={project} branch={branch} />
         </View>
         {end}

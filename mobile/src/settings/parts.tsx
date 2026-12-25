@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, KeyboardAvoidingView, Modal, ScrollView, TextInput, View, type HostInstance, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button, Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
+import { Plain } from "../themeEffects/stage";
 
 export function Note({ children, tone = "quiet", say }: { children: string; tone?: "quiet" | "bad" | "care"; say?: boolean }) {
   const { c } = useLook();
@@ -61,6 +62,7 @@ export function Page({ step, title, where, first, onBack, foot, after, children 
   const feet = foot && <View style={{ paddingHorizontal: low ? 0 : 16, paddingTop: 10, paddingBottom: low ? 0 : inset.bottom + 10, gap: 8, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: low ? "transparent" : c.panel3 }}>{foot}</View>;
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onBack} statusBarTranslucent navigationBarTranslucent>
+      <Plain why="page" />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>
         <View style={{ flexDirection: "row", alignItems: "center", minHeight: 56, padding: 4, borderBottomWidth: 1, borderBottomColor: c.line }}>
           <IconButton icon={first ? "x" : "chevron-left"} label={first ? "Close" : "Back"} onPress={onBack} />
