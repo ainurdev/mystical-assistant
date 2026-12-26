@@ -81,6 +81,11 @@ export function slotLine(s: Slot, now: number): { word: string; who: string; mor
 }
 export const unenforcedLine = (u: Limits["unenforced"][number]): string => `Not enforced on ${u.name} for ${u.tasks.map((n) => `#${n}`).join(", ")}: ${u.why}`;
 
+const HELD: Record<string, string> = { waiting: "in line for a slot", unreachable: "its Butler's machine doesn't answer" };
+/** What a task waits for, in the desktop's own terms. Null when it waits for nothing, or the desktop says no more than its label. */
+export const waitOf = (t: Pick<Task, "state" | "wait">): { checks: string[]; then: string } | null =>
+  (!t.wait?.checks.length || finished(t) ? null : { checks: t.wait.checks.map((c) => (c.held_up ? `${c.command} (not started, ${HELD[c.held_up] ?? c.held_up})` : c.command)), then: t.wait.then });
+
 /** The overlaps one task is in: with whom, and how many files. */
 export const overlapsOf = (o: Overlap | undefined, task: string) => (o?.pairs ?? []).flatMap((p) => {
   const mine = p.tasks.findIndex((s) => s.id === task), other = p.tasks[mine === 0 ? 1 : 0];
@@ -106,6 +111,16 @@ export function newsOf(f: FollowUp): string {
   }
   return f.back ? "Back from Later" : f.asks.some((a) => a.task) ? "Nothing new since" : "";
 }
+const DONE: Record<string, string> = { resolved: "Resolved", deferred: "Put off", reopened: "Opened again" };
+/** What was done with a follow-up, newest first. Saving it is where it comes from, not something done with it. */
+export function historyOf(f: FollowUp, day: (at: number) => string): { at: number; text: string }[] {
+  const log = Array.isArray(f.log) ? f.log : []; // an older desktop sends none
+  return log.filter((l) => l.act !== "saved").map((l) => ({ at: l.at, text: `${DONE[l.act] ?? l.act} ${day(l.at)}${l.text ? `: ${l.text}` : l.until ? `, until ${day(l.until)}` : ""}` })).reverse();
+}
+/** The items of earlier Retros whose time has come. A new Retro takes them up. */
+export const dueLine = (due: readonly { title: string }[]): string =>
+  (!due.length ? "" : `${due.length === 1 ? `“${due[0]!.title}”, which you set aside, is` : `${due.length >= 20 ? "20 or more" : due.length} things you set aside are`} due`);
+
 /** Who said it, for the line under a follow-up's title. */
 export function originOf(f: FollowUp): string {
   const task = f.task ? `#${f.task.seq}` : "";

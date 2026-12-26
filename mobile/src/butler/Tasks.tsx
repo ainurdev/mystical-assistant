@@ -1,6 +1,6 @@
 /* The task board and one task. */
 import { Linking, View } from "react-native";
-import { answerThere, cardLine, checksWord, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, overlapsOf, planWord, UNSUPPORTED, type Step, type Task } from "../../../shared/butler/index.ts";
+import { answerThere, cardLine, checksWord, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, overlapsOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
 import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
 import { TaskDesigns } from "../designBoards";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
@@ -33,7 +33,7 @@ export function TaskView({ id }: { id: string }) {
   const { c } = useLook(), { desk, now, name, openChat } = usePanel(), dead = useDead();
   const t = now.board?.tasks.find((x) => x.id === id);
   if (!t) return <Hint>This task isn't on the board any more.</Hint>;
-  const look = lookOf(t), after = t.after ? now.board?.tasks.find((x) => x.id === t.after) : undefined, clash = overlapsOf(now.overlap.value, t.id);
+  const look = lookOf(t), wait = waitOf(t), after = t.after ? now.board?.tasks.find((x) => x.id === t.after) : undefined, clash = overlapsOf(now.overlap.value, t.id);
   const facts: [string, string][] = [
     ["Project", t.project_name || t.project], ["Runs on", t.node_name || name], ["Branch", t.branch], ["Waits for", after ? `#${after.seq} ${after.title}` : ""], ["Changed", t.updated ? when(t.updated) : ""],
   ];
@@ -49,6 +49,13 @@ export function TaskView({ id }: { id: string }) {
           {now.access.answer && now.elsewhere ? <Hint icon="monitor">{answerThere(t.seq, name)}</Hint> : now.access.answer ? <Buttons><Button label="Read and answer" primary grow disabled={dead} onPress={() => void desk.openCard(t, k)} /></Buttons> : <Hint icon="lock">{UNSUPPORTED.answerTask}</Hint>}
         </Box>
       ))}
+      {wait && (
+        <View>
+          <Label>Waiting for</Label>
+          {wait.checks.map((k, i) => <Txt key={i} selectable mono size={13} lead={1.5} color={c.txh}>{k}</Txt>)}
+          {!!wait.then && <Txt selectable lead={1.45} style={{ paddingTop: 6 }}>{`Then: ${wait.then}`}</Txt>}
+        </View>
+      )}
       {!!t.session && openChat && <Buttons><Button label="Open its chat" grow onPress={() => openChat({ id: t.session!, title: t.session_title || t.title, seq: t.seq, project: t.project })} /></Buttons>}
       {!!t.session && !openChat && <Hint icon="lock">{`This phone's access on ${name} doesn't include reading its chat.`}</Hint>}
       {!!t.brief && <View><Label>What was asked</Label><Txt selectable lead={1.45}>{t.brief}</Txt></View>}

@@ -22,12 +22,14 @@ import type { MockWorld } from "../mock/world.ts";
 export interface MockTask {
   id: string; seq: number; title: string; brief: string; project: string; state: TaskState; session: string | null; after?: string; updated: number;
   steps?: [title: string, status: "completed" | "in_progress" | "pending", more?: { note?: string; substeps?: [title: string, status: "completed" | "in_progress" | "pending"][] }][];
-  line?: string; note?: string; branch?: string; designs?: Record<string, unknown>[]; pr?: Task["pr"]; node_name?: string;
+  line?: string; note?: string; branch?: string; /** Its turn is over and it waits for these. */ wait?: { kind: "checks"; checks: { id: string; command: string; held_up?: "waiting" | "unreachable" }[]; then: string }; designs?: Record<string, unknown>[]; pr?: Task["pr"]; node_name?: string;
 }
 export interface ButlerSeed {
   /** The chat that is the Butler. It must be among the desktop's chats. */
   id: string; name: string; title: string; project: string; pinned: boolean;
   tasks: MockTask[]; updates: Update[]; recs: Rec[]; followups: FollowUp[]; retro: RetroView;
+  /** Set aside in an earlier Retro, and due. */
+  due?: { id: string; title: string }[];
   limits: Board["locks"]; overlap: { tasks: [seq: number, seq: number]; files: string[] }[];
 }
 
@@ -92,15 +94,15 @@ export class MockButler {
 
   private view(t: MockTask): object {
     const turn = this.turn(t), cards = this.cards(t);
-    const live = t.state !== "running" ? t.state : cards.length ? "needs" : turn?.status === "running" ? "working" : "stopped";
+    const live = t.state !== "running" ? t.state : cards.length ? "needs" : turn?.status === "running" ? "working" : t.wait ? "waiting" : "stopped";
     const steps = t.steps ?? [];
     return {
       id: t.id, seq: t.seq, title: t.title, brief: t.brief.slice(0, 400), project: t.project, project_name: t.project.split("/").pop(), node: "", node_name: t.node_name ?? "",
       after: t.after ?? null, state: t.state, live, session: t.session, session_title: t.title, note: t.note ?? "", created: t.updated - 600, started: t.session ? t.updated - 500 : null,
-      label: ({ needs: "waits for you", working: "working…", stopped: "its turn ended", queued: "starts when a slot frees" } as Record<string, string>)[live] ?? live,
+      label: ({ needs: "waits for you", working: "working…", stopped: "its turn ended", waiting: t.wait ? "Waiting for checks" : "waiting", queued: "starts when a slot frees" } as Record<string, string>)[live] ?? live,
       updated: Math.max(t.updated, turn?.started ?? 0), plan: steps.length ? { done: steps.filter((s) => s[1] === "completed").length, total: steps.length,
         steps: steps.map(([title, status, more], i) => ({ id: `s${i + 1}`, title, status, note: more?.note ?? "", substeps: (more?.substeps ?? []).map(([t2, s2]) => ({ title: t2, status: s2 })) })) } : null,
-      cards, branch: t.branch ?? "", ahead: null, pr: t.pr ?? null, line: t.line ?? "", ...(t.designs ? { designs: t.designs } : {}),
+      cards, branch: t.branch ?? "", ahead: null, pr: t.pr ?? null, line: t.line ?? "", ...(t.wait && live === "waiting" ? { wait: t.wait } : {}), ...(t.designs ? { designs: t.designs } : {}),
     };
   }
   /** butler._stub_board: the same answer whatever was asked. */
@@ -114,7 +116,7 @@ export class MockButler {
       butler: { id: this.far ?? s.id, title: s.title, name: s.name, busy: false, pinned: s.pinned, since: this.steppedDown ? null : 1 }, counts: { working: 0, done: 0 }, tasks: s.tasks.map((t) => this.view(t)), max_running: 3,
       updates: { unread: new Set(s.updates.filter((u) => !u.read).map((u) => u.task)).size, highlight: s.updates.find((u) => !u.read)?.heading ?? "" },
       followups: this.owns() ? { yours: open.filter((f) => f.owes === "you").length, agents: open.filter((f) => f.owes === "agent").length, later: s.followups.filter((f) => f.state === "later").length } : null,
-      locks: s.limits, retro: lively ? { id: r.id, seq: r.seq, state: r.state, total: s.retro.items.length, handled: s.retro.items.filter((i) => i.state !== "open").length } : null,
+      locks: s.limits, retro: lively ? { id: r.id, seq: r.seq, state: r.state, total: s.retro.items.length, handled: s.retro.items.filter((i) => i.state !== "open").length, ...(s.due?.length ? { due: s.due } : {}) } : s.due?.length ? { due: s.due } : null,
       retro_off: "", health: { archived: 4 }, note: "",
     };
   }
@@ -222,6 +224,7 @@ export class MockButler {
         if (!follow) return no(400, "No such follow-up on this board.");
         const to = sub.split("/").pop();
         if (to === "reopen" ? follow.state === "open" : follow.state === "resolved") return no(400, to === "reopen" ? "It is open already." : "It is resolved already. Reopen it first.");
+        follow.log = [...follow.log ?? [], { at: now, act: to === "resolve" ? "resolved" : to === "defer" ? "deferred" : "reopened", text: to === "resolve" ? String(b.result) : null, until: to === "defer" ? (b.until as number | null) ?? null : null }];
         Object.assign(follow, { at: now }, to === "resolve" ? { state: "resolved", result: String(b.result) } : to === "defer" ? { state: "later", until: b.until ?? null } : { state: "open", until: null, result: null });
         return ok({ ok: true, id, state: follow.state });
       }

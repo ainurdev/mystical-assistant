@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, planWord, storedButler, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
+import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, planWord, storedButler, waitOf, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -293,6 +293,54 @@ test("a new Butler that is sent to another machine before its board is read is s
   assert.ok(got.ok);
   assert.equal(got.value.state, "made");
   assert.deepEqual(p.writes(), ["sessions"]);
+});
+
+test("what a waiting task waits for, as the desktop says it, and nothing once access goes", async () => {
+  const id = await harbor(), d = phone().desk(id);
+  for (const seq of [1, 2]) await at("finish", { butler_id: id, seq, result: "Checks are running" });
+  await at("wait", { butler_id: id, seq: 1, commands: ["npm test", "npm run lint"], then: "Report what failed", held: "waiting" });
+  await d.open();
+  assert.deepEqual(waitOf(row(d, 1)), { checks: ["npm test", "npm run lint (not started, in line for a slot)"], then: "Report what failed" });
+  assert.equal(row(d, 1).live, "waiting");
+  assert.equal(waitOf(row(d, 2)), null, "one that only ended its turn waits for nothing we know of");
+  await at("again", { butler_id: id, seq: 1 });
+  await d.open();
+  assert.equal(waitOf(row(d, 1)), null, "it works again");
+  await at("level", { to: "run" });
+  await d.load("updates");
+  assert.equal(d.getSnapshot().board, null);
+});
+
+test("what was done with a follow-up, and only where this phone may read them", async () => {
+  const id = await harbor(), d = phone().desk(id), day = (n: number) => (n > Date.now() / 1000 + 3600 ? "later" : "today");
+  await at("say", { butler_id: id, seq: 1, text: "Finding: rollback needed" });
+  await d.open();
+  await d.load("updates");
+  assert.equal(await d.saveFollowUp(d.getSnapshot().updates.value!.items[0]!, "Test it", "you"), true, said(d));
+  const it = () => d.getSnapshot().followups.value!.items[0]!;
+  assert.deepEqual(historyOf(it(), day), []);
+  assert.equal(await d.deferFollowUp(it(), Math.floor(Date.now() / 1000) + 90000), true);
+  assert.equal(await d.resolveFollowUp(it(), "It works"), true);
+  assert.equal(await d.reopenFollowUp(it()), true);
+  assert.deepEqual(historyOf(it(), day).map((h) => h.text), ["Opened again today", "Resolved today: It works", "Put off today, until later"]);
+  await at("level", { to: "work" });
+  await d.load("followups");
+  await d.load("updates");
+  assert.equal(d.getSnapshot().followups.value, undefined);
+});
+
+test("what was set aside in a Retro and is due, without one being open", async () => {
+  const id = await harbor(), p = phone(), d = p.desk(id), now = Date.now() / 1000;
+  // In this order: the next Retro would take up one that is due.
+  await at("set_aside", { butler_id: id, title: "Not yet", until: now + 90000 });
+  await at("set_aside", { butler_id: id, title: "Keep the winter page?", until: now - 60 });
+  await d.open();
+  assert.deepEqual(d.getSnapshot().board!.retro!.due.map((x) => x.title), ["Keep the winter page?"]);
+  assert.equal(d.getSnapshot().board!.retro!.state, undefined);
+  assert.deepEqual(p.writes(), []);
+  await at("level", { to: "run" });
+  await d.load("retro");
+  assert.equal(d.getSnapshot().board, null);
 });
 
 test("the two shapes a role comes in: a boolean in the list, the stored text or null on the chat's own page", async () => {

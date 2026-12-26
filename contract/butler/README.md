@@ -112,7 +112,12 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 14. **Layout.** Largest text size, 320 dp wide: scroll a long command to its last line before Allow.
     Keyboard open on a card's text field and on the last Retro answer, TalkBack through step 2, and
     Back from a card, a task and the panel.
-15. **Not begun elsewhere.** `studio.far = "new"`: an empty board, and Pin or Unpin works. `studio.far = "a1".repeat(16)`: the
+15. **What a task waits for.** `studio.change(5, { state: "running", wait: { kind: "checks", checks: [{ id: "a", command: "npm test" }, { id: "b", command: "npm run build", held_up: "waiting" }], then: "Publish the prices." } })`.
+    Task #5 shows both commands under "Waiting for", the second as not started, and "Then: Publish the prices."
+16. **History.** Put the first follow-up off with Later, reopen it, then Show the history: "Opened again" above "Put off".
+17. **Due.** `studio.seed.due = [{ id: "d1", title: "Close the old pier page?" }]`. Retro shows it as due, with no button of its own.
+    With `studio.seed.retro.retro!.state = "dismissed"` the board's Retro row says so as well.
+18. **Not begun elsewhere.** `studio.far = "new"`: an empty board, and Pin or Unpin works. `studio.far = "a1".repeat(16)`: the
     tasks are there, and it still works. On a fresh mock, `studio.far = "new"; studio.steppedDown = true`, then Unpin within
     four seconds: nothing is sent, and the board goes. The same with only `steppedDown`: nothing is sent, the board is read only.
 
@@ -201,6 +206,9 @@ Left to the desktop, and said so on screen:
 - **`butler/tell`** can turn into the answer to a question nobody saw. Wanted: a mode that only messages.
 - **`butler/clear`** hides whatever is finished by then. Wanted: the task ids.
 - **`butler/retro/submit` and `/dismiss`** name no Retro, and a submit answers live cards. Wanted: the Retro's id, and each card's turn.
+- **What a task waits for** comes in detail for checks only. For a pull request, CI, a timer, a port, a lock or another chat the
+  board has a label and nothing more, and the label is what shows. Wanted: `wait` for those kinds too.
+- **Due Retro items** come as at most 20 titles, without their dates, and only a new Retro takes them up.
 - **`butler/locks`** takes no version; **`butler/add`** no key. Designs, `butler/dismiss` (hiding a shortcut) and icons aren't here either.
 
 Open under what is here:

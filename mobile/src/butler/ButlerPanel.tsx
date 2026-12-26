@@ -5,7 +5,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { boardLine, openRecs, sayTrouble } from "../../../shared/butler/index.ts";
+import { boardLine, dueLine, openRecs, sayTrouble } from "../../../shared/butler/index.ts";
 import { Button, CoveredCtx, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
 import { Buttons, Hint, Notice, Panel, Row, Sure, TAP, Trouble, usePanel, when, type PanelCtx } from "./bits";
 import { Card } from "./Card";
@@ -94,7 +94,7 @@ function Home({ go }: { go: (v: View_) => void }) {
     { k: "updates", sub: b.updates?.highlight || "What the tasks have said", count: b.updates?.unread ? `${b.updates.unread} new` : "" },
     { k: "followups", sub: b.followups?.first || "Who still owes what", count: b.followups?.yours ? `${b.followups.yours} yours` : "" },
     { k: "recs", sub: "Work the Butler suggests", count: recs ? `${recs} open` : "" },
-    { k: "retro", sub: b.retro_off ? "Not on this desktop" : r?.state === "building" ? "Being made" : r?.state === "ready" ? `${r.handled ?? 0} of ${r.total ?? 0} handled` : "Look back on the work" },
+    { k: "retro", sub: b.retro_off ? "Not on this desktop" : r?.state === "building" ? "Being made" : r?.state === "ready" ? `${r.handled ?? 0} of ${r.total ?? 0} handled` : dueLine(r?.due ?? []) || "Look back on the work" },
     { k: "limits", sub: "What may run at the same time, and who changes the same files", count: b.locks?.locks.length ? String(b.locks.locks.length) : "" },
   ];
   return (

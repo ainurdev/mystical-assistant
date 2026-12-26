@@ -2,7 +2,7 @@
    is read when it is opened, and again when the connection comes back. */
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { limitLine, morning, newsOf, originOf, slotLine, startedWord, unenforcedLine, UNSUPPORTED, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
+import { dueLine, historyOf, limitLine, morning, newsOf, originOf, slotLine, startedWord, unenforcedLine, UNSUPPORTED, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Choice, dayOf, Field, Hint, modeWord, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
 
@@ -105,7 +105,8 @@ export function FollowUpsView() {
 
 function FollowBox({ f }: { f: FollowUp }) {
   const { c } = useLook(), { desk, now, openChat } = usePanel(), dead = useDead();
-  const [act, setAct] = useState<"" | "resolve" | "later">(""), [text, setText] = useState("");
+  const [act, setAct] = useState<"" | "resolve" | "later">(""), [text, setText] = useState(""), [more, setMore] = useState(false);
+  const history = historyOf(f, dayOf), detail = history.length > 0 || f.asks.length > 1;
   const from = [originOf(f), when(f.at)].filter(Boolean).join(", "), news = newsOf(f), last = f.asks.at(-1);
   return (
     <Box hot={f.state === "open" && f.owes === "you"}>
@@ -116,8 +117,18 @@ function FollowBox({ f }: { f: FollowUp }) {
       {!!f.why && <Txt lead={1.4}>{f.why}</Txt>}
       {!!news && <Txt size={13.5} color={c.warn}>{news}</Txt>}
       {f.state === "later" && <Txt size={13.5} color={c.txm}>{f.until ? `Comes back ${dayOf(f.until)}` : "No date"}</Txt>}
-      {!!f.result && <Txt size={13.5} color={c.txm}>{`How it ended: ${f.result}`}</Txt>}
+      {!!f.result && <Txt size={13.5} color={c.txm}>{`How it ended${f.by === "agent" ? ", in the agent's words" : ""}: ${f.result}`}</Txt>}
+      {f.in_retro && <Txt size={13.5} color={c.txm}>It is also on your open Retro.</Txt>}
+      {more && detail && (
+        <View style={{ gap: 6 }}>
+          {f.asks.length > 1 && <><Txt size={13} color={c.txd}>{`Asked ${f.asks.length} times`}</Txt>
+            {[...f.asks].reverse().map((a, i) => <Txt key={i} selectable size={13.5} lead={1.4} color={c.txm}>{`${dayOf(a.at)}${a.task ? `, #${a.task}` : ""}: ${a.quote}`}</Txt>)}</>}
+          {history.length > 0 && <><Txt size={13} color={c.txd}>History</Txt>
+            {history.map((h, i) => <Txt key={i} selectable size={13.5} lead={1.4} color={c.txm}>{h.text}</Txt>)}</>}
+        </View>
+      )}
       <Buttons>
+        {detail && <Button label={more ? "Hide the history" : "Show the history"} grow onPress={() => setMore(!more)} />}
         {!!(openChat && last?.session && f.task) && <Button label={`Open #${f.task.seq}'s chat`} grow onPress={() => openChat({ id: last.session!, title: f.task!.title, seq: f.task!.seq, ...(last.turn ? { target: { turn: last.turn, seq: last.seq, q: "" } } : {}) })} />}
         {now.access.act && !act && f.state !== "resolved" && <Button label="Resolve" grow disabled={dead} onPress={() => setAct("resolve")} />}
         {now.access.act && !act && f.state !== "resolved" && <Button label="Later" grow disabled={dead} onPress={() => setAct("later")} />}
@@ -188,7 +199,7 @@ function RecBox({ r }: { r: Rec }) {
 const SCOPES: [RetroScope, string][] = [["since-last", "Since the last one"], ["24h", "The last 24 hours"], ["open", "Everything still open"]];
 
 export function RetroPart() {
-  const { c } = useLook(), { desk, now, name } = usePanel(), v = now.retro.value, r = v?.retro ?? null, off = now.board?.retro_off;
+  const { c } = useLook(), { desk, now, name } = usePanel(), v = now.retro.value, r = v?.retro ?? null, off = now.board?.retro_off, due = now.board?.retro?.due ?? [];
   const [scope, setScope] = useState<RetroScope>("since-last");
   const live = r?.state === "building" || r?.state === "ready";
   if (off) return <Hint icon="monitor">{off}</Hint>;
@@ -202,6 +213,13 @@ export function RetroPart() {
           {!!v?.total && <Txt size={13} color={c.txm}>{`${v.handled ?? 0} of ${v.total} handled`}</Txt>}
           {r.state === "building" && r.can_stop && now.access.act && <Buttons><Sure key={r.id} label="Stop making it" ask="Stop here? What it found so far stays." yes="Stop it" onYes={() => void desk.stopRetro(r.id)} /></Buttons>}
         </View>
+      )}
+      {due.length > 0 && (
+        <Box>
+          <Txt w="700" color={c.txb} lead={1.35}>{due.length === 1 ? "You set this aside, and it is due" : "You set these aside, and they are due"}</Txt>
+          {due.map((d) => <Txt key={d.id} lead={1.4}>{d.title}</Txt>)}
+          <Txt size={13.5} color={c.txm}>{due.length === 1 ? "It comes back in your next Retro." : "They come back in your next Retro."}</Txt>
+        </Box>
       )}
       {v?.items.map((i) => <RetroBox key={`${i.id}/${i.updated}`} i={i} live={live} />)}
       {live && <Hint icon="monitor">{UNSUPPORTED.submitRetro}</Hint>}
@@ -226,7 +244,7 @@ function RetroBox({ i, live }: { i: RetroItem; live: boolean }) {
   return (
     <Box hot={live && i.state === "open" && !card}>
       <Txt w="700" color={c.txb} lead={1.35}>{i.title}</Txt>
-      {i.state !== "open" && <Txt size={13} color={c.txm}>{({ answered: "Answer kept as a draft", done: "Done", later: "Set aside" } as Record<string, string>)[i.state] ?? i.state}</Txt>}
+      {i.state !== "open" && <Txt size={13} color={c.txm}>{({ answered: "Answer kept as a draft", done: "Done", later: i.later_until === "next" ? "Set aside until the next Retro" : Number(i.later_until) ? `Set aside until ${dayOf(Number(i.later_until))}` : "Set aside" } as Record<string, string>)[i.state] ?? i.state}</Txt>}
       {!!i.body && <Prose text={i.body} />}
       {!!i.why && <Txt size={13.5} lead={1.4} color={c.txm}>{i.why}</Txt>}
       {card && <Hint icon="concierge-bell">{UNSUPPORTED.retroCard}</Hint>}

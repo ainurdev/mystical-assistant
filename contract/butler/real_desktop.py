@@ -51,7 +51,7 @@ socket.create_connection = socket.getaddrinfo = _no_network
 out, sys.stdout = sys.stdout, sys.stderr     # what the bridge prints isn't an answer
 sys.path.insert(0, root)
 
-from bridge import (butler, butler_recs, chatplan, config, council, experimental, node_client, node_peer, node_run,  # noqa: E402
+from bridge import (butler, butler_recs, chatplan, check_waits, config, council, experimental, node_client, node_peer, node_run,  # noqa: E402
                     node_trust, retro, runner, store)
 from bridge.dashboard import server as dash  # noqa: E402
 
@@ -212,6 +212,30 @@ def plan(butler_id, seq, steps):
     chatplan.tool(store.get_session(_task(butler_id, seq)["session"]), {"action": "set", "steps": steps})
 
 
+def wait(butler_id, seq, commands, then, held=""):
+    """Its agent ended its turn to wait for these checks. `held`: why the last one hasn't begun."""
+    s = store.get_session(_task(butler_id, seq)["session"])
+    ids = [check_waits.start(s, c) for c in commands]
+    for i in ids[:-1] if held else ids:
+        check_waits.began(i)
+    if held:
+        check_waits.queued(ids[-1], held)
+    return check_waits.add(s, {"checks": ids, "then": then})
+
+
+def set_aside(butler_id, title, until):
+    """An item of a Retro that is over, put off until then."""
+    retro.start(store.get_session(butler_id), "open")
+    reviewed()
+    rid = retro.latest(butler_id)["id"]
+    with retro._c() as c:
+        iid = retro._insert(c, rid, 0, {"section": "choices", "kind": "choice", "title": title}, "model")
+        c.commit()
+    retro.save(store.get_session(butler_id), {"item": iid, "later_until": until})
+    retro.dismiss(store.get_session(butler_id))
+    return iid
+
+
 def reviewed():
     """Every run of the Retro's reviewer so far, once none is under way."""
     import time
@@ -296,7 +320,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, send_away)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:
