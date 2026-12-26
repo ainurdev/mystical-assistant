@@ -17,8 +17,10 @@
  * under every client of the app: what was said and done there reaches no screen, and nothing goes to it.
  */
 import { chatKind, UNKNOWN_TITLE } from "../deviceRuns/guard.ts";
-import { createCopyNames } from "./copies.ts";
+import { jobChat } from "../rivendellJobs/wire.ts";
+import { createCopyNames, mayBePrompt } from "./copies.ts";
 import type { LinkRequest, LinkResponse, NodeLink } from "./link.ts";
+import type { Chat } from "./wire.ts";
 
 export type Received = "team" | "device_run" | "unplaced";
 type Row = { origin?: string | null; mirror?: { origin?: string | null } | null };
@@ -72,6 +74,8 @@ export interface Placed {
   unname(nodeId: string): void;
   /** Which of its chats go on with a share, as the shares say that a person has read. Only noted, for their names. */
   continued(nodeId: string, of: readonly { chat: string; thread: string }[]): void;
+  /** What a chat that a search found goes by as of now, from what is known here alone. Null: it isn't one to show any more. Undefined: no search told of it. */
+  hitName(nodeId: string, chatId: string): Promise<string | null | undefined>;
   /** Goes with a pairing. Null: all of them. */
   forget(nodeId: string | null): void;
 }
@@ -90,6 +94,8 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
   /** "<desktop>/<chat>": what it is, and the little that is kept of its row. */
   const chats = new Map<string, { kind: Received | "ordinary"; row: Body }>(), turns = new Set<string>(), listing = new Map<string, Promise<LinkResponse>>();
   const at = (nodeId: string, id: unknown) => `${nodeId}/${String(id)}`, copies = createCopyNames();
+  /** The title and folder that a search's hit came with, so that it can be named anew once more is known. Never to be drawn, and it goes with the access. */
+  const found = new Map<string, Body>();
   /** How often a desktop's jobs were forgotten: what was asked before then tells of none. */
   const ages = new Map<string, number>(), ageOf = (nodeId: string) => ages.get(nodeId) ?? 0, older = (nodeId: string) => { ages.set(nodeId, ageOf(nodeId) + 1); };
   const kindAt = (nodeId: string, id: unknown) => chats.get(at(nodeId, id))?.kind;
@@ -111,6 +117,17 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
     const got = await copies.name(nodeId, row, kind === "team");
     // One of their own keeps its title beside it: a new name is weighed against that (chatManagement).
     return got === null ? row : { ...row, ...(kind === "team" ? { title: got.name } : { name_here: got.name, name_by: got.by }) };
+  };
+  /**
+   * What a search hit in an ordinary chat goes by. It brings the stored title, a job's prompt too, and its chat may be in
+   * no list. So by what its row said, as the lists name it; by its title where that is known to be none or can't be one.
+   */
+  const hitTitle = async (nodeId: string, hit: Body, age: number): Promise<unknown> => {
+    const row = chats.get(at(nodeId, hit.session_id))?.row, job = jobChat({ ...row, project: String(hit.project ?? "") } as unknown as Chat);
+    const name = job?.title ?? (await copies.name(nodeId, { id: hit.session_id, title: hit.title }, false))?.name ?? null;
+    // Access that ended meanwhile took what was known of its jobs along.
+    if (age === ageOf(nodeId) && (name || (row && "job" in row) || !mayBePrompt(hit.title))) return name ?? hit.title;
+    return `Chat, name not shown (id …${String(hit.session_id).slice(-6)})`;
   };
   const learn = (nodeId: string, row: unknown, age: number) => {
     if (!isObject(row) || typeof row.id !== "string" || !("origin" in row)) return;
@@ -168,12 +185,19 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
     return theirs === undefined ? null : off(kindAt(nodeId, theirs) === "unplaced" ? UNPLACED_REFUSAL : RECEIVED_REFUSAL);
   }
 
+  const drop = (m: { keys(): Iterable<string>; delete(k: string): unknown }, nodeId: string | null) => { for (const k of [...m.keys()]) if (nodeId === null || k.startsWith(`${nodeId}/`)) m.delete(k); };
   const made: NodeLink & Placed = {
     rows: (nodeId) => [...chats].flatMap(([k, c]) => (k.startsWith(`${nodeId}/`) ? [c.row] : [])),
     row: (nodeId, chatId) => chats.get(at(nodeId, chatId))?.row ?? null,
     continued: (nodeId, of) => copies.continued(nodeId, of),
-    unname(nodeId) { older(nodeId); copies.forget(nodeId); for (const [k, c] of chats) if (k.startsWith(`${nodeId}/`) && "job" in c.row) { const { job: _, ...row } = c.row; chats.set(k, { ...c, row }); } },
-    forget(nodeId) { for (const id of nodeId === null ? new Set([...chats.keys()].map((k) => k.slice(0, k.indexOf("/")))) : [nodeId]) { older(id); copies.forget(id); } for (const k of [...chats.keys()]) if (nodeId === null || k.startsWith(`${nodeId}/`)) chats.delete(k); for (const k of [...turns]) if (nodeId === null || k.startsWith(`${nodeId}/`)) turns.delete(k); },
+    async hitName(nodeId, chatId) {
+      const hit = found.get(at(nodeId, chatId));
+      if (!hit) return undefined;
+      const name = await hitTitle(nodeId, hit, ageOf(nodeId));
+      return isTheirs(nodeId, chatId) ? null : typeof name === "string" ? name : "Untitled chat";
+    },
+    unname(nodeId) { older(nodeId); copies.forget(nodeId); drop(found, nodeId); for (const [k, c] of chats) if (k.startsWith(`${nodeId}/`) && "job" in c.row) { const { job: _, ...row } = c.row; chats.set(k, { ...c, row }); } },
+    forget(nodeId) { for (const id of nodeId === null ? new Set([...chats.keys()].map((k) => k.slice(0, k.indexOf("/")))) : [nodeId]) { older(id); copies.forget(id); } for (const k of [...chats.keys()]) if (nodeId === null || k.startsWith(`${nodeId}/`)) chats.delete(k); for (const m of [turns, found]) drop(m, nodeId); },
     async request(r) {
       const { nodeId } = r, no = await refuse(nodeId, r);
       if (no) return no;
@@ -201,7 +225,9 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
       if (sub === "chats-search" && Array.isArray(body.hits)) {
         const hits = list(body.hits), sure = await Promise.all(hits.map((h) => settle(nodeId, String(h.session_id)).then(() => chats.has(at(nodeId, h.session_id)), () => false)));
         // Of a chat that can't be placed only that something was found, for a line that says so.
-        return { ...got, body: { ...body, hits: hits.filter((h, i) => sure[i] && (!theirs(h) || kindAt(nodeId, h.session_id) === "unplaced")).map((h) => (theirs(h) ? { session_id: h.session_id, title: UNKNOWN_TITLE, project: "", at: h.at, snippet: "" } : h)) } };
+        const shown = hits.filter((h, i) => sure[i] && (!theirs(h) || kindAt(nodeId, h.session_id) === "unplaced"));
+        if (age === ageOf(nodeId)) for (const h of shown) if (!theirs(h)) found.set(at(nodeId, h.session_id), only(h, ["session_id", "title", "project"]));
+        return { ...got, body: { ...body, hits: await Promise.all(shown.map(async (h) => (theirs(h) ? { session_id: h.session_id, title: UNKNOWN_TITLE, project: "", at: h.at, snippet: "" } : { ...h, title: await hitTitle(nodeId, h, age) }))) } };
       }
       return { ...got, body };
     },

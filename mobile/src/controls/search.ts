@@ -15,27 +15,51 @@ import { createStore, type Store } from "./store.ts";
 export interface TranscriptSearch extends Store<TranscriptResult | undefined> {
   /** Every call makes the ones before it stale. Empty words clear it. */
   search(query: string, scope: Scope, data: Pick<SidebarData, "machines" | "chats" | "projects">): Promise<void>;
-  /** Looks at the answers' words in the list once more, and takes out what no open chat proves any longer. Never puts any in, and reads nothing. */
+  /** Looks at the list once more: takes out answers' words that no open chat proves any longer, and names each chat by what is known of it now. Never puts any words in, and reads nothing. */
   check(): void;
+  /** This phone's access to that desktop ended, no longer has search, or its pairing is over: what it found goes, also what is still on its way, and it is named in `missed`. */
+  leave(nodeId: string): void;
 }
 
-/** `level`: this phone's level on a desktop, asked there when it isn't known yet. `lists`: what is known of its chats, without which no hit there is placed or opens. `seen`: what a chat open here shows. */
-export function createTranscriptSearch(o: { client(nodeId: string): DesktopClient; level(nodeId: string): Promise<string | null>; lists: Lists; seen?: Seen }): TranscriptSearch {
+/** `level`: this phone's level on a desktop, asked there when it isn't known yet. `lists`: what is known of its chats, without which no hit there is placed or opens. `seen`: what a chat open here shows. `nameOf`: withholdReceived's hitName, by which a hit is named anew. */
+export function createTranscriptSearch(o: { client(nodeId: string): DesktopClient; level(nodeId: string): Promise<string | null>; lists: Lists; seen?: Seen; nameOf?(nodeId: string, chatId: string): Promise<string | null | undefined> }): TranscriptSearch {
   const store = createStore<TranscriptResult | undefined>(undefined);
-  let latest = 0, again = () => {};
+  let latest = 0, again = () => {}, gone = (_nodeId: string) => {};
   return {
-    get: store.get, subscribe: store.subscribe, check: () => again(),
+    get: store.get, subscribe: store.subscribe, check: () => again(), leave: (nodeId) => gone(nodeId),
     async search(query, scope, data) {
       const mine = ++latest, words = query.trim();
-      again = () => {};
+      again = () => {}; gone = () => {};
       if ([...words].length < SEARCH_MIN) return store.set(words ? { query, loading: false, hits: [] } : undefined);
       const machines = data.machines.filter((m) => scope.machine === null || m.id === scope.machine);
-      const found = new Map<string, TranscriptHit>(), missed: string[] = [];
+      const found = new Map<string, TranscriptHit>(), missed: string[] = [], left = new Set<string>();
       let open = machines.length;
       const show = () => { if (mine === latest) store.set({ query, loading: open > 0, hits: [...found.values()].sort((a, b) => b.at - a.at), missed: [...missed] }); };
       /** A hit names no workspace: the chat's own, else its project's. */
       const spaceOf = (h: SearchHit) => data.chats.find((c) => c.machine === h.nodeId && c.id === h.chatId)?.workspace
         ?? data.projects.find((p) => p.machine === h.nodeId && p.id === h.project)?.workspace ?? "default";
+      let naming = 0;
+      /** Says whether anything changed. One that began later has all that this one would find. */
+      const name = async (): Promise<boolean> => {
+        const mineToo = ++naming, now = o.nameOf ? await Promise.all([...found].filter(([, t]) => t.opens !== false).map(async ([key, t]) => [key, await o.nameOf!(t.machine, t.id)] as const)) : [];
+        if (mine !== latest || mineToo !== naming) return false;
+        let other = false;
+        for (const [key, title] of now) {
+          const t = found.get(key);
+          if (!t || title === undefined || title === t.title) continue;
+          if (title === null) found.delete(key); else found.set(key, { ...t, title });
+          other = true;
+        }
+        return other;
+      };
+      gone = (nodeId) => {
+        const m = machines.find((x) => x.id === nodeId);
+        if (!m || left.has(nodeId)) return;
+        left.add(nodeId);
+        for (const [key, t] of found) if (t.machine === nodeId) found.delete(key);
+        if (!missed.includes(m.name)) missed.push(m.name);
+        show();
+      };
       again = () => {
         let less = false;
         for (const [key, { proven, ...t }] of found) {
@@ -44,14 +68,16 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
           if (s && s.withheld) { found.set(key, { ...t, snippet: s.snippet }); less = true; }
         }
         if (less) show();
+        void name().then((other) => { if (other) show(); });
       };
       show();
       await Promise.all(machines.map(async (m) => {
         const level = m.state === "offline" || m.state === "removed" ? null : await o.level(m.id);
         if (mine !== latest) return;
-        const got = level && controlRights(level).search ? await o.client(m.id).controls.searchChats(words) : null;
+        const got = !left.has(m.id) && level && controlRights(level).search ? await o.client(m.id).controls.searchChats(words) : null;
         open--;
-        if (got?.ok) {
+        if (left.has(m.id)) return show();
+        if (got && got.ok) {
           for (const h of got.value) {
             const workspace = spaceOf(h);
             if (h.nodeId !== m.id || (scope.machine !== null && scope.workspace !== null && workspace !== scope.workspace)) continue;
@@ -63,6 +89,7 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
               ...(s.message ? { turn: s.message.turnId, seq: s.message.seq } : {}), ...(s.opens ? {} : { opens: false as const }), ...(!s.withheld && s.kind !== "prompt" && s.kind !== "steer" ? { proven: true as const } : {}),
             });
           }
+          await name(); // more may have become known while it was on its way
         } else missed.push(m.name);
         show();
       }));

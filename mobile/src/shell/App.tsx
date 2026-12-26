@@ -152,7 +152,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   /** Flows and offered reviews whose answer never came: their chats stay held over a restart. */
   const starts = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id), key: STARTS_KEY });
   const reports = createReports({ link }), reviews = new Map<string, ProfilesClient>();
-  const controls = createPhoneControls({ app: base, picker, holds, starts, queueTarget: queueTargetFrom(pins), stopRoute: (id, chatId) => teamOn(id).stopRoute({ chatId }), lists: placed.rows, seen: (id, chat) => desktops.sessions.seen(id, chat), chatThere: (id, chat) => profilesOn(id).chat(chat) });
+  const controls = createPhoneControls({ app: base, picker, holds, starts, queueTarget: queueTargetFrom(pins), stopRoute: (id, chatId) => teamOn(id).stopRoute({ chatId }), lists: placed.rows, hitName: placed.hitName, seen: (id, chat) => desktops.sessions.seen(id, chat), chatThere: (id, chat) => profilesOn(id).chat(chat) });
   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
   const profilesOn = (id: string): ProfilesClient => {
     let c = reviews.get(id);
@@ -220,7 +220,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   /** What teammates sent, read on a press and never sent from here. Its own narrow link: everything else is kept from a teammate's words. */
   const shares = createTeamShares({ link: sharesLink(quiet, link) });
   /** A chat of theirs that goes on with a share is known by that alone, once somebody has read the shares: its title is the share's. */
-  shares.subscribe(() => { for (const { id } of desktops.data().machines) placed.continued(id, (shares.room(id)?.list?.value.inbox ?? []).flatMap((r) => (r.own && r.facts.thread ? [{ chat: r.own, thread: r.facts.thread }] : []))); });
+  shares.subscribe(() => { for (const { id } of desktops.data().machines) placed.continued(id, (shares.room(id)?.list?.value.inbox ?? []).flatMap((r) => (r.own && r.facts.thread ? [{ chat: r.own, thread: r.facts.thread }] : []))); controls.transcripts.check(); });
   /** Code maps are read, never made. What was read is the panel's own, and goes with it. */
   const maps = new Map<string, MapClient>();
   const mapsOn = (id: string): MapClient => {
@@ -276,7 +276,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); setups.saw(id, now); }
       const may = accessAt(desktops, id);
-      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); if (may !== "work") placed.unname(id); } }
+      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); controls.transcripts.leave(id); if (may !== "work") placed.unname(id); } }
       autos.saw(id);
       flows.saw(id);
       rivendell.saw(id);
@@ -362,7 +362,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     agentTools.clear(id);
     if (id === null) providers.forgetAll(); else providers.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); rivendell.forget(x); learnLatch.forget(x); reach.delete(x); levels.delete(x); turnedAway.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); maps.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); endTeam(x); teamDesk.forget(x); shares.allow(x, null); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); controls.transcripts.leave(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); rivendell.forget(x); learnLatch.forget(x); reach.delete(x); levels.delete(x); turnedAway.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); maps.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); endTeam(x); teamDesk.forget(x); shares.allow(x, null); void pins.forget(x); }
     handoff.forget(id);
     void desktops.clear(id).then(desktops.refresh);
   };

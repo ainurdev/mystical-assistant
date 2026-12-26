@@ -102,6 +102,25 @@ test("Continue here, before anybody read the shares: the lists alone hold its ti
   x.chat(S, OWN).archived = 0; await x.tap("Close"); await x.read(); assert.ok(x.called(ON).length, "by the desktop's record of its id"); assert.equal(x.called(COPIED).length, 0); x.clean("after the shares");
 });
 
+/** Words in `Continue here`'s turns, typed over the sidebar's chats, archived ones too. */
+async function across(x: Awaited<ReturnType<typeof setup>>, words: string) {
+  const n = x.nodes().findLast((k) => typeof k.props["onChangeText"] === "function")!; (n.props["onChangeText"] as (s: string) => void)(words); await wait(700); await x.settle();
+}
+const DUP = "d0b1e".padEnd(32, "4"), DUPLICATE = `Chat with copied messages, name not shown (id …${DUP.slice(-6)})`, searches = (x: Awaited<ReturnType<typeof setup>>) => x.world.traffic.filter((r) => /chats-search/.test(r.path)).length;
+
+for (const later of [false, true]) test(`archived, and found by a search whose hits stay on screen while the shares are read: ${later ? "with a prompt of its own its title goes" : "equal times name no job"}, then the desktop's record names it, and no other chat`, async (t) => {
+  const x = await setup(t), chats = x.world.desktop(S)["chats"] as Map<string, MockChat>; justContinued(x, S, later ? { asked: T + 120 } : {}); justContinued(x, L);
+  chats.set(DUP, structuredClone(chats.get(OWN)!)); Object.assign(chats.get(DUP)!.chat, { id: DUP, title: "SENTINEL of an unrelated chat", asked: LAST }); chats.get(DUP)!.turns[0]!.id = "d0b1e".padEnd(32, "5");
+  await x.refresh(); for (const [at, id] of [[S, OWN], [S, DUP], [L, OWN]] as const) x.chat(at, id).archived = 1; await x.refresh();
+  assert.equal(x.called(COPIED).length + x.called(DUPLICATE).length, 0, "the sidebar has neither");
+  await across(x, "And now"); await x.until(() => x.called("Laptop's own lamp notes").length > 0 && x.called(DUPLICATE).length > 0, "the hits");
+  assert.ok(x.called(later ? MINE : COPIED).length); assert.equal(x.called(ON).length, 0, "no job by times"); x.clean("before the shares", later ? UNTOLD : []); assert.ok(x.called(DUPLICATE)[0]!.includes("And now"), "what was found stays");
+  assert.ok(!x.world.traffic.some((r) => r.path.includes("rivendell/team")), "a search reads no shares"); const n = searches(x);
+  await x.read(); await x.until(() => x.called(ON).length > 0, "its name"); x.clean("after the shares"); assert.equal(searches(x), n, "not searched again");
+  assert.ok(x.called(DUPLICATE).length, "the unrelated one is still no job's"); assert.equal(x.called(COPIED).length, 0); assert.ok(x.called("Laptop's own lamp notes").length); assert.ok(x.called(ON)[0]!.includes("And now"));
+  await x.tap(new RegExp(`^${NAME}, continued`)); await x.until(() => x.has("Show it in the chat"), "its message"); x.clean("over its message"); await x.tap("Show it in the chat"); await x.settle(); assert.ok(x.sees(ON)); x.clean("its chat"); assert.equal(x.writes().length, 0);
+});
+
 test("Continue here, with a prompt of its own since: its page tells it by the turns that are older than the chat", async (t) => {
   const x = await setup(t); justContinued(x, S, { asked: T + 120 }); const mine = (x.world.desktop(S)["chats"] as Map<string, MockChat>).get(OWN)!; mine.turns.push({ ...mine.turns[0]!, id: "c0dea".padEnd(32, "2"), seq: 1, started: T + 120 });
   await x.refresh(); assert.ok(x.called(MINE).length, "its row alone doesn't"); await x.tap(new RegExp(`^${MINE}`)); await x.until(() => !!x.field("composer"), "the chat"); await x.tap(/^Back to the sidebar/); await x.refresh();

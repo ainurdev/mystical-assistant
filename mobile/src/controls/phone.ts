@@ -130,6 +130,8 @@ export function createPhoneControls(o: {
   chatThere?(nodeId: string, chatId: string): ReturnType<ProfilesClient["chat"]>;
   /** withholdReceived(…).rows. Without it a search hit says nothing and opens nothing. */
   lists?: Lists;
+  /** withholdReceived(…).hitName. Without it a hit keeps the name it came with. */
+  hitName?(nodeId: string, chatId: string): Promise<string | null | undefined>;
   /** What an open chat shows: sessions.seen. Without it no hit shows an answer's words. */
   seen?: Seen;
   now?(): number;
@@ -371,7 +373,7 @@ export function createPhoneControls(o: {
       return "refused" in got ? { state: "refused", message: `Not queued. ${got.refused}` } : got;
     },
     lists: o.lists ?? (() => null),
-    transcripts: createTranscriptSearch({ client, lists: o.lists ?? (() => null), seen: o.seen, async level(nodeId) {
+    transcripts: createTranscriptSearch({ client, lists: o.lists ?? (() => null), seen: o.seen, nameOf: o.hitName, async level(nodeId) {
       const known = desks.get(nodeId);
       if (known) return known.rights.level;
       const got = await client(nodeId).connect();
