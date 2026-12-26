@@ -10,7 +10,8 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, planWord, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
+import { createButlers, createButlerClient, createButlerDesk, findButlers, planWord, storedButler, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
+import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
 const py = spawn("python3", ["-B", fileURLToPath(new URL("real_desktop.py", import.meta.url)), ...(process.env.BUTLER_DESKTOP ? [process.env.BUTLER_DESKTOP] : [])], { stdio: ["pipe", "pipe", "pipe"] });
@@ -27,17 +28,20 @@ const at = <T = unknown>(what: string, more: object = {}): Promise<T> => new Pro
 
 function phone() {
   const sent: LinkRequest[] = [];
-  let lose: ((r: LinkRequest) => boolean) | null = null;
+  let lose: ((r: LinkRequest) => boolean) | null = null, then: ((r: LinkRequest, body: unknown) => Promise<{ status?: number; body?: unknown } | void>) | null = null;
   const link: NodeLink = { async request(r) {
     sent.push(r);
     const got = await at<{ status: number; body: unknown }>("ask", { method: r.method, path: r.path, body: r.body ?? null });
     if (lose?.(r)) { lose = null; throw Object.assign(new Error("the reply was lost"), { code: "no_reply" }); }
-    return got;
+    const other = await then?.(r, got.body);
+    return other ? { ...got, ...other } : got;
   } };
   const app = createMystical({ link, pairing: { self: async () => ({ deviceId: PHONE }) } as unknown as NodePairing });
   const clock = { now: () => Date.now(), sleep: () => new Promise<void>(() => {}) };
   const desk = (chatId: string, madeHere = false) => createButlerDesk({ desktop: app.desktop(HERE), butler: createButlerClient(link, HERE), deviceId: PHONE, chatId, madeHere: () => madeHere, clock });
-  return { app, link, clock, desk, writes: () => sent.filter((r) => r.method === "POST").map((r) => r.path.replace("/node/api/", "")), losing: (f: (r: LinkRequest) => boolean) => { lose = f; },
+  return { app, link, clock, desk, writes: () => sent.filter((r) => r.method === "POST").map((r) => r.path.replace("/node/api/", "")), losing: (f: (r: LinkRequest) => boolean) => { lose = f; }, after: (f: NonNullable<typeof then>) => { then = f; },
+    setup: () => createButlerSetup({ link, desktop: app.desktop(HERE), deviceId: async () => PHONE, local: () => ({ sending: false, unsure: false }) }),
+    role: async (id: string) => { const b = asRoleBoard((await link.request({ nodeId: HERE, method: "GET", path: `/node/api/butler?session=${id}` })).body); return b?.state ?? null; },
     find: () => findButlers(app.desktop(HERE), createButlerClient(link, HERE)) };
 }
 const row = (d: ButlerDesk, seq: number): Task => d.getSnapshot().board!.tasks.find((t) => t.seq === seq)!;
@@ -240,4 +244,128 @@ test("what a Butler starts goes to its task's project, whatever folder the Butle
   assert.ok(runs.length > 0, "the reviewer ran");
   for (const r of runs) assert.deepEqual([r.files, r.in_projects, r.gone], [[], false, true], "in an empty folder of its own, which is gone after");
   assert.deepEqual(folders, ["own", "own", "own", "own"]);
+});
+
+test("the empty board of another machine proves no Butler: an ordinary chat over there, or one that stepped down, gets nothing", async () => {
+  const plain = await harbor({ far: true, plain: true }, []), p = phone(), d = p.desk(plain);
+  await d.open();
+  assert.deepEqual([d.getSnapshot().board, d.getSnapshot().problem], [null, { kind: "unavailable", why: "not_butler", message: "This chat isn't a Butler." }]);
+  assert.equal(await d.setPinned(true), false);
+
+  const id = await harbor({ far: true }, []), q = phone(), e = q.desk(id);
+  await e.open();
+  assert.equal(e.getSnapshot().access.act, true);
+  await at("step_down", { butler_id: id });
+  assert.equal(await e.setPinned(true), false, "what it was a moment ago grants nothing");
+  await e.open();
+  assert.equal(e.getSnapshot().board, null);
+  assert.deepEqual([p.writes(), q.writes()], [[], []]);
+
+  const low = await harbor({ far: true }, []), f = phone().desk(low);
+  await f.open();
+  await at("level", { to: "work" });
+  await f.load("updates");
+  assert.deepEqual([f.getSnapshot().access.act, f.getSnapshot().access.answer], [false, false]);
+  await at("level", { to: "run" });
+  await f.load("updates");
+  assert.equal(f.getSnapshot().board, null);
+});
+
+test("its role: not begun over there is neither a former Butler nor one to change from here", async () => {
+  const p = phone(), s = p.setup(), far = await harbor({ far: true }, []), former = await harbor(), here = await harbor(), copy = await harbor({ origin: `mirror:${OTHER}` }, []);
+  await at("step_down", { butler_id: former });
+  assert.deepEqual([await p.role(here), await p.role(former), await p.role(far)], ["butler", "former", "unstarted"]);
+  const why = async (id: string) => { const r = await s.reviewRole(id); return r.ok ? r.value.to : r.problem.kind === "blocked" ? r.problem.blocks.map((b) => b.why) : r.problem.kind; };
+  assert.deepEqual(await why(far), ["other_machine"]);
+  await at("begin", { butler_id: far });
+  assert.equal(await p.role(far), "butler");
+  assert.deepEqual(await why(far), ["other_machine"], "nor after its first turn");
+  assert.ok(((await why(copy)) as string[]).includes("other_machine"));
+  assert.deepEqual(p.writes(), []);
+});
+
+test("a new Butler that is sent to another machine before its board is read is still the Butler it was made", async () => {
+  await harbor({}, []);
+  const p = phone(), s = p.setup(), r = await s.reviewNew("/notes");
+  assert.ok(r.ok, JSON.stringify(r));
+  p.after(async (q, body) => { if (q.method === "POST" && q.path.endsWith("/sessions")) await at("send_away", { butler_id: (body as { session: { id: string } }).session.id }); });
+  const got = await s.create(r.value, { confirmed: true });
+  assert.ok(got.ok);
+  assert.equal(got.value.state, "made");
+  assert.deepEqual(p.writes(), ["sessions"]);
+});
+
+test("the two shapes a role comes in: a boolean in the list, the stored text or null on the chat's own page", async () => {
+  const p = phone(), get = async (path: string) => (await p.link.request({ nodeId: HERE, method: "GET", path: `/node/api/${path}` })).body as { session: Record<string, unknown>; sessions: Record<string, unknown>[] };
+  const cases = [[{}, true], [{ far: true }, true], [{ plain: true }, false], [{ far: true, plain: true }, false]] as const, ids: string[] = [];
+  for (const [more] of cases) ids.push(await harbor(more, []));
+  // The desktop keeps its list for two seconds, and these were made behind its back.
+  let list = (await get("sessions")).sessions;
+  for (let i = 0; i < 100 && !ids.every((id) => list.some((c) => c.id === id)); i++) { await new Promise((ok) => setTimeout(ok, 100)); list = (await get("sessions")).sessions; }
+  for (const [i, [more, is]] of cases.entries()) {
+    const id = ids[i]!, page = (await get(`sessions/${id}?tail=1`)).session, row_ = list.find((c) => c.id === id)!;
+    assert.deepEqual([typeof page.butler, storedButler(page), row_.butler], [is ? "string" : "object", is, is], JSON.stringify(more));
+    if (!is) { assert.equal(page.butler, null); continue; }
+    await at("step_down", { butler_id: id });
+    const later = (await get(`sessions/${id}?tail=1`)).session;
+    assert.deepEqual([later.butler, storedButler(later)], [null, false]);
+    // The list may still call it a Butler. Setup never offers to end a role on that word.
+    const r = await p.setup().reviewRole(id);
+    assert.notEqual(r.ok && r.value.to, "chat", JSON.stringify(more));
+  }
+  assert.deepEqual(p.writes(), []);
+});
+
+test("Pin: nothing leaves for a chat that is no Butler, or whose row is stale, late or can't be read after a good first read", async () => {
+  const aRow = (id: string) => (r: LinkRequest) => r.method === "GET" && r.path.startsWith(`/node/api/sessions/${id}`);
+  const opened = async (more: object) => { const id = await harbor(more, []), p = phone(), d = p.desk(id); await d.open(); return { id, p, d, act: () => d.getSnapshot().access.act }; };
+  const none = async (x: Awaited<ReturnType<typeof opened>>, what: string) => {
+    assert.equal(await x.d.setPinned(true), false, what);
+    assert.deepEqual([x.act(), x.p.writes()], [false, []], what);
+  };
+  await none(await opened({ far: true, plain: true }), "an ordinary chat over there");
+  await none(await opened({ plain: true }), "an ordinary chat here");
+  for (const far of [true, false]) {
+    const x = await opened({ far });
+    assert.equal(x.act(), true);
+    await at("step_down", { butler_id: x.id });
+    await none(x, `stepped down since it was read, far ${far}`);
+    await x.d.open();
+    await none(x, `and once read again, far ${far}`);
+  }
+  for (const [what, bad] of [
+    ["a row that doesn't say", (b: { session: object }) => ({ body: { ...b, session: { ...b.session, butler: undefined } } })],
+    ...["{", "{}", "[]", "true", true, 1, {}, '{"since":null}'].map((butler) => [`a row that says ${JSON.stringify(butler)}`, (b: { session: object }) => ({ body: { ...b, session: { ...b.session, butler } } })] as const),
+    ["no answer to who it is", () => ({ status: 503, body: { error: "busy" } })],
+    ["a chat that is gone", () => ({ status: 404, body: { error: "not found" } })],
+  ] as const) {
+    const x = await opened({ far: true });
+    assert.equal(x.act(), true, what);
+    x.p.after(async (r, b) => (aRow(x.id)(r) ? bad(b as { session: object }) : undefined));
+    assert.equal(await x.d.setPinned(true), false, what);
+    assert.deepEqual(x.p.writes(), [], what);
+  }
+  // A row asked for while it was a Butler comes in after the newer one that says it isn't.
+  const x = await opened({ far: true });
+  let let_go = () => {}, first = true;
+  const held = new Promise<void>((ok) => { let_go = ok; });
+  x.p.after(async (r) => { if (aRow(x.id)(r) && first) { first = false; await held; } });
+  const slow = x.d.load("updates");
+  while (first) await new Promise((ok) => setTimeout(ok, 5));
+  await at("step_down", { butler_id: x.id });
+  await none(x, "stepped down while an older read is on its way");
+  let_go();
+  await slow;
+  await none(x, "and after that read came in");
+});
+
+test("Pin: a real one that hasn't begun over there can be pinned, before, across and after its first turn", async () => {
+  const id = await harbor({ far: true }, []), p = phone(), d = p.desk(id);
+  await d.open();
+  assert.deepEqual([d.getSnapshot().board!.butler.unstarted, await d.setPinned(true)], [true, true]);
+  await at("begin", { butler_id: id });
+  assert.equal(await d.setPinned(false), true, said(d));
+  assert.deepEqual([d.getSnapshot().board!.butler.unstarted, d.getSnapshot().elsewhere, d.getSnapshot().access.act], [false, true, true]);
+  assert.equal(await d.setPinned(true), true, said(d));
+  assert.deepEqual(p.writes(), ["butler/pin", "butler/pin", "butler/pin"]);
 });

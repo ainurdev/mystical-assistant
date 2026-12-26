@@ -273,10 +273,11 @@ export function attachButlers(world: MockWorld, desktopId: string, seeds: Butler
     const [bare = "", search = ""] = path.split("?", 2), sub = bare.replace(/^\/node\/api\//, "");
     const pins = method === "GET" && sub === "butlers", read = method === "GET" && READS.test(sub), write = method === "POST" && WRITES.test(sub);
     if (method === "GET" && sub === "sessions") return named(plain(from, method, path, sent), butlers);
-    const far = method === "GET" && butlers.find((b) => b.far && sub === `sessions/${b.seed.id}`);
-    if (far) {
+    // The chat's own page has the stored column: JSON text for a Butler, null for any other chat. Never the list's boolean.
+    const own = method === "GET" && butlers.find((b) => sub === `sessions/${b.seed.id}`);
+    if (own) {
       const got = plain(from, method, path, sent), page = got.body as { session?: object };
-      return got.status === 200 ? ok({ ...page, session: { ...page.session, node: "another-machine" } }) : got;
+      return got.status === 200 ? ok({ ...page, session: { ...page.session, ...(own.far ? { node: "another-machine" } : {}), butler: own.steppedDown ? null : '{"since": 1}' } }) : got;
     }
     if (!bare.startsWith("/node/api/") || !(pins || read || write)) return plain(from, method, path, sent);
     // Who asks, from where and when is the desktop's to judge, in its own words.

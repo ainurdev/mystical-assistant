@@ -180,17 +180,23 @@ def _job(bid, seq):
     return runner.live_job(_task(bid, seq)["session"])
 
 
-def make(origin="dashboard", far=False, title="Harbor release", worktree=False):
+def make(origin="dashboard", far=False, title="Harbor release", worktree=False, plain=False):
     """A Butler somebody made: `origin` says where, `far` that its turns run on another machine,
-    `worktree` that its chat works in a folder of its own."""
+    `worktree` that its chat works in a folder of its own. `plain`: a chat that isn't a Butler."""
     cwd = os.path.join(tmp.name, "trees", "harbor") if worktree else shop
     os.makedirs(cwd, exist_ok=True)
     s = store.create_session(CHAT, "/shop", origin=origin, cwd=cwd)
     store.rename(s["id"], title)
     if far:
         node_run.set_node(store.get_session(s["id"]), OTHER, "/shop")
-    butler.elevate(store.get_session(s["id"]), by="you")
+    if not plain:
+        butler.elevate(store.get_session(s["id"]), by="you")
     return s["id"]
+
+
+def send_away(butler_id):
+    """Somebody at the desktop picks another machine for its turns."""
+    node_run.set_node(store.get_session(butler_id), OTHER, "/shop")
 
 
 def begin(butler_id):
@@ -290,7 +296,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed)}
+                               begin, plan, folder, reviewed, send_away)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

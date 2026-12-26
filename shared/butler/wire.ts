@@ -67,7 +67,8 @@ export interface Limits { locks: Limit[]; unenforced: { node: string; name: stri
 export interface Board {
   /**
    * `former`: it is an ordinary chat again, and this is what its board was. Only to read.
-   * `unstarted`: it runs on another machine, which has nothing of it before its first message.
+   * `unstarted`: it runs on another machine, which has nothing of it before its first message. The desk (desk.ts)
+   * lets it act only when the chat's row says too that it is a Butler.
    */
   butler: { id: string; title: string; name: string; busy: boolean; pinned: boolean; former: boolean; unstarted: boolean };
   tasks: Task[];
@@ -174,10 +175,13 @@ function asTask(r: Raw): Task | null {
   };
 }
 
-/** The board, or null when `b` isn't one. A row that can't be told from another is left out. */
-/** What a desktop answers on every Butler read for one on another machine that hasn't had its first turn there
- *  (butler._stub_board). It too has no `since`, but a real board, a former Butler's as well, counts every state. */
+/**
+ * What a desktop answers on every Butler read for a chat on another machine that hasn't had its first turn there
+ * (butler._stub_board). It too has no `since`, but a real board, a former Butler's as well, counts every state.
+ * An ordinary chat over there gets the same answer: only the chat's own row says that it is a Butler.
+ */
 export const isStub = (b: Raw): boolean => isObject(b.butler) && b.butler.since == null && isObject(b.counts) && !Object.keys(b.counts).length;
+/** The board, or null when `b` isn't one. A row that can't be told from another is left out. */
 export function asBoard(b: Raw): Board | null {
   if (!isObject(b.butler) || typeof b.butler.id !== "string" || !Array.isArray(b.tasks)) return null;
   const locks = isObject(b.locks) ? b.locks : null, health = isObject(b.health) ? b.health : {};

@@ -14,7 +14,7 @@
  */
 import type { Chat, DesktopClient } from "../node/index.ts";
 import type { ButlerClient, ButlerProblem } from "./client.ts";
-import type { Pin } from "./wire.ts";
+import { isObject, type Pin } from "./wire.ts";
 
 export type Found =
   | { state: "listed"; pins: Pin[] }
@@ -34,6 +34,16 @@ export async function findButlers(desktop: DesktopClient, butler: ButlerClient):
 type ButlerRow = Chat & { butler?: boolean; butler_name?: string; butler_of?: { butler: string; task: string; seq: number } };
 /** Whether a row of the chat list is a Butler. Null: an older desktop doesn't say, so its board has to be asked. */
 export const isButlerRow = (c: Chat): boolean | null => ((c as ButlerRow).butler === undefined ? null : (c as ButlerRow).butler === true);
+/**
+ * The same of the chat's own stored row (GET sessions/<id>), another shape than the list's: what the desktop
+ * keeps of a Butler, as JSON text, and null for any other chat. This one can let a button work, so only what says
+ * since when it is a Butler counts (butler.elevate). A row without it, or one that can't be made out, says no.
+ */
+export function storedButler(row: object): boolean {
+  let { butler: b } = row as { butler?: unknown };
+  if (typeof b === "string") try { b = JSON.parse(b) as unknown; } catch { return false; }
+  return isObject(b) && typeof b.since === "number" && b.since > 0;
+}
 /** The Butlers among chats this phone was let list, pinned or not. */
 export const butlersIn = (chats: readonly Chat[]): { id: string; name: string; project: string }[] =>
   chats.filter((c) => isButlerRow(c) === true).map((c) => ({ id: c.id, name: (c as ButlerRow).butler_name || c.title || "Butler", project: c.project }));

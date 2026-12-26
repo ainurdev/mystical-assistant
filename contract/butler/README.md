@@ -112,6 +112,9 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 14. **Layout.** Largest text size, 320 dp wide: scroll a long command to its last line before Allow.
     Keyboard open on a card's text field and on the last Retro answer, TalkBack through step 2, and
     Back from a card, a task and the panel.
+15. **Not begun elsewhere.** `studio.far = "new"`: an empty board, and Pin or Unpin works. `studio.far = "a1".repeat(16)`: the
+    tasks are there, and it still works. On a fresh mock, `studio.far = "new"; studio.steppedDown = true`, then Unpin within
+    four seconds: nothing is sent, and the board goes. The same with only `steppedDown`: nothing is sent, the board is read only.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -178,7 +181,12 @@ sends nothing to an agent. Sending the Retro is left to the desktop.
 `pick_once` to pass on, and a Butler's automatic messages show only in the chat.
 
 **A Butler whose turns run on another machine** has nothing there before its first message: the desktop answers every read
-with an empty board, which isn't a former Butler's. From its first turn on, its board carries the id it has over there. The
+with an empty board, which isn't a former Butler's. It answers the same for an ordinary chat over there, and for one that was
+stepped down, so the empty board proves nothing: only the chat's own row (`GET sessions/<id>`) says whether it is a Butler. The
+row keeps that as JSON text with a `since`, or null (`storedButler`); the chat list has a boolean instead (`isButlerRow`), which
+opens a tab and grants nothing. The row is read again before every write, whatever the board. Unless it says Butler, no board,
+empty or full, has buttons or sends anything, Pin included. A row that comes in after a newer one is dropped,
+and one that can't be read stops the write. From its first turn on, its board carries the id it has over there. The
 desktop passes its parts and board writes on, so those work, but not its overlaps (409). Its tasks' chats and turns aren't on
 this desktop, so their requests can't be answered from the phone: the board shows them as waiting, and says to answer on
 the desktop. Its chats here can only be copies, so none is asked whether a request still waits: the board is.

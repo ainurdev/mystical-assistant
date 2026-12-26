@@ -12,7 +12,7 @@ import type { MockDesktop, Reply } from "../mock/desktop.ts";
 import type { MockWorld } from "../mock/world.ts";
 
 /** #71's MockButler, as far as this needs it. */
-export interface SeededBoard { readonly seed: { readonly id: string }; steppedDown: boolean }
+export interface SeededBoard { readonly seed: { readonly id: string }; steppedDown: boolean; /** Its turns run on another machine: "new" before the first. */ far?: string | null }
 
 const no = (status: number, error: string, more: object = {}): Reply => ({ status, body: { error, ...more } });
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -45,7 +45,7 @@ export class MockSetup {
 
   // ── The port ───────────────────────────────────────────────────────────────
   private named(c: Row): object {
-    return { device: null, team: null, job: null, goal: null, ...(this.d.experimental ? { parent_session: null, member: null } : {}), ...c, title: c.title ?? this.titles.get(c.id) ?? null, butler: this.isButler(c.id), ...this.rows.get(c.id) };
+    return { device: null, team: null, job: null, goal: null, ...(this.d.experimental ? { parent_session: null, member: null } : {}), ...c, title: c.title ?? this.titles.get(c.id) ?? null, butler: this.isButler(c.id), ...(this.boards.some((b) => b.seed.id === c.id && b.far) ? { node: "another-machine" } : {}), ...this.rows.get(c.id) };
   }
   /** Whether that chat is there, with the desktop's own eyes. */
   private has(id: string): boolean {
@@ -79,7 +79,8 @@ export class MockSetup {
       if (got.status !== 200 || d.lacks.has("butler")) return got;
       if (b.sessions) return ok({ ...b, sessions: b.sessions.map((c) => this.named(c)) });
       if (b.session && body.butler) { this.elevateThere(b.session.id); this.titles.set(b.session.id, `Butler · ${b.session.project.split("/").pop()!}`); }
-      return b.session ? ok({ ...b, session: this.named(b.session) }) : got;
+      // A chat's own page has the stored column, JSON text or null, where the list and a new chat's answer have a boolean.
+      return b.session ? ok({ ...b, session: { ...this.named(b.session), ...(make ? {} : { butler: this.isButler(b.session.id) ? '{"since": 1}' : null }) } }) : got;
     }
     // Who asks, from where and when is the desktop's to judge, in its own words.
     const info = this.plain(from, "GET", "/node/info", undefined);
@@ -89,6 +90,7 @@ export class MockSetup {
     if (d.lacks.has("butler")) return no(404, "not found");
     if (!d.experimental) return no(409, OFF);
     const id = read ? decodeURIComponent(/(?:^|&)session=([^&]*)/.exec(search)?.[1] ?? "") : String(body.session_id ?? "");
+    if (read && this.boards.some((b) => b.seed.id === id && b.far === "new")) return go(); // the same empty board, Butler or not
     if (read && this.boards.some((b) => b.seed.id === id)) {
       const got = go(), b = got.body as { butler?: object | null };
       return got.status === 200 && b.butler ? ok({ ...b, butler: { ...b.butler, since: this.isButler(id) ? 1 : null } }) : got;
