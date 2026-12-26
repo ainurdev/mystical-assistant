@@ -27,7 +27,7 @@ for (const [name, node, on, queue] of [
   await x.type("composer", "Also this"); await x.until(() => !!x.grab(/^Add to the work/), "Add");
   if (queue) await x.until(() => x.has("Queue"), "Queue"); else assert.equal(x.has("Queue"), false);
   await x.tap("About this chat"); await x.until(() => x.has(/^Manage chat/) || x.sees(/^This session$/i), "the Session tab");
-  await x.until(() => x.sees("Runs on") && x.sees(on), "where it runs");
+  await x.until(() => on.test(x.texts()[x.texts().lastIndexOf("Runs on") + 1] ?? ""), "where it runs, right under those words");
   assert.equal(x.sees(/^The agent works on Studio with/), name === "on the desktop" || name === "came back");
   assert.equal(x.writes().filter((r) => /\/(run|enqueue|steer)$/.test(r.path)).length, 1, "only the first message left");
 });
