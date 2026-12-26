@@ -6,13 +6,13 @@
 
    Typing comes first: the list is worked out after the letter is drawn, and a plain word gets its row
    only after a rest, so ordinary writing doesn't make the chat jump. */
-import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, BackHandler, ScrollView, View } from "react-native";
 import {
   askFor, chatWords, codeLike, createSuggester, gateOf, optionsFrom, readSpot, sayAsk, sayFound, sayOption, sayWhy,
   type ChatView, type ComposerSuggestions, type DraftOwner, type Option, type Spot, type WordRow, type WordTurn,
 } from "../../../shared/composerSuggestions/index.ts";
-import { Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
+import { CoveredCtx, Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
 import type { SuggestBox } from "./box";
 
 export interface SuggestionListProps {
@@ -91,13 +91,13 @@ export function SuggestionList({ engine, now, session, box, desktop, project }: 
   useEffect(() => { result.current = said || `${options.length} found`; });
   useEffect(() => { if (look && look.state !== "looking") AccessibilityInfo.announceForAccessibility(result.current); }, [look]);
 
-  const close = () => { suggester.drop(); setShut(at); }, closing = useRef(close);
+  const close = () => { suggester.drop(); setShut(at); }, closing = useRef(close), covered = useContext(CoveredCtx);
   useEffect(() => { closing.current = close; });
   useEffect(() => {
-    if (!open) return;
+    if (!open || covered) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => { closing.current(); return true; });
     return () => sub.remove();
-  }, [open]);
+  }, [open, covered]);
 
   const take = useRef<(o: Option) => void>(() => undefined), [onTake] = useState(() => (o: Option) => take.current(o));
   useEffect(() => { take.current = (o) => {

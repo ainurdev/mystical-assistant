@@ -45,7 +45,7 @@ export function twinWorld(): MockWorld {
 export function createAppHarness(world: MockWorld, o: { dev?: boolean; file?: { name: string; mime: string; size: number }; clipboard?: PictureClipboard; /** Also a pretend native box round the message's text field, drawn as `PasteBox`: its `onPicture` is a Paste there. */ box?: boolean } = {}) {
   const x = createFabric(o.dev ?? false), React = x.React as unknown as ReactLike, h = React.createElement;
   const is: { broken: Broken | null } = { broken: null }, ears: ((e: { url: string }) => void)[] = [], asked: Asked[] = [], said: string[] = [];
-  const watch: { kind: string; f: (s: string) => void }[] = [], did = { initial: 0 };
+  const watch: { kind: string; f: (s: string) => void }[] = [], did = { initial: 0, dismissed: 0 };
   let start: (url: string | null) => void = () => {};
   const off = { remove() {} };
 
@@ -75,7 +75,7 @@ export function createAppHarness(world: MockWorld, o: { dev?: boolean; file?: { 
     ...Object.fromEntries(["View", "Pressable", "ScrollView", "Image", "TextInput", "StatusBar", "KeyboardAvoidingView", "ActivityIndicator", "RefreshControl"].map((n) => [n, part(n)])),
     Text: part("RCTText"), FlatList, Modal, Animated: { View, Text: part("RCTText"), Value, timing }, Easing: { bezier: () => 0, linear: 0 },
     PanResponder: { create: () => ({ panHandlers: {} }) },
-    Keyboard: { addListener: () => off, dismiss() {} },
+    Keyboard: { addListener: () => off, dismiss() { did.dismissed++; } },
     StyleSheet: { create: (s: object) => s, flatten: (s: object) => s, hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {} },
     useColorScheme: () => "dark", useWindowDimensions: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }),
     Alert: { alert: (title: string, text: string, buttons: Asked["buttons"], options: Asked["options"]) => { asked.push({ title, text, buttons, options }); } },

@@ -16,7 +16,7 @@ export { HOME, type NavState, type Sheet } from "./nav";
 export { DEFAULT_PREFS, toPrefs } from "./model";
 export { LookProvider, useLook, type Faces, type Fonts, type Look } from "./look";
 /* The same pieces for the screens the slots draw, so they look like one app. */
-export { Button, ConnectionStrip, Icon, IconButton, LaneDot, MachineDot, MachineName, ProjectTile, Tap, TileCtx, Txt } from "./parts";
+export { Button, ConnectionStrip, CoveredCtx, Icon, IconButton, LaneDot, MachineDot, MachineName, ProjectTile, Tap, TileCtx, Txt } from "./parts";
 export { Group, Label, PickRow } from "./sheets";
 export type { IconName } from "./icons";
 export type * from "./types";

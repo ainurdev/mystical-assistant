@@ -2,11 +2,11 @@
    one step in, and Back comes out again before it closes the panel.
 
    Every rule about what may be sent, and when, is in shared/butler/desk.ts; this only shows it. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { boardLine, openRecs, sayTrouble } from "../../../shared/butler/index.ts";
-import { Button, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
+import { Button, CoveredCtx, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
 import { Buttons, Hint, Notice, Panel, Row, Sure, TAP, Trouble, usePanel, when, type PanelCtx } from "./bits";
 import { Card } from "./Card";
 import { useButler, useButlers } from "./context";
@@ -43,13 +43,13 @@ export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, markdown 
   useEffect(() => () => desk?.closeCard(), [desk]);
   const deep = !!card || view.k !== "home";
   const back = () => { if (card) desk?.closeCard(); else setView({ k: "home" }); };
-  const live = useRef(back);
+  const live = useRef(back), covered = useContext(CoveredCtx);
   useEffect(() => { live.current = back; });
   useEffect(() => {
-    if (!deep) return;
+    if (!deep || covered) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => { live.current(); return true; });
     return () => sub.remove();
-  }, [deep]);
+  }, [deep, covered]);
 
   const frame = useRef<HostInstance>(null), over = useKeyboardOver(frame), { bottom } = useSafeAreaInsets();
   if (!ctx || !now || !desk) return <Wait />;

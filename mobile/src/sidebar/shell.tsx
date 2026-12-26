@@ -159,6 +159,9 @@ function Shell({ nav, theme, prefs, onPrefs, slots, over, kept, placeOf, details
   // A field of the screen before would keep the keyboard: it comes back with the app, over a screen without a field, and types into a hidden one.
   const place = `${state.chat ? chatKey(state.chat) : "home"}:${state.detail ?? ""}`;
   useEffect(() => { Keyboard.dismiss(); }, [place]);
+  // The same under a sheet. Only as it opens: what closes one may have put words into the message and the keyboard with them.
+  const sheetUp = !!sheet;
+  useEffect(() => { if (sheetUp) Keyboard.dismiss(); }, [sheetUp]);
   const below = () => (state.sheets.length ? titles.sheet : state.detail ? titles.detail : state.chat ? titles.chat : titles.home);
   const giveBack = (d: Depth) => {
     const o = openers.current[d];

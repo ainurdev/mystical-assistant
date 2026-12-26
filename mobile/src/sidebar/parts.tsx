@@ -53,6 +53,8 @@ export function Txt({ size = 15, w = "400", color, mono, lines, lead = 1.3, styl
 type Spot = RefObject<HostInstance | null>;
 /** The control pressed last, so the shell can put a screen reader back on it (shell.tsx). */
 export const PressedCtx = createContext<{ current: Spot | null }>({ current: null });
+/** True in a layer that something lies over (frames.tsx). What is in it stays drawn, but Android's Back isn't its to take. */
+export const CoveredCtx = createContext(false);
 
 export function focusOn(spot: { current: HostInstance | null } | null | undefined): boolean {
   if (!spot?.current) return false;

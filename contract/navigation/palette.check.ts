@@ -33,6 +33,26 @@ async function setup(t: TestContext) {
 type X = Awaited<ReturnType<typeof setup>>;
 const WAYS = ["hand", "palette"] as const;
 
+test("a sheet that opens takes the keyboard from the message under it, and one that closes leaves the keyboard alone", async (t) => {
+  // Else Android brings it back with the app, over the sheet, and it types into the hidden message.
+  const x = await setup(t);
+  await x.chat(); await x.type("composer", "my words");
+  for (const open of ["Actions and models", /^Settings\./]) { const n = x.did.dismissed; if (open !== "Actions and models") await x.actions(); await x.tap(open); assert.ok(x.did.dismissed > n); await x.tap("Close"); }
+  await x.actions(); const n = x.did.dismissed; await x.tap("Close");
+  assert.equal(x.did.dismissed, n); assert.equal(x.draft(), "my words");
+});
+
+test("Back closes the sheet on top, and the suggestions under it only once they are in front", async (t) => {
+  const x = await setup(t), list = () => x.nodes().some((n) => n.props["testID"] === "suggestions");
+  await x.chat(); await x.type("composer", "look basket");
+  // Where the caret is, as the phone says after a letter: suggestions are for the word there.
+  (x.field("composer")!.props["onSelectionChange"] as (e: object) => void)({ nativeEvent: { selection: { start: 11, end: 11 }, text: "look basket" } }); await x.settle();
+  await x.until(list, "the suggestions");
+  await x.actions(); await x.until(() => x.has(/^Use Sonnet/), "the actions");
+  assert.equal(await x.back(), true); await x.until(() => !x.has(/^Use Sonnet/), "the sheet is gone"); assert.ok(list());
+  assert.equal(await x.back(), true); await x.until(() => !list(), "the suggestions are gone"); assert.equal(x.draft(), "look basket");
+});
+
 test("a match, Enter and a row only lead somewhere: no write, no words kept, and a chat's words stay", async (t) => {
   const x = await setup(t);
   await x.chat(); await x.type("composer", "my words"); await x.actions();

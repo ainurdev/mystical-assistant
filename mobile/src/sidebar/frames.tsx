@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { IconName } from "./icons";
 import { useGlow } from "../themeEffects/glow";
 import { useLook } from "./look";
-import { ConnectionStrip, Icon, IconButton, kindIcon, MachineName, Tap, Txt, useNow } from "./parts";
+import { ConnectionStrip, CoveredCtx, Icon, IconButton, kindIcon, MachineName, Tap, Txt, useNow } from "./parts";
 import type { Machine } from "./types";
 
 export interface DetailTab { key: string; label: string; icon: IconName }
@@ -140,7 +140,7 @@ export function Layer({ open, hidden, onBack, onForward, onShown, onGone, childr
   return (
     <Animated.View {...pan.panHandlers} accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? "no-hide-descendants" : "auto"} onAccessibilityEscape={onBack}
       style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: c.canvas, transform: [{ translateX: x }] }}>
-      {children}
+      <CoveredCtx.Provider value={hidden}>{children}</CoveredCtx.Provider>
     </Animated.View>
   );
 }
