@@ -5,7 +5,7 @@ import { Button, Group, Label, PickRow } from "../sidebar";
 import { Acts, Body, Fact, Field, Note, Outcome, Steps, useShield, type Shield } from "./bits";
 import { isPrivate, type PairPhase } from "./pair";
 import type { Pairing } from "./pairing";
-import { ADDRESS_HINT, allowed, CODE_HINT, failedWords, fieldWords, LEVEL, linkWords, NET, NETS, over, PAIR_STEPS, UNKNOWN } from "./words";
+import { ADDRESS_HINT, allowed, CODE_HINT, ELSEWHERE, failedWords, fieldWords, LEVEL, linkWords, NET, NETS, over, PAIR_STEPS, UNKNOWN } from "./words";
 
 export interface PairDesktopProps {
   pairing: Pairing;
@@ -48,6 +48,7 @@ export function PairDesktop({ pairing: { pair }, onDone, onOpen, shield }: PairD
       </Group>
       <Label>At the desktop</Label>
       <Steps steps={PAIR_STEPS[net]} />
+      <Note>{ELSEWHERE}</Note>
       <Field label={net === "cloudflare" ? "Private address" : "Address"} hint={ADDRESS_HINT[net]} value={s.address} onChange={pair.setAddress} disabled={busy} secret={secret}
         wrong={s.wrong.address && fieldWords(s.wrong.address, net)} />
       <Field label="Code" hint={CODE_HINT} placeholder="XXXX-XXXX-XXXX-XXXX" value={s.code} onChange={pair.setCode} disabled={busy} code secret={isPrivate(s.code)}
