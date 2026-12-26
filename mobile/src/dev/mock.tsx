@@ -171,7 +171,7 @@ let says: keyof typeof LOADS = "an ordinary load";
 /** What the desktops say of the weather, all invented, and the next answer slow enough to turn to another desktop. */
 const weather = addWeather(world), WEATHERS = { "overcast and 11 °C": WEATHER, "that its service failed": NONE, "nothing of what it is like now": PARTIAL } as const;
 /** The next suggestion of a command takes this long to be told: time to go back or lose access. */
-let slowRoute = false;
+let slowRoute = false, dropRoute = false;
 /** Studio's next answer to what a chat runs with, which a Send waits for, comes after 50 seconds. Meanwhile this phone loses its access there and gets it back. */
 let holdSend: "work" | "pair" | null = null, sendHeld = "nothing";
 async function holdLook(how: "work" | "pair") {
@@ -212,6 +212,7 @@ const link: NodeLink = { ...world.link, async request(r) {
   if (slowAside && r.method === "POST" && /\/chat\/(?:explain|translate)$/.test(r.path)) { slowAside = false; await new Promise((ok) => setTimeout(ok, 15_000)); }
   const got = await world.link.request(r);
   if (holdSend && r.nodeId === IDS.studio && /session\/settings/.test(r.path)) await holdLook(holdSend);
+  if (dropRoute && r.path === "/node/api/route") { dropRoute = false; setTimeout(() => world.desktop(IDS.studio).setLevel("work"), 1_000); await new Promise((ok) => setTimeout(ok, 25_000)); }
   if (slowRoute && r.path === "/node/api/route") { slowRoute = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   if (slowWeather && r.path === "/node/api/weather") { slowWeather = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   if (slowLimit && r.method === "POST" && isLimit.test(r.path)) { slowLimit = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
@@ -461,6 +462,7 @@ function Tools() {
         <PickRow kind="switch" label="From 20 seconds on, hold a Send while Studio is lowered to Work and back" on={holdSend === "work"} onPress={() => { setTimeout(() => { holdSend = "work"; }, 20_000); }} />
         <PickRow kind="switch" label="From 20 seconds on, hold a Send while Studio is unpaired and paired again" on={holdSend === "pair"} onPress={() => { setTimeout(() => { holdSend = "pair"; }, 20_000); }} />
         <PickRow kind="switch" label="The next question for a command takes 20 seconds" on={slowRoute} onPress={act(() => { slowRoute = !slowRoute; })} />
+        <PickRow kind="switch" label="Lower Studio to Work while the next question for a command is out" on={dropRoute} onPress={act(() => { dropRoute = !dropRoute; })} />
         <PickRow kind="switch" label="The next weather takes 20 seconds" on={slowWeather} onPress={act(() => { slowWeather = !slowWeather; })} />
         <PickRow kind="switch" label="The share stand-in fails" on={shareFails} onPress={act(() => { shareFails = !shareFails; })} />
       </Group>
