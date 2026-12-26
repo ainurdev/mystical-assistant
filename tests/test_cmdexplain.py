@@ -1313,6 +1313,7 @@ def test_other_agents_only_where_their_chats_may_run(monkeypatch):
     from bridge import codex_app
     monkeypatch.setattr(codex_app, "version_problem", lambda exe: None)
     monkeypatch.setattr(acp_agents, "options_for", lambda a, acct: {"signed_in": True})
+    monkeypatch.setattr(cmdexplain, "_bwrap", lambda: "/bin/bwrap")   # who may run, not the box: on a Mac too
     monkeypatch.setattr(cmdexplain, "_codex_call", lambda *a: ("ok", "GPT"))
     monkeypatch.setattr(provider_usage, "cached", lambda agent, acct="": None)
     assert cmdexplain._codex("P", job, Never(), 5) == ("ok", "GPT")

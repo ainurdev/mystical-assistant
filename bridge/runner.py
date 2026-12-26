@@ -2464,6 +2464,9 @@ def _restart_killed(job: "Job") -> bool:
 _STOP_EXITS = (-15, 143, -2, 130)
 # How long a child that died of one waits for the bridge to say it is stopping.
 STOP_GRACE = 3.0
+# How long a crash waits for the rest of its stderr. Bounded: a process the CLI left behind
+# can hold the pipe open long after the CLI is gone.
+_LAST_WORDS_S = 2.0
 
 
 def _stopping(rc: "int | None") -> bool:
@@ -4176,8 +4179,9 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             except (ValueError, OSError):
                 pass
 
+        drain = threading.Thread(target=_drain_stderr, daemon=True)
         if proc.stderr is not None:
-            threading.Thread(target=_drain_stderr, daemon=True).start()
+            drain.start()
 
         # Watchdog: kill the run only if it goes *silent* for RUN_TIMEOUT — no
         # event from the child while nothing waits on you. Work never counts,
@@ -4249,6 +4253,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             # Unless the bridge's own stop took the child down: then say nothing,
             # so the turn boot recovery resumes reads INTERRUPTED, not CRASHED.
             if job.timed_out or not _stopping(proc.returncode):
+                if drain.is_alive():      # the reader can be behind the exit: its last words are the reason
+                    drain.join(_LAST_WORDS_S)
                 err = "".join(stderr_tail).strip()
                 if job.timed_out:
                     msg = f"⏱️ No output for {(job.hang_timeout or config.RUN_TIMEOUT) // 60} min — killed as hung."
