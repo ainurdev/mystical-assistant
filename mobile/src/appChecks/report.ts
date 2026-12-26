@@ -4,7 +4,7 @@
    that is on a network and a desktop whose last word was an answer. A cause is named only where a
    desktop or this phone itself showed it. Of silence it says that it is silence, in the words the
    connection sheet uses for it (pairing/words.ts). */
-import type { Feature, Transport } from "../../../shared/node/index.ts";
+import type { Feature, Problem, RefusalWhy, Transport } from "../../../shared/node/index.ts";
 import { LEVEL, linkWords, NET, over, type Words } from "../pairing/words.ts";
 import { gone, type Evidence, type Noted, type Service } from "./book.ts";
 
@@ -16,7 +16,10 @@ export function phoneNet(s: { type?: string; isConnected?: boolean }): PhoneNet 
 }
 
 export interface Line { name: string; value: string; sub?: string }
+/** Which of the outcomes below it is, for the support summary: a word of this list and nothing a desktop sent. */
+export type Code = "works" | "answers" | "down" | "silent" | "fault" | "app_old" | "answered_before" | "failed_before" | "offline" | "unchecked" | Exclude<Problem["kind"], "refused"> | RefusalWhy;
 export interface Report {
+  code: Code;
   /** In a few words, for its row. */
   line: string;
   tone: "ok" | "warn" | "err" | "quiet";
@@ -58,27 +61,27 @@ export function desktopReport(m: Paired, e: Evidence = {}, here: Here): Report {
       sub: said && join(age(said), s!.features.length ? s!.features.map((f) => EXTRA[f]).join(". ") : "It lists no extras. The app works without them", !s!.perDevice && "Update Mystical there to use Cloudflare Tunnel") },
     { name: said && !current(said) ? "This phone could" : "This phone may", value: s ? LEVEL[s.level].can : none, sub: said && join(age(said), LEVEL[s!.level].more.replace(/\.$/, "")) },
   ];
-  const say = (line: string, tone: Report["tone"], words: Words): Report => ({ line, tone, words, facts });
+  const say = (code: Code, line: string, tone: Report["tone"], words: Words): Report => ({ code, line, tone, words, facts });
 
-  if (trouble && over_) return say("Pair it again", "err", linkWords(trouble.kind === "refused" ? { kind: "refused", why: "unpaired", message: "" } : { kind: "not_paired", message: "" }, name, undefined));
-  if (net === "off") return say("This phone is offline", "warn", { title: "This phone has no network", body: `So it can't tell how ${name} is. Connect the phone first, then check again.` });
-  if (!link) return say("Not checked yet", "quiet", { title: "Not checked yet", body: `Nothing was asked of ${name} since the app started.` });
-  if (trouble && !fresh(link.at, now)) return say(`Didn't work ${ago(link.at, now)}`, "quiet", { title: "It didn't work before", body: "That is a while ago now, so this phone can't say how it is. Check again to know." });
+  if (trouble && over_) return say(trouble.kind === "refused" ? "unpaired" : "not_paired", "Pair it again", "err", linkWords(trouble.kind === "refused" ? { kind: "refused", why: "unpaired", message: "" } : { kind: "not_paired", message: "" }, name, undefined));
+  if (net === "off") return say("offline", "This phone is offline", "warn", { title: "This phone has no network", body: `So it can't tell how ${name} is. Connect the phone first, then check again.` });
+  if (!link) return say("unchecked", "Not checked yet", "quiet", { title: "Not checked yet", body: `Nothing was asked of ${name} since the app started.` });
+  if (trouble && !fresh(link.at, now)) return say("failed_before", `Didn't work ${ago(link.at, now)}`, "quiet", { title: "It didn't work before", body: "That is a while ago now, so this phone can't say how it is. Check again to know." });
   if (trouble) {
     const at = m.via && { transport: m.via, host: "", port: 0 };
     const words = linkWords(trouble.kind === "refused" ? { kind: "refused", why: trouble.why ?? "signature", message: "" } : { kind: trouble.kind, message: "" }, name, at);
-    return trouble.kind === "unreachable" ? say("Can't reach it", "err", { ...words, steps: reach(m, here) }) : say("Needs a look", "err", words);
+    return trouble.kind === "unreachable" ? say("unreachable", "Can't reach it", "err", { ...words, steps: reach(m, here) }) : say(trouble.kind === "refused" ? trouble.why ?? "signature" : trouble.kind, "Needs a look", "err", words);
   }
-  if (s?.appTooOld) return say("Update this app", "err", { title: "This app is too old for it", body: `${name} no longer speaks this app's version. Update the app on this phone.` });
-  if (!live) return say(`Last answered ${ago(link.at, now)}`, "quiet", { title: "It answered before", body: "That is a while ago now, so this phone can't say how it is. Check again to know." });
-  if (service && current(service) && service.value !== "runs") return say("Answers, but isn't ready", "warn", {
+  if (s?.appTooOld) return say("app_old", "Update this app", "err", { title: "This app is too old for it", body: `${name} no longer speaks this app's version. Update the app on this phone.` });
+  if (!live) return say("answered_before", `Last answered ${ago(link.at, now)}`, "quiet", { title: "It answered before", body: "That is a while ago now, so this phone can't say how it is. Check again to know." });
+  if (service && current(service) && service.value !== "runs") return say(service.value, "Answers, but isn't ready", "warn", {
     title: `${name} answers, but not its chats`,
     body: service.value === "down" ? `This phone gets in, and the part of Mystical with the chats doesn't answer there. It may still be starting, or it may have stopped. This phone can't tell which.`
       : service.value === "silent" ? "This phone gets in, but the list of projects didn't arrive. The desktop may be busy, or the connection broke off. This phone can't tell which."
         : "This phone gets in, but the desktop answered its list of projects with an error.",
     steps: ["Wait a minute, then check again.", `If it stays like this, look at Mystical on ${name}. This app can't start or restart it.`] });
-  if (!service || !current(service)) return say("Answers", "ok", { title: `${name} answers`, body: "Whether its chats are ready isn't known yet. Check again to know." });
-  return say("Works", "ok", { title: "Works", body: `${name} answers this phone, and so does the part with its chats.` });
+  if (!service || !current(service)) return say("answers", "Answers", "ok", { title: `${name} answers`, body: "Whether its chats are ready isn't known yet. Check again to know." });
+  return say("works", "Works", "ok", { title: "Works", body: `${name} answers this phone, and so does the part with its chats.` });
 }
 
 /** What to look at after silence, in the order that costs least. */

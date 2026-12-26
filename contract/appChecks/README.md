@@ -20,6 +20,26 @@ It was written on `d256b929` (#68), where neither the app nor its screens are. I
 
 "Now" is 30 s, and ends when the phone has no network. An older question's answer, one from before an unpairing, and a failure from the app closing its own connections are dropped. Addresses, names and error texts from answers are never kept.
 
+## Support summary (DESK-10)
+
+The page's last part. **Look at the summary** shows the whole text, and **Share this text** under it opens the phone's share choices. `support.ts` writes the text: this app's version as three short numbers, phone, network, saved pairings, and per numbered desktop its status, kind of connection, chats part, access and connection setting. Values only pick between words written there; anything else reads "not known".
+
+- Not in it: names, addresses, ids, times, extras, error texts, and a desktop's version, which is that desktop's own text.
+- The text is made again at the press. If it reads differently, or the desktops aren't the same ones, the review closes and nothing is shared. Leaving the app, Back, Cancel and Close end it too.
+- Opening or closing the share choices is never read as sent. It asks no desktop, and stores and logs nothing.
+
+**For #62.** No wiring is needed: the page has all it uses. For an emulator, a mock may pass `share={(text) => { … }}` to `<AppChecksPage>`, fixed while the page is mounted, so no share choices open. DESK-10 in `contract/parity/parity.json` is still "missing" and is #62's to rate.
+
+On the emulator, with that stub and invented desktops:
+
+1. Settings, Check the app, scroll to the end, Look at the summary. "Check before you share" and lines for Desktop 1 and 2, with no desktop's name.
+2. Android Back: the page is there again and the stub got nothing.
+3. Look again, wait a second, Share this text: the stub got exactly the lines shown, once. The page says it can't tell whether it was sent.
+4. Look again and set Laptop to Run from the sample tools: within 10 s "The summary changed", and the stub got nothing more.
+5. Look again, Home, return: "The summary was closed".
+6. A stub that throws: "Your phone's share choices didn't work".
+7. Text at 200 %, 320 dp wide, a light and a dark theme, TalkBack: each line is read by itself and both buttons are reached.
+
 ## Wiring for #62
 
 `wiring-62.patch.txt` is the whole of it, not applied: `patch -p1 < contract/appChecks/wiring-62.patch.txt`. It was made on `12a2ea3b` and applies to `ef42c6bf`.
@@ -46,7 +66,7 @@ checks.clear(id: string | null): void           // in fresh(): forgotten or pair
 
 `app.json` blocks the camera, microphone, storage and pictures permissions the libraries bring. So the page says "not known" on Android as on iPhone, and names the setting only if the phone lists it. Look again when a dependency, the target SDK or `app.json` changes.
 
-**Release:** only `appChecks.check.ts` imports `contract/`. The patch's switch is in `src/dev/mock.tsx`. Add `"Studio answers, but its chats don't"` to `MOCK` in `check-production.mjs`.
+**Release:** only the `.check.ts` files import `contract/`. The patch's switch is in `src/dev/mock.tsx`. Add `"Studio answers, but its chats don't"` to `MOCK` in `check-production.mjs`.
 
 ## On the emulator
 
@@ -66,4 +86,4 @@ Settings, then **Check the app**:
 
 ## Checks
 
-`mobile/src/appChecks/appChecks.check.ts` runs with the app's `npm run check`.
+`mobile/src/appChecks/{appChecks,support}.check.ts` and `support.check.ts` here, which draws the app in Node with a pretend `Share`, run with the app's `npm run check`.
