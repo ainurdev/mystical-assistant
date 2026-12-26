@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createBoards, critiqueAge, critiqueFacts, critiqueLine, critiqueOf, critiqueTitle, CRITIQUE_NOTES, feedbackGate, NO_LOOK, sayBoardProblem,
+import { createBoards, critiqueAge, critiqueConfirm, critiqueFacts, critiqueLine, critiqueOf, critiqueOpen, critiqueTitle, CRITIQUE_NOTES, CRITIQUE_SENDING, feedbackGate, NO_LOOK, sayBoardProblem,
   type BoardDesk, type BoardResult, type Boards, type SendGuard } from "../../shared/designBoards/index.ts";
 import { createDesktopClient, type LinkRequest } from "../../shared/node/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
@@ -98,8 +98,8 @@ test("each request is reviewed, goes out once, and says what it may cost", async
   assert.match(critiqueLine(o.desk.get().critique, "Studio"), /started a run/);
   // Still going, and then done. Both times a person asked, and no further run began.
   const look = val(await o.desk.reviewCritique());
-  assert.deepEqual([look.kind, critiqueTitle[look.kind]], ["read", "Look for the answer"]);
-  assert.match(JSON.stringify(critiqueFacts(look)), /restarted there, the answer is gone, and this starts and uses another run/);
+  assert.deepEqual([look.kind, critiqueConfirm[look.kind]], ["read", "Look again, may start a paid run"]);
+  assert.match(JSON.stringify(critiqueFacts(look)), /restarted there, the answer is gone, and this starts and uses another paid run/);
   val(await o.desk.confirmCritique(look));
   assert.match(critiqueLine(o.desk.get().critique, "Studio"), /still going/);
   o.mock.finish();
@@ -137,7 +137,37 @@ test("an answer that was there before isn't called this phone's, and a restart i
   n.mock.critic = false; n.mock.restart();
   await go(n);
   assert.match(critiqueLine(n.desk.get().critique, "Studio"), /^Nothing ran on Studio\. The design critic is off/);
-  assert.match(NO_LOOK, /starts a run when the desktop has no answer/);
+  assert.match(NO_LOOK, /starts a paid run when the desktop has no answer/);
+});
+
+test("every review names the payer, the model's input, old answers and restarts, and every last button the cost", async () => {
+  const all = (r: Parameters<typeof critiqueFacts>[0]) => JSON.stringify([critiqueFacts(r), CRITIQUE_NOTES]), seen: string[] = [];
+  const must = (r: Parameters<typeof critiqueFacts>[0]) => {
+    seen.push(r.kind);
+    for (const part of [/Studio's default Claude login, not this chat's own/, /can't check which login or key that is, or whether it changed/, /API key/, /goes to the model too/, /answer can be old/, /restart of Mystical.*starts another paid run/, /reply to this phone was lost, or this app was restarted/, /can't be stopped/]) assert.match(all(r), part, r.kind);
+    assert.match(critiqueConfirm[r.kind], /paid run/);
+    assert.match(critiqueTitle[r.kind], /paid run/);
+    assert.match(critiqueOpen[r.kind], /^Review before/);
+  };
+  const o = await open();
+  // The desktop may name a login for the chat. It is compared, never shown as the one that pays.
+  between(o, (p, real) => { const got = real(), b = got.body as Body; return b.sessions ? { ...got, body: { ...b, sessions: b.sessions.map((x: Body) => ({ ...x, account: "INVENTED login" })) } } : got; });
+  must(val(await o.desk.reviewCritique()));
+  assert.doesNotMatch(JSON.stringify([o.desk.get(), all(o.desk.get().critic!)]), /INVENTED/);
+  val(await o.desk.confirmCritique(o.desk.get().critic!)); must(val(await o.desk.reviewCritique()));
+  o.mock.finish(); val(await o.desk.confirmCritique(o.desk.get().critic!)); must(val(await o.desk.reviewCritique()));
+  // After a lost reply, and in an app that was started again and remembers nothing.
+  o.world.lose("reply", isCritique); val(await o.desk.confirmCritique(o.desk.get().critic!));
+  o.desk.closeCritique(true); must(val(await o.desk.reviewCritique()));
+  o.book.forget(null); await o.desk.refresh(); must(val(await o.desk.reviewCritique()));
+  assert.deepEqual([seen, o.asked().length], [["first", "read", "new", "first", "first"], 3]);
+  assert.ok(!o.world.traffic.some((q) => /\/accounts/.test(q.path)));      // it answers with whole addresses and can save a setting
+  // The screen gives these words to Button, whose label is both what is seen and what is spoken.
+  const src = (f: string) => readFileSync(new URL(`../../mobile/src/${f}`, import.meta.url), "utf8"), screen = src("designBoards/Critique.tsx"), button = src("sidebar/parts.tsx").split("export function Button(")[1]!.split("\n}\n")[0]!;
+  assert.match(screen, /<Button label=\{sending \? CRITIQUE_SENDING : critiqueConfirm\[r\.kind\]\} primary disabled=\{v\.busy !== null\} onPress=\{\(\) => void ask\(\)\}/);
+  assert.match(CRITIQUE_SENDING, /asking/);
+  assert.equal(screen.split("confirmCritique(").length, 2);
+  assert.ok(button.includes("<Tap label={label}") && button.includes(">{label}</Txt>"));
 });
 
 test("a page that isn't clearly one page of a file is never asked about", async () => {
@@ -159,7 +189,7 @@ test("anything that changes between the review and the press asks nothing", asyn
   const cases: [string, string, (o: Open) => void, string[]?][] = [
     ["the page", "not_done changed", (o) => o.mock.nextBasket(), ["the page"]],
     ["the board", "not_done changed", (o) => { o.mock.boards.get("/shop")![0]!.title = "Other ideas"; }, ["the board"]],
-    ["the login", "not_done changed", (o) => row(o, { account: "work" }), ["the chat, its project or login"]],
+    ["the login", "not_done changed", (o) => row(o, { account: "work" }), ["the chat, its project or its own login"]],
     ["the page left the board", "desktop", (o) => { o.mock.boards.get("/shop")![0]!.pages.shift(); }],
     ["another machine runs it", "not_done critique", (o) => row(o, { node: '{"id":"x"}' })],
     ["level", "access", (o) => o.d.setLevel("work")], ["Experimental", "unavailable off", (o) => { o.d.experimental = false; }],

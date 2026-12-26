@@ -66,35 +66,44 @@ export function noCritique(board: Pick<Board, "pages">, page: string, now: PageN
 }
 
 export const kindFor = (c: Critique | null): CritiqueKind => (c?.k === "running" ? "read" : c?.k === "done" || c?.k === "failed" ? "new" : "first");
-export const critiqueTitle: Record<CritiqueKind, string> = { first: "Ask for a critique", read: "Look for the answer", new: "Start a new critique" };
-export const critiqueConfirm: Record<CritiqueKind, string> = { first: "Ask, may start a run", read: "Look, may start a run", new: "Start a new run" };
+export const critiqueTitle: Record<CritiqueKind, string> = { first: "Ask for a critique, may start a paid run", read: "Look again, may start a paid run", new: "Start a new paid run" };
+/** Only opens the review, and asks nothing. */
+export const critiqueOpen: Record<CritiqueKind, string> = { first: "Review before asking", read: "Review before looking again", new: "Review before a new run" };
+/** The last button, seen and spoken: each of them can cost something, so each says it. */
+export const critiqueConfirm: Record<CritiqueKind, string> = { first: "Ask, may start a paid run", read: "Look again, may start a paid run", new: "Start a new paid run" };
+export const CRITIQUE_SENDING = "Checking, then asking…";
 
 /** All of what a request does, by name. */
 export function critiqueFacts(r: CritiqueReview): [string, string][] {
   const what: Record<CritiqueKind, string> = {
-    first: `If ${r.desktop} still keeps a critique of this page, it gives that one, which can be old. If not, it starts one.`,
-    read: `${r.desktop} gives the answer if it still has it. If Mystical was restarted there, the answer is gone, and this starts and uses another run.`,
-    new: `${r.desktop} starts another run, also if the page is the same. If one is already running there, you get that one.`,
+    first: `If ${r.desktop} still keeps a critique of this page, it gives that one, which can be old. If not, it starts a paid run.`,
+    read: `${r.desktop} gives the answer if it still has it. If Mystical was restarted there, the answer is gone, and this starts and uses another paid run.`,
+    new: `${r.desktop} starts another paid run, also if the page is the same. If one is already running there, you get that one.`,
   };
   return [
     ["What happens", what[r.kind]],
     ["Desktop and project", `${r.desktop}, ${r.project}`],
     ["Asked through the chat", r.chat],
     ["Page", `${line(r.page)}, version ${r.version} now, of the board ${r.board}`],
-    ["What it uses", "A run is one call to Claude Sonnet, about 50,000 tokens by the desktop's own estimate. It uses that desktop's default Claude login, which can be another one than this chat's."],
-    ["What goes to the model", "Pictures of the whole page at phone and desktop width, what the browser measured on it, the board's title, and the pictures and notes this project keeps as references. It can read the project's files, and is started in Plan mode, which changes none."],
+    ["Who pays", `${r.desktop}'s default Claude login, not this chat's own, which can be another one. A run counts against that login's plan, or is billed if that desktop runs Claude with an API key. This phone can't check which login or key that is, or whether it changed.`],
+    ["What a run uses", "One call to Claude Sonnet, about 50,000 tokens by the desktop's own estimate."],
+    ["What goes to the model", "Pictures of the whole page at phone and desktop width, what the browser measured on it, the board's title, and the pictures and notes this project keeps as references. It can also read this project's files, and what it reads goes to the model too. It is started in Plan mode, which changes none."],
     ["What the desktop does first", "It opens the page in a hidden browser. The page's scripts run there, and can load things from the internet."],
   ];
 }
+/** In every review, since the phone can't tell which of them applies. */
 export const CRITIQUE_NOTES = [
+  "The answer can be old. It doesn't say which version of the page it is about.",
+  "A restart of Mystical on the desktop loses kept answers and the runs under way, and the phone can't see that it happened. Then this starts another paid run.",
+  "If a reply to this phone was lost, or this app was restarted, a run may have started that this phone doesn't know of. This can start another one.",
   "A run looks at the page as it is when it starts. That can be another version than the one named here.",
   "It can't be stopped from this phone. Nothing is added to the chat or to the board's comments.",
 ];
 export const critiqueChanged = (r: CritiqueReview): string | null => (r.changed.length ? `Nothing was asked. Since you looked, this changed: ${r.changed.join(", ")}. Read it again below.` : null);
 
-export const NO_LOOK = "This phone never looks by itself. There is no way to only look: the same request starts a run when the desktop has no answer.";
+export const NO_LOOK = "This phone never looks by itself. There is no way to only look: the same request starts a paid run when the desktop has no answer.";
 export function critiqueLine(c: Critique | null, desktop: string): string {
-  if (!c) return `This phone has no critique of this page. ${desktop} may have one.`;
+  if (!c) return `This phone has no critique of this page. ${desktop} may have one, or be running one.`;
   switch (c.k) {
     case "asking": return `Asking ${desktop}…`;
     case "unsure": return `${desktop}'s reply was lost. A run may have started there and may still use tokens. Asking again could start another one, and so could the review button on the desktop.`;

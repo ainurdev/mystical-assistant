@@ -600,7 +600,8 @@ export function createBoards(o: BoardsOptions): Boards {
       return { ok: true, value: { read,
         review: { desktop: at.value, chat: line(nameOf(chat)), project: line(chat.project), board: board.title, page, version: version!, hash: read.hash, kind: kindFor(known), changed: [] },
         parts: {
-          "the chat, its project or login": JSON.stringify([at.value, nameOf(chat), chat.title, chat.project, cwd ?? null, chat.account ?? null, chat.profile_id ?? null]),
+          // The chat's own login. The one that pays is the desktop's default, which no safe read names (README).
+          "the chat, its project or its own login": JSON.stringify([at.value, nameOf(chat), chat.title, chat.project, cwd ?? null, chat.account ?? null, chat.profile_id ?? null]),
           "the board": JSON.stringify([board.title, board.maker]),
           "the page": JSON.stringify([version, read.hash, board.pages.find((p) => p.name === page)]),
           "what is known of a critique": kindFor(known),

@@ -2,7 +2,7 @@
    this, coming back to it and waiting on it ask nothing: every request can start a run that uses tokens. */
 import { ScrollView, View } from "react-native";
 import {
-  CRITIC, critiqueAge, critiqueChanged, critiqueConfirm, critiqueFacts, critiqueLine, critiqueTitle, CRITIQUE_NOTES, kindFor, line, NO_LOOK, noCritique, sayBoardProblem, severityLine,
+  CRITIC, critiqueAge, critiqueChanged, critiqueConfirm, critiqueFacts, critiqueLine, critiqueOpen, critiqueTitle, CRITIQUE_NOTES, CRITIQUE_SENDING, kindFor, line, NO_LOOK, noCritique, sayBoardProblem, severityLine,
   type BoardDesk, type BoardProblem, type BoardView,
 } from "../../../shared/designBoards/index.ts";
 import { Button, Txt, useLook } from "../sidebar";
@@ -19,7 +19,7 @@ export function CritiqueStep({ desk, v, desktop, problem, onProblem, onBack }: {
       if (!a.ok && !desk.get().critic?.changed.length) onProblem(a.problem);
     };
     return (
-      <Page title={critiqueTitle[r.kind]} sub={line(r.page)} back="Back, ask nothing" onBack={onBack} foot={<><Button label="Cancel" disabled={sending} onPress={onBack} /><Button label={sending ? "Checking…" : critiqueConfirm[r.kind]} primary disabled={v.busy !== null} onPress={() => void ask()} /></>}>
+      <Page title={critiqueTitle[r.kind]} sub={line(r.page)} back="Back, ask nothing" onBack={onBack} foot={<><Button label="Cancel" disabled={sending} onPress={onBack} /><Button label={sending ? CRITIQUE_SENDING : critiqueConfirm[r.kind]} primary disabled={v.busy !== null} onPress={() => void ask()} /></>}>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
           {said}
           {changed && <Note say tone="care">{changed}</Note>}
@@ -30,9 +30,9 @@ export function CritiqueStep({ desk, v, desktop, problem, onProblem, onBack }: {
     );
   }
   const none = v.board && noCritique(v.board, v.page, v.now), kind = kindFor(got), age = critiqueAge(got, v.now), busy = v.busy !== null;
-  const foot = got?.k === "unsure" ? <Button label="I read this" disabled={busy} onPress={() => { onProblem(null); desk.closeCritique(true); }} />
+  const foot = got?.k === "unsure" ? <Button label="I read this, ask nothing" disabled={busy} onPress={() => { onProblem(null); desk.closeCritique(true); }} />
     : none || got?.k === "asking" ? undefined
-      : <Button label={v.busy === "review" ? "Reading…" : `${critiqueTitle[kind]}…`} disabled={busy} onPress={() => void desk.reviewCritique().then((a) => onProblem(a.ok ? null : a.problem))} />;
+      : <Button label={v.busy === "review" ? "Reading…" : critiqueOpen[kind]} disabled={busy} onPress={() => void desk.reviewCritique().then((a) => onProblem(a.ok ? null : a.problem))} />;
   return (
     <Page title="Critique" sub={line(v.page)} back="Back" onBack={onBack} foot={foot}>
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
