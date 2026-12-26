@@ -238,6 +238,11 @@ function OwnBox({ on, onPicture, style, children }: PictureBoxProps) {
 }
 const clipboard: NonNullable<Parts["clipboard"]> = { picture: own.picture, Box: OwnBox };
 
+/** Stands in for the phone's share menu: what it got, and nothing opens. */
+const handed: string[] = [];
+let shareFails = false;
+const share = (text: string): Promise<void> => { handed.push(text); return shareFails ? Promise.reject(new Error("made up: no share menu")) : Promise.resolve(); };
+
 /** Replies to lose, once each. */
 const armed = new Set<string>();
 /** Asks for a chat's mode, for the next times of a schedule, a board or a design system; nothing is saved by it. */
@@ -424,10 +429,13 @@ function Tools() {
         <PickRow first kind="switch" label={`Studio lists '${HOOK_TITLE}'`} on={hasHookWarning(studio)} onPress={act(() => addHookWarning(studio, Date.now() / 1000))} />
         {/* The phone archives no job's chat, so an archived one comes only from the desktop. */}
         <PickRow kind="switch" label="Studio archives the job 'Client health' itself" on={!!studio["chats"].get(JOBS.outside)?.chat.archived} onPress={act(() => { const c = studio["chats"].get(JOBS.outside)?.chat; if (c) c.archived = c.archived ? 0 : 1; })} />
+        <PickRow kind="switch" label="The share stand-in fails" on={shareFails} onPress={act(() => { shareFails = !shareFails; })} />
       </Group>
+      <Label>Texts the share stand-in got</Label>
+      <Txt size={13} color={c.txm} testID="mock-shared">{`Handed over: ${handed.length}${handed.length ? `\n${handed.at(-1)}` : ""}`}</Txt>
     </>
   );
 }
 
 void profiles;
-export const mock: Parts = { node: { link, pairing: phones }, streams: terms.streams, storage, picker, clipboard, tools: () => <Tools />, unreleased: { git: PROPOSED } };
+export const mock: Parts = { node: { link, pairing: phones }, streams: terms.streams, storage, picker, clipboard, share, tools: () => <Tools />, unreleased: { git: PROPOSED } };

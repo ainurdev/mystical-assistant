@@ -25,6 +25,8 @@ export interface Parts {
   /** The phone's clipboard, read on a press only. Without it nothing offers to paste a picture. `Box` goes round the
    *  message's text field and tells of a Paste there that holds a picture. */
   clipboard?: PictureClipboard & { Box?: ComponentType<PictureBoxProps> };
+  /** Development only: takes a text in place of the phone's share menu, so none opens over the pretend desktops. */
+  share?: (text: string) => unknown;
   /** Development only: controls under the phone's settings. */
   tools?: () => ReactNode;
   /** Development only: the pretend desktops have the safe writes that no real one has yet (shared/files/proposed.ts, shared/git/proposed.ts). */

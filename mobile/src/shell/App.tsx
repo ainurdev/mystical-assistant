@@ -138,7 +138,7 @@ function WithBackground({ client, desktop, chatId, children }: { client: Backgro
   return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={s?.access === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
 }
 
-export function createApp({ node, streams, storage, picker, clipboard, tools, unreleased }: Parts) {
+export function createApp({ node, streams, storage, picker, clipboard, share, tools, unreleased }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
   // `checks` listens right on the native link, so a request the app itself refuses isn't news of a desktop.
@@ -571,7 +571,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
                 onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.name }); }} />)} />}
               <ScreenRecovery kind="page" shape="cover" at={["checks"]} open={checking} look={lookOf({ theme })}
-                back={{ label: "Close", onPress: () => setChecking(false) }} draw={() => (<AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking}
+                back={{ label: "Close", onPress: () => setChecking(false) }} draw={() => (<AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking} {...(share ? { share } : {})}
                 onClose={() => setChecking(false)} onConnection={(id) => { setChecking(false); connection(id); }} />)} />
               {git && paired(git.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[git.nodeId, "git"]} look={lookOf({ theme })} desktop={nameAt(git.nodeId)}
                 back={{ label: "Close", onPress: () => setGit(null) }} draw={() => (<GitLevelPage key={git.nodeId} levels={gitLevels} {...git} desktop={nameAt(git.nodeId)} onClose={() => setGit(null)}
