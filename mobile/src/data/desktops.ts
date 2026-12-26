@@ -32,6 +32,8 @@ export interface Question {
   machine: string; project: string; mode: ModeWords;
   /** The worktree it works in. Null: the project's main checkout. */
   worktree: string | null;
+  /** A place to talk: it works in that folder, which is no checkout of anything. */
+  talk?: true;
 }
 export type Confirm = (q: Question) => Promise<"send" | "check" | "no">;
 
@@ -200,9 +202,11 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
       if (!at) throw new Error("That desktop isn't paired with this phone. Nothing was sent.");
       const held = o.guard?.blocked(r.machine);
       if (held) throw new Error(`Nothing was started. ${held}`);
-      const project = reads.get(r.machine)!.projects.find((p) => p.id === r.project)?.name ?? r.project;
+      const known = reads.get(r.machine)!.projects.find((p) => p.id === r.project), project = known?.name ?? r.project;
+      // A place to talk has one folder and no repository, whatever a sheet or an old pick says: no git is asked for it.
+      if (known?.talk) places.clear(r.machine, r.project);
       // The empty chat first, in exactly the checkout that was meant, or an Error with why not.
-      const askedAt = o.clock?.now() ?? Date.now(), placed = await placeStart(projectsAt(r.machine), places, at.name, r);
+      const askedAt = o.clock?.now() ?? Date.now(), placed = await placeStart(projectsAt(r.machine), places, at.name, known?.talk ? { ...r, worktree: false } : r);
       if (era(r.machine) !== of) throw new Error("That desktop isn't paired with this phone any more. Nothing was sent.");
       o.guard?.born(r.machine, placed.chat, askedAt);
       const worktree = placed.checkout && !placed.checkout.main ? nameOf(placed.checkout) : null;
@@ -210,7 +214,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
         for (;;) {
           const { link, mode } = made.getSnapshot();
           if (link !== "online" || era(r.machine) !== of) return false;
-          const said = await confirm({ machine: at.name, project, worktree, mode: sayMode(mode.id, at.name, mode) });
+          const said = await confirm({ machine: at.name, project, worktree, ...(known?.talk ? { talk: true as const } : {}), mode: sayMode(mode.id, at.name, mode) });
           if (said === "no" || era(r.machine) !== of) return false;
           if (said === "check") { await made.recheck(); continue; }
           if (await made.send({ shown: mode.key })) return true;

@@ -56,7 +56,8 @@ function Held({ pins, machine, chat }: { pins: Pins; machine: string; chat: stri
 
 function Detail({ client, level, machine, project, workspace, folder, chat, pins, onNewChat, appearance, extra, design }: ProjectDetailProps) {
   const { c, theme } = useLook(), inset = useSafeAreaInsets(), desktop = machine.name;
-  const can = projectRights(level).worktrees && client.nodeId === machine.id;
+  // A place to talk has no worktrees. Asked anyway, git could answer with those of a repository around that desktop's projects folder.
+  const can = projectRights(level).worktrees && client.nodeId === machine.id && !project.talk;
   const about = useRead(project.id, () => client.projects()), trees = useRead(can ? project.id : null, () => client.checkouts(project.id));
   const [open, setOpen] = useState<string | null>(null), [making, setMaking] = useState(false), [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null), [review, setReview] = useState<RemovalReview | null>(null);
   const { busy, run } = useAct();
@@ -104,8 +105,8 @@ function Detail({ client, level, machine, project, workspace, folder, chat, pins
 
       {design}
 
-      <Label>Worktrees</Label>
-      {!can && <Note>{`This phone's access on ${desktop} is "${level}". Seeing and making worktrees needs "work". You can change that on ${desktop}.`}</Note>}
+      {!project.talk && <Label>Worktrees</Label>}
+      {!can && !project.talk && <Note>{`This phone's access on ${desktop} is "${level}". Seeing and making worktrees needs "work". You can change that on ${desktop}.`}</Note>}
       {trees.problem && <Trouble problem={trees.problem} desktop={desktop} onRetry={() => void trees.reload()} />}
       {can && !list && trees.loading && <Note>{`Asking ${desktop}…`}</Note>}
       {list && !list.repo && <Note>This project has no git repository, so it has no worktrees.</Note>}

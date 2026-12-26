@@ -41,6 +41,12 @@ machine: (m) => <DesktopPanel client={client} level={level} desktop={m.name}
 
 `runOptions` may already hold the permission mode: put both in it. `folder` is the chat row's `cwd`, never guessed from the branch.
 
+### Places to talk
+
+"General chat" and its like are folders under the key the desktop gives as `chats`, with no repository. `ProjectInfo.kind` is `"chat"` for them, by that key and never by a name, and `sidebarProjects` hands it on as `Project.talk`. New chat then offers no worktree, and `desktops.start` asks for none whatever the request says. The desktop starts such a chat as any other: `POST sessions` with the project alone, at `run` too. `answers.json` has the story, and a repository named `general-chat` beside it, which stays a repository.
+
+To see it on a mock desktop: the desktop's page, New project, Place to talk, "General chat". Then New chat, pick it, and Start.
+
 ### Starting a chat there
 
 `shared/sessions` makes its chat in `start` with `createChat({ project })`, which is always the main checkout. It needs one additive field in `StartInput`:

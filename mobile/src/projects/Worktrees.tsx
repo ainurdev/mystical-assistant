@@ -61,11 +61,11 @@ export function NewWorktree({ client, desktop, list, onMade, onChanged, onCancel
 
 export const usePick = (places: Places, machine: string, project: string): Checkout | null => useSyncExternalStore(places.subscribe, () => places.get(machine, project));
 
-interface ChoiceProps { client: ProjectsClient; level: Level; desktop: string; project: { id: string; name: string }; places: Places }
+interface ChoiceProps { client: ProjectsClient; level: Level; desktop: string; project: { id: string; name: string; talk?: true }; places: Places }
 
-/** For the shell's `runOptions` slot. Nothing below work: the sheet says there that it edits in the main checkout. */
+/** For the shell's `runOptions` slot. Nothing below work, nor for a place to talk: the sheet says where those work. */
 export function WorktreeChoice(p: ChoiceProps) {
-  return projectRights(p.level).worktrees ? <Choice key={`${p.client.nodeId}|${p.project.id}`} {...p} /> : null;
+  return projectRights(p.level).worktrees && !p.project.talk ? <Choice key={`${p.client.nodeId}|${p.project.id}`} {...p} /> : null;
 }
 
 function Choice({ client, desktop, project, places }: ChoiceProps) {

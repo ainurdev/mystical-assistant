@@ -8,7 +8,7 @@ export function sidebarProjects(list: ProjectList, set: Workspaces | null): Proj
   const mine = set?.nodeId === list.nodeId ? set.raw : null;
   return list.projects.flatMap((p) => {
     const workspace = mine ? workspaceOf(mine, p.key) : "default";
-    return p.hidden || workspace === null ? [] : [{ machine: list.nodeId, workspace, id: p.key, name: p.name, ...(p.color ? { color: p.color } : {}) }];
+    return p.hidden || workspace === null ? [] : [{ machine: list.nodeId, workspace, id: p.key, name: p.name, ...(p.color ? { color: p.color } : {}), ...(p.kind === "chat" ? { talk: true as const } : {}) }];
   });
 }
 /** `workspace` is where the desktop opens. The phone's own pick stays in SidebarPrefs and is never sent. */

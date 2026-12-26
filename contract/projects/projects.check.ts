@@ -24,6 +24,7 @@ const val = <T>(r: ProjectResult<T>): T => { assert.ok(r.ok, r.ok ? "" : `${r.pr
 const kind = (r: { ok: boolean; problem?: { kind: string } }) => (r.ok ? "ok" : r.problem!.kind);
 const YES = { confirmed: true } as const;
 const TREES = "/home/you/work/.worktrees/shop";
+const TALK = "/.mystical-chats/general-chat";
 
 /** A desktop that gives recorded answers in turn, and must be asked exactly what the real one was. */
 function played(...names: string[]): { d: ProjectsClient; done(): void } {
@@ -89,26 +90,50 @@ test("P03 the mock gives the real handlers' statuses, words and fields", async (
   there.repos.set("/shop", { trees: [{ path: "/home/you/work/shop", branch: "main", head: "11d6f0cb71", files: [] }], branches: ["main", "fix/rounding"], merged: ["fix/rounding"], base: "main" });
   desk.spec.projects.splice(0, 9, "/shop");
   there.set.workspaces.splice(1); there.set.assign = {}; there.set.last = "default";
-  const ours = new Map<string, string>();
+  const ours = new Map<string, string>(), ids = new Map<string, string>();       // `ids`: the chat of a recorded id, on the mock
   for (const a of answers) {
     if (a.name === "a route nobody has") continue;   // the mock says 501 there, on purpose: contract/mock/desktop.ts
     if (/git couldn't read|a turn works in|naming its folder|names its folder|whose folder is gone|agreed to$/.test(a.name) && a.name !== "the same folder, agreed to") continue;
     if (a.name === "a changed worktree") there.tree("/shop", "fix/rounding").files.push("notes.txt");
+    if (a.name === "the projects, with places to talk") desk.spec.projects.push(TALK);      // the bridge makes it when it starts
     desk.setLevel(a.level as "run");
-    const got = await world.link.request({ nodeId: IDS.studio, method: a.method, path: a.path, body: a.sent });
+    const own = (s: string) => s.replace(/[0-9a-f]{32}/g, (id) => ids.get(id) ?? id);
+    const got = await world.link.request({ nodeId: IDS.studio, method: a.method, path: own(a.path), body: a.sent && JSON.parse(own(JSON.stringify(a.sent))) });
     const b = got.body as Record<string, any>;
-    if (a.path.startsWith("/node/api/projects?") || a.name === "the projects") { assert.equal(b.rel === a.body.rel, true, a.name); assert.deepEqual(Object.keys(a.body).filter((k) => !(k in b)), [], a.name); continue; }
+    if (a.path.startsWith("/node/api/projects?") || a.path === "/node/api/projects") { assert.equal(b.rel === a.body.rel, true, a.name); assert.deepEqual(Object.keys(a.body).filter((k) => !(k in b)), [], a.name); continue; }
     assert.equal(got.status, a.status, `${a.name}: ${JSON.stringify(b)}`);
     if (a.body.error && !a.body.error.includes("(git's words)")) assert.equal(b.error, a.body.error, a.name);
     if ("ok" in a.body) assert.deepEqual([b.ok, b.path], [a.body.ok, a.body.path], a.name);
     if (a.body.output !== undefined && !/HEAD is now/.test(a.body.output)) assert.equal(b.output, a.body.output, a.name);
-    if (b.session) { ours.set(a.name, b.session.id); assert.equal(b.session.cwd, a.body.session.cwd, a.name); }
+    if (b.session) { ours.set(a.name, b.session.id); ids.set(a.body.session.id, b.session.id); assert.equal(b.session.cwd, a.body.session.cwd, a.name); }
     if (a.body.worktrees || a.body.confirm || a.body.project || "is_repo" in a.body) {
       for (const k of Object.keys(b)) assert.deepEqual(fields(b[k]), fields(a.body[k]), `${a.name}: ${k}`);
     }
     if (a.body.workspaces) assert.deepEqual([b.workspaces, b.assign, b.last], [a.body.workspaces, a.body.assign, a.body.last], a.name);
   }
-  assert.equal(ours.size, 2);
+  assert.equal(ours.size, 4);
+});
+
+test("P34 a place to talk is told by where that desktop keeps them, and a chat starts in it without a word of git", async () => {
+  let p = played("the projects, with places to talk");
+  const list = val(await p.d.projects()); p.done();
+  assert.deepEqual(list.projects.map((x) => [x.key, x.name, x.kind]), [["/garden", "garden", "repo"], ["/general-chat", "general-chat", "repo"], ["/labs/drafts", "drafts", "repo"], ["/shop", "shop", "repo"],
+    [TALK, "General chat", "chat"], ["/.mystical-chats/reading", "Reading", "chat"]]);
+  assert.deepEqual(sidebarProjects(list, null).filter((x) => x.talk).map((x) => x.id), [TALK, "/.mystical-chats/reading"], "not the repository of that name");
+  p = played("a chat in a place to talk");
+  const made = await placeChat(p.d, TALK, { k: "main" }); p.done();
+  assert.ok(made.ok); assert.deepEqual([made.chat.cwd, made.checkout], [`/home/you/work${TALK}`, null]);
+  // Asked for a worktree all the same, this is the line that stopped it on the phone. It still refuses, and makes no chat.
+  p = played("the worktrees of a place to talk", "the branches of a place to talk", "the worktrees of a place to talk", "the branches of a place to talk");
+  const no = await placeChat(p.d, TALK, { k: "new", text: "Say hello" }); p.done();
+  assert.ok(!no.ok && /has no git repository/.test(no.problem.message));
+  p = played("a chat in a place to talk that isn't there");
+  assert.equal(kind(await placeChat(p.d, "/.mystical-chats/nowhere", { k: "main" })), "not_found"); p.done();
+  p = played("a chat outside the projects folder");
+  assert.equal(kind(await placeChat(p.d, "/.mystical-chats/../../..", { k: "main" })), "not_found"); p.done();
+  // A name that only starts the same is no place to talk, and a desktop that doesn't say where they are has none.
+  const told = async (chats?: string) => { const link: NodeLink = { request: async () => ({ status: 200, body: { rel: "/", dirs: [], base: "/w", chats, projects: ["/.mystical-chats-old/x", "/general-chat", TALK] } }) }; return val(await createProjectsClient(link, "a".repeat(32)).projects()).projects.map((x) => x.kind); };
+  assert.deepEqual([await told("/.mystical-chats"), await told()], [["repo", "repo", "chat"], ["repo", "repo", "repo"]]);
 });
 
 // ── Which desktop, which project, which folder ───────────────────────────────

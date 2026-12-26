@@ -213,7 +213,7 @@ export class MockProjects {
       if (old) return ok({ ok: true, path: old.path, rel: old.path.slice(BASE.length), branch, output: `branch already checked out at ${old.path}` });
       const has = r?.branches.includes(branch);
       if (!r || (body.create !== false) === !!has) {
-        return ok({ ok: false, output: !r ? "fatal: not a git repository" : has ? `Preparing worktree (new branch '${branch}')\nfatal: a branch named '${branch}' already exists` : `fatal: invalid reference: ${branch}` });
+        return ok({ ok: false, output: !r ? "this repo has no commits yet, so there is nothing to branch from. Commit once on the default branch, then try again." : has ? `Preparing worktree (new branch '${branch}')\nfatal: a branch named '${branch}' already exists` : `fatal: invalid reference: ${branch}` });
       }
       const t = this.openThere(project, branch);
       return ok({ ok: true, path: t.path, rel: t.path.slice(BASE.length), branch, output: `HEAD is now at ${HEAD.slice(0, 7)} start\nPreparing worktree (${has ? "checking out" : "new branch"} '${branch}')` });
@@ -246,7 +246,12 @@ export class MockProjects {
       if (kind !== "chat" && !this.repos.has(key)) this.repos.set(key, repoOf(key));
       return ok({ project: { rel: key, name }, notes: [] });
     };
-    if (kind === "chat") return add(`/.mystical-chats/${slug(body.name).toLowerCase()}`, String(body.name));
+    if (kind === "chat") {
+      // Its name is kept: the folder's own is a slug of it.
+      const key = `/.mystical-chats/${slug(body.name).toLowerCase()}`, { spec } = this.desktop;
+      spec.names = { ...spec.names, [key]: String(body.name) };
+      return add(key, String(body.name));
+    }
     if (kind === "folder") {
       const path = String(body.path ?? ""), full = path.startsWith("/") ? path : `${BASE}/${path}`;
       if (full === "/") return no(403, "the filesystem root can't be a project");
