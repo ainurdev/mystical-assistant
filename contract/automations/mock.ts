@@ -127,7 +127,8 @@ export class MockAutomations {
     const [bare = "", search = ""] = path.split("?", 2), sub = bare.replace("/node/api/", ""), body = (sent ?? {}) as Record<string, unknown>;
     this.from = from;
     const got = this.inner(from, method, path, sent);
-    if (got.status !== 200 && got.status !== 501) return got;
+    // Bytes, such as a picture, are nothing this one adds to.
+    if (got.bytes || (got.status !== 200 && got.status !== 501)) return got;
     const i = this.soon.findIndex((s) => s.sub === sub);
     if (i >= 0) { this.soon.splice(i, 1)[0]!.act(); return this.handle(from, method, path, sent); }
     // Chat management's mock answers the listing with its own few rows. A desktop has one list, and it is this one.

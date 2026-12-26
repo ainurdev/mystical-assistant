@@ -20,5 +20,7 @@ export async function openDevMock(t: TestContext) {
   await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(/^Fix the wind arrow/), "the lists");
   /** What a desktop itself answers, as the app would be told. */
   const ask = async <T>(nodeId: string, path: string) => (await mock.node.link.request({ nodeId, method: "GET", path: `/node/api/${path}` })).body as T;
-  return { ...x, ask };
+  /** The same for what comes as bytes, such as a picture: its kind, or the status it was refused with. */
+  const bytes = async (nodeId: string, path: string) => { const got = await mock.node.link.bytes!({ nodeId, path: `/node/api/${path}`, maxBytes: 1 << 24 }); return "base64" in got ? got.contentType : got.status; };
+  return { ...x, ask, bytes };
 }
