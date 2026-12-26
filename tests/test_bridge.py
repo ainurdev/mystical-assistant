@@ -1165,6 +1165,29 @@ def test_a_sigterm_with_the_bridge_staying_up_is_an_honest_crash(monkeypatch):
     assert row["status"] == "error" and row["elapsed"] is not None
 
 
+def test_a_crash_keeps_last_words_read_after_the_exit(monkeypatch):
+    """stderr is read on a thread of its own, which on a busy machine is still reading when the
+    child's exit is seen: the turn then said only "claude exited 3"."""
+    from bridge import state
+
+    class Late(io.StringIO):
+        def __iter__(self):
+            time.sleep(0.3)
+            return super().__iter__()
+    sid, job = _dying_turn(monkeypatch, "p-late-words", 3)
+    child = _child(3)
+
+    def popen(*a, **k):
+        proc = child(*a, **k)
+        proc.stderr = Late("Segfault in the CLI\n")
+        return proc
+    monkeypatch.setattr(runner.subprocess, "Popen", popen)
+    monkeypatch.setattr(state, "shutting_down", False)
+    monkeypatch.setattr(config, "AUTO_RESUME", False)
+    runner._run_streaming(job, "p", [], config.BASE_PATH)
+    assert job.error_msg == "Segfault in the CLI"
+
+
 def test_an_oom_kill_is_recorded_at_once(monkeypatch):
     """SIGKILL from the kernel is a crash with the bridge up: no wait for a flag
     that is not coming."""
