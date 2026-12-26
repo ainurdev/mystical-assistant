@@ -200,8 +200,8 @@ export interface HeldSession extends ChatSession {
   /**
    * The app's lists heard of this phone's access there. `why`: it ended, or another machine answers. Until they take that back nothing is sent
    * from here, and nothing is asked either. `lowered`: it is less now, so the chat asks once what it may still do, and sends nothing before it
-   * knows. What is shown and the draft stay. `raised`: it is full again, so a chat that may only be read asks once too, and says itself
-   * what this phone may do. A tap from before stays void: only the lowering counts for that.
+   * knows. What is shown and the draft stay. `raised`: from Work it is full again, so a chat that may only be read asks once too, and says itself
+   * what this phone may do. One whose text went, as at Run, is read again when it is opened again. A tap from before stays void: only the lowering counts for that.
    */
   heardAccess(why: Problem | null, lowered: boolean, raised?: boolean): void;
   /** The list's row says that this chat is a teammate's, or can't be placed. */
@@ -989,7 +989,7 @@ export function createSession(o: SessionDeps): HeldSession {
       if (own) void load(true); // at "run" a chat this phone made still has its newest turn
     },
     heardAccess(why, lowered, raised = false) {
-      if (raised && !why && !halted) { if (!closed && !sealed && link !== "away" && (access !== "drive" || link === "opening")) void load(true); return; }
+      if (raised && !why && !halted) { if (!closed && !sealed && link !== "away" && (access === "read" || link === "opening")) void load(true); return; }
       if (!why && !halted && !lowered) return;
       told++;
       halted = why;
