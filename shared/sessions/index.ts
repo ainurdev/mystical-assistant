@@ -123,6 +123,9 @@ export interface Sessions {
   resume(): void;
   /** "Try again" on one desktop. */
   retry(nodeId: string): void;
+  /** Before each look at a desktop. Call what it gives when the look is over and its news was told, with whether it answered whole. Of the
+   *  chats a screen shows, those given up on before the look are then opened again: `HeldSession.recovery`. */
+  recovery(nodeId: string): (answered: boolean) => void;
   /** This phone's access there changed, by what any part of the app heard. For its open chats: `HeldSession.heardAccess`. */
   heardAccess(nodeId: string, why: Problem | null, lowered: boolean, raised?: boolean): void;
   /** That desktop said, to whichever part of the app, that this phone is off its list. What its open chats show goes now; drafts stay until `forget`. */
@@ -281,6 +284,10 @@ export function createSessions(o: SessionsOptions): Sessions {
     },
     retry(nodeId) {
       for (const x of open.values()) if (x.session.nodeId === nodeId) void x.session.open();
+    },
+    recovery(nodeId) {
+      const chats = [...open.values()].filter((x) => x.session.nodeId === nodeId).map((x) => ({ x, over: x.session.recovery() }));
+      return (answered) => { for (const { x, over } of chats) if (x.users > 0) over(answered); };
     },
     heardAccess(nodeId, why, lowered, raised) { for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.heardAccess(why, lowered, raised); },
     removed(nodeId, why) { for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },

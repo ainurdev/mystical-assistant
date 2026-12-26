@@ -122,13 +122,13 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
 
   async function readOne(id: string): Promise<void> {
     const d = app.desktop(id), p = projectsAt(id), of = era(id), here = () => reads.has(id) && era(id) === of;
-    const hello = await d.connect();
+    const recovered = sessions.recovery(id), hello = await d.connect();
     if (!here()) return;
-    if (!hello.ok) return failed(id, hello.problem);
+    if (!hello.ok) { recovered(false); return failed(id, hello.problem); }
     const { level } = hello.value.rights;
     const [list, spaces, chats] = await Promise.all([p.projects(), level === "admin" ? p.workspaces() : null, sessions.chats(id).catch(() => FAILED)]);
     if (!here()) return;
-    for (const got of [list, chats]) if (!got.ok && aboutLink(got.problem as Problem)) return failed(id, got.problem as Problem);
+    for (const got of [list, chats]) if (!got.ok && aboutLink(got.problem as Problem)) { recovered(false); return failed(id, got.problem as Problem); }
     const before = reads.get(id)!, spaced = spaces?.ok ? spaces.value : null;
     // Workspaces that couldn't be read this once leave the lists as they were, not all in Default.
     const keepAll = !list.ok || (!!spaces && !spaced && before.projects.length > 0);
@@ -149,6 +149,8 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
         canStart: true, ...(keepAll && spaces ? { canWorktree: sidebarMachine(level, null).canWorktree } : sidebarMachine(level, spaced)),
       },
     });
+    // Last: what the lists just learned of this phone's access is told by now, and a chat that it reopens isn't read twice.
+    recovered(chats.ok);
   }
   const read = (id: string): Promise<void> => {
     let p = busy.get(id);

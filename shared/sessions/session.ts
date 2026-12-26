@@ -206,6 +206,13 @@ export interface HeldSession extends ChatSession {
   heardAccess(why: Problem | null, lowered: boolean, raised?: boolean): void;
   /** The list's row says that this chat is a teammate's, or can't be placed. */
   theirs(row: Chat): void;
+  /**
+   * For a look at that desktop which starts now. Call what it gives once, with whether the desktop answered whole. If it did, a chat that
+   * was given up on for silence before that look, and that nothing has touched since, is opened again, as with "Try again": it asks who
+   * answers there, reads, and sends nothing. Once for each time the desktop comes back, so a chat that alone can't be read isn't asked for
+   * at every look. Not one that was refused, that this phone may not see, or that is closed, in the background or in the middle of a write.
+   */
+  recovery(): (answered: boolean) => void;
 }
 
 export interface SessionDeps {
@@ -270,6 +277,8 @@ export function createSession(o: SessionDeps): HeldSession {
   let told = 0, tapped = 0;
   /** Why the lists say that this phone has no access there now. */
   let halted: Problem | null = null;
+  /** Opened again by itself since its desktop came back. */
+  let reopened = false;
   let snap: Snapshot | null = null;
   /** Once a teammate's, always: no later read makes it ours. */
   let sealed: Received | null = null, summary: Chat | null = null;
@@ -377,7 +386,7 @@ export function createSession(o: SessionDeps): HeldSession {
     changed();
     const who = await client.connect();
     if (g !== gen) return;
-    if (!who.ok) return lost(who.problem, g, tries);
+    if (!who.ok) { reopened = false; return lost(who.problem, g, tries); } // the desktop itself is silent: its return is another one
     desktop = who.value;
     if (desktop.appTooOld) {
       setLink("offline", { kind: "invalid", message: `${desktop.info.name} is newer than this app. Update the app.` });
@@ -386,7 +395,7 @@ export function createSession(o: SessionDeps): HeldSession {
     const got = readsChats() ? await readChat(g) : await readOwn(g);
     if (g !== gen) return;
     if (got) return lost(got, g, tries);
-    setLink("online");
+    setLink("online"); reopened = false;
     // A quiet read keeps it: a send may have asked since the list did.
     elsewhere = access !== "drive" || !desktop.rights.seeRunning ? null : quiet ? elsewhere : o.elsewhere?.() ?? null;
     readAt = clock.now() / 1000;
@@ -999,6 +1008,16 @@ export function createSession(o: SessionDeps): HeldSession {
       void load(true);
     },
     theirs(row) { if (!closed && !sealed && seal(row)) changed(); },
+    recovery() {
+      const g = gen, given = link === "offline";
+      return (answered) => {
+        if (!answered) { reopened = false; return; }
+        if (!given || g !== gen || link !== "offline" || closed || busy || reopened || halted || access === "none" || !problem || !retryable(problem)) return;
+        if (!(o.mayRead?.() ?? true) && !shelf.own(chatId)) return;
+        reopened = true;
+        void load();
+      };
+    },
     async suspend() {
       drop();
       if (!closed) setLink("away");
