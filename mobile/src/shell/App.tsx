@@ -679,7 +679,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                 : tab === "lessons"
                 ? <LessonsTab at={at} book={lessons} latch={learnLatch} level={desktops.level(at.ref.machine)} />
                 : tab === BROWSER_TAB.key
-                ? <BrowserTab looks={looks} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} chats={data.chats} rowOf={controls.rowOf} />
+                ? <BrowserTab looks={looks} at={at} desktops={desktops} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} chats={data.chats} rowOf={controls.rowOf} />
                 : tab === MAP_TAB.key
                 ? <MapTab at={at} desktops={desktops} controls={controls} client={mapsOn(at.ref.machine)}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "map" }); nav.openDetail("files"); }} />

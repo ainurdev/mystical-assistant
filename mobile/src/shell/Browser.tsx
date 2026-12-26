@@ -11,12 +11,13 @@ import { useChatSession } from "../sessions";
 import { Button, Txt, useLook, type ChatContext, type DetailTab } from "../sidebar";
 import { browserTarget } from "./browser.ts";
 import { openName, rowSpot } from "./chatLabel";
+import { asOfNow, type Listed } from "./latest";
 import { shield } from "./shield";
 
 export const BROWSER_TAB: DetailTab = { key: "browser", icon: "laptop", label: "Browser" };
 
-export function BrowserTab({ looks, at, desktop, lets, chats, rowOf }: { looks: BrowserLooks; at: ChatContext; rowOf: PhoneControls["rowOf"]; desktop: string; /** False once this desktop refused the phone or another machine answered for it. */ lets: boolean; chats: Parameters<typeof browserTarget>[2] }) {
-  const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null, target = browserTarget(now, lets, chats), row = useStore(rowOf(at.ref.machine, at.ref.id));
+export function BrowserTab({ looks, at, desktop, desktops, lets, chats, rowOf }: { looks: BrowserLooks; /** Their level counts at once: the open chat can take a while to hear that it was lowered. */ desktops: Listed; at: ChatContext; rowOf: PhoneControls["rowOf"]; desktop: string; /** False once this desktop refused the phone or another machine answered for it. */ lets: boolean; chats: Parameters<typeof browserTarget>[2] }) {
+  const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? asOfNow(desktops, open.now) : null, target = browserTarget(now, lets, chats), row = useStore(rowOf(at.ref.machine, at.ref.id));
   if (!target || !now) return <Txt color={c.txm} style={{ padding: 16 }}>{`${desktop} hasn't said that this phone may see this chat's browser.`}</Txt>;
   const { tabsOf } = target, name = openName(now, row, at), spot = tabsOf.k === "parent" ? rowSpot(rowOf(at.ref.machine, tabsOf.id).get(), tabsOf.title) : name.spot;
   return <SharedBrowserPanel looks={looks} target={target} desktop={desktop} chat={name.chat} spot={spot} project={at.project?.name ?? target.project} shield={shield} />;

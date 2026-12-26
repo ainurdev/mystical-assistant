@@ -39,6 +39,15 @@ const EFFECT: Record<string, string> = {
 const no = (status: number, error: string): Reply => ({ status, body: { error } });
 const fnv = (s: string): string => { let a = 0x811c9dc5; for (let i = 0; i < s.length; i++) a = Math.imul(a ^ s.charCodeAt(i), 16777619); return (a >>> 0).toString(16).padStart(8, "0"); };
 
+/**
+ * The one request of this route that reads. Only by its whole body: `mode`, `clear`, `frame` and `input` act on the desktop
+ * (89bc66d1, bridge/design_browser.py `route`), and so might a state read that carries anything more.
+ */
+export function isStateRead(r: { method: string; path: string; body?: unknown }): boolean {
+  const body = (r.body ?? {}) as Body;
+  return r.method === "POST" && r.path === "/node/api/chat/design-browser" && body.op === "state" && typeof body.session_id === "string" && Object.keys(body).length === 2;
+}
+
 export class MockBrowsers {
   /** By chat. */
   readonly views = new Map<string, MockView>(Object.entries(JSON.parse(JSON.stringify(SEED)) as Record<string, MockView>));

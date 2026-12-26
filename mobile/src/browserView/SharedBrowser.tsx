@@ -42,7 +42,8 @@ export function SharedBrowserPanel({ looks, target, desktop, chat, spot, project
 
   // Between turning to another chat and `aim`, what is held is still the one before.
   const is = looks.about(target) ? held : EMPTY, off = cantLook(target), gone = goneLine(is.gone);
-  const press = () => { looks.aim(target); void looks.look(); };
+  // A press of a drawing that is gone, as from before the access was lowered, is about another target and asks nothing.
+  const press = () => { if (looks.about(target)) void looks.look(); };
   const about = (
     <View style={{ gap: 10 }}>
       {scope(target, desktop, chat, project).map(([name, value]) => <Fact key={name} name={name} value={value} />)}

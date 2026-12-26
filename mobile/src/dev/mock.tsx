@@ -17,7 +17,7 @@ import { COMPACT_CHATS, demoAutoCompact } from "../../../contract/autoCompact/mo
 import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
-import { addBrowsers } from "../../../contract/browserView/mock.ts";
+import { addBrowsers, isStateRead } from "../../../contract/browserView/mock.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { addButlerSetup } from "../../../contract/butlerSetup/mock.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
@@ -241,7 +241,7 @@ const clipboard: NonNullable<Parts["clipboard"]> = { picture: own.picture, Box: 
 /** Replies to lose, once each. */
 const armed = new Set<string>();
 /** Asks for a chat's mode, for the next times of a schedule, a board or a design system; nothing is saved by it. */
-const onlyReads = (r: { path: string; body?: unknown }) => /chat\/design(-boards|-version|-system)?$|chat\/views$|automations\/preview$/.test(r.path) || (r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1);
+const onlyReads = (r: { method: string; path: string; body?: unknown }) => isStateRead(r) || /chat\/design(-boards|-version|-system)?$|chat\/views$|automations\/preview$/.test(r.path) || (r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1);
 
 function Tools() {
   if (Date.now() < faults.tools) throw new Error("made up: this page can't be drawn");
@@ -251,6 +251,7 @@ function Tools() {
   const flip = <T,>(set: Set<T>, x: T) => act(() => { if (!set.delete(x)) set.add(x); });
   const studio = world.desktop(IDS.studio), attic = world.desktop(IDS.attic), level = studio.device?.level ?? null;
   const sends = world.traffic.filter((r) => r.method === "POST" && !onlyReads(r)).map((r) => `${world.desktop(r.nodeId).spec.name} ${r.path.replace("/node/api/", "").replace(/[0-9a-f]{32}/, "…")}`);
+  const looked = world.traffic.filter(isStateRead).map((r) => `${world.desktop(r.nodeId).spec.name} state of …${(r.body as { session_id: string }).session_id.slice(-4)}`);
   const count = (path: RegExp) => world.traffic.filter((r) => path.test(r.path.split("?")[0]!)).length;
   const lose = (label: string, path: RegExp | "pair") => (
     <PickRow label={label} on={armed.has(label)} kind="switch" onPress={act(() => {
@@ -413,6 +414,8 @@ function Tools() {
       <Label>What Studio asked Rivendell about tasks</Label>
       <Txt size={13} color={c.txm} testID="mock-tasks">{[...tasks.asked, ...tasks.writes.map((w) => `Not a read: ${w}`)].join("\n") || "Nothing"}</Txt>
       <Txt size={13} color={c.txm} testID="mock-pictures">{`Pictures asked for: ${gallery.asked.length}`}</Txt>
+      <Label>Shared browsers that were asked for their tabs</Label>
+      <Txt size={13} color={c.txm} testID="mock-browser-reads">{looked.length ? looked.join("\n") : "None"}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
       {/* Below all that the smoke test scrolls to, so nothing it looks for moves down. */}
