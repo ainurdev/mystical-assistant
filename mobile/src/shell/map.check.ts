@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
+import { addGit, demoGit } from "../../../contract/git/mock.ts";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../../../contract/mock/index.ts";
 import { addMaps } from "../../../contract/projectMap/world.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
@@ -30,6 +31,16 @@ function setup() {
   const repo = projects.get(S)!.repos.get(PROJECT)!, tree = repo.trees.find((t) => t.branch === "wt/checkout")!;
   return { world, projects, maps, link, view, repo, tree };
 }
+
+test("with Git's sample desktop in front, whose commits are its own, a map still opens in the main checkout and in a worktree", async () => {
+  const k = setup(); addGit(k.world, demoGit());
+  for (const folder of [k.repo.trees[0]!.path, k.tree.path]) {
+    const v = k.view(S, folder); await rest(); await rest();
+    assert.deepEqual([v.get().problem, v.get().look?.place.path], [null, folder]);
+    v.open(); await rest(); await rest();
+    assert.deepEqual([v.get().trouble, v.get().problem, !!v.get().map], [null, null, true]);
+  }
+});
 
 test("the map is of the chat's own checkout, over the app's link, and its file opens there or not at all", async () => {
   const k = setup(), v = k.view(S, k.tree.path), got: MapFile[] = [];

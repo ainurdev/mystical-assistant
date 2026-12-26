@@ -33,7 +33,10 @@ export class MockProjectMaps {
         const own = repo.trees[0]!.path, base = own.slice(0, -project.length), tree = repo.trees.find((t, i) => !t.outside && (i ? keyOf(base, t.path) : project) === key);
         if (!tree) continue;
         const said = this.states.get(tree.path), more = said === undefined ? (tree.path === own ? { built_commit: OLD } : {}) : said;
-        const state = stateOf({ head: tree.head.slice(0, 8), built_commit: tree.head, ...(more ?? { exists: false, built_commit: null, built_at: null }) });
+        // Asked of the whole desktop: a mock of Git in front of this one has commits of its own, and a real desktop reads both off one folder.
+        const git = desktop.handle(from, "GET", `/node/api/git/worktrees?project=${encodeURIComponent(project)}`, undefined).body as { worktrees?: { path: string; head: string }[] };
+        const head = git.worktrees?.find((t) => t.path === tree.path)?.head ?? tree.head;
+        const state = stateOf({ head: head.slice(0, 8), built_commit: head, ...(more ?? { exists: false, built_commit: null, built_at: null }) });
         if (sub === "graph/state") return { status: 200, body: state };
         if (!state.exists) return no(404, "not found");
         const page = this.pages.get(tree.path) ?? (tree.path === own ? bigPage() : samplePage());
