@@ -10,11 +10,12 @@
  * Before either has heard, nothing here can know. The cards are then what was read last, and a press is
  * for the desktop to decide.
  */
-import { removedThere, type Desktop, type Problem } from "../node/index.ts";
+import { removedThere, type Desktop, type Problem, type Turn } from "../node/index.ts";
 import { isActivity } from "./cards.ts";
+import { unasked } from "./quiet.ts";
 import type { EventRow } from "../eventRows/index.ts";
 
-type AnyRow = { key: string; k: string; row?: EventRow };
+type AnyRow = { key: string; k: string; turn?: string; row?: EventRow };
 /** The open chat, as shared/sessions' Snapshot has it. */
 export interface Here {
   nodeId: string; chatId: string; link: string; access: string; problem: Problem | null;
@@ -32,10 +33,11 @@ export function knownLoss(now: Here, seen: Seen): boolean {
   return seen === null || seen?.state === "removed" || (seen?.lists === "own" && now.desktop?.rights.readChats === true);
 }
 
-/** `era` goes up with every loss: a card that was open before isn't open after. */
-export interface Gate { hidden: boolean; era: number }
+/** `era` goes up with every loss: a card that was open before isn't open after. `unasked`: the turns whose prompt isn't drawn; left out when there are none. */
+export interface Gate { hidden: boolean; era: number; unasked?: ReadonlySet<string> }
 export interface Guard { get(): Gate; subscribe(changed: () => void): () => void; tell(seen: Seen): void }
-interface Chat { getSnapshot(): Here; subscribe(changed: () => void): () => void }
+/** `record`: what the rows were made of, as shared/sessions' ChatSession has it. */
+interface Chat { getSnapshot(): Here; subscribe(changed: () => void): () => void; record?(): { turns: readonly Pick<Turn, "id" | "sent_by">[] } }
 
 const cut = (seen: Seen) => seen === null || seen?.state === "removed" || seen?.lists === "own";
 
@@ -46,17 +48,27 @@ export function guardOf(chat: Chat): Guard {
   if (had) return had;
   const listeners = new Set<() => void>();
   let seen: Seen, gate: Gate = { hidden: false, era: 0 }, was: Here = chat.getSnapshot();
+  let turns: readonly Pick<Turn, "id" | "sent_by">[] = [];
+  /** Looked up when it is asked for: rows and gate are then of one reading, whoever hears of it first. */
+  const current = (): Gate => {
+    const all = chat.record?.().turns ?? turns;
+    if (all === turns) return gate;
+    turns = all;
+    const ids = unasked(all), had = gate.unasked;
+    if (ids.size !== (had?.size ?? 0) || [...ids].some((id) => !had?.has(id))) { const { unasked: _, ...rest } = gate; gate = ids.size ? { ...rest, unasked: ids } : rest; }
+    return gate;
+  };
   const look = () => {
     const now = chat.getSnapshot();
     let next = gate;
     if (knownLoss(now, seen)) {
       was = now;
-      if (!gate.hidden) next = { hidden: true, era: gate.era + 1 };
+      if (!gate.hidden) next = { ...gate, hidden: true, era: gate.era + 1 };
     // A reading starts with a new `desktop` and ends with a new `rows`. With only the first, the rows are still the old ones.
-    } else if (gate.hidden && now.link === "online" && now.desktop && now.desktop !== was.desktop && now.rows !== was.rows) next = { hidden: false, era: gate.era };
+    } else if (gate.hidden && now.link === "online" && now.desktop && now.desktop !== was.desktop && now.rows !== was.rows) next = { ...gate, hidden: false };
     if (next !== gate) { gate = next; for (const l of [...listeners]) l(); }
   };
-  const guard: Guard = { get: () => gate, tell(s) {
+  const guard: Guard = { get: current, tell(s) {
     // "Offline" or "not read yet" after a loss takes nothing back. Only the desktop's own answer does.
     if (!cut(seen) || cut(s) || (s?.state === "online" && s.lists)) seen = s;
     look();
@@ -67,9 +79,9 @@ export function guardOf(chat: Chat): Guard {
   return guard;
 }
 
-/** Without the cards while they are hidden. All other rows are the same objects, in their order. */
+/** Without a check-in's own prompt, and without the cards while they are hidden. All other rows are the same objects, in their order. */
 export const shownRows = <R extends AnyRow>(rows: readonly R[], gate: Gate): readonly R[] =>
-  (gate.hidden ? rows.filter((r) => !(r.row && isActivity(r.row))) : rows);
+  (gate.hidden || gate.unasked ? rows.filter((r) => !(gate.hidden && r.row && isActivity(r.row)) && !(r.k === "prompt" && r.turn && gate.unasked?.has(r.turn))) : rows);
 /** Under what a row is kept open. */
 export const foldKey = (r: AnyRow, gate: Gate): string => (r.row && isActivity(r.row) ? `${gate.era}/${r.key}` : r.key);
 

@@ -24,8 +24,8 @@ export function useActivity(at: { session: ChatSession; now: Snapshot } | null, 
   const kept = useSyncExternalStore(guard?.subscribe ?? none, () => guard?.get() ?? OPEN);
   useEffect(() => { guard?.tell(seen); }, [guard, seen]);
   // The guard hears of the list after this drawing, and this drawing may not show them either.
-  const lost = !kept.hidden && !!now && knownLoss(now, seen), hidden = kept.hidden || lost, era = kept.era + (lost ? 1 : 0);
-  const gate = useMemo(() => ({ hidden, era }), [hidden, era]);
+  const lost = !kept.hidden && !!now && knownLoss(now, seen), hidden = kept.hidden || lost, era = kept.era + (lost ? 1 : 0), { unasked } = kept;
+  const gate = useMemo((): Gate => ({ hidden, era, ...(unasked ? { unasked } : {}) }), [hidden, era, unasked]);
   const keys = now ? now.rows.flatMap((r) => (r.row && taskChat(r.row, now, seen, gate, from.listed) ? [r.key] : [])).join("\n") : "";
   const gone = hidden && !!now?.rows.some((r) => r.row && isActivity(r.row));
   const latest = useRef(from);
