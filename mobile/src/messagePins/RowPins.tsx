@@ -85,14 +85,18 @@ function Pinned({ board, record, ask, row, children }: { board: PinBoard; record
   );
 }
 
-const STEP_MS = 80, MISSES = 10, SETTLES = 2;
+// Longer apart than the transcript's `scrollEventThrottle`, or the list isn't told of every scroll.
+const STEP_MS = 120, MISSES = 20, SETTLES = 2;
 /** What the list says when a row has no height yet. */
 interface Missed { index: number; averageItemLength: number; highestMeasuredFrameIndex: number }
 /**
  * For the transcript's own list: brings the message a person asked for into view. It is looked for by its name at each step.
  * Give the result to `onScrollToIndexFailed`, which the list calls inside `scrollToIndex`: rows that were never drawn have no height
  * yet. Then go near, let them be drawn, and try again. A list can only be scrolled as far as its rows were drawn, so a row that is
- * far back takes many steps: it goes on while each one gets further, and gives up after MISSES that didn't. Once there it is set right SETTLES times, since the
+ * far back takes many steps: it goes on while each one gets further, and gives up after MISSES in a row that didn't:
+ * some seconds, for a phone that still draws a hundred new rows.
+ * At the end of what was drawn another scroll to the end moves nothing, so the list hears nothing and draws nothing more: each second
+ * miss goes back a dozen rows first. Once there it is set right SETTLES times, since the
  * rows round it only get their height now. A new aim, or the board's `leave`, ends it between any two steps.
  */
 export function useAim(list: RefObject<FlatListInstance | null>, data: readonly ShownRow[]) {
@@ -112,7 +116,7 @@ export function useAim(list: RefObject<FlatListInstance | null>, data: readonly 
       const e = missed.current as Missed | null;
       if (e) {
         if (e.highestMeasuredFrameIndex > drawn) { drawn = e.highestMeasuredFrameIndex; misses = 0; } else if (++misses > MISSES) return board.landed(n, "lost");
-        on.scrollToOffset({ offset: e.averageItemLength * e.index, animated: false });
+        on.scrollToOffset({ offset: e.averageItemLength * (misses % 2 ? Math.max(0, e.highestMeasuredFrameIndex - 12) : e.index), animated: false });
       } else if (++settles > SETTLES) return board.landed(n, "here");
       timer = setTimeout(step, STEP_MS);
     };
