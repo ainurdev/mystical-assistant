@@ -114,3 +114,58 @@ test("a background command's page goes when its chat may no longer be steered, a
   const press = x.grab("Review stopping it")!; await x.change("work"); assert.equal(x.has("Review stopping it"), false); assert.equal(x.has(/^Stop or change/), false);
   const before = x.writes().length; press(); await wait(50); await x.settle(); assert.equal(x.writes().length, before); assert.equal(x.says(/Review stopping it/), false);
 });
+
+const DRAFT = "invented words, kept here";
+/** Only this carries a person's words, or changes how a chat runs. */
+const leaves = (x: Awaited<ReturnType<typeof setup>>) => x.writes().length + x.picks().length;
+async function written(t: TestContext, o: { mine?: boolean } = {}) {
+  const x = await setup(t, o); await x.chat(/^Tidy the reading list, .*Studio/); await x.type("composer", DRAFT); await x.until(() => !!x.grab(/^Send to Studio/), "Send");
+  return { ...x, send: x.grab(/^Send to Studio/)!, draft: () => x.field("composer")?.props["text"] ?? x.field("composer")?.props["value"] };
+}
+
+for (const to of ["work", "run", "removed", "another machine", "network"] as const) test(`the message box: ${to} ends Send at once, a kept press asks nothing, and the draft waits for full access`, async (t) => {
+  const x = await written(t), before = leaves(x); await x.change(to);
+  assert.ok(!x.has(/^Send to Studio/) || !x.grab(/^Send to Studio/), "Send can't be pressed");
+  const at = x.asked(/./); x.send(); await wait(50); await x.settle();
+  assert.deepEqual([x.asked(/./) - at, leaves(x) - before], [0, 0]);
+  if (to !== "work" && to !== "another machine") return; // the others need a new pairing or a yes on the desktop
+  if (to === "work") x.world.desktop(S).setLevel("admin"); else x.world.impostors.delete(S);
+  await x.refresh(); await wait(50); await x.settle();
+  if (to === "another machine") { await x.until(() => !!x.grab(/^Send to Studio/), "Send again"); assert.equal(x.draft(), DRAFT); }
+  assert.equal(leaves(x), before);
+});
+
+for (const to of ["work", "run", "removed", "another machine"] as const) test(`the message box: a Send whose last look is still on its way when access is ${to} never leaves`, async (t) => {
+  const x = await written(t), before = leaves(x); x.held.of = /session\/settings/; x.send(); await x.until(() => x.held.go.length > 0, "the last look");
+  await x.change(to); await x.release(); await wait(100); await x.settle();
+  assert.equal(leaves(x), before, `left the phone: ${x.writes().slice(before).map((r) => `${r.path} ${Object.keys(r.body as object)}`).join(", ")}`); assert.equal(x.has(/^Sending to/), false);
+});
+
+test("the message box: a Send on its way is not sent by a new pairing", async (t) => {
+  const x = await written(t), before = leaves(x); x.held.of = /session\/settings/; x.send(); await x.until(() => x.held.go.length > 0, "the last look");
+  await x.change("removed"); x.held.of = null; x.world.pairNow(S, DEMO_PAIRING.studio.grant); await x.refresh(); await wait(50); await x.settle();
+  await x.release(); await wait(100); await x.settle(); assert.equal(leaves(x), before);
+});
+
+for (const to of ["work", "another machine"] as const) test(`the message box: a Send tapped before ${to} doesn't leave once full access is back`, async (t) => {
+  const x = await written(t), before = leaves(x); x.held.of = /session\/settings/; x.send(); await x.until(() => x.held.go.length > 0, "the last look");
+  await x.change(to); x.held.of = null; if (to === "work") x.world.desktop(S).setLevel("admin"); else x.world.impostors.delete(S);
+  await x.refresh(); await wait(50); await x.settle(); await x.release(); await wait(100); await x.settle(); assert.equal(leaves(x), before);
+});
+
+test("the message box: at Work a refresh of the lists doesn't cut off a Send in this phone's own chat", async (t) => {
+  const x = await written(t, { mine: true }), before = leaves(x); await x.change("work"); await x.until(() => !!x.grab(/^Send to Studio/), "Send");
+  x.held.of = /session\/settings/; await x.tap(/^Send to Studio/); await x.until(() => x.held.go.length > 0, "the last look"); await x.refresh(); await wait(50); await x.settle(); await x.release();
+  await x.until(() => leaves(x) > before, "the message"); assert.equal(leaves(x), before + 1);
+});
+
+test("the message box: a chat this phone made still sends at Work", async (t) => {
+  const x = await written(t, { mine: true }), before = leaves(x); await x.change("work"); await x.until(() => !!x.grab(/^Send to Studio/), "Send");
+  assert.equal(x.draft(), DRAFT); await x.tap(/^Send to Studio/); await x.until(() => leaves(x) > before, "the message"); assert.equal(leaves(x), before + 1);
+});
+
+for (const to of ["work", "another machine"] as const) test(`the message box: a kept choice of a model changes nothing after ${to}`, async (t) => {
+  const x = await setup(t); await x.chat(/^Tidy the reading list, .*Studio/); await x.tap(/Change how it runs/); await x.until(() => x.has(/^Model/) && !!x.grab(/^Model/), "the settings"); await x.tap(/^Model/); await x.until(() => x.has(/^Sonnet/) && !!x.grab(/^Sonnet/), "the models");
+  const pick = x.grab(/^Sonnet/)!, before = leaves(x); await x.change(to); pick(); await wait(100); await x.settle();
+  assert.equal(leaves(x), before);
+});

@@ -196,6 +196,12 @@ export interface HeldSession extends ChatSession {
    * which can be a while off or, once it is offline, never comes. A draft, and whether it may have been sent, stays.
    */
   shut(now: Desktop | null, why: Problem | null): void;
+  /**
+   * The app's lists heard of this phone's access there. `why`: it ended, or another machine answers. Until they take that back nothing is sent
+   * from here, and nothing is asked either. `lowered`: it is less now, so the chat asks once what it may still do, and sends nothing before it
+   * knows. What is shown and the draft stay.
+   */
+  heardAccess(why: Problem | null, lowered: boolean): void;
   /** The list's row says that this chat is a teammate's, or can't be placed. */
   theirs(row: Chat): void;
 }
@@ -258,6 +264,10 @@ export function createSession(o: SessionDeps): HeldSession {
   let rows: Row[] = [], pictures: readonly Picture[] = [];
   const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null; pictures: readonly Picture[] }>();
   let runs: readonly TurnRead[] = [], readAt: number | null = null;
+  /** How often the app has told of this phone's access there, and how often it had when the write now going on was tapped. */
+  let told = 0, tapped = 0;
+  /** Why the lists say that this phone has no access there now. */
+  let halted: Problem | null = null;
   let snap: Snapshot | null = null;
   /** Once a teammate's, always: no later read makes it ours. */
   let sealed: Received | null = null, summary: Chat | null = null;
@@ -448,13 +458,22 @@ export function createSession(o: SessionDeps): HeldSession {
   /** What may have been on screen for a message to go now: the same, or a warning that says more. */
   const covering = (now: Elsewhere | null): (Elsewhere | null)[] => (now === null ? ["recent", "unread", null] : now === "unread" ? ["recent", "unread"] : ["recent"]);
 
+  /** Asked again after every wait before a message leaves: the access it was tapped with can be gone by then, or gone and given anew. */
+  const mayLeave = () => link === "online" && access === "drive" && !halted && !closed && tapped === told;
+  function cutShort(): false {
+    busy = null;
+    if (!closed && link !== "away" && (tapped !== told || access !== "drive")) say("warn", access === "read" ? "Not sent: this phone may only read this chat now. Your text is kept." : `Not sent: this phone's access on ${name()} changed first. Your text is kept.`);
+    changed();
+    return false;
+  }
+
   /** Whether what was on screen at the tap is still what would run. Else it says so, and `busy` is over. */
   async function agreed(shown: string | null | undefined, reread: boolean): Promise<boolean> {
     if (shown === undefined) return true;
     const was = choice, got = await choiceNow();
     // Its first message from here, and the last thing asked before it. Later ones are the desktop's own chat's.
     if (got.ok && got.value.editor && link === "online" && !closed) { const seen = await lookElsewhere(); if (link === "online") elsewhere = seen; }
-    if (link !== "online" || closed) { busy = null; changed(); return false; }
+    if (!mayLeave()) return cutShort();
     const unlike = (a: Who | null | undefined, b: Who | null) => !!a && !!b && JSON.stringify(a) !== JSON.stringify(b);
     const untold = got.ok && unlike(toldWho, got.value.who);
     if (got.ok && !untold && covering(elsewhere).some((e) => keyOf(got.value, e) === shown)) return true;
@@ -641,10 +660,10 @@ export function createSession(o: SessionDeps): HeldSession {
   /** Whether a tap may send something now. Says why not. */
   function ready(): boolean {
     if (busy || closed) return false;
-    if (link !== "online") say("warn", `Not connected to ${desktop?.info.name ?? "the desktop"}. Nothing was sent.`);
+    if (link !== "online" || halted) say("warn", `Not connected to ${desktop?.info.name ?? "the desktop"}. Nothing was sent.`);
     else if (sealed) say("warn", sealed === "unplaced" ? UNPLACED_REFUSAL : RECEIVED_REFUSAL);
     else if (access !== "drive") say("warn", "This phone may only read this chat.");
-    else return true;
+    else { tapped = told; return true; }
     changed();
     return false;
   }
@@ -737,7 +756,7 @@ export function createSession(o: SessionDeps): HeldSession {
     }
     if (!(await agreed(how.shown, false))) return false;
     const was = draft.unsure;
-    if (!(await mark({ at: clock.now(), known: was?.known ?? knownTurns() })) || link !== "online" || closed) {
+    if (!(await mark({ at: clock.now(), known: was?.known ?? knownTurns() })) || !mayLeave()) {
       unmark(was);
       busy = null;
       changed();
@@ -787,7 +806,7 @@ export function createSession(o: SessionDeps): HeldSession {
     if (draft.unsure && (await lookForDraft()) === "there") { say("plain", "Your message had already arrived, so it wasn't sent again."); busy = null; changed(); return true; }
     if (!(await agreed(how.shown, true))) return false;
     const was = draft.unsure, had = added(live?.id === jobId ? live.events : [], text);
-    if (!(await mark({ at: clock.now(), known: knownTurns(), steer: { turn: jobId, had } })) || link !== "online" || closed) {
+    if (!(await mark({ at: clock.now(), known: knownTurns(), steer: { turn: jobId, had } })) || !mayLeave()) {
       unmark(was);
       busy = null;
       changed();
@@ -809,7 +828,7 @@ export function createSession(o: SessionDeps): HeldSession {
 
   /** The desktop's queue takes prompts for a third machine's chat too. Not from here. */
   function noQueue(): Snapshot["noQueue"] {
-    if (link !== "online" || access === "unknown" || !chat || !desktop) return "not_ready";
+    if (link !== "online" || halted || access === "unknown" || !chat || !desktop) return "not_ready";
     if (chat.node || access === "mirror") return "other_machine";
     return desktop.rights.level === "admin" && access === "drive" ? null : "level";
   }
@@ -826,7 +845,7 @@ export function createSession(o: SessionDeps): HeldSession {
     busy = "queue"; notice = null;
     changed();
     if (!(await agreed(how.shown, true))) return false;
-    if (!(await mark({ at: clock.now(), known: knownTurns(), queue: true })) || noQueue() || closed) {
+    if (!(await mark({ at: clock.now(), known: knownTurns(), queue: true })) || noQueue() || !mayLeave()) {
       unmark(undefined);
       busy = null;
       changed();
@@ -886,7 +905,7 @@ export function createSession(o: SessionDeps): HeldSession {
     const look = await client.run(ref.jobId, live?.id === ref.jobId ? live.next : 0);
     if (!look.ok) { say("warn", `Nothing was sent. ${sayProblem(look.problem, name())}`); return after(look.problem); }
     // `gen` moved: the app was away or the picture was read anew, so this tap was for another one.
-    if (g !== gen || closed) { busy = null; say("warn", "The chat was read again before your answer left. Nothing was sent."); return changed(); }
+    if (g !== gen || closed || tapped !== told) { busy = null; say("warn", "The chat was read again before your answer left. Nothing was sent."); return changed(); }
     const now = look.value.pending.filter((card) => isCard(card) && card.request_id === ref.card.request_id); // two under one id: which one is meant can't be told
     if (look.value.exited || now.length !== 1 || !sameCard({ ...ref, card: now[0]! }, ref) || !sameAsk(now[0]!, ref.card)) {
       say("warn", "The card changed or went away before your answer. Nothing was sent.");
@@ -937,7 +956,7 @@ export function createSession(o: SessionDeps): HeldSession {
   return {
     nodeId: client.nodeId, chatId,
     getSnapshot: () => (snap ??= {
-      nodeId: client.nodeId, chatId, link, problem, desktop, chat: chat ?? summary,
+      nodeId: client.nodeId, chatId, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? (access === "none" ? null : shelf.own(chatId)?.title) ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, held, notice,
@@ -954,6 +973,7 @@ export function createSession(o: SessionDeps): HeldSession {
     },
     shut(now, why) {
       if (closed || sealed || (now ? !readsChats() : access === "none" && link === "offline")) return; // it knows
+      told++;
       drop();
       wipe();
       choice = null; modeRead = false;
@@ -963,6 +983,15 @@ export function createSession(o: SessionDeps): HeldSession {
       link = own ? "opening" : now ? "online" : "offline"; problem = why; // whoever tells has heard it already
       changed();
       if (own) void load(true); // at "run" a chat this phone made still has its newest turn
+    },
+    heardAccess(why, lowered) {
+      if (!why && !halted && !lowered) return;
+      told++;
+      halted = why;
+      // Offline it has found out by itself, and has a reason to ask only once that desktop may be read again.
+      if (closed || sealed || link === "away" || why || !(lowered || (link === "offline" && (o.mayRead?.() ?? true)))) return changed();
+      link = "opening"; problem = null; // not told to the lists: they are who said it
+      void load(true);
     },
     theirs(row) { if (!closed && !sealed && seal(row)) changed(); },
     async suspend() {
