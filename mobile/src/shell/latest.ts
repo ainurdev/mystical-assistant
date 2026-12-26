@@ -8,6 +8,7 @@
  */
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import type { Level } from "../../../shared/node/index.ts";
+import type { Snapshot } from "../../../shared/sessions/index.ts";
 
 /** ended: refused, off its list, or another machine at its address. unknown: the lists haven't read it. */
 export type AccessNow = Level | "ended" | "unknown";
@@ -26,6 +27,13 @@ export function levelNow(lists: Listed, nodeId: string, there: Level | null | un
   const now = accessAt(lists, nodeId);
   if (now === "ended" || !there) return null;
   return now !== "unknown" && ORDER.indexOf(now) < ORDER.indexOf(there) ? now : there;
+}
+
+/** What this phone may do with the open chat itself. Below full access it drives only the chats it made. */
+export function accessNow(lists: Listed, now: Pick<Snapshot, "nodeId" | "access" | "madeHere"> & { desktop: { rights: { level: Level } } | null }): Snapshot["access"] {
+  if (accessAt(lists, now.nodeId) === "ended") return "none";
+  const there = now.desktop?.rights.level, level = levelNow(lists, now.nodeId, there);
+  return level !== there && level !== null && now.access === "drive" && !now.madeHere ? "read" : now.access;
 }
 
 /** The same in the record its pins rest on. Without a level nothing of them is shown, looked at or changed. */

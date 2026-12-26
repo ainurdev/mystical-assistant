@@ -94,7 +94,7 @@ import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } 
 import { UsageTab } from "./UsageTab";
 import { createUsageBook } from "../usage";
 import { shareOf } from "./chatLabel";
-import { accessAt, type AccessNow } from "./latest";
+import { accessAt, accessNow, type AccessNow, type Listed } from "./latest";
 import { DetailWithPins, Suggestions, WithAside, WithFound, WithPins } from "./ChatTools";
 import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat, type TeamShares } from "../teamShares";
 import { anyHold, folderCheck, pressStop } from "./team";
@@ -133,9 +133,9 @@ const EVENTS: NonNullable<ChatExtras["events"]> = {
 };
 
 /** `useChatSession` shares the chat's one session: nothing is read twice. */
-function WithBackground({ client, desktop, chatId, children }: { client: BackgroundClient; desktop: string; chatId: string; children: ReactNode }) {
+function WithBackground({ client, desktops, desktop, chatId, children }: { client: BackgroundClient; desktops: Listed; desktop: string; chatId: string; children: ReactNode }) {
   const now = useChatSession(client.nodeId, chatId), s = now.session ? now.now : null;
-  return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={s?.access === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
+  return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={!!s && accessNow(desktops, s) === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
 }
 
 export function createApp({ node, streams, storage, picker, clipboard, tools, unreleased }: Parts) {
@@ -275,8 +275,8 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   const turnedAway = new Set<string>();
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); setups.saw(id, now); }
-      const may = accessAt(desktops, id);
-      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); controls.transcripts.leave(id); if (may !== "work") placed.unname(id); } }
+      const may = accessAt(desktops, id), had = reach.get(id);
+      if (had !== may) { reach.set(id, may); endTools(id, may); if (had && had !== "unknown" && may !== "admin" && may !== "unknown") butlers.lowered(id); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); controls.transcripts.leave(id); if (may !== "work") placed.unname(id); } }
       autos.saw(id);
       flows.saw(id);
       rivendell.saw(id);
@@ -614,16 +614,16 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
             refreshing={pulled} onRefresh={() => { setPulled(true); for (const m of data.machines) marks.retry(m.id); void desktops.refresh().finally(() => setPulled(false)); }}
             slots={{
               chat: (at) => (
-                <WithBackground key={`${at.ref.machine}/${at.ref.id}`} client={commandsOn(at.ref.machine)} desktop={nameAt(at.ref.machine)} chatId={at.ref.id}>
+                <WithBackground key={`${at.ref.machine}/${at.ref.id}`} client={commandsOn(at.ref.machine)} desktops={desktops} desktop={nameAt(at.ref.machine)} chatId={at.ref.id}>
                   <ButlerLine controls={controls} at={at} onOpenBoard={() => nav.openDetail(BUTLER_TAB.key)} onOpenChat={nav.openChat} />
                   <WithNamedFiles refs={refs} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} onBrowse={() => { setAsked(null); nav.openDetail("files"); }}
                     onOpen={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "answer" }); nav.openDetail("files"); }}
                     onTakenBack={() => setAsked((a) => (a?.from === "answer" && a.chat === `${at.ref.machine}/${at.ref.id}` ? null : a))}>
                   <WithViews {...viewsAt(at)}>
-                  <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
+                  <WithReports reports={reports} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
                   <WithBrowser onOpen={() => nav.openDetail(BROWSER_TAB.key)}>
                   <WithBoards {...boardsAt(at)} onBrowser={() => nav.openDetail(BROWSER_TAB.key)}>
-                  <WithPictures pictures={pictures} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)}>
+                  <WithPictures pictures={pictures} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)}>
                   <WithLimit limits={limits} desktops={desktops} access={access} at={at} desktop={nameAt(at.ref.machine)} paging={limit?.nodeId === at.ref.machine && limit.chatId === at.ref.id} seq={limitSeq}
                     onOpen={() => openLimit(at.ref.machine, at.ref.id)} extras={extras}>{(extras) => (
                   <WithPins boards={pinned} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
@@ -649,7 +649,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                 : tab === DESIGNS_TAB.key
                 ? <DesignsTab {...boardsAt(at)} />
                 : tab === DOCS_TAB
-                ? <WithViews {...viewsAt(at)}><DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} drawView={drawView} /></WithViews>
+                ? <WithViews {...viewsAt(at)}><DocsTab on={nav.state.detail === DOCS_TAB && !nav.state.sheets.length} lets={lets(at.ref.machine)} at={at} book={docs} trays={controls.trays} onDrafted={nav.back} drawView={drawView} /></WithViews>
                 : tab === VIEWS_TAB.key
                 ? <ViewsTab {...viewsAt(at)} />
                 : tab === TASKS_TAB

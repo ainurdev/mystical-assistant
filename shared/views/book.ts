@@ -181,7 +181,8 @@ export function createViewsBook(link: NodeLink, now: () => number = Date.now): V
       if (sent.ok) return { ok: true, value: { already: false } };
       return after?.ok && !after.value.kept.some((k) => k.id === reviewed.id) ? { ok: true, value: { already: missing } } : sent;
     }),
-    saw(nodeId, level) { const d = desks.get(nodeId); if (d && level !== "admin" && [...d.chats.values()].some((c) => c.level === "admin" || c.kept || c.drawn)) drop(nodeId, d, level, null); },
+    // A level below that also ends a look or a write on its way, of which nothing is here yet.
+    saw(nodeId, level) { const d = desks.get(nodeId); if (d && level !== "admin" && (level !== null || [...d.chats.values()].some((c) => c.level === "admin" || c.kept || c.drawn))) drop(nodeId, d, level, null); },
     forget(nodeId) { if (desks.delete(nodeId)) tell(); },
     forgetAll() { if (desks.size) { desks.clear(); tell(); } },
   };
