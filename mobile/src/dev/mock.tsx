@@ -422,6 +422,8 @@ function Tools() {
       <Label>A turn without Mystical's hooks</Label>
       <Group>
         <PickRow first kind="switch" label={`Studio lists '${HOOK_TITLE}'`} on={hasHookWarning(studio)} onPress={act(() => addHookWarning(studio, Date.now() / 1000))} />
+        {/* The phone archives no job's chat, so an archived one comes only from the desktop. */}
+        <PickRow kind="switch" label="Studio archives the job 'Client health' itself" on={!!studio["chats"].get(JOBS.outside)?.chat.archived} onPress={act(() => { const c = studio["chats"].get(JOBS.outside)?.chat; if (c) c.archived = c.archived ? 0 : 1; })} />
       </Group>
     </>
   );

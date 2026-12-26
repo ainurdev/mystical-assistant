@@ -85,30 +85,33 @@ function Pinned({ board, record, ask, row, children }: { board: PinBoard; record
   );
 }
 
-const STEP_MS = 80, MISSES = 5, SETTLES = 2;
+const STEP_MS = 80, MISSES = 10, SETTLES = 2;
+/** What the list says when a row has no height yet. */
+interface Missed { index: number; averageItemLength: number; highestMeasuredFrameIndex: number }
 /**
  * For the transcript's own list: brings the message a person asked for into view. It is looked for by its name at each step.
  * Give the result to `onScrollToIndexFailed`, which the list calls inside `scrollToIndex`: rows that were never drawn have no height
- * yet. Then go near, let them be drawn, and try again, MISSES times at most. Once there it is set right SETTLES times, since the
+ * yet. Then go near, let them be drawn, and try again. A list can only be scrolled as far as its rows were drawn, so a row that is
+ * far back takes many steps: it goes on while each one gets further, and gives up after MISSES that didn't. Once there it is set right SETTLES times, since the
  * rows round it only get their height now. A new aim, or the board's `leave`, ends it between any two steps.
  */
 export function useAim(list: RefObject<FlatListInstance | null>, data: readonly ShownRow[]) {
   const ctx = useContext(PinsHere), board = ctx?.board ?? null, now = usePins(board), aim = now?.aim ?? null, n = aim?.n ?? 0;
   const at = () => (aim && ctx ? data.findIndex((r) => isRowOf(ctx.record, r, aim)) : -1);
-  const latest = useRef(at), missed = useRef<{ index: number; averageItemLength: number } | null>(null);
+  const latest = useRef(at), missed = useRef<Missed | null>(null);
   useEffect(() => { latest.current = at; });
   useEffect(() => {
     if (!board || !n) return;
-    let timer: ReturnType<typeof setTimeout> | undefined, misses = 0, settles = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined, misses = 0, drawn = -1, settles = 0;
     const step = () => {
       const to = board.get().aim, index = latest.current(), on = list.current;
       if (to?.n !== n || to.at !== "going") return;
       if (index < 0 || !on) return board.landed(n, "lost");
       missed.current = null;
       on.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-      const e = missed.current as { index: number; averageItemLength: number } | null;
+      const e = missed.current as Missed | null;
       if (e) {
-        if (++misses > MISSES) return board.landed(n, "lost");
+        if (e.highestMeasuredFrameIndex > drawn) { drawn = e.highestMeasuredFrameIndex; misses = 0; } else if (++misses > MISSES) return board.landed(n, "lost");
         on.scrollToOffset({ offset: e.averageItemLength * e.index, animated: false });
       } else if (++settles > SETTLES) return board.landed(n, "here");
       timer = setTimeout(step, STEP_MS);
@@ -116,5 +119,5 @@ export function useAim(list: RefObject<FlatListInstance | null>, data: readonly 
     step();
     return () => clearTimeout(timer);
   }, [list, board, n]);
-  return (e: { index: number; averageItemLength: number }) => { missed.current = e; };
+  return (e: Missed) => { missed.current = e; };
 }

@@ -50,7 +50,8 @@ export function FoundJump({ jumps, nodeId, chatId, desktop, session, record, rea
     return () => { sub.remove(); jumps.end(); };
   }, [jumps]);
 
-  const lost = !jump && !!aim?.found && aim.at === "lost", step = jump?.step;
+  // A row far back takes a while to be drawn, and so to be scrolled to.
+  const lost = !jump && !!aim?.found && aim.at === "lost", going = !jump && !!aim?.found && aim.at === "going", step = jump?.step ?? (going ? { k: "looking" as const } : undefined);
   const again = () => { if (jump) jumps.ask(jump.message, jump.said); else if (aim) board?.aim(aim); };
   return (
     <>

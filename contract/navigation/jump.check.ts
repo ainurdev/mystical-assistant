@@ -15,7 +15,7 @@ const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 const shelves = (n: number, word = "Shelf") => Array.from({ length: n }, (_, i) => ({ prompt: `${word} ${i + 1} please`, events: [{ type: "text", text: `${word} ${i + 1} is done.` }, { type: "result", result: `${word} ${i + 1} is done.`, cost: 0, elapsed: 3, is_error: false }] as MockChat["events"] }));
 interface Went { to: "row"; key: string } interface Near { to: "near" }
 
-async function setup(t: TestContext, o: { stuck?: boolean; received?: boolean } = {}) {
+async function setup(t: TestContext, o: { stuck?: boolean; slow?: boolean; received?: boolean } = {}) {
   const world = twinWorld(), chats = (id: string) => world.desktop(id)["chats"] as Map<string, MockChat>;
   const put = (at: string, c: MockChat) => { chats(at).set(c.chat.id, c); return c; };
   const mixed = put(S, pinChat(1, "Every kind", MIXED)), long = put(S, pinChat(2, "Sixty shelves", shelves(60))), far = put(S, pinChat(5, "Far shelves", shelves(130)));
@@ -33,7 +33,7 @@ async function setup(t: TestContext, o: { stuck?: boolean; received?: boolean } 
     const now = React.useRef(null), drawn = React.useRef(12);
     now.current = { data, onScrollToIndexFailed };
     React.useImperativeHandle(ref, () => ({
-      scrollToOffset(e: { offset: number }) { if (props.testID !== "transcript") return; went.push({ to: "near" }); if (!o.stuck) drawn.current = Math.max(drawn.current, e.offset / 50 - 3 + went.length * 2); },
+      scrollToOffset(e: { offset: number }) { if (props.testID !== "transcript") return; went.push({ to: "near" }); if (o.slow) drawn.current += 5; else if (!o.stuck) drawn.current = Math.max(drawn.current, e.offset / 50 - 3 + went.length * 2); },
       scrollToIndex({ index }: { index: number }) {
         const { data: rows, onScrollToIndexFailed: failed } = now.current;
         if (index > drawn.current) return failed({ index, averageItemLength: 50, highestMeasuredFrameIndex: drawn.current });
@@ -122,11 +122,26 @@ test("a touch while it still looks for the height ends the scroll, and a row tha
   await x.open("Sixty shelves"); await x.find("Shelf 50 please", HIT(50)); await x.tap(SHOW);
   await x.until(() => x.went.length > 0, "a first try"); await x.touch();
   const n = x.went.length; await wait(400); assert.equal(x.went.length, n, "no late scroll");
-  await x.find("Shelf 50 please", HIT(50)); await x.tap(SHOW); await wait(800); await x.settle();
-  assert.match(x.bar(), /couldn't scroll to it/); const tries = x.went.length - n; assert.equal(tries, 5);
-  await wait(400); assert.equal(x.went.length - n, tries, "five tries, and no more"); assert.deepEqual(x.rows(), []);
-  await x.tap("Try again"); await wait(800); await x.settle(); assert.equal(x.went.length - n, 10);
+  await x.find("Shelf 50 please", HIT(50)); await x.tap(SHOW); await wait(1400); await x.settle();
+  assert.match(x.bar(), /couldn't scroll to it/); const tries = x.went.length - n; assert.equal(tries, 11);
+  await wait(400); assert.equal(x.went.length - n, tries, "ten tries that got no further than the first, and no more"); assert.deepEqual(x.rows(), []);
+  await x.tap("Try again"); await wait(1400); await x.settle(); assert.equal(x.went.length - n, 22);
   await x.tap("Dismiss"); assert.deepEqual([x.bar(), x.marked()], ["", 0]);
+});
+
+// A phone's list scrolls no further than its rows were drawn, a dozen or so at a time. Seen on the emulator.
+test("a row far back in a list that draws a few rows at a time is reached, says so meanwhile, and Stop or a touch ends it", async (t) => {
+  const x = await setup(t, { slow: true });
+  await x.open("Sixty shelves"); await x.find("Shelf 9 please", HIT(9)); await x.tap(SHOW);
+  await x.until(() => x.went.length > 6, "more steps than it may miss"); assert.match(x.bar(), /Going to the found message/); assert.deepEqual(x.rows(), []);
+  await x.until(() => x.bar() === "", "the end of it"); await x.landed(); assert.deepEqual([...new Set(x.rows())], [`${turnOf(2, 9)}:p`]); assert.equal(x.bar(), "");
+  // A touch only ends the scrolling: the row keeps its mark for whoever gets there by hand.
+  for (const [what, leave, marks] of [["Stop", (y: typeof x) => y.tap("Stop"), 0], ["a touch", (y: typeof x) => y.touch(), 1]] as const) {
+    const y = await setup(t, { slow: true });
+    await y.open("Sixty shelves"); await y.find("Shelf 9 please", HIT(9)); await y.tap(SHOW);
+    await y.until(() => y.went.length > 3, "on its way"); await leave(y);
+    const n = y.went.length; await wait(500); await y.settle(); assert.deepEqual([y.went.length, y.rows(), y.marked(), y.bar()], [n, [], marks, ""], what);
+  }
 });
 
 test("the same ids on two machines: only the open one's chat is read, and its own words are marked", async (t) => {
