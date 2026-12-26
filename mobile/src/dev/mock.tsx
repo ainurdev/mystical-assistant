@@ -228,8 +228,11 @@ async function keepChats(on: boolean): Promise<void> {
 let pasted = 0, empty = false;
 const own = createOwnClipboard({ async picture() { if (empty) return null; const n = ++pasted, base64 = samplePng(640, 420, 20 + n); return { name: `pasted-${n}.png`, mime: "image/png", read: () => base64 }; } }, pictureClipboard);
 const NativeBox = pictureClipboard?.Box;
+/** Parts of a screen that can't be drawn, for src/screenRecovery: the box round the message, and for a while this part of Settings. */
+const faults = { box: false, tools: 0 };
 /** Off, the native box isn't there at all, so nothing of it can look at the clipboard. */
 function OwnBox({ on, onPicture, style, children }: PictureBoxProps) {
+  if (faults.box) throw new Error("made up: the message box can't be drawn");
   return useStore(own.on) && NativeBox ? <NativeBox on={on} style={style} onPicture={(from) => onPicture(own.only(from))}>{children}</NativeBox> : <View style={style}>{children}</View>;
 }
 const clipboard: NonNullable<Parts["clipboard"]> = { picture: own.picture, Box: OwnBox };
@@ -240,6 +243,7 @@ const armed = new Set<string>();
 const onlyReads = (r: { path: string; body?: unknown }) => /chat\/design(-boards|-version|-system)?$|chat\/views$|automations\/preview$/.test(r.path) || (r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1);
 
 function Tools() {
+  if (Date.now() < faults.tools) throw new Error("made up: this page can't be drawn");
   const { c } = useLook();
   const [, again] = useState(0);
   const act = (f: () => void) => () => { f(); again((n) => n + 1); };
@@ -372,6 +376,8 @@ function Tools() {
         {lose("Lose the reply to the next unlink", /design-system-unlink$/)}
         <PickRow kind="switch" label="Link Market kit again at Studio" on={false} onPress={act(() => { const { links } = systems.get(IDS.studio)!.systems["/shop"]!, was = links.findIndex((l) => l.name === "Market kit"); if (was >= 0) links.splice(was, 1); links.push({ id: "00000000000000c1", name: "Market kit", source: "/home/you/work/market-kit", url: false, at: Date.now() / 1000 }); })} />
         <PickRow kind="switch" label="Studio puts pasted pictures in the text" on={gallery.mode === "inline"} onPress={act(() => { gallery.mode = gallery.mode === "inline" ? "attachment" : "inline"; })} />
+        <PickRow kind="switch" label="The message box can't be drawn" on={faults.box} onPress={act(() => { faults.box = !faults.box; })} />
+        <PickRow kind="switch" label="For 20 seconds, this page can't be drawn" on={false} onPress={act(() => { faults.tools = Date.now() + 20_000; })} />
         <PickRow kind="switch" label="The clipboard holds no picture" on={empty} onPress={act(() => { empty = !empty; })} />
         <PickRow kind="switch" label="Paste from this emulator's own clipboard" on={own.on.get()} onPress={act(() => own.on.set(!own.on.get()))} />
         {lose("Lose the reply to the next picture put in the text", /chat-images\/upload$/)}
