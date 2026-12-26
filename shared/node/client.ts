@@ -336,6 +336,9 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
     async answerQuestion({ jobId, card }, answers, files = [], still) {
       if (!isId(jobId)) return bad("not a turn id");
       if (card.kind !== "question" || answers.length !== (card.questions?.length ?? 0)) return bad("one answer for each question");
+      // The desktop matches answers to questions by header, and one without a header by its own words (runner._format_answers).
+      // An agent's ask_user needn't give any: several such answers sent without one reach the agent as "did not select an option".
+      if (answers.length > 1) answers = answers.map((a, i) => (a.header ? a : { ...a, header: card.questions![i]!.header || card.questions![i]!.question }));
       const images = files.map(toDataUrl);
       const why = refuseFiles(images, { answers });
       if (why) return bad(why);
