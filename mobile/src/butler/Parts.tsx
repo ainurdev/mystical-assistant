@@ -77,8 +77,11 @@ function UpdateBox({ u }: { u: Update }) {
 
 // ── Follow-ups ───────────────────────────────────────────────────────────────
 
+/** The desktop's RESOLVED_PAGE. */
+const PAGE = 20;
+
 export function FollowUpsView() {
-  const { now, name } = usePanel(), v = now.followups.value;
+  const { desk, now, name } = usePanel(), v = now.followups.value, resolved = v?.items.filter((f) => f.state === "resolved").length ?? 0;
   if (!now.access.private) return <Hint icon="lock">{`Follow-ups quote the Butler's chat. This phone's access on ${name} doesn't include them.`}</Hint>;
   const items = v?.items ?? [];
   const lists: [string, FollowUp[]][] = [["Owed by you", items.filter((f) => f.state === "open" && f.owes === "you")], ["Owed by agents", items.filter((f) => f.state === "open" && f.owes === "agent")],
@@ -87,8 +90,15 @@ export function FollowUpsView() {
     <Part of="followups">
       {!items.length && <Hint>Nobody owes anything now.</Hint>}
       {lists.map(([word, rows]) => rows.length > 0 && <View key={word}><Label>{word}</Label>{rows.map((f) => <FollowBox key={`${f.id}/${f.state}/${f.at}`} f={f} />)}</View>)}
-      {!!v?.more && <Hint>{`${v.more} more are on the desktop.`}</Hint>}
-      {!!v?.resolved && <Hint>{`${v.resolved} resolved.`}</Hint>}
+      {!!v && (v.skip > 0 || v.more !== undefined) && (
+        <View style={{ gap: 6 }}>
+          <Hint>{resolved ? `Resolved ${v.skip + 1} to ${v.skip + resolved} of ${v.resolved}.` : `${v.resolved} resolved.`}</Hint>
+          <Buttons>
+            {v.skip > 0 && <Button label="Newer resolved" grow disabled={now.followups.loading || !!now.busy || now.link !== "online"} onPress={() => void desk.pageFollowUps(Math.max(0, v.skip - PAGE))} />}
+            {v.more !== undefined && <Button label="Older resolved" grow disabled={now.followups.loading || !!now.busy || now.link !== "online"} onPress={() => void desk.pageFollowUps(v.more!)} />}
+          </Buttons>
+        </View>
+      )}
     </Part>
   );
 }

@@ -145,7 +145,10 @@ export class MockButler {
         return ok({ items: all.slice(0, 24), ...(all.length > 24 ? { before: all[23]!.id } : {}) });
       }
       case "butler/recs": return ok(this.recs());
-      case "butler/followups": return ok({ items: s.followups.filter((f) => f.state !== "resolved"), resolved: s.followups.filter((f) => f.state === "resolved").length, skip: Number(q.get("skip")) || 0 });
+      case "butler/followups": {
+        const skip = Number(q.get("skip")) || 0, done = s.followups.filter((f) => f.state === "resolved").sort((a, b) => b.at - a.at);
+        return ok({ items: [...s.followups.filter((f) => f.state !== "resolved"), ...done.slice(skip, skip + 20)], resolved: done.length, skip, ...(done.length > skip + 20 ? { more: skip + 20 } : {}) });
+      }
       case "butler/overlap": {
         const side = (seq: number) => { const t = this.task(seq); return { id: t.id, seq, title: t.title, state: t.state, session: t.session ?? "", node_name: "", branch: t.branch ?? "" }; };
         return ok({ pairs: s.overlap.map((o) => ({ tasks: o.tasks.map(side), count: o.files.length, same_checkout: false, notes: [], files: o.files.map((path) => ({ path })) })), unchecked: [] });

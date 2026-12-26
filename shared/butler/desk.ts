@@ -89,6 +89,8 @@ export interface ButlerDesk {
   load(part: PartName): Promise<void>;
   findUpdates(mode: UpdateMode, query: string): Promise<void>;
   olderUpdates(): Promise<void>;
+  /** The page of resolved follow-ups after the first `skip`: FollowUps.more, or 0 for the newest. */
+  pageFollowUps(skip: number): Promise<void>;
   dismissNotice(): void;
 
   /** Reads a request whole from its turn. Only then can it be answered. */
@@ -264,6 +266,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     set({ card: { ...at, ref: { ...at.ref, card: got.card } } });
   }
 
+  /** The page of resolved ones on screen: a row there is compared, and read again, on its own page. */
+  const skip = () => now.followups.value?.skip ?? 0;
   async function load(p: PartName): Promise<void> {
     const may = () => now.link === "online" && now.access.read && ((p !== "followups" && p !== "overlap") || now.access.private);
     const g = gen, { mode, query } = now.updates;
@@ -271,7 +275,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const put = (v: object) => set({ [p]: { ...now[p], ...v } } as Partial<DeskSnapshot>);
     put({ loading: true });
     const got = p === "updates" ? await butler.updates(chatId, { mode, query }) : p === "recs" ? await butler.recs(chatId)
-      : p === "followups" ? await butler.followups(chatId) : p === "overlap" ? await butler.overlap(chatId) : await butler.retro(chatId);
+      : p === "followups" ? await butler.followups(chatId, skip()) : p === "overlap" ? await butler.overlap(chatId) : await butler.retro(chatId);
     // A search typed since then has its own answer on the way. One that comes after the access went is dropped.
     if (g !== gen || !may() || (p === "updates" && (mode !== now.updates.mode || query !== now.updates.query))) return;
     put(got.ok ? { loading: false, problem: null, value: got.value } : { loading: false, problem: got.problem });
@@ -335,7 +339,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     return { ok: false, why: `Nothing was sent. ${sayTrouble(got.problem, name())}` };
   }
   const recsNow = () => fresh("recs", () => butler.recs(chatId));
-  const followsNow = () => fresh("followups", () => butler.followups(chatId));
+  const followsNow = () => fresh("followups", () => butler.followups(chatId, skip()));
   const retroNow = () => fresh("retro", () => butler.retro(chatId));
 
   const recAct = (key: string, seen: Rec[], what: string, send: () => Promise<ButlerResult<Recs>>, done: (rows: Rec[]) => string, mode?: string | null) => act<Recs>(key, {
@@ -468,6 +472,14 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       set({ updates: { ...now.updates, loading: false, ...(got.ok
         ? { problem: null, value: { items: [...value.items, ...got.value.items.filter((u) => !have.has(u.id))], ...(got.value.before ? { before: got.value.before } : {}) } }
         : { problem: got.problem }) } });
+    },
+    async pageFollowUps(at) {
+      const { value, loading } = now.followups, g = gen;
+      if (!value || loading || now.busy || now.link !== "online" || !await prove() || g !== gen || !now.access.private || now.followups.value !== value) return;
+      set({ followups: { ...now.followups, loading: true } });
+      const got = await butler.followups(chatId, at);
+      if (g !== gen || !now.access.private || now.followups.value !== value) return;
+      set({ followups: { ...now.followups, loading: false, ...(got.ok ? { problem: null, value: got.value } : { problem: got.problem }) } });
     },
     dismissNotice() { set({ notice: null }); },
 

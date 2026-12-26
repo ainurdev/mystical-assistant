@@ -122,6 +122,7 @@ export interface FollowUp {
   asks: (Passage & { task: number | null; by: string })[];
   changed: { task: number; state: string; moved: boolean; updates: number; last: Passage | null }[];
 }
+/** Everything open or put off, and one page of the resolved: those after the first `skip`. `more`: the `skip` of the next page. */
 export interface FollowUps { items: FollowUp[]; resolved: number; skip: number; more?: number }
 
 export interface OverlapSide { id: string; seq: number; title: string; state: string; session: string; node_name: string; branch: string }
