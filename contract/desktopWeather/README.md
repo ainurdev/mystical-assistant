@@ -50,3 +50,5 @@ The tools under Settings have what Studio says, a slow answer and how often each
 3. Slow the answer, tap, and open Laptop's sheet before it comes: nothing of Studio's there, and nothing asked of Laptop.
 4. With a reading on screen, lower Studio to Work and refresh: the reading and the button go, and the reason stands there. Raise it: "Check weather", without the old reading.
 5. 320 dp, text at 200%, a light and a dark theme, TalkBack: nothing is cut off, a new reading is read out once, Back closes the sheet.
+
+Driven in the combined app at `c826be8c`: steps 1 to 3, step 4 as far as the reading and the button going, and step 5 without TalkBack. Not driven: raising Studio again after step 4. No real desktop or weather service was asked.

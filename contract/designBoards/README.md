@@ -217,3 +217,4 @@ On the emulator, with the mock:
     "Lose the reply to" the next request, "Review before a new run" and "Start a new paid run": it says that a run may have started, and offers only "I read this, ask nothing".
     `boards.get(IDS.studio).restart()` between asking and looking: it says that the earlier answer was gone and another run started. "Payment" and "The running shop" say why they can't be asked about.
     Then in TalkBack, at the largest text, 320 wide, light and dark: the whole review scrolls, and both buttons stay in reach.
+    Driven in the combined app at `c826be8c`: one ask, one look and one run, the plain words, the lost reply, the largest text on 320 dp, and dark. At the largest text the title loses its last letter ("may start a paid ru…"). The text and the button have it whole. Access going during a review was driven at `b7cce0df`. Not driven: `restart()`, "Payment", "The running shop" and TalkBack.

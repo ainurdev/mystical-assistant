@@ -40,6 +40,8 @@ On the emulator, over the sample desktops ("The share stand-in fails" is for ste
 6. A stub that throws: "Your phone's share menu didn't work".
 7. Text at 200 %, 320 dp wide, a light and a dark theme, TalkBack: each line is read by itself and both buttons are reached.
 
+Driven in the combined app at `c826be8c`, over the mock: steps 1 to 6, and the review at the largest text on 320 dp and in dark. Not driven: TalkBack, and the phone's own share menu.
+
 ## Wiring for #62
 
 `wiring-62.patch.txt` is the whole of it, not applied: `patch -p1 < contract/appChecks/wiring-62.patch.txt`. It was made on `12a2ea3b` and applies to `ef42c6bf`.
