@@ -1,6 +1,6 @@
 # A `mystical://` link on the phone
 
-DESK-11. At `89bc66d1` the Mac and Windows apps open `mystical://` links; the phone app at #62 `b3750f19` claims no scheme and hears no link. This is the phone's side: a link is read, shown and decided on by a person. Nothing here registers the scheme or changes the app's own files.
+DESK-11. At `89bc66d1` the Mac and Windows apps open `mystical://` links; the phone app at #62 `b3750f19` claims no scheme and hears no link. This is the phone's side: a link is read, shown and decided on by a person. The app claims the scheme in `mobile/app.json`; nothing here does.
 
 | Folder | What | Ships |
 | --- | --- | --- |
@@ -39,8 +39,9 @@ Read in React Native 0.88.2's source, not seen on a device:
 | The start link is ready after another came, was closed, or after the app was left | Possible: it waits for the activity | Ignored |
 | It takes over 5 seconds | Work may have begun | The line, no page |
 | Warm link | `url` event, on Android between "background" and "active" | The page |
-| The same link again, also in its other form | Can be handed over twice | Nothing changes; none is taken for a second after closing |
-| Another link while a page is up | | Left out, and the page says so |
+| The same link again, also in its other form | Can be handed over twice | iPhone: nothing changes; none is taken for a second after closing. Android: the last of these three |
+| Another link while a page is up | | iPhone: left out, and the page says so. Android: the next row |
+| Any link while a page is up, on Android | The app is paused for it first, which counts as leaving | The page goes and the link asks anew, with no desktop picked. Seen on the emulator |
 | A link comes before the app is first drawn, or while it can't be drawn | | The line "A link came while its page couldn't be shown, so it wasn't kept. Press the link again." No page, also not after "Try again" |
 | The link's own page can't be drawn | | It is let go. The same line, and the app stays |
 | The app goes to the background | | Page and line go. Press the link again |
@@ -174,7 +175,7 @@ link() { scripts/android.sh adb shell am start -W -a android.intent.action.VIEW 
 5. **Open sheets**, `twin` with each of these open: New chat with words typed, Settings, Pair with a code half typed, and in a chat its options, queue, attach, a picture, a found message, a card's whole command, Change agent, and the question before a first message. Each stays as it was; the line is read out, and seen once the page is closed. Then `twin` again: the question.
 6. Press `twin` within half a second of closing such a page: the line, not a page.
 7. **What stays:** words typed and a file attached in "Split the basket rules", a waiting card (`approve`) in "Fix the wind arrow". Open `twin` at Studio, then go back to both. All of it is there, and "Writes that left this phone" has nothing new. With a message that says it may not have been sent (Send, then at once "Studio doesn't answer", and off again later): it still says so, and isn't sent again.
-8. `twin`, pick Studio, `twinOther`: nothing changes. `teammate`: the line about another link, and the pick stays.
+8. `twin`, pick Studio, `twinOther`: the question again, with no desktop picked. `teammate`: the same.
 9. `teammate` at Studio, `archived` at Studio and `studioOnly` at Laptop read the same. `teammate` at Laptop opens "Glaze for the kiln door".
 10. "In 30 seconds, lower Studio to Run", then `twin` and Studio: Open goes. "Studio doesn't answer": it says so, and changes by itself.
 11. `command`: its page, without the link's text. `twin`, Home and back: the page is gone.
