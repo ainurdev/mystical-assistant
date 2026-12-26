@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ScrollView, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { asksForSecret, denyComputer, guidanceOf, refuseText } from "../../../shared/cardDetails/index.ts";
 import { helperCard, type HelperCard } from "../../../shared/node/index.ts";
-import { asking, firstReview, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+import { asking, firstReview, NOTHING, type Asked, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { fade, mix } from "../../../shared/themes";
 import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words } from "../cardDetails";
 import { SendRunNote } from "../deviceRuns";
@@ -215,10 +215,41 @@ function One({ view, ...p }: CardProps) {
 /** The same card with its buttons and rules, for one that isn't in its chat. */
 export const LiveCard = (p: Omit<CardProps, "words">) => <One {...p} words={useWords(p.now.nodeId, p.view.ref)} />;
 
+/**
+ * What the agent asked at the end of its answer, with the replies it seems to wait for. It isn't a card: a reply is an
+ * ordinary message, so it has no Allow, no filled button, and says so. Your own words go in the box under it.
+ */
+function AskedInAnswer({ asked, session, now, desktop, folded }: { asked: Asked; session: ChatSession; now: Snapshot; desktop: string; folded: boolean }) {
+  const { c, theme, height } = useLook(), armed = useArmed();
+  const typed = !!now.draft.text.trim(), dead = !armed || now.link !== "online" || !!now.busy, choices = asked.options.filter((x) => x !== NOTHING);
+  const { key: shown } = now.mode;
+  const reply = (text: string) => {
+    const go = () => void session.reply(asked.key, text, { shown }), words = firstReview(now, desktop);
+    if (words) askFirst(desktop, words, go); else go();
+  };
+  return (
+    <View testID="asked-in-answer" accessibilityLabel="Asked in the answer" style={{ flexShrink: 1, maxHeight: height * 0.4, marginHorizontal: 10, marginBottom: 8, borderWidth: 1, borderColor: c.line2, borderLeftWidth: 3, borderLeftColor: c.ask, borderRadius: theme.radius.m, backgroundColor: c.panel }}>
+      <ScrollView persistentScrollbar style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 11, gap: 8 }}>
+        <Txt size={13} w="600" color={c.ask}>Asked in the answer</Txt>
+        <Markdown text={asked.question} />
+        {!folded && (
+          <>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {choices.map((x) => <Button key={x} label={x} grow disabled={dead || typed} onPress={() => reply(x)} />)}
+              <Button label={asked.options.includes(NOTHING) ? NOTHING : "Dismiss"} grow disabled={dead} onPress={() => void session.dropAsked(asked.key)} />
+            </View>
+            <Txt size={13} lead={1.4} color={c.txd}>{typed && choices.length ? "Send your own words below, or clear them to use a reply here." : `${choices.length ? "A reply is sent as a message. Or write your own below." : "Write your answer below."} ${asked.options.includes(NOTHING) ? "No" : "Dismiss"} only closes this.`}</Txt>
+          </>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
 export function CardDock(p: { session: ChatSession; now: Snapshot; desktop: string; folded: boolean }) {
   // The words are kept here and not in the card: one that is shown anew after a lost answer finds them.
   const { cards } = p.now, view = cards[0], words = useWords(p.now.nodeId, view?.ref);
-  return view ? <One {...p} words={words} view={view} count={cards.length} /> : null;
+  return view ? <One {...p} words={words} view={view} count={cards.length} /> : p.now.asked && !p.now.held ? <AskedInAnswer key={p.now.asked.key} {...p} asked={p.now.asked} /> : null;
 }
 
 export function Held({ session, now, desktop, onElsewhere, busy }: { session: ChatSession; now: Snapshot; desktop: string; onElsewhere: () => void; busy: boolean }) {

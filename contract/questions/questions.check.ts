@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import { quietLink, ruleless } from "../../mobile/src/data/quiet.ts";
 import { createMystical, withholdReceived, type NodeLink } from "../../shared/node/index.ts";
+import { askBack } from "../../shared/sessions/asked.ts";
 import { createSessions, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
 
 type Said = Record<string, any>;
@@ -65,8 +66,14 @@ type Desk = Awaited<ReturnType<typeof desk>>;
 const COLOUR = { question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cool" }] };
 const asks = (d: Desk, id: string, questions: unknown[], chat?: string) => d.tell("agent", { chat, line: { type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input: { questions } } } });
 const wants = (d: Desk, id: string, command: string, chat?: string) => d.tell("agent", { chat, line: { type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command, description: "An invented command" } } } });
+async function says(d: Desk, text: string, chat?: string, over = true) {
+  await d.tell("agent", { chat, line: { type: "assistant", message: { id: `m-${text.length}`, content: [{ type: "text", text }] } } });
+  await d.tell("agent", { chat, line: { type: "result", result: text, total_cost_usd: 0 } });
+  if (over) await d.tell("over", { chat });
+}
 const now = (s: ChatSession) => s.getSnapshot();
 const card = (s: ChatSession) => now(s).cards[0]!;
+const WAYS = "I can do it two ways.\n\nA) Rewrite it\nB) Patch it\n\nWhich one do you prefer?";
 /** What the agent's process was given as answers to its requests. */
 const given = async (d: Desk, chat?: string) => JSON.stringify((await d.tell("heard", { chat })).claude.filter((x: Said) => x["type"] === "control_response"));
 
@@ -75,7 +82,7 @@ test("a question in an ordinary chat made here, while it is open: choices and ow
     const d = await desk(t, level), s = await d.made();
     await asks(d, "u-1", [COLOUR]);
     await until("the card", () => now(s).cards.length);
-    assert.deepEqual([card(s).ref.card.kind, card(s).ref.card.questions?.[0]?.options.map((o) => o.label)], ["question", ["Red", "Blue"]]);
+    assert.deepEqual([card(s).ref.card.kind, card(s).ref.card.questions?.[0]?.options.map((o) => o.label), now(s).asked ?? null], ["question", ["Red", "Blue"], null]);
     const { key } = card(s), answer = [{ header: "Colour", labels: ["Blue"], notes: "the dark one" }];
     await Promise.all([s.answerQuestion(key, answer), s.answerQuestion(key, answer)]);
     await until("the card to go", () => !now(s).cards.length);
@@ -155,4 +162,89 @@ test("Mystical's own card (Codex): questions without a header each get their ans
   assert.ok(JSON.stringify((await d.tell("heard")).ask_user).includes(JSON.stringify('The user answered. For "Which size?": Large; For "Which size?": Small; For "Which name?": none of the options — Willow').slice(1, -1)));
   const run = await d.tell("there", { method: "GET", path: `/local/run/${ref.jobId}?cursor=0` });
   assert.deepEqual(run.body.events.find((e: Said) => e["type"] === "question_answered").answers, answers, "on record as sent");
+});
+
+test("a Yes to an answer's last words is a message and never allows anything", async (t) => {
+  const d = await desk(t), s = await d.made(), chat = s.chatId;
+  await says(d, "The file is left over. Shall I remove it?", chat);
+  await until("the question", () => now(s).asked);
+  const { key } = now(s).asked!, before = d.posts("/run").length;
+  await d.tell("turn", { chat, prompt: "Go on" });
+  await wants(d, "p-1", "rm basket.tmp", chat);
+  assert.equal(await s.reply(key, "Yes"), false, "an approval waits there by now");
+  await until("the approval", () => now(s).cards.length);
+  assert.equal(now(s).asked, null, "never beside a card");
+  assert.equal(await s.reply(key, "Yes"), false);
+  assert.deepEqual([d.posts("/respond").length, d.posts("/run").length, (await d.tell("heard", { chat })).pending], [0, before, 1]);
+  await s.answerPermission(card(s).key, "deny");
+  await says(d, "It stays. Shall I go on?", chat);
+  await until("the next question", () => now(s).asked);
+  assert.equal(await s.reply(now(s).asked!.key, "Yes"), true);
+  const { body } = d.posts("/run").at(-1)!;
+  assert.deepEqual([body.prompt, "behavior" in body, "request_id" in body, "answers" in body, d.posts("/respond").length], ["Yes", false, false, false, 1]);
+});
+
+test("a question in an answer's last words: shown, in the Needs you lane, a reply is one message, and it is no card", async (t) => {
+  for (const [level, kind] of [["run", "made"], ["work", "made"], ["admin", "made"], ["admin", "butler"]] as const) {
+    const d = await desk(t, level), s = kind === "made" ? await d.made() : await d.open((await d.tell("butler_chat")).butler), chat = s.chatId;
+    if (kind === "butler") await d.tell("turn", { chat, prompt: "Go on" });
+    await says(d, WAYS, chat);
+    await until(`the question (${level}, ${kind})`, () => now(s).asked);
+    const q = now(s).asked!;
+    assert.deepEqual([q.question, q.options, now(s).cards], ["Which one do you prefer?", ["A · Rewrite it", "B · Patch it"], []]);
+    assert.equal(await d.lane(chat), "ask");
+    const before = d.posts("/run").length;
+    await s.answerPermission(q.key, "allow");
+    await s.answerQuestion(q.key, [{ header: "", labels: [q.options[1]!] }]);
+    assert.deepEqual([d.posts("/respond").length, d.posts("/run").length], [0, before], "its key opens no card");
+    s.setDraft("half a thought");
+    assert.equal(await s.reply(q.key, q.options[1]!), false);
+    assert.equal(now(s).draft.text, "half a thought");
+    s.setDraft("");
+    const [one, two] = await Promise.all([s.reply(q.key, q.options[1]!), s.reply(q.key, q.options[1]!)]);
+    assert.deepEqual([one, two, now(s).asked, now(s).draft.text], [true, false, null, ""]);
+    assert.deepEqual(d.posts("/run").slice(before).map((x) => x.body.prompt), ["B · Patch it"]);
+    assert.equal(await s.reply(q.key, q.options[1]!), false, "a stale key");
+    assert.equal(await d.lane(chat), "work");
+  }
+});
+
+test("such a question answered on the desktop first: the reply isn't sent", async (t) => {
+  const d = await desk(t), s = await d.made(), chat = s.chatId;
+  await says(d, WAYS, chat);
+  await until("the question", () => now(s).asked);
+  const { key } = now(s).asked!, before = d.posts("/run").length;
+  await d.tell("turn", { chat, prompt: "A · Rewrite it" });
+  assert.equal(await s.reply(key, "B · Patch it"), false);
+  assert.equal(d.posts("/run").length, before);
+  await until("the new turn", () => now(s).turn.state === "live" && !now(s).asked);
+  assert.equal(now(s).draft.text, "");
+});
+
+test("a reply whose own answer is lost stays one message", async (t) => {
+  const d = await desk(t), s = await d.made();
+  await says(d, WAYS, s.chatId);
+  await until("the question", () => now(s).asked);
+  const before = (await d.tell("heard", { chat: s.chatId })).turns;
+  d.net.loseReplyTo = "/run";
+  await s.reply(now(s).asked!.key, "A · Rewrite it");
+  await until("the turn", () => now(s).turn.state === "live" && !now(s).draft.text);
+  assert.equal((await d.tell("heard", { chat: s.chatId })).turns, before + 1);
+});
+
+test("dropping it starts nothing, and the desktop stops waiting too", async (t) => {
+  const d = await desk(t), s = await d.made();
+  await says(d, "All tests pass. Shall I commit it?", s.chatId);
+  await until("the question", () => now(s).asked);
+  assert.deepEqual(now(s).asked!.options, ["Yes", "No"]);
+  const before = d.posts("/run").length;
+  await s.dropAsked(now(s).asked!.key);
+  assert.equal(now(s).asked, null);
+  assert.deepEqual([d.posts("/run").length, d.posts("/dismiss-ask").length, await d.lane(s.chatId)], [before, 1, "idle"]);
+});
+
+test("the phone reads such a question as the dashboard does", async () => {
+  const at = "../../bridge/dashboard/web/src/lib/askback.ts"; // by a name tsc doesn't follow: the dashboard is typed by its own, looser rules
+  const { askBack: theirs } = (await import(at)) as { askBack: typeof askBack };
+  for (const x of [WAYS, "Done. Want me to push it, or leave it?", "Commit it now?", "Is it?\nNo.", "What should it be called?", `${"word ".repeat(60)}?`, "**A · One**: x\n**B · Two**: y\nWhich?", "", "- 1. Red (warm)\n- 2. Blue\n\nWhich?"]) assert.deepEqual(askBack(x), theirs(x), x);
 });

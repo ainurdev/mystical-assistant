@@ -148,6 +148,8 @@ export interface DesktopClient {
    * allow: the desktop says "noted" there and drops them.
    */
   answerQuestion(ref: CardRef, answers: QuestionAnswer[], files?: Attachment[], still?: () => boolean): Promise<Result<Answered>>;
+  /** Needs admin. The question its newest turn ended on, in plain words, waits no more. Nothing runs. */
+  dropAsked(chatId: string): Promise<Result<{ ok: boolean }>>;
   steer(jobId: string, text: string, files?: Attachment[]): Promise<Result<Run>>;
   /** ok means "asked to stop". It has stopped when a read says `exited`. */
   stop(jobId: string): Promise<Result<Run>>;
@@ -347,6 +349,9 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       if (still?.() === false) return bad(LATE);
       // The route ignores `behavior` for a question; "allow" is what the web apps send with one.
       return api("POST", `run/${jobId}/respond`, isRun, { request_id: card.request_id, behavior: "allow", answers, ...(images.length ? { images } : {}) });
+    },
+    async dropAsked(chatId) {
+      return isId(chatId) ? api("POST", `sessions/${chatId}/dismiss-ask`, (b) => typeof b.ok === "boolean", {}) : bad("not a chat id");
     },
     async steer(jobId, text, files = []) {
       if (!isId(jobId)) return bad("not a turn id");

@@ -28,6 +28,7 @@ import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
 import { withoutRunCommands } from "../eventRows/index.ts";
 import { picturesOf, type Picture } from "../gallery/index.ts";
 import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
+import { askedIn, type Asked } from "./asked.ts";
 import { activityIn, type EditorActivity, type Elsewhere } from "./elsewhere.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
@@ -117,6 +118,8 @@ export interface Snapshot {
    *  words: by what this phone's own turn ended with, where it gets no row. Never the words themselves. */
   limit: "row" | "words" | null;
   cards: CardView[];
+  /** What the agent asked in its last answer's own words, as the desktop shows it. Never with a card, and no card: a reply is a message. */
+  asked: Asked | null;
   draft: Draft;
   busy: null | "send" | "add" | "queue" | "stop" | "answer";
   mode: ModeView;
@@ -183,6 +186,14 @@ export interface ChatSession {
   /** One tap on the card shown under `key`. `words` go with a deny, where the card's agent takes them. */
   answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope, words?: string): Promise<void>;
   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<void>;
+  /**
+   * One tap on a reply to `asked`, which has to be the one under `key` still. The desktop is asked once more whether that turn is the
+   * chat's newest: after an answer from elsewhere nothing leaves. Then it goes as `send` sends the draft, once, and `shown` is as there.
+   * It never touches words that are in the message box: with any there, nothing is sent.
+   */
+  reply(key: string, text: string, o?: { shown?: string | null }): Promise<boolean>;
+  /** Not answering it. With full access the desktop is told as well, so the chat leaves "Needs you" there. No turn starts. */
+  dropAsked(key: string): Promise<void>;
   dismissHeld(): void;
   dismissNotice(): void;
 }
@@ -221,6 +232,8 @@ export interface SessionDeps {
   elsewhere?(): EditorActivity | null;
   /** False: the app has heard that this phone may no longer read this desktop's chats. An idle chat hears that later by itself. */
   mayRead?(): boolean;
+  /** A plugin's job: its answer is drawn as what it made, so the desktop docks no question from it. Without it none is one. */
+  isJob?(chat: Chat): boolean;
   /** What a read or a write said about the connection, for the list of machines. */
   onLink?(state: LinkState, problem: Problem | null): void;
   /** Milliseconds between reads of a live turn on a desktop without waiting reads. */
@@ -265,6 +278,9 @@ export function createSession(o: SessionDeps): HeldSession {
   let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
   let rows: Row[] = [], pictures: readonly Picture[] = [];
   const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null; pictures: readonly Picture[] }>();
+  let asked: Asked | null = null;
+  /** Turns whose question was dropped here. */
+  const dropped = new Set<string>();
   let runs: readonly TurnRead[] = [], readAt: number | null = null;
   /** How often the app has told of this phone's access there, and how often it had when the write now going on was tapped. */
   let told = 0, tapped = 0;
@@ -315,10 +331,21 @@ export function createSession(o: SessionDeps): HeldSession {
       lists.set(t.id, () => joinActivity(own, now, joinLive));
     }
     rows = out; runs = sent;
+    asked = askedNow(lists);
     const had = new Map<string, readonly RunEvent[]>();
     drawn = { rows, turns, stored: first ? stored.filter((e) => lists.has(e.turn_id)) : stored, list(id) { let l = had.get(id); if (!l) had.set(id, l = lists.get(id)?.() ?? []); return l; } };
     // The same list while it says the same, or each event would draw every picture again.
     if (seen.length !== pictures.length || seen.some((p, i) => p !== pictures[i])) pictures = seen;
+  }
+
+  /** By the desktop's rule: the newest turn is on record as done, or has answered and waits on background work. A quiet check-in asks nothing. */
+  function askedNow(lists: ReadonlyMap<string, () => readonly RunEvent[]>): Asked | null {
+    const last = turns.at(-1), done = turn.state === "ended" || (turn.state === "live" && turn.lingering);
+    if (!last || !done || last.id !== turn.id || access !== "drive" || dropped.has(last.id) || (chat && o.isJob?.(chat)) || !folded.get(last.id)?.rows.length) return null;
+    // At "run" the row is this phone's own and never says how it ended. The events do.
+    if (readsChats() && !turn.lingering && last.status !== "done") return null;
+    const { events } = withoutRunDetails(last, lists.get(last.id)?.() ?? []);
+    return askedIn(last.id, events);
   }
 
   function limitNow(): Snapshot["limit"] {
@@ -329,7 +356,7 @@ export function createSession(o: SessionDeps): HeldSession {
 
   function wipe(): void {
     page++;
-    chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = []; elsewhere = null;
+    chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = []; asked = null; elsewhere = null;
     folded.clear();
     past.clear();
     rows = []; runs = []; pictures = []; readAt = null; drawn = { ...NOTHING, rows };
@@ -828,6 +855,46 @@ export function createSession(o: SessionDeps): HeldSession {
     return false;
   }
 
+  /** Whether the question under `key` is still the chat's last word there, asked right before anything leaves. Says why not. */
+  async function stillAsked(key: string): Promise<boolean> {
+    const g = gen, page = readsChats() ? await client.chat(chatId, { tail: 1 }) : null;
+    // A turn that waits on background work can be written into again: that is no new row, only the run says so.
+    const got = page && (!page.ok || page.value.turns.at(-1)?.id !== key || turn.state !== "live") ? page : await client.run(key, live?.id === key ? live.next : 0);
+    if (!mayLeave()) { cutShort(); return false; }
+    if (g !== gen) { busy = null; say("warn", "The chat was read again before your reply left. Nothing was sent."); changed(); return false; }
+    if (!got.ok) { say("warn", `Nothing was sent. ${sayProblem(got.problem, name())}`); after(got.problem); return false; }
+    const newest = "turns" in got.value ? got.value.turns.at(-1) : null;
+    if ("turns" in got.value ? newest?.id === key && newest.status !== "running" : got.value.status !== "running") return true;
+    say("warn", "The chat has gone on since that question. Nothing was sent.");
+    after(null);
+    return false;
+  }
+
+  async function reply(key: string, text: string, how: { shown?: string | null } = {}): Promise<boolean> {
+    if (!text.trim() || busy) return false;
+    if (asked?.key !== key || cards.length) { say("warn", "That question is no longer open. Nothing was sent."); changed(); return false; }
+    if (draft.text.trim() || draft.unsure) { say("warn", "Nothing was sent: there are words in the message box. Send those as your answer, or clear them first."); changed(); return false; }
+    if (!ready()) return false;
+    busy = "send"; notice = null;
+    changed();
+    if (!(await stillAsked(key))) return false;
+    busy = null;
+    putDraft({ text, key: o.newKey() }); // from here on it is a message like any other: kept, looked for, and never sent twice
+    return send(how);
+  }
+
+  async function dropAsked(key: string): Promise<void> {
+    if (asked?.key !== key || busy) return;
+    dropped.add(key);
+    asked = null;
+    changed();
+    // The desktop drops whatever its newest turn asked, so only while that is this one.
+    if (desktop?.rights.level !== "admin" || link !== "online" || halted) return;
+    tapped = told;
+    const page = await client.chat(chatId, { tail: 1 });
+    if (page.ok && page.value.turns.at(-1)?.id === key && mayLeave()) await client.dropAsked(chatId);
+  }
+
   /** The desktop's queue takes prompts for a third machine's chat too. Not from here. */
   function noQueue(): Snapshot["noQueue"] {
     if (link !== "online" || halted || access === "unknown" || !chat || !desktop) return "not_ready";
@@ -963,7 +1030,7 @@ export function createSession(o: SessionDeps): HeldSession {
       nodeId: client.nodeId, chatId, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? (access === "none" ? null : shelf.own(chatId)?.title) ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
-      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, held, notice,
+      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, asked: cards.length ? null : asked, draft, busy, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, elsewhere, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
@@ -1035,7 +1102,7 @@ export function createSession(o: SessionDeps): HeldSession {
       }
       changed();
     },
-    setDraft, send, add, queue, stop, recheck,
+    setDraft, send, reply, dropAsked, add, queue, stop, recheck,
     answerPermission: (key, choice, scope, words) => answer(key, (ref) => client.answerPermission(ref, choice, { still: mayLeave, ...(scope ? { scope } : {}), ...(words?.trim() ? { say: words.trim() } : {}) }),
       ({ card }) => (choice !== "deny" ? refuseAllow(card, name()) : words?.trim() ? refuseWords(card) ?? refuseText(words) : null), !!words?.trim()),
     answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers, undefined, mayLeave), ({ card }) => refuseAnswer(card, answers, name())),
