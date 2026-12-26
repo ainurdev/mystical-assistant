@@ -17,8 +17,8 @@
  * under every client of the app: what was said and done there reaches no screen, and nothing goes to it.
  */
 import { chatKind, UNKNOWN_TITLE } from "../deviceRuns/guard.ts";
-import { jobChat } from "../rivendellJobs/wire.ts";
 import { createCopyNames, mayBePrompt } from "./copies.ts";
+import { jobChat } from "./jobs.ts";
 import type { LinkRequest, LinkResponse, NodeLink } from "./link.ts";
 import type { Chat } from "./wire.ts";
 
@@ -57,7 +57,7 @@ const KEPT = ["id", "title", "project", "origin", "mirror", "created", "updated"
 const only = (x: Body, keys: readonly string[]): Body => Object.fromEntries(keys.filter((k) => k in x).map((k) => [k, x[k]]));
 /** Of an ordinary chat's row, only what says that it is one. */
 const PLACE = ["id", "origin", "mirror", "device", "team"];
-/** And of a job on it, what names it (rivendellJobs jobChat): a history's row leaves the job out. Null: it has none. Undefined: the row doesn't say. */
+/** And of a job on it, what names it (jobs.ts jobChat): a history's row leaves the job out. Null: it has none. Undefined: the row doesn't say. */
 function jobOf(row: Body): Body | null | undefined {
   let job = row.job;
   if (typeof job === "string") try { job = JSON.parse(job); } catch { job = null; }
