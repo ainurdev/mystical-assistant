@@ -207,3 +207,75 @@ def test_a_flow_that_ends_at_its_merge_stays_finished(sess):  # noqa: F811
     _off("build", "retro", "audit", on=True)
     f = paths.get(sess)
     assert f["next"] is None and all(st[0] in f["done"] for st in f["stations"])
+
+
+# --- a StepDone said again -------------------------------------------------------
+
+@pytest.mark.parametrize("cmd", ["/design-first", "/mystical-design:design-first"])
+def test_a_design_prompt_run_after_its_step_was_done_moves_nothing(sess, cmd):  # noqa: F811
+    """The design prompt waited in the queue behind a message whose own turn finished the design,
+    so it ran late: its StepDone is the design's again, never the build's."""
+    paths.set_path(sess, "design", "x", "claude")
+    assert paths.step_done(sess, _turn(sess, "a calmer header"), choice="here") == "design"
+    assert paths.step_done(sess, _turn(sess, "make it modern")) == "build-here"
+    late = _turn(sess, f"{cmd} {paths.DESIGN_ASK}")
+    assert paths.step_done(sess, late) == "build-here"
+    assert paths.get(sess)["done"] == ["grill", "design"]
+
+
+@pytest.fixture
+def say(sess, monkeypatch):  # noqa: F811
+    """StepDone as Claude calls it in `sess`: the text it is answered."""
+    from bridge.dashboard import server as dash
+    box = {}
+    monkeypatch.setattr(dash, "_chat", lambda: 1)
+    h = dash.Handler.__new__(dash.Handler)
+    h._json = lambda obj, code=200: box.update(obj)                  # noqa: SLF001
+
+    def say(**body):
+        h._post_api("/local/flow/done", {"claude_session_id": "twice", **body})  # noqa: SLF001
+        return box["text"]
+    store.set_claude_session_id(sess, "twice")
+    return say
+
+
+def test_step_done_twice_in_one_turn_moves_once_and_says_so(sess, say):  # noqa: F811
+    paths.set_path(sess, "design-here", "x", "claude")
+    t1 = _turn(sess, "a calmer header")
+    assert say().startswith("Step done. Next: design,")
+    again = say()
+    assert again.startswith("This step was already marked done, so nothing changed.") and "design" in again and "End your turn now" in again
+    assert paths.get(sess)["done"] == ["grill"]
+    _end(sess, t1)
+    _turn(sess, f"/design-first {paths.DESIGN_ASK}")                  # another turn still moves on
+    assert say().startswith("Step done. Next: build-here,")
+    assert paths.get(sess)["done"] == ["grill", "design"]
+
+
+def test_a_second_step_done_in_the_grills_turn_corrects_its_choice_and_branch(sess):  # noqa: F811
+    paths.set_path(sess, "build", "x", "claude")
+    t = _turn(sess, "add a digest")
+    assert paths.step_done(sess, t, branch="feat/digest") == "spec"
+    assert paths.step_done(sess, t, choice="here", branch="feat/daily-digest") == "build-here"
+    f = paths.get(sess)
+    assert (f["path"], f["branch"], f["done"]) == ("build-here", "feat/daily-digest", ["grill"])
+    assert f["next"] == {"station": "build-here", "turn_id": t, "started": False}
+    assert paths.step_done(sess, t) == "build-here"                   # no choice: the one made stays
+    assert paths.step_done(sess, t, choice="tickets") == "spec" and paths.get(sess)["path"] == "build"
+
+
+def test_a_corrected_choice_or_branch_is_reported(sess, say):  # noqa: F811
+    paths.set_path(sess, "build", "x", "claude")
+    _turn(sess, "add a digest")
+    say(choice="tickets", branch="feat/digest")
+    text = say(choice="here", branch="feat/daily-digest")
+    assert text.startswith("This step was already marked done. The choice is now here. The branch is now feat/daily-digest. "
+                           "The next one, build-here,")
+    assert "nothing changed" in say(choice="here", branch="feat/daily-digest")
+
+
+def test_get_hands_out_a_copy_of_done(sess):  # noqa: F811
+    paths.set_path(sess, "build", "x", "claude")
+    before = paths.get(sess)
+    paths.step_done(sess, "t1")
+    assert before["done"] == [] and paths.get(sess)["done"] == ["grill"]

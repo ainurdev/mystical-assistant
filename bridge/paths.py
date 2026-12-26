@@ -510,7 +510,7 @@ def get(session_id: str) -> "dict | None":
         f = _cache.get(session_id)
         if not f:
             return None
-        return {**{k: f[k] for k in ("path", "by", "why", "at", "done", "skill")}, "end": f.get("end"), "next": _next(f),
+        return {**{k: f[k] for k in ("path", "by", "why", "at", "skill")}, "done": list(f["done"]), "end": f.get("end"), "next": _next(f),
                 "auto": _eff(f, "nextstep"), "overrides": dict(f.get("overrides") or {}), "branch": f.get("branch"), "base": f.get("base"), "bold": bool(f.get("bold")),
                 "skipped": list(f.get("skipped") or []), "stations": [list(st) for st in _stations(f)]}
 
@@ -606,6 +606,7 @@ def skip_to(session_id: str, target: str) -> str:
 
 
 _CMD = re.compile(r"\s*/mattpocock-skills:([\w-]+)")
+_DESIGN_CMD = re.compile(r"\s*/(?:mystical-design:)?design-first(?![\w-])")
 # The first character of every resume nudge (recovery.CONTINUED and NUDGE, limits.NUDGE
 # and SERVER_NUDGE, runner.RESUME_NUDGE, TIMEOUT_NUDGE and the AUTH ones, ladder's
 # ACCOUNT_NUDGE), as goals._BRIDGE_PROMPTS reads them.
@@ -616,6 +617,12 @@ def _command(prompt: "str | None") -> "str | None":
     """x of a prompt that leads with /mattpocock-skills:x, else None."""
     m = _CMD.match(prompt or "")
     return m.group(1) if m else None
+
+
+def _step_skill(prompt: "str | None") -> "str | None":
+    """The step skill a prompt leads with: the pack's, or the design step's (either design_cmd).
+    Apart from _command, so a typed /design-first starts no path of its own (on_turn_start)."""
+    return "design-first" if _DESIGN_CMD.match(prompt or "") else _command(prompt)
 
 
 def _carried(session_id: str, turn_id: str) -> tuple:
@@ -649,16 +656,29 @@ def _pass(f: dict, cur: "str | None", on: list) -> list:
     return rest
 
 
+def _rechoose(f: dict, choice: "str | None") -> None:
+    """The turn that ended the grill says its choice again: another one swaps the path and
+    the step waiting to start. Under _lock."""
+    here = f["path"].endswith("-here")
+    if (choice not in ("here", "tickets") or here == (choice == "here") or f["done"] != ["grill"]
+            or f["path"].removesuffix("-here") not in ("build", "design")
+            or not f["next"] or f["next"].get("started")):
+        return
+    f["path"] = f["path"].removesuffix("-here") + ("-here" if choice == "here" else "")
+    f["next"]["station"] = next(st[0] for st in _stations(f) if st[0] not in f["done"])
+    _save_locked()
+
+
 def step_done(session_id: str, turn_id: str, choice: "str | None" = None,
               branch: "str | None" = None) -> "str | None":
-    """Mark the station this turn worked on done: the one its own /mattpocock-skills:x
-    names when x is a station of the path (the ones before it too), else the first one
+    """Mark the station this turn worked on done: the one its own command (_step_skill)
+    names when it is a station of the path (the ones before it too), else the first one
     not done. Return the next station, or None at the end. A resume nudge's turn counts
     as the turn it resumes, so a StepDone said again there moves nothing. `branch`: the
     feature branch the agent named for the build; the latest usable one is kept, one said
-    again in the same turn too."""
+    again in the same turn too, and so is the grill's `choice` until the next step starts."""
     turn_id, prompt = _carried(session_id, turn_id)
-    skill = _command(prompt)
+    skill = _step_skill(prompt)
     if branch:
         from bridge import flowbranch   # local import, as _branch_off; it runs git, so before the lock
         branch = "/".join(flowbranch.branch_name(branch) or ())
@@ -671,6 +691,7 @@ def step_done(session_id: str, turn_id: str, choice: "str | None" = None,
             f["branch"] = branch
             _save_locked()
         if f["last"] == turn_id:
+            _rechoose(f, choice)
             return (f["next"] or {}).get("station")
         named = next((st for st, sk, _ in _all(f) if skill and sk == skill), None)
         if named in f["done"]:
