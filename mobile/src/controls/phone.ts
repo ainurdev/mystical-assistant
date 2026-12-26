@@ -75,11 +75,13 @@ export interface PhoneControls {
   /** Why no prompt may leave for this chat now, or for a chat made there now when `chatId` is left out. */
   blocked(nodeId: string, chatId?: string): string | null;
   /**
-   * For what makes a desktop begin work on a chat's behalf without a prompt of this phone's: a Butler's tasks and its Retro.
-   * They take over that chat's agent, login, mode and folder, so all that holds its prompts and its queue holds them,
-   * and a change of who runs it waits until this is over. `held`: `act` wasn't called.
+   * For what makes a desktop begin work on a chat's behalf without a prompt of this phone's: an automation, a flow, a Butler's
+   * tasks and its Retro. They take over that chat's agent, login and mode, so all that holds its prompts holds them, and a
+   * change of who runs it waits until this is over. `held`: `act` wasn't called.
+   * `folder`: "chat", also when left out, is work that goes on in the chat's own folder, and only leaves when that is sure to be
+   * the one it runs in. "own" is work the desktop gives a folder by itself, whatever the chat's is: a Butler's (shared/butler `Starting`).
    */
-  starting<T>(nodeId: string, chatId: string, act: () => Promise<T>): Promise<{ held: string } | { did: T }>;
+  starting<T>(nodeId: string, chatId: string, act: () => Promise<T>, folder?: "chat" | "own"): Promise<{ held: string } | { did: T }>;
   /**
    * The one prompt that isn't the message box's: it starts a flow or an offered review. All that holds the chat's messages
    * holds it, and it takes none of the files staged beside the draft. From before it leaves until its answer is known,
@@ -458,10 +460,11 @@ export function createPhoneControls(o: {
           });
         } };
     },
-    async starting(nodeId, chatId, act) {
+    async starting(nodeId, chatId, act, folder = "chat") {
       const off = () => stopped(nodeId, chatId) ?? (holds.blocked(nodeId, "")?.state === "wait" ? modes.blocked(nodeId, "") : null);
       const held = off();
       if (held) return { held };
+      if (folder === "own") return { did: await carry1(nodeId, chatId, act) };
       let is: Awaited<ReturnType<QueueGuard>>;
       try { is = await o.queueTarget(nodeId, rowAt(nodeId, chatId).get() ?? ({ id: chatId } as Chat)); } catch { is = { state: "unknown" }; }
       if (is.state !== "exact") return { held: `${is.why ? noPaths(is.why) : is.state === "worktree" ? "This chat works in a worktree of its own." : "It isn't known which folder this chat works in."} What it starts could run in another folder.` };
