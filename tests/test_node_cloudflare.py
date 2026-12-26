@@ -617,7 +617,7 @@ def test_frames_split_anywhere_join_to_the_same_bytes():
     b"\xc2" + ws.frame(b"x", wsutil.OP_BINARY, True)[1:],  # compressed
     b"\x82\xff" + struct.pack(">Q", 1 << 40),  # a terabyte, refused at its header
     ws.frame(b"x" * 126, wsutil.OP_PING, True),
-])
+], ids=["unmasked", "text", "stray-cont", "compressed", "terabyte", "long-ping"])   # a mask is random, and xdist needs one name per case
 def test_a_bad_frame_ends_the_stream(wire):
     with pytest.raises(ws.ProtocolError):
         ws.Frames(masked=True).feed(wire)
