@@ -51,7 +51,11 @@ function reach(what) {
 const back = () => adb("shell", "input", "keyevent", "BACK");
 /** Puts the keyboard away, when it is up: otherwise Back would leave the page. */
 const hideKeyboard = () => { pause(600); if (/mInputShown=true/.test(adb("shell", "dumpsys", "input_method").toString())) back(); };
-const type = (text) => { adb("shell", "input", "text", text.replaceAll(" ", "%s")); pause(500); };
+/**
+ * Word by word. React Native's debug builds, and so the mock, reload at two R keys within 200 ms when a Modal has the field: they ask the
+ * screen under it what has focus (ReactDelegate.shouldShowDevMenuOrReload). adb types that fast. A release build has no such keys.
+ */
+const type = (text) => { for (const word of text.split(/(?<= )/)) { adb("shell", "input", "text", word.replaceAll(" ", "%s")); pause(300); } pause(200); };
 /** Whether each window of the app is kept out of screenshots. A Modal has one of its own. */
 function covered() {
   const is = [];
@@ -188,15 +192,27 @@ see(/^Not checked yet\./);
 tap(/^Check load$/);
 see(/^Processor\. 42% in use/);
 shot("load");
+reach(/^Check weather$/);
+must(!screen().some((e) => /Mocktown/.test(e.says)), "the weather is shown before a person asked for it");
+tap(/^Check weather$/);
+reach(/Mocktown, Made-up Region/);
+shot("weather");
 back();
 tap(/^Check the app/);
 see(/^Opening this page sends nothing\./);
 see(/^Studio, Works$/);
 shot("checks");
+reach(/^Look at the summary$/);
+tap(/^Look at the summary$/);
+see(/^Check before you share$/); see(/^Desktop 1, status: /);
+must(!screen().some((e) => /^Desktop \d, .*(Studio|Laptop)/.test(e.says)), "a desktop's name is in the text to share");
+shot("support-summary");
+back();
+see(/^Check the app$/);
 back();
 see(/^Check the app/);
 back();
-step("dev servers and computer use say what they know, a load is read on a tap, and the app checks itself");
+step("dev servers and computer use say what they know, a load and the weather are read on a tap, the app checks itself, and its summary is read before it is shared");
 
 tap(/^All desktops$/);
 tap(/^Notifications/);
@@ -281,6 +297,19 @@ tap(/^About this chat$/);
 tab("Work");
 see(/^Build, step 3 of 8: Split into parts, waits$/); see(/^Go to another step$/);
 shot("work");
+reach(/^Ask for a command$/);
+tap(/^Ask for a command$/);
+tap(/^What do you want to do, in a few words\?$/);
+type("Add a filter for authors");
+hideKeyboard();
+tap(/^Look before you ask$/);
+see(/^Send these words\?$/);
+tap(/^Ask Studio$/);
+see(/^A command that may fit$/); see(/grill-with-docs/);
+shot("command");
+back();
+back();
+see(/^Build, step 3 of 8: Split into parts, waits$/);
 tab("Rivendell");
 see(/^See which project this is about$/); see(/^Nothing has been asked yet\./);
 tab("Agents");
@@ -291,7 +320,7 @@ back();
 see(/^Message to Studio$|^Reply$/);
 home();
 tap(/^Clear search$/);
-step("a chat's flow and its agents are shown, and of Rivendell nothing is asked by opening its tab");
+step("a chat's flow and its agents are shown, a command is suggested for words that were reviewed, and of Rivendell nothing is asked by opening its tab");
 
 find("basket rules", /^Split the basket rules, /);
 tap(/^About this chat$/);
@@ -299,6 +328,15 @@ tab("Designs");
 tap(/^Checkout ideas, /);
 see(/^Your basket$/); see(/^Send feedback$/);
 shot("board");
+reach(/^Critique\b/);
+tap(/^Critique\b/);
+tap(/^Review before asking$/);
+see(/^Ask, may start a paid run$/);
+shot("critique-review");
+tap(/^Cancel$/);
+see(/^Review before asking$/);
+back();
+see(/^Send feedback$/);
 back();
 see(/^Odd pages, /);
 tab("Map");
@@ -363,7 +401,7 @@ if (!/: 0$/.test(providers)) throw new Error(`a look at usage made Studio ask a 
 const browsers = reach(/^mock-browser-reads$/).text;
 if (!/^Studio state of …ccc1$/.test(browsers)) throw new Error(`expected one read of one chat's shared browser, from its one press; got: ${browsers}`);
 const writes = reach(/^mock-writes$/).text;
-if (!/^Studio terminals\nStudio terminals\/[^/\n]+\/close\nStudio notices\nStudio git\/worktree\nStudio sessions\nStudio run$/.test(writes)) throw new Error(`expected one terminal and its end, one change of quiet hours, one worktree, one chat and one message, for Studio; got: ${writes}`);
+if (!/^Studio terminals\nStudio terminals\/[^/\n]+\/close\nStudio notices\nStudio route\nStudio git\/worktree\nStudio sessions\nStudio run$/.test(writes)) throw new Error(`expected one terminal and its end, one change of quiet hours, one worktree, one chat and one message, for Studio; got: ${writes}`);
 shot("writes");
 back();
-step("one terminal, one change of a setting, one worktree, one chat and one message left the phone, for the right desktop, and each opened file was read once");
+step("one terminal, one change of a setting, one question for a command, one worktree, one chat and one message left the phone, for the right desktop, and each opened file was read once");
