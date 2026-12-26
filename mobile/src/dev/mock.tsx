@@ -170,6 +170,8 @@ const LOADS = { "an ordinary load": SAMPLE, "a high load": { ...SAMPLE, cpu: 97,
 let says: keyof typeof LOADS = "an ordinary load";
 /** What the desktops say of the weather, all invented, and the next answer slow enough to turn to another desktop. */
 const weather = addWeather(world), WEATHERS = { "overcast and 11 °C": WEATHER, "that its service failed": NONE, "nothing of what it is like now": PARTIAL } as const;
+/** The next suggestion of a command takes this long to be told: time to go back or lose access. */
+let slowRoute = false;
 let slowWeather = false;
 weather.get(IDS.studio)!.body = WEATHER;
 /** Studio lets this phone in, and the part with its chats doesn't answer: as while it starts, or after it failed. */
@@ -197,6 +199,7 @@ const link: NodeLink = { ...world.link, async request(r) {
   if (slowLook && /api\/(files\/tree|commands)/.test(r.path)) { slowLook = false; await new Promise((ok) => setTimeout(ok, 8_000)); }
   if (slowAside && r.method === "POST" && /\/chat\/(?:explain|translate)$/.test(r.path)) { slowAside = false; await new Promise((ok) => setTimeout(ok, 15_000)); }
   const got = await world.link.request(r);
+  if (slowRoute && r.path === "/node/api/route") { slowRoute = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   if (slowWeather && r.path === "/node/api/weather") { slowWeather = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   if (slowLimit && r.method === "POST" && isLimit.test(r.path)) { slowLimit = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   return got;
@@ -437,6 +440,8 @@ function Tools() {
         <PickRow kind="switch" label="Studio archives the job 'Client health' itself" on={!!studio["chats"].get(JOBS.outside)?.chat.archived} onPress={act(() => { const c = studio["chats"].get(JOBS.outside)?.chat; if (c) c.archived = c.archived ? 0 : 1; })} />
         {lose("Lose the reply to the next critique", /design-critique$/)}
         <PickRow kind="switch" label="Studio forgets its critiques, as after a restart" on={false} onPress={act(() => boards.get(IDS.studio)!.restart())} />
+        {lose("Lose the reply to the next question for a command", /api\/route$/)}
+        <PickRow kind="switch" label="The next question for a command takes 20 seconds" on={slowRoute} onPress={act(() => { slowRoute = !slowRoute; })} />
         <PickRow kind="switch" label="The next weather takes 20 seconds" on={slowWeather} onPress={act(() => { slowWeather = !slowWeather; })} />
         <PickRow kind="switch" label="The share stand-in fails" on={shareFails} onPress={act(() => { shareFails = !shareFails; })} />
       </Group>

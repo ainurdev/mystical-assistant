@@ -31,6 +31,7 @@
 import { CLAUDE_MODES, problemOf, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Profile, type RefusalWhy } from "../node/index.ts";
 import type { As, Ask, At, Board, Done, Fallback, Fate, FlowProblem, FlowResult, Plan, Runs, SettingChange, Wake, Yes } from "./ask.ts";
 import { held, limited, type SendOutcome, type SessionPort, type StartGuard } from "./session.ts";
+import { readSuggestion, suggestFits, type SuggestReview, type Suggestion } from "./suggest.ts";
 import { DETAIL_MAX, GOAL_MAX, SAY_MAX, TASK_KINDS, TITLE_MAX, type ChatBrief, type ChatPlan, type Council, type Finding, type Flow, type FlowAnswer, type FlowSetting, type FlowSettings, type GitSays, type Goal, type Offer, type PartSet, type SpinCard, type SpinOffs, type SpinRow, type Task, type WorkList } from "./wire.ts";
 
 export interface FlowsClient {
@@ -42,6 +43,8 @@ export interface FlowsClient {
   commit(plan: Plan, yes: Yes): Promise<FlowResult<Done>>;
   /** Only reads. */
   find(plan: Plan): Promise<Fate>;
+  /** Which command fits the reviewed words, by that desktop's rules (suggest.ts). Null: none. It starts nothing, so it asks no guard. */
+  suggest(review: SuggestReview, yes: { confirmed: true }): Promise<FlowResult<Suggestion | null>>;
 }
 
 type Body = Record<string, unknown>;
@@ -127,7 +130,7 @@ interface Parts {
 
 export function createFlowsClient({ link, desktop, session = {}, guard }: { link: NodeLink; desktop: DesktopClient; session?: SessionPort; /** Asked before anything here starts an agent. */ guard: StartGuard }): FlowsClient {
   const nodeId = desktop.nodeId;
-  const inside = new WeakMap<Plan, Parts>(), used = new WeakSet<Plan>();
+  const inside = new WeakMap<Plan, Parts>(), used = new WeakSet<Plan | SuggestReview>();
 
   async function call<T>(method: Method, sub: string, check: (b: Body) => boolean, body?: unknown): Promise<FlowResult<T>> {
     const write = method === "POST";
@@ -653,6 +656,21 @@ export function createFlowsClient({ link, desktop, session = {}, guard }: { link
       const got = await p.landed();
       if (got.ok && got.value.unknown) return { state: "unknown", message: got.value.unknown };
       return !got.ok ? { state: "unknown", message: got.problem.message } : got.value.yes ? { state: "looks_done", chatId: got.value.chatId ?? plan.at.chatId, ...(got.value.notes?.length ? { notes: got.value.notes } : {}) } : { state: "not_seen" };
+    },
+    async suggest(review, yes) {
+      if (review.nodeId !== nodeId || !isId(review.chatId)) return bad("not a review of this desktop");
+      if (yes.confirmed !== true) return bad("say yes to it first");
+      if (used.has(review)) return clash("This was asked already.");
+      used.add(review);
+      const who = await desktop.connect();
+      if (!who.ok) return who;
+      if (who.value.info.level !== "admin") return no({ kind: "access", message: `this phone's access there is "${who.value.info.level}"` });
+      const chat = await readBrief(review.chatId);
+      if (!chat.ok) return chat;
+      if (!suggestFits(review, { nodeId, desktop: who.value.info.name, chat: chat.value })) return moved("This chat or its desktop changed since you looked. Your words weren't sent.");
+      const got = await call<{ route: unknown }>("POST", "route", (b) => readSuggestion(b.route) !== undefined, { project: review.project, text: review.text });
+      if (got.ok) return ok(readSuggestion(got.value.route) ?? null);
+      return got.problem.kind === "not_found" ? no({ kind: "unavailable", why: "desktop", message: "this desktop suggests no commands" }) : got;
     },
   };
 }

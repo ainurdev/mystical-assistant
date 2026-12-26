@@ -8,10 +8,11 @@ import { View } from "react-native";
 import { actWords, askWords, asWords, fallbackWords, flowAbout, flowName, freeWords, gitWords, isEnding, many, modeName, runWords, sayProblem, SEV, spinBlock, spinWords, stepName, stepsLeft, subjectOf, wakeWords, type Act, type Ask, type Board, type Desk, type FlowsClient, type Plan } from "../../../shared/flows/index.ts";
 import { Button, Group, Label, PickRow, type Machine } from "../sidebar";
 import { Buttons, Cares, Danger, Fact, Field, machineWords, Note, Page, Trouble, useDesk, useRead } from "./parts";
+import { SuggestPage } from "./Suggest";
 import { TaskForm, TaskPage } from "./Tasks";
 
 export type Step =
-  | { at: "start" } | { at: "steps" } | { at: "goal" }
+  | { at: "start" } | { at: "steps" } | { at: "goal" } | { at: "suggest" }
   | { at: "finding"; key: string }
   /** `step` "": the plan as a whole. */
   | { at: "plan"; step: string }
@@ -48,6 +49,7 @@ export function Pages({ client, desk, machine, chatId, board: b, steps, onSteps,
   switch (s.at) {
     case "start": return <StartForm {...form} />;
     case "goal": return <GoalForm {...form} />;
+    case "suggest": return <SuggestPage client={client} board={b} machine={machine} first={x.first} onBack={back} />;
     case "plan": return list?.plan ? <PlanForm {...form} step={s.step} plan={list.plan} /> : gone("The agent has no plan now.");
     case "steps": {
       const f = b.flow.ok ? b.flow.value.flow : null;

@@ -163,6 +163,9 @@ export function sayProblem(p: FlowProblem, desktop: string): string {
     default: return p.message;
   }
 }
+/** For a suggested command. Asking changes nothing there, so a lost answer leaves nothing to look after. */
+export const saySuggestProblem = (p: FlowProblem, desktop: string): string =>
+  p.kind === "uncertain" ? `No answer from ${desktop} that this app can read. Your words may have arrived. Nothing was started by them, and nothing is sent again by itself.` : sayProblem(p, desktop);
 /** How something ended, and whether that needs a person. */
 export function actWords(a: Act): { text: string; tone: "quiet" | "care" | "bad" } {
   const what = askWords(a.plan.ask).title;

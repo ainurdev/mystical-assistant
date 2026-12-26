@@ -84,6 +84,17 @@ session: { prompt: promptThrough(d, blocked, newKey), flow: flowThrough(d, (i) =
 1. The mode of a chat the desktop makes for a task, a part or a spin-off isn't told by any route when the project has no Claude profile. The review says so and asks for the same yes as Bypass.
 2. The text of the parts isn't on any route, only their titles. That is why building them stays on the desktop. A route with their text, and one listing every waiting part and armed task of a desktop, would open what the next table marks as desktop only.
 
+## A suggested command
+
+Work > "Ask for a command". Still no guess of the phone's: a person writes a few words for this alone, reads what goes and where, and presses. `shared/flows/suggest.ts` has the steps, `client.suggest` the one request. It uses the Work tab's own client and access, so the shell needs nothing new.
+
+- **What the desktop does** (`POST route`, `bridge/route.py` at 89bc66d1): patterns over the words. No model, no turn, no log of the words, no file written; `real_answers.py` checks the last two. It needs `admin`, as all under this tab.
+- **What goes**: `{project, text}`. Never the message box, files, the chat's id, its prompts, status or size, which the desktop's own box sends. So an answer that hangs on them (the step after a flow, inside a grill) isn't given here, and the two can differ.
+- **When**: once for each review, after that press. Typing, a pause, a paste, opening the page and the review itself send nothing. Before the words go, the desktop, access and chat are read again; a change means that they don't.
+- **What comes back** is cut to plain lines and shown. No button uses it. `auto` is ignored, and "next" isn't an answer to this.
+- **`{route: null}` has no reason**: no rule fits, the commands aren't installed, or the rules failed. The page says that nobody knows which.
+- Going back, another chat, lost access or leaving the page drops the words and any answer still out. Nothing is stored, and nothing is asked again by itself.
+
 ## What starts work, and who starts it
 
 Read at 89bc66d1. Those marked * are in `answers.json`, from the bridge's own code with one part waiting in each of two projects.
@@ -136,6 +147,7 @@ Read at 89bc66d1. Those marked * are in `answers.json`, from the bridge's own co
 | Work list: add, edit, blockers, order, state, remove, Start as Build, Fix or Design, refine | Yes |
 | Spin-offs: start, park, follow | Yes. Cloning, or picking another project or flow: no |
 | Flow settings: offered, steps, and the others in the direction that starts nothing | Yes. Presets and reset: no |
+| A suggested command | Yes, for words written for it, on a press |
 | Guessing a flow as you type, council settings, clean-up of parts, Butler's board | No, on the desktop |
 
 All of it needs full access (`admin`). The work list, plan and spin-offs also need Experimental.
@@ -165,4 +177,5 @@ In the development entry: `import { createFlowsWorld } from "../../../contract/f
 11. While a Start is under review, make the guard say no (move the chat to another agent): the press sends nothing and says why.
 12. Put "Tidy the reading list" in Plan and review a Fix with its own settings: "Start it" stays off until both switches are on. Leave the page and come back: both are off again. With `world.flows(IDS.studio).offMidStart = true`, start it: "Look at this" says that it may have run as an ordinary prompt.
 13. `world.lose("reply", (r) => r.path.endsWith("/run"))` and start one: it stays unknown, and says that a turn with these words began. With `"request"` nothing new shows. Put it away, start again, and the review warns.
-14. Unpair with a half-written task: `count` is 1 before, and nothing is left after.
+14. "Tidy the reading list" > Work > **Ask for a command**: write "Add a filter for authors", **Look before you ask**, then **Ask Studio**: `/mattpocock-skills:grill-with-docs`, and the message box is as it was. "Good morning" finds none. With `world.lose("reply", (r) => r.path.endsWith("/route"))` it says that no answer came.
+15. Unpair with a half-written task: `count` is 1 before, and nothing is left after.

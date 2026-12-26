@@ -59,6 +59,7 @@ export function ThisChat({ board: b, client, desktop, onStep, onOpenChat }: { bo
         {b.flow.ok && !live && <Note>{f ? "It has ended." : "No flow runs here. A flow takes a job through fixed steps, such as grilling the plan, building and reviewing."}</Note>}
         {!live && <View style={{ paddingTop: 8 }}><Buttons><Button grow label="Start a flow" disabled={!!start} onPress={() => onStep({ at: "start" })} /></Buttons></View>}
         {!live && !!start && <Note>{start}</Note>}
+        {claude && b.settings.ok && b.settings.value.on && <View style={{ paddingTop: 8 }}><Buttons><Button grow label="Ask for a command" onPress={() => onStep({ at: "suggest" })} /></Buttons></View>}
       </View>
 
       {set && (

@@ -154,7 +154,7 @@ BRIEF = ("id", "title", "project", "node", "agent", "permission_mode", "model", 
 READS = (f"session/brief?session={sid}", "flows", f"flow?session={sid}", f"council/{sid}", f"worklist?session={sid}", f"spinoffs?session={sid}", f"git-level?session={sid}", "experimental")
 WRITES = ("flow/step", "flow/auto", "flow/review", "flows", "tickets/approve", "tickets/decline", "tickets/build", "tickets/go", "tickets/retry", f"council/{sid}", f"sessions/{sid}/goal", f"sessions/{sid}/goal/act",
           "worklist/add", "worklist/update", "worklist/remove", "worklist/reorder", "worklist/start", "worklist/refine/send", "worklist/refine/accept", "worklist/plan/whole", "worklist/plan/ask", "worklist/plan/sooner",
-          "worklist/plan/skip", "worklist/plan/task", "spinoffs/start", "spinoffs/park", "spinoffs/follow")
+          "worklist/plan/skip", "worklist/plan/task", "spinoffs/start", "spinoffs/park", "spinoffs/follow", "route")
 for lv in ("run", "work"):
     for r in READS:
         ask(f"read {r.split('?')[0].replace(sid, '<id>')} at {lv}", "GET", r, None, lv)
@@ -181,7 +181,20 @@ ask("a step off", "POST", "flows", {"flow": "fix", "key": "step", "step": "retro
 ask("a fixed step off", "POST", "flows", {"flow": "fix", "key": "step", "step": "diagnose", "value": False})
 ask("the switch back", "POST", "flows", {"flow": "fix", "key": "next", "value": True})
 ask("a flow while they are off", "POST", "run", {"session_id": sid, "project": "/shop", "prompt": "x", "pick_once": True, "flow": "build", "by": "you"})
+ask("a command while flows are off", "POST", "route", {"project": "/shop", "text": "Add a coupon field to the basket"})
 ask("flows switched on", "POST", "flows", {"key": "on", "value": True})
+
+
+def kept():
+    """Every file the bridge has in this folder, to see that a suggestion leaves none and changes none."""
+    return {p: open(p, "rb").read() for d, _, fs in os.walk(home) for f in fs if os.path.isfile(p := os.path.join(d, f))}
+
+
+n, before = len(started), kept()
+ask("a command for something new", "POST", "route", {"project": "/shop", "text": "Add a coupon field to the basket"})
+ask("a command for a fault", "POST", "route", {"project": "/shop", "text": "The basket total is broken after a reload"})
+ask("no command for these words", "POST", "route", {"project": "/shop", "text": "Good morning, basket"})
+assert len(started) == n and kept() == before, "asking for a command did something"
 goal = f"sessions/{sid}/goal"
 ask("a goal set", "POST", goal, {"objective": "All rules have a test"})
 ask("a goal changed", "POST", goal + "/act", {"action": "edit", "objective": "All rules have two tests"})
