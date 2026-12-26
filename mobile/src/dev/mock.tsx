@@ -296,6 +296,7 @@ function Tools() {
         <PickRow first kind="switch" label="Studio doesn't answer" on={world.down.has("lan")} onPress={flip(world.down, "lan")} />
         <PickRow kind="switch" label="Studio answers, but its chats don't" on={down} onPress={act(() => { down = !down; })} />
         <PickRow kind="switch" label="In 15 seconds, another machine answers for Studio, for 30 seconds" on={false} onPress={() => { setTimeout(() => world.impostors.add(IDS.studio), 15_000); setTimeout(() => world.impostors.delete(IDS.studio), 45_000); }} />
+        <PickRow kind="switch" label="In 60 seconds, another machine answers for Studio, for 45 seconds" on={false} onPress={() => { setTimeout(() => world.impostors.add(IDS.studio), 60_000); setTimeout(() => world.impostors.delete(IDS.studio), 105_000); }} />
         <PickRow kind="switch" label="Laptop doesn't answer" on={world.down.has("tailscale")} onPress={flip(world.down, "tailscale")} />
         <PickRow kind="switch" label="Attic server doesn't answer" on={world.down.has("cloudflare")} onPress={flip(world.down, "cloudflare")} />
         <PickRow kind="switch" label="Another machine answers for Laptop" on={world.impostors.has(IDS.laptop)} onPress={flip(world.impostors, IDS.laptop)} />
@@ -348,6 +349,9 @@ function Tools() {
         <PickRow kind="switch" label="Queue a Butler update at Studio, in the reading list" on={false} onPress={act(() => { studio.queueThere(IDS.shortChat, "A helper finished", true); })} />
         {(["work", "run"] as const).map((to) => (
           <PickRow key={to} kind="switch" label={`In 30 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 30_000); }} />
+        ))}
+        {(["work", "run"] as const).map((to) => (
+          <PickRow key={to} kind="switch" label={`In 150 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 150_000); }} />
         ))}
         <PickRow kind="switch" label="In 30 seconds, take this phone off Studio's list" on={false} onPress={() => { setTimeout(() => studio.removeDevice(), 30_000); }} />
         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
