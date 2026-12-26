@@ -37,7 +37,8 @@ export function usePinsAway(boards: PinBoards): void {
   }, [boards]);
 }
 
-const Ctx = createContext<{ board: PinBoard; record: ChatRecord; ask: (a: PinAsk) => void } | null>(null);
+/** The open chat's board, and its record as it is drawn. */
+export const PinsHere = createContext<{ board: PinBoard; record: ChatRecord; ask: (a: PinAsk) => void } | null>(null);
 
 /** Round a chat's body. The rows inside find their pins through it. */
 export function ChatPins({ boards, nodeId, chatId, record, desktop, children }: { boards: PinBoards; nodeId: string; chatId: string; record: RecordOf; desktop: string; children: ReactNode }) {
@@ -45,15 +46,15 @@ export function ChatPins({ boards, nodeId, chatId, record, desktop, children }: 
   const mine = board && record?.nodeId === board.nodeId && record.chatId === board.chatId && !closedFor(record) ? record : null;
   const value = useMemo(() => (board && mine ? { board, record: mine, ask: (what: PinAsk) => setAsk({ what, on: true, board }) } : null), [board, mine]);
   return (
-    <Ctx.Provider value={value}>
+    <PinsHere.Provider value={value}>
       {children}
       {value && ask?.board === value.board && <PinSteps open={ask.on} board={value.board} ask={ask.what} desktop={desktop} onClose={() => setAsk({ ...ask, on: false })} />}
-    </Ctx.Provider>
+    </PinsHere.Provider>
   );
 }
 
 export function RowPin({ row, children }: { row: ShownRow; children: ReactNode }) {
-  const ctx = useContext(Ctx);
+  const ctx = useContext(PinsHere);
   return ctx ? <Pinned {...ctx} row={row}>{children}</Pinned> : children;
 }
 
@@ -69,7 +70,7 @@ function Pinned({ board, record, ask, row, children }: { board: PinBoard; record
   return (
     <View style={aimed ? { borderLeftWidth: 3, borderLeftColor: c.acc, paddingLeft: 8, borderRadius: theme.radius.s } : undefined}>
       {!!aimed && (
-        <View ref={box} accessible accessibilityLabel="The pinned message starts here" style={{ paddingTop: 12 }}><Txt size={13} w="600" color={c.txm}>Pinned message</Txt></View>
+        <View ref={box} accessible accessibilityLabel={`The ${now.aim?.found ? "found" : "pinned"} message starts here`} style={{ paddingTop: 12 }}><Txt size={13} w="600" color={c.txm}>{now.aim?.found ? "Found message" : "Pinned message"}</Txt></View>
       )}
       {children}
       {(pin?.ok ? known : why) && (
@@ -84,26 +85,36 @@ function Pinned({ board, record, ask, row, children }: { board: PinBoard; record
   );
 }
 
-/** For the transcript's own list: brings the message a person asked for into view. It is looked for by its name each time. */
+const STEP_MS = 80, MISSES = 5, SETTLES = 2;
+/**
+ * For the transcript's own list: brings the message a person asked for into view. It is looked for by its name at each step.
+ * Give the result to `onScrollToIndexFailed`, which the list calls inside `scrollToIndex`: rows that were never drawn have no height
+ * yet. Then go near, let them be drawn, and try again, MISSES times at most. Once there it is set right SETTLES times, since the
+ * rows round it only get their height now. A new aim, or the board's `leave`, ends it between any two steps.
+ */
 export function useAim(list: RefObject<FlatListInstance | null>, data: readonly ShownRow[]) {
-  const ctx = useContext(Ctx), now = usePins(ctx?.board ?? null), aim = now?.aim ?? null, n = aim?.n ?? 0;
+  const ctx = useContext(PinsHere), board = ctx?.board ?? null, now = usePins(board), aim = now?.aim ?? null, n = aim?.n ?? 0;
   const at = () => (aim && ctx ? data.findIndex((r) => isRowOf(ctx.record, r, aim)) : -1);
-  const tries = useRef(0), latest = useRef(at), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const latest = useRef(at), missed = useRef<{ index: number; averageItemLength: number } | null>(null);
   useEffect(() => { latest.current = at; });
   useEffect(() => {
-    tries.current = 0;
-    const index = latest.current();
-    if (index >= 0) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-    return () => clearTimeout(timer.current);
-  }, [list, n]);
-  /** `onScrollToIndexFailed`: rows that were never drawn have no height yet. Go near, let them be drawn, and try again, five times at most. */
-  return (e: { index: number; averageItemLength: number }) => {
-    if (++tries.current > 5) return;
-    list.current?.scrollToOffset({ offset: e.averageItemLength * e.index, animated: false });
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      const index = latest.current();
-      if (index >= 0) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-    }, 80);
-  };
+    if (!board || !n) return;
+    let timer: ReturnType<typeof setTimeout> | undefined, misses = 0, settles = 0;
+    const step = () => {
+      const to = board.get().aim, index = latest.current(), on = list.current;
+      if (to?.n !== n || to.at !== "going") return;
+      if (index < 0 || !on) return board.landed(n, "lost");
+      missed.current = null;
+      on.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      const e = missed.current as { index: number; averageItemLength: number } | null;
+      if (e) {
+        if (++misses > MISSES) return board.landed(n, "lost");
+        on.scrollToOffset({ offset: e.averageItemLength * e.index, animated: false });
+      } else if (++settles > SETTLES) return board.landed(n, "here");
+      timer = setTimeout(step, STEP_MS);
+    };
+    step();
+    return () => clearTimeout(timer);
+  }, [list, board, n]);
+  return (e: { index: number; averageItemLength: number }) => { missed.current = e; };
 }

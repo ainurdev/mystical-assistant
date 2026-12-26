@@ -4,6 +4,7 @@ export * from "./address.ts";
 export * from "./wire.ts";
 export * from "./rights.ts";
 export * from "./received.ts";
+export { continuedBy, continuedName, mayBePrompt } from "./copies.ts";
 export * from "./client.ts";
 export * from "./attach.ts";
 export * from "./controls.ts";

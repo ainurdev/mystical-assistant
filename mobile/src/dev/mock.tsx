@@ -34,6 +34,7 @@ import { addBoards, TASK_DESIGNS, withBoards } from "../../../contract/designBoa
 import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
 import { addGallery } from "../../../contract/gallery/mock.ts";
 import { samplePng } from "../../../contract/gallery/samples.ts";
+import { addHookWarning, hasHookWarning, HOOK_TITLE } from "../../../contract/mock/hookWarning.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addNextSteps, rawStep } from "../../../contract/nextSteps/mock.ts";
 import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
@@ -356,6 +357,8 @@ function Tools() {
         {lose("Lose the reply to the next notices marked read", /api\/notices$/)}
         <PickRow kind="switch" label="Someone reads Studio's bell" on={false} onPress={act(() => bell.mark(null))} />
         <PickRow kind="switch" label="In 10 seconds, someone reads Studio's bell" on={false} onPress={() => { setTimeout(() => bell.mark(null), 10_000); }} />
+        <PickRow kind="switch" label="An editor at Studio was just active in 'Fix the wind arrow'" on={studio.native.has(IDS.editorChat)} onPress={act(() => { if (!studio.native.delete(IDS.editorChat)) studio.native.set(IDS.editorChat, "live"); })} />
+        <PickRow kind="switch" label="In 15 seconds, an editor at Studio works in 'Fix the wind arrow'" on={false} onPress={() => { setTimeout(() => studio.native.set(IDS.editorChat, "working"), 15_000); }} />
         <PickRow kind="switch" label="In 10 seconds, a new notice comes at Studio" on={false} onPress={() => { setTimeout(() => bell.add("done", IDS.editorChat), 10_000); }} />
         <PickRow kind="switch" label="In 15 seconds, the chat of the job 'Show the stock on the product page' is another job's" on={false} onPress={() => { setTimeout(() => jobs.refile(JOBS.sent, { request: "another" }), 15_000); }} />
         <PickRow kind="switch" label="A Rivendell project links the shop" on={tasks.boards["sample/shop"] === shopBoard} onPress={act(() => { tasks.boards["sample/shop"] = tasks.boards["sample/shop"] === shopBoard ? { projects: [], tasks: [] } : shopBoard; })} />
@@ -412,6 +415,11 @@ function Tools() {
       <Txt size={13} color={c.txm} testID="mock-pictures">{`Pictures asked for: ${gallery.asked.length}`}</Txt>
       <Label>Writes that left this phone</Label>
       <Txt size={13} color={c.txm} testID="mock-writes">{sends.length ? sends.join("\n") : "None"}</Txt>
+      {/* Below all that the smoke test scrolls to, so nothing it looks for moves down. */}
+      <Label>A turn without Mystical's hooks</Label>
+      <Group>
+        <PickRow first kind="switch" label={`Studio lists '${HOOK_TITLE}'`} on={hasHookWarning(studio)} onPress={act(() => addHookWarning(studio, Date.now() / 1000))} />
+      </Group>
     </>
   );
 }

@@ -2,11 +2,11 @@
    Used on a page of its own and inside the archived chats. */
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { View } from "react-native";
-import { badTitle, cleanTitle, tagLabel, TITLE_MAX, type ChatAction, type ChatReview, type ManagedChat, type ManageOutcome, type ManageProblem } from "../../../shared/chatManagement/index.ts";
+import { badTitle, cleanTitle, jobNamed, tagLabel, TITLE_MAX, type ChatAction, type ChatReview, type ManagedChat, type ManageOutcome, type ManageProblem } from "../../../shared/chatManagement/index.ts";
 import { Field, Note, useAct } from "../projects/parts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import type { Management } from "./manage";
-import { Fact, Go, Page, Trouble, useAsked, useAway } from "./parts";
+import { Fact, Go, Page, Trouble, useAsked, useAway, useHere } from "./parts";
 
 export interface ChatHooks {
   /** That desktop's lists changed, or may have: read them again. Called once for each change that was sent. */
@@ -27,12 +27,13 @@ export interface ChatStepsProps extends ChatHooks {
   onCopyMove?: () => void;
 }
 
-type Step = { k: "menu" } | { k: "rename" } | { k: "review"; review: ChatReview } | { k: "stopped"; problem: ManageProblem; action: ChatAction } | { k: "after"; review: ChatReview; outcome: ManageOutcome };
+type Step = { k: "menu" } | { k: "rename"; /** The field began empty, as for a job. */ job: boolean } | { k: "review"; review: ChatReview } | { k: "stopped"; problem: ManageProblem; action: ChatAction } | { k: "after"; review: ChatReview; outcome: ManageOutcome };
 
 const verb = (a: ChatAction): string => (a.do === "rename" ? "Rename" : a.do === "restore" ? "Reopen" : a.as === "done" ? "Archive as done" : "Archive as abandoned");
 const TITLES = { menu: "Manage chat", rename: "Rename chat", stopped: "Not changed", after: "Manage chat" } as const;
 
-export function ChatSteps({ open, manage, nodeId, chatId, desktop, onBack, onClose, onChanged, onArchived, onOpen, onCopyMove }: ChatStepsProps) {
+export function ChatSteps({ open, manage, nodeId, chatId, desktop, onChanged, ...on_ }: ChatStepsProps) {
+  const here = useHere(), onClose = here(on_.onClose), onBack = on_.onBack && here(on_.onBack), onArchived = on_.onArchived && here(on_.onArchived), onOpen = on_.onOpen && here(on_.onOpen), onCopyMove = on_.onCopyMove && here(on_.onCopyMove);
   const at = `${nodeId}/${chatId}`, chats = manage.at(nodeId), { stars } = manage;
   const now = useAsked(at, () => chats.look(chatId)), act = useAct();
   const [step, setStep] = useState<Step>({ k: "menu" }), [name, setName] = useState(""), [note, setNote] = useState<string | null>(null), [sent, setSent] = useState(false);
@@ -62,12 +63,14 @@ export function ChatSteps({ open, manage, nodeId, chatId, desktop, onBack, onClo
   else if (now.problem) body = <Trouble problem={now.problem} desktop={on} onAgain={now.again} />;
   else if (!chat) body = <Note say>{`Asking ${desktop}…`}</Note>;
   else if (step.k === "rename") {
-    const why = badTitle(name), same = cleanTitle(name) === chat.title, left = TITLE_MAX - [...cleanTitle(name)].length;
+    // A chat that turns out to be a job's meanwhile has no field with its own title in it either.
+    const typed = chat.job && !step.job ? "" : name, why = badTitle(typed), same = cleanTitle(typed) === chat.title, left = TITLE_MAX - [...cleanTitle(typed)].length;
     body = (
       <>
-        <Field label="Name" value={name} onChange={setName} disabled={act.busy} />
-        <Note say={!!name && !!why} tone={name && why ? "bad" : "quiet"}>{name && why ? why : same ? "This is its name now." : `${left} characters left.`}</Note>
-        <Buttons no="Cancel" yes={act.busy ? "Checking…" : "Review"} busy={act.busy} disabled={!!why || same} onNo={menu} onYes={() => look({ do: "rename", title: name })} />
+        {chat.job && <Note>{`${jobNamed(chat, on)} Type a new name to replace it there. Nothing changes before you have looked at it and said yes, and this phone goes on calling the chat “${chat.name}”.`}</Note>}
+        <Field label={chat.job ? `New name on ${on}` : "Name"} value={typed} onChange={(s) => { setName(s); setStep({ k: "rename", job: chat.job }); }} disabled={act.busy} />
+        <Note say={!!typed && !!why} tone={typed && why ? "bad" : "quiet"}>{typed && why ? why : same ? "This is its name now." : `${left} characters left.`}</Note>
+        <Buttons no="Cancel" yes={act.busy ? "Checking…" : "Review"} busy={act.busy} disabled={!!why || same} onNo={menu} onYes={() => look({ do: "rename", title: typed })} />
       </>
     );
   } else {
@@ -76,20 +79,21 @@ export function ChatSteps({ open, manage, nodeId, chatId, desktop, onBack, onClo
       <>
         <Label>This chat</Label>
         <Group>
-          <Fact first name="Name">{chat.title}</Fact>
+          <Fact first name="Name">{chat.name}</Fact>
           <Fact name="Project">{chat.projectName}</Fact>
           <Fact name="Where it shows">{chat.hidden ? `Archived: ${tagLabel(chat.tag)}` : `In the lists of ${on}`}</Fact>
         </Group>
+        {chat.job && <Note>{jobNamed(chat, on)}</Note>}
         <Label>Only on this phone</Label>
         <Group>
           <PickRow first kind="switch" label="Star" sub="Puts it first in your lists here. The desktop doesn't get this star, nor this phone the desktop's." on={starred}
-            onPress={() => { setNote(null); void stars.set({ nodeId, chatId }, !starred).then((ok) => { if (!ok) setNote("This phone couldn't save the star."); }); }} />
+            onPress={here(() => { setNote(null); void stars.set({ nodeId, chatId }, !starred).then((ok) => { if (!ok) setNote("This phone couldn't save the star."); }); })} />
         </Group>
         {!!note && <Note say tone="bad">{note}</Note>}
         <Label>{`On ${on}`}</Label>
         {can ? (
           <Group>
-            <Go first label="Rename" disabled={act.busy} onPress={() => { setName(chat.title); setStep({ k: "rename" }); }} />
+            <Go first label="Rename" disabled={act.busy} onPress={() => { setName(chat.job ? "" : chat.title); setStep({ k: "rename", job: chat.job }); }} />
             {chat.hidden
               ? <Go label="Reopen" sub="Puts it back in the lists. Starts nothing." disabled={act.busy} onPress={() => look({ do: "restore" })} />
               : <>
@@ -126,11 +130,12 @@ function Look({ review, busy, onYes, onNo }: { review: ChatReview; busy: boolean
       <Group>
         <Fact first name="Desktop">{desktop}</Fact>
         <Fact name="Project">{chat.projectName}</Fact>
-        <Fact name={action.do === "rename" ? "Name now" : "Chat"}>{`${chat.title}\nid …${chat.chatId.slice(-6)}`}</Fact>
-        {action.do === "rename" && <Fact name="New name">{action.title}</Fact>}
+        <Fact name={action.do !== "rename" ? "Chat" : chat.job ? "Its name on this phone" : "Name now"}>{`${chat.name}\nid …${chat.chatId.slice(-6)}`}</Fact>
+        {action.do === "rename" && <Fact name={chat.job ? `New name on ${desktop}` : "New name"}>{action.title}</Fact>}
         <Fact name="Reaches">{scope}</Fact>
       </Group>
       <Label>Good to know</Label>
+      {chat.job && <Note>{`${jobNamed(chat, desktop)}${action.do === "rename" ? " The new name takes its place there. On this phone the chat keeps this one." : ""}`}</Note>}
       {notes.map((n) => <Note key={n}>{n}</Note>)}
       <Buttons no="Cancel" yes={busy ? `Asking ${desktop}…` : verb(action)} busy={busy} onNo={onNo} onYes={onYes} />
     </>
@@ -143,7 +148,7 @@ function After({ review, outcome, busy, onAgain, onReopen, onOpen, onClose }: { 
     return (
       <View style={{ gap: 8, paddingTop: 12, alignItems: "flex-start" }}>
         <Note say tone="care">{`${desktop}'s answer was lost, so it isn't known whether this was done. It was not sent again.`}</Note>
-        <Note>{outcome.seen ? `When this phone looked just now, the chat was still called “${outcome.seen.title}” and was ${outcome.seen.hidden ? "archived" : "in the lists"}. The change may still arrive.` : "The chat couldn't be read either."}</Note>
+        <Note>{outcome.seen ? `When this phone looked just now, the chat ${outcome.seen.job ? `“${outcome.seen.name}” ${outcome.seen.title === review.chat.title ? "still had its old name there" : "had another name there than before"}` : `was still called “${outcome.seen.name}”`} and was ${outcome.seen.hidden ? "archived" : "in the lists"}. The change may still arrive.` : "The chat couldn't be read either."}</Note>
         <Button label="Look at the chat again" onPress={onAgain} />
       </View>
     );
@@ -152,10 +157,10 @@ function After({ review, outcome, busy, onAgain, onReopen, onOpen, onClose }: { 
   return (
     <View style={{ gap: 8, paddingTop: 16, alignItems: "flex-start" }}>
       <Txt size={17} w="700" lead={1.4} color={c.txb} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-        {action.do === "rename" ? `It is called “${action.title}” now.` : action.do === "hide" ? `Archived on ${desktop}.` : `Back in the lists of ${desktop}.`}
+        {action.do === "rename" ? chat.job ? `${desktop} calls it “${action.title}” now. This phone goes on calling it “${chat.name}”.` : `It is called “${action.title}” now.` : action.do === "hide" ? `Archived on ${desktop}.` : `Back in the lists of ${desktop}.`}
       </Txt>
       {read && <Note>The answer was lost, but the chat shows the change.</Note>}
-      {action.do === "rename" && chat.title !== action.title && <Note tone="care">{`Somebody named it “${chat.title}” right after.`}</Note>}
+      {action.do === "rename" && chat.title !== action.title && <Note tone="care">{chat.job ? `Somebody gave it another name on ${desktop} right after.` : `Somebody named it “${chat.name}” right after.`}</Note>}
       {action.do !== "rename" && chat.hidden !== (action.do === "hide") && <Note tone="care">Somebody changed that again right after.</Note>}
       {startedMeanwhile && <Note say tone="care">A turn started in this chat just as it was archived. It goes on out of sight. Reopen the chat to follow it.</Note>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 6 }}>

@@ -93,6 +93,17 @@ PinnedMessages(p: PinnedMessagesProps);          // under SessionDetail, as its 
   length and order, as `withoutFailures` (#104) and `withoutRunDetails` (#102) do. Never give `record()` filtered events: the proof needs the errors. A row whose words a filter changed no longer says its event, so it gets no pin.
 - With #102, opening stays with `chatAt` and `safeHit`: keep their `withheld` and `opens`. `HostedRun` in place of a chat is still to be wired as its README says; until then `withholdReceived` empties it. Pins are read only in a chat that is open already.
 
+## From a search hit to its message (SES-15)
+
+A hit opens a preview of its message. "Show it in the chat" there goes to the message's own row, from the search in a chat and from the one over
+all chats. It uses the pins' rules for which row a message is, their mark and their scroll (`jump.ts`, `FoundJump.tsx`), and writes nothing.
+
+- Refused, with the reason said: another desktop, chat or project; a turn made in an editor; words not proven to be an answer; a row that no longer says what the preview showed.
+- Older turns are read with `ChatSession.loadOlder`, `JUMP_PAGES` for one press. Then a person chooses to read on. A page that
+  comes after access is gone is dropped, not drawn.
+- A touch in the chat, a letter in the draft, a panel or page over it, the background, leaving the chat or less access ends it, and nothing scrolls later.
+- `contract/navigation/jump.check.ts` holds this in the app with a pretend list. Whether a phone's screen really gets there needs an emulator.
+
 ## Mock and release
 
 `withPins(specs)` and `addPins(world)` go in `mobile/src/dev/mock.tsx` only. The patches add `"withPins"` and `"Pins of every kind"` to `MOCK` in

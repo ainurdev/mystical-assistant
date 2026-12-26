@@ -4,7 +4,7 @@ import { TextInput, View } from "react-native";
 import { controlRights, messageKey, type ControlProblem, type MessageRef } from "../../../shared/node/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
 import { safeHit, type SafeHit } from "../../../shared/deviceRuns/index.ts";
-import { provenHit } from "../../../shared/turnOutcomes/index.ts";
+import { provenHit, WITHHELD } from "../../../shared/turnOutcomes/index.ts";
 import { Button, Group, Tap, Txt, useLook } from "../sidebar";
 import { Note, Sheet } from "./parts";
 import type { PhoneControls } from "./phone.ts";
@@ -19,13 +19,17 @@ function Marked({ text, words, size = 14 }: { text: string; words: string; size?
   return <Txt size={size} lead={1.45} color={c.tx}>{marked(text, words).map((p, i) => (p.on ? <Txt key={i} size={size} lead={1.45} w="700" color={c.txb} style={{ backgroundColor: c.sel }}>{p.text}</Txt> : p.text))}</Txt>;
 }
 
+/** Takes a person to a found message's place in its chat. `said`: its words as they were shown, so that a changed one is refused. */
+export type ShowMessage = (m: MessageRef, said: string) => void;
+
 /** The message with its turn round it, read from the desktop. */
 export function MessageView({ controls, message, words, desktop, onShow }: {
-  controls: PhoneControls; message: MessageRef; words: string; desktop: string; onShow?: (m: MessageRef) => void;
+  controls: PhoneControls; message: MessageRef; words: string; desktop: string; onShow?: ShowMessage;
 }) {
   const { c, theme } = useLook();
   const key = messageKey(message);
-  const [got, setGot] = useState<{ of: string; found?: Found; why?: string } | null>(null), [again, setAgain] = useState(0);
+  const [got, setGot] = useState<{ of: string; found?: Found; why?: string } | null>(null), [again, setAgain] = useState(0), there = useRef(false);
+  useEffect(() => { there.current = true; return () => { there.current = false; }; }, [key]);
   useEffect(() => {
     let on = true;
     void readMessage(controls.app.desktop(message.nodeId), message).then((r) => {
@@ -38,6 +42,7 @@ export function MessageView({ controls, message, words, desktop, onShow }: {
   if (!now) return <Txt color={c.txd} style={{ paddingVertical: 14 }}>{`Reading it from ${desktop}…`}</Txt>;
   if (!now.found) return <Note tone="warn" action={<View style={{ flexDirection: "row" }}><Button label="Read again" onPress={() => { setGot(null); setAgain(again + 1); }} /></View>}>{now.why ?? ""}</Note>;
   const { prompt, byMystical, promptHit, parts } = now.found;
+  const said = promptHit ? prompt : parts.find((p) => p.hit)?.text;
   const block = (k: string, who: string, text: string, hit: boolean) => (
     <View key={k} testID={hit ? "found-message" : undefined} style={{ gap: 4, marginTop: 10, padding: 12, borderWidth: hit ? 2 : 1, borderColor: hit ? c.acc : c.line, borderRadius: theme.radius.m, backgroundColor: c.panel }}>
       <Txt size={12.5} color={hit ? c.acc : c.txd}>{who}</Txt>
@@ -46,7 +51,7 @@ export function MessageView({ controls, message, words, desktop, onShow }: {
   );
   return (
     <View>
-      {onShow && <View style={{ flexDirection: "row", paddingTop: 4 }}><Button primary label="Show it in the chat" onPress={() => onShow(message)} /></View>}
+      {onShow && said && said !== WITHHELD && <View style={{ flexDirection: "row", paddingTop: 4 }}><Button primary label="Show it in the chat" onPress={() => { if (there.current) onShow(message, said); }} /></View>}
       {block("prompt", byMystical ? "Mystical sent" : "You asked", prompt, promptHit)}
       {parts.map((p) => (
         <View key={p.key}>
@@ -60,7 +65,7 @@ export function MessageView({ controls, message, words, desktop, onShow }: {
 
 /** A message opened from the sidebar's search: `ChatContext.ref.target`, over its chat. */
 export function MessageSheet({ controls, message, words, desktop, onClose, onShow }: {
-  controls: PhoneControls; message: MessageRef | null; words: string; desktop: string; onClose: () => void; onShow?: (m: MessageRef) => void;
+  controls: PhoneControls; message: MessageRef | null; words: string; desktop: string; onClose: () => void; onShow?: ShowMessage;
 }) {
   const [last, setLast] = useState(message);
   if (message && message !== last) setLast(message);
@@ -69,7 +74,7 @@ export function MessageSheet({ controls, message, words, desktop, onClose, onSho
 
 type State = { of: string; hits: SafeHit[] } | { of: string; problem: ControlProblem } | null;
 
-export function FindInChat({ controls, now, desktop, onShow }: { controls: PhoneControls; now: Snapshot; desktop: string; onShow?: (m: MessageRef) => void }) {
+export function FindInChat({ controls, now, desktop, onShow }: { controls: PhoneControls; now: Snapshot; desktop: string; onShow?: ShowMessage }) {
   const { c, theme, face } = useLook();
   const [words, setWords] = useState(""), [state, setState] = useState<State>(null), [open, setOpen] = useState<MessageRef | null>(null);
   const shown = useRef(now);

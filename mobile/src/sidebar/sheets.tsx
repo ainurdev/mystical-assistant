@@ -5,7 +5,7 @@ import { Animated, Easing, KeyboardAvoidingView, Pressable, ScrollView, View, ty
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGlow } from "../themeEffects/glow";
 import { useLook } from "./look";
-import { countsIn, scopeOf, workspacesOf } from "./model";
+import { asksIn, countsIn, scopeOf, workspacesOf } from "./model";
 import { Icon, IconButton, MachineDot, Tap, Txt, WorkspaceAvatar } from "./parts";
 import type { SidebarData, SidebarPrefs } from "./types";
 
@@ -148,7 +148,7 @@ export function WorkspacePicker({ data, prefs, onPrefs, onDone }: { data: Sideba
           </View>
           <Group radio label={`Workspaces on ${m.name}`}>
             {workspacesOf(m).map((w, i) => {
-              const on = scope.machine === m.id && scope.workspace === w.id, n = countsIn(data, { machine: m.id, workspace: w.id });
+              const on = scope.machine === m.id && scope.workspace === w.id, there = { machine: m.id, workspace: w.id }, n = { ...countsIn(data, there), ask: asksIn(data, there) };
               const size = data.projects.filter((p) => p.machine === m.id && p.workspace === w.id).length;
               const sub = `${size} ${size === 1 ? "project" : "projects"}`;
               return (

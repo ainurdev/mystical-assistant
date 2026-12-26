@@ -50,6 +50,27 @@ Each cell is in `answers.json` ("what it did: …", "what reading told the sende
 - **A teammate's words** are plain text under their name. No link, picture, Markdown or button comes from them. Hidden and direction-changing characters are taken out. Folders, download addresses and avatars are dropped when the answer is read. What tools printed and thoughts are counted, not shown.
 - **The sender isn't told** that a copy was read here: the desktop's OPENED mark is a write, so it isn't made. The share stays under "For you".
 - **Same names.** Two ids with one name get as much of the id's end as tells them apart, people and desktops alike. That doesn't prove who they are. Where the desktop gives a name and no id (what is coming in, a review's earlier chat), it says that which one isn't said.
+- **A job's own title isn't shown.** `team.pack_session` sends the title the chat has there, cut and with known secrets blanked, and every prompt in full. For a Rivendell job's chat that title can be the prompt's first words. The page then shows the name the lists use, and says that another title goes and where to read it.
+- **What you sent goes by a safe name** (`nameSent`). A job's chat can be shared: `team.refusal` stops only received chats and device runs, and the desktop's Team tab offers the open chat, whatever made it. A sent row doesn't say whether it was a job's:
+
+  | Row | What names its chat | Shown |
+  | --- | --- | --- |
+  | A chat that went | `meta.thread`: the first 16 digits of `sha256("team-thread:" + chat id)`, or a teammate's thread if it was continued from a share | An ordinary chat of that desktop's list: the title it went under. A job there: the lists' name for it. Else "A chat in" its project |
+  | A chat that waits or failed | nothing (`team._queued` leaves `meta` empty) | "A chat", with the person, the time, the state and your note |
+  | A picture | nothing. It goes under its chat's title | its file's name |
+  | A file | its own name | that name |
+
+  Rows that would read alike get the end of the share's id. A branch isn't said where the title isn't: `continue_plan` can make one from a title. Not told apart, so without a title: chats that are archived, deleted, hidden, continued from a share, or sent from another desktop.
+- **What came back goes by a safe name too** (`nameGot`): in the list, on its page, over its copy and in "You have it on". The title a teammate's desktop gives it is the one it went under, or made from it, and `adopt` gives that same title to the chat that CONTINUE HERE makes. From the second time on it comes as an "update".
+  - One of yours: the desktop says "back", or its thread is one in "You sent", of another row that came back, or of a listed chat, or the chat it names as yours began the thread.
+  - A job there: the lists' name for it. The title that came is shown only when the desktop's own record names, by id, the chat that began the thread, and that is an ordinary one in its list. The thread alone, which is the sender's word, isn't enough. Else "A chat of yours in" its project.
+  - What is still coming in has no title at all: `receiving()` gives an id, a title, a sender's name, a stage and a percentage, and no kind, thread or time. It says "A share on its way". On the desktop the row goes when the transfer ends or fails, or with a restart; each wait on the network ends after 60 s, but the whole has no limit. On the phone it stays until the list is read again, which then names it.
+  - A received picture or file goes by its file's name, whatever title it came under: the dashboard fills in the chat's title and "· screenshot" for a picture.
+  - Its branch isn't said where its title isn't. Its text is read as before.
+- **Not covered, for want of anything that tells:**
+  - a second or later update to a chat you continued there, when the chat that began it isn't listed and no list read since the pairing had its thread as sent or back. It nearly always is a teammate's, so it keeps its title: the owner's choice of 2026-12-26. A first version can't be one: the desktop would have said "back" (`_relation`). Nor can one without `yours`: a chat that was sent isn't deleted there, only archived, so the desktop would name it (`_yours`);
+  - a chat sent from another desktop that comes back to this one, unless this one's "You sent" has its thread;
+  - the received copy itself is a chat there, called by the first 60 characters of that title (`_materialize`), and so is the chat that CONTINUE HERE makes (`adopt`). Outside this page `shared/node/copies.ts` names both, for the sidebar, their pages and the archived list. A copy's row has the share's thread, so one that goes back to a job this desktop lists is "<job>, sent back by …" with the end of its id. If nothing known here began it, its title stands, unless it opens with "You are ": then its name isn't shown. A continued chat's row names no share (origin `dashboard`, no `team`, `job` null), but its turns are the copy's with the times they began (`store.copy_turns`): `asked` is before `created`, and is exactly the copy's `asked`. A duplicate of any chat has such times too, so they prove no origin: if that copy goes back to a job, or nothing tells to what and the title opens like a prompt, the chat is "Chat with copied messages, name not shown" with the end of its id, and no job is named. That is worked out anew with each list, also after a new pairing. Only the shares, when a person reads them, say by the chat's id that it goes on with a job, and they overrule the times. Once it has a prompt of its own, its page still tells of the older messages. Only the shares tell a chat made with NEW SESSION FROM IT (no turns, the same title), one whose copy is gone from the desktop, and one whose copy a newer version replaced: until then, or if the shares don't name it, its own title stands. Its branch goes with its title in the lists; the pages about Git, files and worktrees say the real one.
 - **A review is a count.** It proves nothing about the contents, and it doesn't count: helpers' share of the turns, what is left out to fit, turns past 500, pictures over 5 MB, and texts blanked in the earlier chat.
 - **Nothing stored or logged.**
 
@@ -63,6 +84,7 @@ As in `mobile/src/shell/App.tsx`:
 - **`shares.sync(machines, gate)`** on each change of the lists. `gate` gives the level, null when it isn't known, or `"ended"` once
   the desktop refused this phone or another machine answered for it: then all goes, and nothing is asked until the desktop itself
   lets this phone in again. Silence doesn't change that.
+- **`shares.sync(machines, gate, chats)`**, wired in `App.tsx`. `chats` is `desktops.data().chats`, which the app has already; nothing more is asked. Without it no sent or returned chat shows its title, jobs and ordinary ones alike.
 - **`shares.allow(id, null)`** with an unpairing or a new pairing.
 - The page is in `over`, a row for each desktop is in Settings, and "What sharing would include" is in a chat's Session tab.
 - The mock has four switches, and its marks are in `check-production.mjs`.
@@ -71,6 +93,7 @@ As in `mobile/src/shell/App.tsx`:
 
 ```sh
 node --test contract/teamShares/teamShares.check.ts            # Node 24, or 22 with type stripping
+node --import ./shared/themes/extless.mjs --test contract/teamShares/sentNames.check.ts   # needs mobile/node_modules
 tsc -p contract/teamShares/tsconfig.json
 python3 -B contract/teamShares/real_answers.py <a checkout at 89bc66d1>      # --write to renew the record
 ```
@@ -89,7 +112,7 @@ None of this ran on a device. With the mock, on Studio:
 7. "In 15 seconds, lower Studio to Work" with the chat open: the text goes.
 8. "Studio can't ask Rivendell", "Rivendell isn't set up on Studio" and "Studio doesn't answer", each followed by **Read again**. Take the phone off Studio's list: nothing of it stays.
 9. The chat "Tidy the reading list", Session tab, **What sharing would include**, **Count what would go**. A received chat has no such row.
-10. **You sent**: the waiting one says that its content can still change, the failed one why it failed.
+10. **You sent**: the waiting one says that its content can still change, the failed one why it failed. Neither has a title. "You are an invented reviewer…" is nowhere: its row is "Show the stock on the product page", and "Tidy the reading list" is back on the one that was opened. "Labels for the shelf" is in no list, so it stays "A chat". The picture is "basket.png". **For you** has two that came back: "Tidy the reading list" and "Show the stock on the product page". "Coming in" has two shares on their way and no titles. The received pictures are "curve.png" and "totals.png". Look at the page of each, its copy's title and what TalkBack reads.
 11. TalkBack reads the title first on each page, "Careful" before each warning, and each result when it comes. 200% text, 320 wide, a dark and a light theme.
 12. `npm run check:production`: "MockShares" and "Kiln door, second firing" are in the development build and in no release.
 

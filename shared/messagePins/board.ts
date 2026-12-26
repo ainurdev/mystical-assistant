@@ -52,8 +52,9 @@ export interface PinsNow {
   problem: PinProblem | null;
   /** A change whose answer was lost, until the pins show it or a person looks at it again. */
   doubt: { key: string; pinned: boolean } | null;
-  /** The message a person asked to see, by its own name: a row's key can come to mean another one. `n` is new for each time. */
-  aim: { turn: string; seq: number | null; n: number } | null;
+  /** The message a person asked to see, by its own name: a row's key can come to mean another one. `n` is new for each time.
+   *  `found`: a search led to it, and no pin. `at`: left is when the person took the scroll meanwhile, lost when no try got there. */
+  aim: { turn: string; seq: number | null; n: number; found: boolean; at: "going" | "here" | "left" | "lost" } | null;
 }
 export interface PinBoard {
   readonly nodeId: string; readonly chatId: string;
@@ -67,7 +68,11 @@ export interface PinBoard {
   review(what: { row: ShownRow; ref: PinRef; pinned: boolean } | { pin: Pin; pinned: false }): Promise<PinResult<PinReview>>;
   /** A review is good for one call. */
   confirm(review: PinReview, sure: { confirmed: true }): Promise<PinResult<PinOutcome>>;
-  aim(message: Pick<PinRef, "turn" | "seq"> | null): void;
+  aim(message: (Pick<PinRef, "turn" | "seq"> & { found?: boolean }) | null): void;
+  /** What the transcript made of aim `n`. */
+  landed(n: number, at: "here" | "lost"): void;
+  /** Nothing scrolls to the aim any more. One that is there stays marked. */
+  leave(): void;
   /** The app left the screen: reviews from before are stale, and what comes back isn't drawn. */
   suspend(): void;
   /** The pairing ended. */
@@ -117,7 +122,7 @@ interface Found { target: Target; turn: number; turns: number; at: number | null
 export function createPinBoard({ link, desktop, chatId }: { link: NodeLink; desktop: DesktopClient; chatId: string }): PinBoard {
   const { nodeId } = desktop, listeners = new Set<() => void>(), kept = new WeakMap<PinReview, { era: number; target: Target; mark: string }>();
   const NONE: PinsNow = { state: "none", pins: [], more: 0, problem: null, doubt: null, aim: null };
-  let now = NONE, record: ChatRecord | null = null, era = 0, reads = 0, busy = false, closed = false;
+  let now = NONE, record: ChatRecord | null = null, era = 0, reads = 0, aims = 0, busy = false, closed = false;
   const set = (next: Partial<PinsNow>) => { now = { ...now, ...next }; for (const l of [...listeners]) l(); };
   const shut = (): Closed | null => (closed || !record ? "unread" : closedFor(record));
   /** Nothing of the chat's pins stays, and no answer on its way counts. */
@@ -293,7 +298,9 @@ export function createPinBoard({ link, desktop, chatId }: { link: NodeLink; desk
       else set({ state: "old", problem: pins.problem });
       return { ok: true, value: !lost ? { state: "done", read: false } : pins.ok && pins.value.some((p) => keyOf(p) === keyOf(review.ref)) === review.pinned ? { state: "done", read: true } : { state: "unsure" } };
     }),
-    aim(m) { set({ aim: m === null ? null : { turn: m.turn, seq: m.seq, n: (now.aim?.n ?? 0) + 1 } }); },
+    aim(m) { set({ aim: m === null ? null : { turn: m.turn, seq: m.seq, n: ++aims, found: m.found === true, at: "going" } }); },
+    landed(n, at) { if (now.aim?.n === n && now.aim.at === "going") set({ aim: { ...now.aim, at } }); },
+    leave() { if (now.aim?.at === "going") set({ aim: { ...now.aim, at: "left" } }); },
     suspend() { era++; reads++; if (now.state !== "none" || now.aim) set({ state: now.state === "none" || (now.state === "reading" && !now.pins.length) ? "none" : "old", aim: null }); },
     close() { drop(null); closed = true; record = null; listeners.clear(); },
   };

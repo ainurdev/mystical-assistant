@@ -28,7 +28,7 @@ export interface BoardPlace {
   onBrowser?: (chatId: string) => void;
   onOpenChat?: (chatId: string) => void;
 }
-export interface OpenBoard { chatId: string; /** The chat's title, for the steps at the desktop. */ chat: string; board: string; title: string }
+export interface OpenBoard { chatId: string; /** The chat's title, for the steps at the desktop. */ chat: string; /** Said there in place of its title. */ spot?: string; board: string; title: string }
 
 type Step = { k: "view" } | { k: "pages" } | { k: "versions" } | { k: "write" } | { k: "comments" } | { k: "send" };
 interface Draft { id: string; page: string; version: number | null; hash: string | null; at: El | null; text: string; was?: Comment }
@@ -75,7 +75,7 @@ function Board({ desk, open, place, onClose, onBack }: { desk: BoardDesk; open: 
   }, [v.busy, v.review, desk, at.k, picking, trail.length, onClose]);
   useEffect(() => { onBack({ go: back }); }, [back, onBack]);
 
-  const steps = (page?: string) => desktopSteps(name, open.chat, v.board?.title ?? open.title, page);
+  const steps = (page?: string) => desktopSteps(name, open.chat, v.board?.title ?? open.title, page, open.spot);
   const problem = said && <Note say tone="bad">{sayBoardProblem(said, name)}</Note>;
 
   if (!v.board) {

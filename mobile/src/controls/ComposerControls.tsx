@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import type { ModelAsk, ModelHandoff } from "../../../shared/actionPalette/index.ts";
-import { controlRights, type MessageRef } from "../../../shared/node/index.ts";
+import { controlRights } from "../../../shared/node/index.ts";
 import { sayMode, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import type { ChatExtras } from "../sessions";
 import { Icon, Tap, Txt, useLook } from "../sidebar";
@@ -13,6 +13,7 @@ import { shownRun } from "./mode.ts";
 import type { PhoneControls } from "./phone.ts";
 import { waitingIn, type Queue } from "./queue.ts";
 import { QueueSheet } from "./QueueSheet";
+import type { ShowMessage } from "./Find";
 import { modelName, RunSheet, type ReviewAgent } from "./RunSheet";
 import { elsewhere, plural } from "./words.ts";
 
@@ -67,7 +68,7 @@ function QueueLine({ queue, now, desktop, mode, controls, onReviewStop }: { queu
 const NO_HANDOFF: Pick<ModelHandoff, "get" | "subscribe"> = { get: () => null, subscribe: () => () => {} };
 
 export function ComposerControls({ controls, now, session, machineName, onShowMessage, onReviewAgent, onReviewStop, onPaste, handoff }: {
-  onPaste?: (now: Snapshot) => void; controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop;
+  onPaste?: (now: Snapshot) => void; controls: PhoneControls; now: Snapshot; session: ChatSession; machineName?: string; onShowMessage?: ShowMessage; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop;
   /** From the palette: opens the Model step of exactly this chat, and picks nothing. */
   handoff?: ModelHandoff;
 }) {
@@ -136,7 +137,7 @@ export function ComposerControls({ controls, now, session, machineName, onShowMe
 }
 
 /** ChatBody's `extras`. Keep the result: a new one each time draws the composer anew. */
-export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: (m: MessageRef) => void; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop; /** Pastes the clipboard's picture into this chat. */ onPaste?: (now: Snapshot) => void; handoff?: ModelHandoff } = {}): ChatExtras {
+export function chatExtras(controls: PhoneControls, o: { machineName?: string; onShowMessage?: ShowMessage; onReviewAgent?: ReviewAgent; onReviewStop?: ReviewStop; /** Pastes the clipboard's picture into this chat. */ onPaste?: (now: Snapshot) => void; handoff?: ModelHandoff } = {}): ChatExtras {
   return {
     options: (now, session) => <ComposerControls controls={controls} now={now} session={session} {...o} />,
     queue: controls.put,

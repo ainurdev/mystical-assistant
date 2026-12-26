@@ -18,6 +18,10 @@ interface Someone { id: string; name: string }
 const uuid = (c: string) => `${c.repeat(8)}-${c.repeat(4)}-4${c.repeat(3)}-8${c.repeat(3)}-${c.repeat(12)}`;
 /** Two people with one name, as on a real team. */
 export const PEOPLE = { sam: { id: uuid("a"), name: "Sam Lee" }, otherSam: { id: uuid("b"), name: "Sam Lee" }, alex: { id: uuid("c"), name: "Alex Kim" } } as const;
+/** The threads of two chats by the desktop's rule: Studio's "Tidy the reading list", and the job of contract/rivendellJobs that is JOBS.sent. */
+export const THREADS = { own: "9714ba49de1125cd", job: "e951d13c14c31c83" } as const;
+/** What a job went under there. No screen of the phone may show it. */
+export const JOB_PROMPT = "You are an invented reviewer of pull requests";
 const T0 = Date.UTC(2026, 11, 25, 7) / 1000;
 const iso = (s: number) => new Date(s * 1000).toISOString();
 const hex = (n: number) => `7ea${n.toString(16)}`.padEnd(32, "5");
@@ -129,19 +133,24 @@ export class MockShares {
         { type: "thinking", ms: 800, text: "PRIVATE-THOUGHT" }, { type: "tool", id: "a", name: "Bash", summary: "cat kiln.log" }, { type: "tool_done", id: "a", output: "PRIVATE-OUTPUT", is_error: i === 4, images: i === 3 ? ["/home/you/private/tp-0.png"] : [] },
         { type: "text", text: `It read **${900 + i} degrees**. See [the log](https://kiln.example.com/log).` }, { type: "result", result: `It read **${900 + i} degrees**. See [the log](https://kiln.example.com/log).`, cost: 0, elapsed: 9 },
       ] as RunEvent[] })));
-    this.put({ id: "s-back", kind: "session", title: own?.chat.title ?? "Your chat", from: PEOPLE.alex, sent: T0 + 3000, chat: hex(2), meta: { project: "/shop", branch: "main", turns: 2, pictures: 0, code: false, thread: (own?.chat.id ?? "").slice(0, 16) || null },
+    this.put({ id: "s-back", kind: "session", title: own?.chat.title ?? "Your chat", from: PEOPLE.alex, sent: T0 + 3000, chat: hex(2), meta: { project: "/shop", branch: "main", turns: 2, pictures: 0, code: false, thread: own ? THREADS.own : null },
       relation: "back", new_turns: 1, ...(own ? { yours: { id: own.chat.id, title: own.chat.title } } : {}) }, [{ prompt: "Your first question", events: [{ type: "text", text: "The first answer." }] }, { prompt: "And one of mine", events: [{ type: "text", text: "Rounded to the cent." }] }]);
+    this.put({ id: "s-job", kind: "session", title: JOB_PROMPT, from: PEOPLE.sam, sent: T0 + 2400, chat: hex(3), meta: { project: "/shop", repo: "sample/shop", branch: "from-you/you-are-an-invented-reviewer", turns: 4, pictures: 0, code: true, thread: THREADS.job },
+      relation: "back", new_turns: 1, yours: { id: "4".padStart(32, "d"), title: JOB_PROMPT } }, [{ prompt: "Look at the totals again", events: [{ type: "text", text: "They hold." }] }]);
     this.put({ id: "p-curve", kind: "picture", title: "The curve", from: PEOPLE.otherSam, sent: T0 + 1800, file: "curve.png", meta: { name: "curve.png", bytes: 482_113 } });
+    this.put({ id: "p-job", kind: "picture", title: `${JOB_PROMPT} · screenshot`, from: PEOPLE.sam, sent: T0 + 1500, file: "totals.png", meta: { name: "totals.png", bytes: 30_720 } });
     this.put({ id: "f-setup", kind: "file", title: "setup.sh", from: PEOPLE.alex, sent: T0 + 1200, file: "setup.sh", note: "Just run it", opened: true, meta: { name: "setup.sh", bytes: 2100 } });
-    this.receiving = [{ id: "s-next", title: "Glaze tests", from: "Alex Kim", stage: "download", pct: 40 }];
-    const thread = (own?.chat.id ?? "").slice(0, 16), to = (id: string, who: Someone, more: Row): Row => ({ id, kind: "session", title: own?.chat.title ?? "Your chat", note: null, meta: { turns: 1, pictures: 0, code: false, thread }, from: { id: uuid("d"), name: "You" }, to: who,
+    this.receiving = [{ id: "s-next", title: "Glaze tests", from: "Alex Kim", stage: "download", pct: 40 }, { id: "s-job-2", title: JOB_PROMPT, from: "Sam Lee", stage: "filing", pct: 95 }];
+    const thread = THREADS.own, to = (id: string, who: Someone, more: Row): Row => ({ id, kind: "session", title: own?.chat.title ?? "Your chat", note: null, meta: { turns: 1, pictures: 0, code: false, thread }, from: { id: uuid("d"), name: "You" }, to: who,
       sentAt: iso(T0 - 3600), deliveredAt: null, openedAt: null, continuedAt: null, dismissedAt: null, expiresAt: null, files: [], ...more });
     this.outbox = [
       to("q-000000000001", PEOPLE.sam, { queued: true, error: null, meta: {}, note: "When it is done" }), to("q-000000000002", PEOPLE.alex, { queued: true, error: "Rivendell can't be reached right now.", meta: {} }),
       to("o-2", PEOPLE.alex, { deliveredAt: iso(T0 - 3500), openedAt: iso(T0 - 3000) }), to("o-1", PEOPLE.alex, { sentAt: iso(T0 - 90000), deliveredAt: iso(T0 - 89000) }),
       to("o-3", PEOPLE.otherSam, { title: "Labels for the shelf", meta: { turns: 8, pictures: 0, code: true, thread: "e".repeat(16), trimmed: "outputs", unfinished: 1 } }),
+      to("o-4", PEOPLE.sam, { title: JOB_PROMPT, meta: { project: "/shop", repo: "sample/shop", branch: "main", turns: 3, pictures: 0, code: false, thread: THREADS.job }, deliveredAt: iso(T0 - 3400) }),
+      to("p-1", PEOPLE.alex, { kind: "picture", title: JOB_PROMPT, meta: { name: "basket.png", bytes: 20_480 } }),
     ];
-    if (own) this.previews.set(own.chat.id, { pictures: 3, pictures_total: 3, redacted: 2, earlier: { from: "Alex Kim", turns: 4 } });
+    if (own) this.previews.set(own.chat.id, { thread: THREADS.own, pictures: 3, pictures_total: 3, redacted: 2, earlier: { from: "Alex Kim", turns: 4 } });
   }
 }
 

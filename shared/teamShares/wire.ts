@@ -19,6 +19,7 @@ export interface Facts {
   thread: string | null;
 }
 export interface Received {
+  /** `title` and `yours` can be the first words of a job's prompt when a chat of yours came back: a screen takes both from words.ts, nameGot. */
   id: string; kind: ShareKind; title: string; note: string; from: Person;
   /** When it was sent, as the desktop wrote it: part of which share this is. */
   sent: string; sentAt: number | null;
@@ -33,17 +34,19 @@ export interface Received {
   /** How many of it this person sent, this one included. */
   version: number; newTurns: number | null;
   prev: { state: "opened" | "continued"; version: number | null } | null;
-  /** The name of your own chat in the same thread. */
-  yours: string | null;
+  /** The title of your own chat in the same thread, and its id at that desktop. */
+  yours: string | null; own: string | null;
 }
 export type SentState = "queued" | "failed" | "waiting" | "delivered" | "opened" | "continued" | "dismissed";
 export interface Sent {
+  /** `title` is what it went under. It can be the first words of a job's prompt, so a screen takes the name from words.ts, nameSent. */
   id: string; kind: ShareKind; title: string; note: string; to: Person;
   sentAt: number | null; stateAt: number | null; state: SentState; removed: boolean; error: string | null; facts: Facts;
   /** How many of this chat went to this person, of the ones the desktop lists. */
   sends: number;
 }
-export interface Coming { id: string; title: string; from: string; stage: "download" | "filing"; pct: number }
+/** On its way to the desktop. Its title is left behind: it can be a job's prompt, and nothing else in the row tells whose chat it is. */
+export interface Coming { id: string; from: string; stage: "download" | "filing"; pct: number }
 export interface Overview {
   inbox: Received[]; sent: Sent[]; coming: Coming[]; people: (Person & { on: boolean; seenAt: number | null })[];
   /** Why the desktop couldn't ask Rivendell. Then `people` and `sent` are not all there is. */
@@ -112,7 +115,8 @@ function facts(x: unknown): Facts {
     project: line(m.repo).split("/").pop() || line(m.project).split("/").pop() || null, branch: line(m.branch) || null,
     turns: count(m.turns), pictures: count(m.pictures), picturesOf: count(m.pictures_total), code: m.code === true,
     unfinished: count(m.unfinished) ?? 0, trimmed: m.trimmed === "outputs" || m.trimmed === "tools" ? m.trimmed : null,
-    name: line(m.name) || null, bytes: count(m.bytes), thread: thread(m.thread),
+    // Never a folder on the way to it.
+    name: line(m.name).split(/[\\/]/).pop()!.trim() || null, bytes: count(m.bytes), thread: thread(m.thread),
   };
 }
 
@@ -126,7 +130,7 @@ function received(x: unknown): Received | null {
     chat: kind === "session" && isChatId(x.session) ? x.session : null, opened: x.opened === true, continued: x.continued === true,
     relation: x.relation === "update" || x.relation === "back" ? x.relation : null, version: Math.max(1, count(x.version) ?? 1), newTurns: count(x.new_turns),
     prev: p && (p.state === "opened" || p.state === "continued") ? { state: p.state, version: count(p.version) } : null,
-    yours: isRow(x.yours) ? line(x.yours.title) || "Session" : null,
+    yours: isRow(x.yours) ? line(x.yours.title) || "Session" : null, own: isRow(x.yours) && isChatId(x.yours.id) ? x.yours.id : null,
   };
 }
 
@@ -166,7 +170,7 @@ export function readOverview(b: unknown): Overview | null {
   return {
     inbox: clean, sent: fold(all(b.outbox, sent)),
     coming: all(Array.isArray(b.receiving) ? b.receiving : [], (x) => (isRow(x) && isShareId(x.id)
-      ? { id: x.id, title: line(x.title) || "Without a title", from: line(x.from, 80) || "Someone without a name", stage: x.stage === "filing" ? "filing" as const : "download" as const, pct: Math.min(100, count(x.pct) ?? 0) } : null)),
+      ? { id: x.id, from: line(x.from, 80) || "Someone without a name", stage: x.stage === "filing" ? "filing" as const : "download" as const, pct: Math.min(100, count(x.pct) ?? 0) } : null)),
     people: all(b.roster, (x) => { const p = person(x); return p && p.id && isRow(x) ? { ...p, on: x.online === true, seenAt: seconds(x.lastSeenAt) } : null; }),
     error: b.error === null || b.error === undefined ? null : line(b.error, 300) || "It gave no reason.", odd,
   };

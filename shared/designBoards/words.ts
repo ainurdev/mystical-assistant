@@ -55,8 +55,9 @@ export const NOTES: Record<NoteKind, string> = {
 export const LIKENESS = "A simplified drawing. Fonts, spacing and effects differ from the real page.";
 
 /** How to get to the real page. The phone never opens it. */
-export const desktopSteps = (desktop: string, chat: string, board: string, page?: string): string[] =>
-  [`On ${desktop}, open the chat “${chat}”.`, `Click Preview design on “${board}”.`, ...(page ? [`Choose the page “${page}”.`] : [])];
+/** `spot`: how to say which chat to look for, where its name alone may not be found there. */
+export const desktopSteps = (desktop: string, chat: string, board: string, page?: string, spot = `the chat “${chat}”`): string[] =>
+  [`On ${desktop}, open ${spot}.`, `Click Preview design on “${board}”.`, ...(page ? [`Choose the page “${page}”.`] : [])];
 
 export const modeName = (mode: string | null): string => (mode === null ? "not known" : CLAUDE_MODES.find((m) => m.id === mode)?.label ?? mode);
 /** What the permission mode means for this message. Null: it asks as it goes. */

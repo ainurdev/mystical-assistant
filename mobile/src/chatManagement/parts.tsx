@@ -26,6 +26,13 @@ export function useAsked<T>(id: string, read: () => Promise<ManageResult<T>>): A
   return got.id === id ? { ...got, again } : { value: null, problem: null, loading: true, again };
 }
 
+/** Wraps what a page hands on, such as "open that chat": once the page is gone, a press kept from it does nothing. */
+export function useHere(): <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => void {
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  return (f) => (...a) => { if (here.current) f(...a); };
+}
+
 /** Leaving the app makes every open review stale, here and in the manager. `back` runs on the return. */
 export function useAway(manage: Management, left: () => void, back: () => void): void {
   const act = useRef({ left, back });

@@ -130,6 +130,8 @@ export function createPhoneControls(o: {
   chatThere?(nodeId: string, chatId: string): ReturnType<ProfilesClient["chat"]>;
   /** withholdReceived(…).rows. Without it a search hit says nothing and opens nothing. */
   lists?: Lists;
+  /** withholdReceived(…).hitName. Without it a hit keeps the name it came with. */
+  hitName?(nodeId: string, chatId: string): Promise<string | null | undefined>;
   /** What an open chat shows: sessions.seen. Without it no hit shows an answer's words. */
   seen?: Seen;
   now?(): number;
@@ -157,6 +159,8 @@ export function createPhoneControls(o: {
   const stopped = (nodeId: string, chatId: string): string | null => modes.blocked(nodeId, chatId) ?? startHeld(nodeId, chatId);
   /** Goes up when a desktop is forgotten: what was under way for it then says nothing any more. */
   const ages = new Map<string, number>(), ageOf = (nodeId: string) => ages.get(nodeId) ?? 0;
+  /** Desktops that said this phone is off their list, until they let it in again. */
+  const out = new Set<string>();
   /** Prompts on their way, by chat: a change that overtakes one would decide where it runs. */
   const leaving = new Map<string, number>();
   async function carry1<T>(nodeId: string, chatId: string, act: () => Promise<T>): Promise<T> {
@@ -256,9 +260,9 @@ export function createPhoneControls(o: {
         return why ? { ok: false, problem: why } : off(chat.id) ?? base.controls.chooseProfile(chat, profile, opts);
       } },
       async connect() {
-        const got = await base.connect();
-        if (got.ok) { await self(); heard(nodeId, got.value); }
-        else if (removedThere(got.problem)) drop(nodeId);
+        const age = ageOf(nodeId), got = await base.connect();
+        if (got.ok) { if (age === ageOf(nodeId)) out.delete(nodeId); await self(); heard(nodeId, got.value); }
+        else if (removedThere(got.problem) && age === ageOf(nodeId)) { out.add(nodeId); drop(nodeId); } // else it was the pairing before that is refused
         return got;
       },
       async send(input) {
@@ -295,7 +299,11 @@ export function createPhoneControls(o: {
     let q = queues.get(key);
     if (!q) {
       const row = rowAt(nodeId, chat.id).get(); // a page's chat leaves `mirror` out
-      queues.set(key, q = createQueue({ controls: client(nodeId).controls, desktop: () => name(nodeId), row: (c) => read(nodeId, c), blocked: (to) => stopped(nodeId, (to ?? chat).id), target: (to) => o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat), ...(o.stopRoute ? { stopRoute: () => o.stopRoute!(nodeId, chat.id) } : {}),
+      // It belongs to this pairing. Once that is over nothing is asked or sent for it: not to a desktop that has turned this phone away, and not by an old press through a new pairing.
+      const age = ageOf(nodeId), over = () => out.has(nodeId) || age !== ageOf(nodeId), { controls } = client(nodeId);
+      const mine = Object.fromEntries(Object.entries(controls).map(([k, f]) => [k, async (...a: unknown[]) => (over() ? { ok: false, problem: { kind: "refused", why: "unpaired", message: "" } } : (f as (...a: unknown[]) => unknown)(...a))])) as unknown as typeof controls;
+      queues.set(key, q = createQueue({ controls: mine, desktop: () => name(nodeId), row: async (c) => (over() ? null : read(nodeId, c)), blocked: (to) => stopped(nodeId, (to ?? chat).id),
+        target: (to) => (over() ? { state: "unknown" } : o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat)), ...(o.stopRoute ? { stopRoute: async () => (over() ? "plain" : o.stopRoute!(nodeId, chat.id)) } : {}),
         chat: { id: chat.id, project: chat.project, origin: chat.origin ?? row?.origin, mirror: chat.mirror ?? row?.mirror, node: chat.node || row?.node || null } }));
     }
     return q;
@@ -357,7 +365,7 @@ export function createPhoneControls(o: {
   }
 
   return {
-    app: { ...o.app, desktop: client, async forget(nodeId) { await o.app.forget(nodeId); drop(nodeId); clients.delete(nodeId); } },
+    app: { ...o.app, desktop: client, async forget(nodeId) { await o.app.forget(nodeId); out.delete(nodeId); drop(nodeId); clients.delete(nodeId); } },
     picker: o.picker ?? {}, trays, modes, queue,
     async put({ nodeId, chat, text }) {
       const got = await trays.carry(nodeId, chat.id, text, (files) => queue(nodeId, chat).put(text, files),
@@ -365,7 +373,7 @@ export function createPhoneControls(o: {
       return "refused" in got ? { state: "refused", message: `Not queued. ${got.refused}` } : got;
     },
     lists: o.lists ?? (() => null),
-    transcripts: createTranscriptSearch({ client, lists: o.lists ?? (() => null), seen: o.seen, async level(nodeId) {
+    transcripts: createTranscriptSearch({ client, lists: o.lists ?? (() => null), seen: o.seen, nameOf: o.hitName, async level(nodeId) {
       const known = desks.get(nodeId);
       if (known) return known.rights.level;
       const got = await client(nodeId).connect();
@@ -428,7 +436,7 @@ export function createPhoneControls(o: {
       });
     },
     moved, born,
-    clear(nodeId) { drop(nodeId); clients.delete(nodeId); },
+    clear(nodeId) { out.delete(nodeId); drop(nodeId); clients.delete(nodeId); },
     blocked(nodeId, chatId) {
       if (chatId !== undefined) return stopped(nodeId, chatId);
       return holds.blocked(nodeId, "")?.state === "wait" ? modes.blocked(nodeId, "") : null; // one that is over is in a new chat already

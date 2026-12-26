@@ -1,7 +1,7 @@
 /** The app put together: the sidebar as home, over the data of the paired desktops, with the chat,
  *  pairing and settings in its slots. One connection, one set of chats and one pairing for all. */
 import { addNetworkStateListener, useNetworkState } from "expo-network";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppState, Linking, useColorScheme, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { createModelHandoff } from "../../../shared/actionPalette/index.ts";
@@ -18,8 +18,8 @@ import { createPictures } from "../../../shared/gallery/index.ts";
 import { createGitClient, createGitMemory, type GitClient } from "../../../shared/git/index.ts";
 import type { ManagedChat } from "../../../shared/chatManagement/index.ts";
 import { createChatAside } from "../chatAside";
-import { createPinBoards } from "../../../shared/messagePins/index.ts";
-import { controlRights, createMystical, withholdReceived, type Level } from "../../../shared/node/index.ts";
+import { createJumps, createPinBoards } from "../../../shared/messagePins/index.ts";
+import { controlRights, createMystical, withholdReceived, type Chat, type Level } from "../../../shared/node/index.ts";
 import { createLessons } from "../../../shared/lessons/index.ts";
 import { createNoticesBook, type NoticeProblem } from "../../../shared/notices/index.ts";
 import { createAppearanceBook, createAppearanceEditor } from "../../../shared/projectAppearance/index.ts";
@@ -39,7 +39,7 @@ import { ActionPalette } from "../actionPalette";
 import { BackgroundControls, ManageHere } from "../backgroundControls";
 import { createComposerSuggestions } from "../composerSuggestions";
 import { ChatLinkPage, linkHolds, useAppDrawn, useHold, useStarting } from "../chatLinks";
-import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts, type ShowMessage } from "../controls";
 import { createReports, recordDetail, type RenderText } from "../chatReports";
 import { createButlerSetups, NewButlerButton } from "../butlerSetup";
 import { BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
@@ -93,9 +93,10 @@ import { WithNamedFiles } from "./Named";
 import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } from "./Panels";
 import { UsageTab } from "./UsageTab";
 import { createUsageBook } from "../usage";
+import { shareOf } from "./chatLabel";
 import { accessAt, type AccessNow } from "./latest";
-import { DetailWithPins, Suggestions, WithAside, WithPins } from "./ChatTools";
-import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat } from "../teamShares";
+import { DetailWithPins, Suggestions, WithAside, WithFound, WithPins } from "./ChatTools";
+import { createTeamShares, ReviewShareRow, TeamSharesPage, TeamSharesRow, type OwnChat, type TeamShares } from "../teamShares";
 import { anyHold, folderCheck, pressStop } from "./team";
 import { TeamTab } from "./TeamTab";
 import { createPasteDesk, type PictureClipboard } from "./paste";
@@ -151,7 +152,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   /** Flows and offered reviews whose answer never came: their chats stay held over a restart. */
   const starts = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id), key: STARTS_KEY });
   const reports = createReports({ link }), reviews = new Map<string, ProfilesClient>();
-  const controls = createPhoneControls({ app: base, picker, holds, starts, queueTarget: queueTargetFrom(pins), stopRoute: (id, chatId) => teamOn(id).stopRoute({ chatId }), lists: placed.rows, seen: (id, chat) => desktops.sessions.seen(id, chat), chatThere: (id, chat) => profilesOn(id).chat(chat) });
+  const controls = createPhoneControls({ app: base, picker, holds, starts, queueTarget: queueTargetFrom(pins), stopRoute: (id, chatId) => teamOn(id).stopRoute({ chatId }), lists: placed.rows, hitName: placed.hitName, seen: (id, chat) => desktops.sessions.seen(id, chat), chatThere: (id, chat) => profilesOn(id).chat(chat) });
   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
   const profilesOn = (id: string): ProfilesClient => {
     let c = reviews.get(id);
@@ -218,6 +219,8 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   let teamAt: { machine: string; id: string } | null = null;
   /** What teammates sent, read on a press and never sent from here. Its own narrow link: everything else is kept from a teammate's words. */
   const shares = createTeamShares({ link: sharesLink(quiet, link) });
+  /** A chat of theirs that goes on with a share is known by that alone, once somebody has read the shares: its title is the share's. */
+  shares.subscribe(() => { for (const { id } of desktops.data().machines) placed.continued(id, (shares.room(id)?.list?.value.inbox ?? []).flatMap((r) => (r.own && r.facts.thread ? [{ chat: r.own, thread: r.facts.thread }] : []))); controls.transcripts.check(); });
   /** Code maps are read, never made. What was read is the panel's own, and goes with it. */
   const maps = new Map<string, MapClient>();
   const mapsOn = (id: string): MapClient => {
@@ -260,7 +263,9 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   /** Commands, paths and names for the message being typed. It keeps nothing, and asks only on a press. */
   const wording = createComposerSuggestions({ link });
   /** Pinned messages. Without their words, in memory, and only of chats that are open. */
-  const pinned = createPinBoards({ link, desktop: (id) => app.desktop(id) });
+  const pinned = createPinBoards({ link, desktop: (id) => app.desktop(id) }), jumps = createJumps();
+  /** From a found message to its place, in the chat that is open and no other. WithFound asks for everything else. */
+  const showFound: ShowMessage = (m, said) => { if (last.chat?.machine === m.nodeId && last.chat.id === m.chatId) jumps.ask(m, said); };
   /** One passage of an answer, explained or translated by its desktop. Nothing of it is kept past its page. */
   const aside = createChatAside({ link, blocksOf });
   /** What was read before a desktop took access away, lowered it or stopped being the paired one counts for nothing. */
@@ -271,7 +276,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); setups.saw(id, now); }
       const may = accessAt(desktops, id);
-      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); }
+      if (reach.get(id) !== may) { reach.set(id, may); endTools(id, may); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); controls.transcripts.leave(id); if (may !== "work") placed.unname(id); } }
       autos.saw(id);
       flows.saw(id);
       rivendell.saw(id);
@@ -308,14 +313,14 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   /** What each desktop said of its usage, in memory. Its providers are asked only from a tap on the button that says so. */
   const usage = createUsageBook(whileLetIn(link, (id) => access.locked(id)));
   const shareGate = (id: string) => { const may = accessAt(desktops, id); return may === "unknown" ? null : may; };
-  desktops.subscribe(() => shares.sync(desktops.data().machines, shareGate));
+  desktops.subscribe(() => shares.sync(desktops.data().machines, shareGate, desktops.data().chats));
   /** Pictures of the open chat, and the ones pasted here: in memory, and gone with the desktop, or as soon as it turns this phone away. */
   const pictures = createPictures({ link }), pasting = createPasteDesk({ link, trays: controls.trays, clipboard });
   /** Files that answers name. It asks where the chat works, and never what is in a file. */
   const refs = createFileReferences({ link });
   sessions.watch(() => controls.transcripts.check());
   /** A chat's name, archive and star. The files staged beside a draft are only looked at. */
-  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
+  const manage = createManagement({ app, link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => placed.row(n, c) as Chat | null });
   /** With the link that has a chat's switched-off tools in it: only whether there are any is kept, and a chat that has some isn't copied. */
   const copyMove = createCopyMove({ app, link: pins.link, pins, manage, sessions, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked });
   /** Where a chat compacts by itself. A change of its agent or login from here that isn't settled holds it. */
@@ -357,7 +362,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     agentTools.clear(id);
     if (id === null) providers.forgetAll(); else providers.forget(id);
     void manage.clear(id);
-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); rivendell.forget(x); learnLatch.forget(x); reach.delete(x); levels.delete(x); turnedAway.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); maps.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); endTeam(x); teamDesk.forget(x); shares.allow(x, null); void pins.forget(x); }
+    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); controls.transcripts.leave(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); rivendell.forget(x); learnLatch.forget(x); reach.delete(x); levels.delete(x); turnedAway.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); maps.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); endTeam(x); teamDesk.forget(x); shares.allow(x, null); void pins.forget(x); }
     handoff.forget(id);
     void desktops.clear(id).then(desktops.refresh);
   };
@@ -423,9 +428,17 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     useEffect(() => { if (limit && !isOpen(limit)) setLimit(null); if (queueOf && !isOpen(queueOf)) setQueueOf(null); }); // eslint-disable-line react-hooks/exhaustive-deps
     const openLimit = useCallback((nodeId: string, chatId: string) => { limits.chat(nodeId, chatId).look(); setLimit({ nodeId, chatId }); }, []);
     const closeQueue = useCallback(() => setQueueOf(null), []);
-    const [sharing, setSharing] = useState<{ nodeId: string; review: OwnChat | null; on: boolean } | null>(null);
+    const [sharing, setSharing] = useState<{ nodeId: string; review: OwnChat | null; on: boolean; /** Of a review: stops asking with its page. */ by?: TeamShares } | null>(null);
     // As the pages above: a desktop that is paired again opens none by itself.
     useEffect(() => { if (sharing && !data.loading && !data.machines.some((m) => m.id === sharing.nodeId)) setSharing(null); }, [sharing, data]);
+    // A look at one chat goes with this phone's leave to read there, at once and for good: names, typed words and all. Silence ends nothing.
+    const shut = (id: string) => { const may = accessAt(desktops, id); return may === "ended" || may === "run"; };
+    useEffect(() => { if (managing && shut(managing.nodeId)) setManaging(null); if (copying && shut(copying.nodeId)) setCopying(null); if (sharing?.review && shut(sharing.nodeId)) setSharing(null); }); // eslint-disable-line react-hooks/exhaustive-deps
+    const sharingNow = useRef(sharing);
+    useEffect(() => { sharingNow.current = sharing; });
+    const lookAtSharing = (nodeId: string, review: OwnChat) => {
+      setSharing({ nodeId, review, on: true, by: { ...shares, review: async (id, chat) => { const now = sharingNow.current; if (now?.on && now.review === review) await shares.review(id, chat); } } });
+    };
     const panels = useAgentPanels(data.machines), onLogins = (id: string) => { if (last.chat?.machine === id) setLimitSeq((n) => n + 1); };
     useSyncExternalStore(manage.stars.subscribe, manage.stars.version);
     const [checking, setChecking] = useState(false), net = phoneNet(useNetworkState());
@@ -434,7 +447,9 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
     // Also for a page that failed: its stand-in is no Modal and can't hold links back itself. Every page in `over` belongs in these two.
     // The palette asks the same at a press: nothing it opens may come up under one of them.
     const paged = archived || checking || stands(managing) || stands(copying) || stands(git) || stands(compacts) || [limit, queueOf].some((p) => isOpen(p) && stands(p));
-    useHold(paged || (!!notes.machine && notes.on) || panels.on || [agent, profiles, next, sharing].some((p) => p?.on && stands(p)));
+    // Named inside the hold: contract/chatLinks/source.ts reads there that each of these pages has one.
+    let covered = false;
+    useHold(covered = paged || (!!notes.machine && notes.on) || panels.on || [agent, profiles, next, sharing].some((p) => !!p?.on && stands(p)));
     const lets = (id: string) => { const { problem } = desktops.contact(id); return !problem || !endsAccess(problem); };
     /** Null too while another machine answers there, or this phone was turned away: `level` alone keeps the last word. */
     const levelNow = (id: string) => (lets(id) ? desktops.level(id) : null);
@@ -450,7 +465,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
       /** From the attach sheet, or with `from` out of the message box: one way in for both, with this chat fixed before anything is read. */
       const paste = ({ nodeId, chatId, project, access, desktop }: Snapshot, from?: PictureClipboard) => { if (project !== null && access === "drive" && lets(nodeId)) void pasting.start({ nodeId, chatId }, project, desktop?.info.name ?? "that desktop", from); };
       const Box = clipboard?.Box;
-      const own = chatExtras(controls, { handoff, onReviewStop: queued, onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
+      const own = chatExtras(controls, { handoff, onShowMessage: showFound, onReviewStop: queued, onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }),
         ...(pasting.can ? { onPaste: (now) => paste(now) } : {}) });
       return { ...own, review: queued, stop: async (now, plain) => { if (now.turn.id) await pressStop(teamOn(now.nodeId), { chatId: now.chatId, job: now.turn.id, helper: helper(now) }, plain, review(now)); }, ...(Box ? { box: (now, field, on) => <Box on={on} onPicture={(from) => paste(now, from)} style={{ flexShrink: 1, minHeight: 46 }}>{field}</Box> } : {}), events: EVENTS, local: pasting.local, waits: pasting.waits, field: (now, session, caret) => <MessagePictures desk={pasting} now={now} session={session} caret={caret} />, 
         above: (now) => <SentLine controls={controls} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />,
@@ -516,10 +531,10 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
       onChanged: () => void desktops.refresh(),
       // Its draft and files stay, by the chat's id: leaving is all that is done here.
       onArchived: (c: ManagedChat) => { const at = nav.state.chat; if (at?.machine === c.nodeId && at.id === c.chatId) nav.leave(c.nodeId); },
-      onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); },
+      onOpen: (c: ManagedChat) => { setArchived(false); setManaging(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.name }); },
     };
     /** What boards need of the open chat's place, in the chat, its panel and a Butler's tasks. */
-    const boardsAt = (at: ChatContext) => ({ book: boards, at, desktop: nameAt(at.ref.machine), lets: lets(at.ref.machine), onOpenChat: (id: string) => nav.openChat({ machine: at.ref.machine, id }) });
+    const boardsAt = (at: ChatContext) => ({ book: boards, at, desktop: nameAt(at.ref.machine), lets: lets(at.ref.machine), onOpenChat: (id: string) => nav.openChat({ machine: at.ref.machine, id }), rowOf: controls.rowOf });
     const viewsAt = (at: ChatContext) => ({ ...boardsAt(at), book: views, still: () => lets(at.ref.machine) && desktops.data().machines.some((m) => m.id === at.ref.machine && m.state !== "removed") });
     const pair = () => nav.openSheet({ k: "pairing" }), connection = (id: string) => nav.openSheet({ k: "machine", id });
     const family = themeOf(look.theme).family, top = nav.state.sheets.at(-1)?.k;
@@ -547,14 +562,14 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                 onNewChat={() => nav.openSheet({ k: "new", machine: agent.nodeId })} onProfiles={() => setProfiles({ nodeId: agent.nodeId, on: true })} />)} />}
               {profiles && paired(profiles.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[profiles.nodeId, "profiles"]} open={profiles.on} look={lookOf({ theme })} desktop={nameAt(profiles.nodeId)}
                 back={{ label: "Close", onPress: () => setProfiles({ ...profiles, on: false }) }} draw={() => (<ProfilesPage client={profilesOn(profiles.nodeId)} desktop={nameAt(profiles.nodeId)} open={profiles.on} onClose={() => setProfiles({ ...profiles, on: false })} />)} />}
-              {managing && paired(managing.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[managing.nodeId, "manage", managing.chatId]} look={lookOf({ theme })} desktop={nameAt(managing.nodeId)}
-                back={{ label: "Close", onPress: () => setManaging(null) }} draw={() => (<ChatSteps key={`${managing.nodeId}/${managing.chatId}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />)} />}
-              {copying && paired(copying.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[copying.nodeId, "copy", copying.chatId]} look={lookOf({ theme })} desktop={nameAt(copying.nodeId)}
-                back={{ label: "Close", onPress: () => setCopying(null) }} draw={() => (<CopyMovePage key={`${copying.nodeId}/${copying.chatId}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
+              {managing && paired(managing.nodeId) && !shut(managing.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[managing.nodeId, "manage", managing.chatId]} look={lookOf({ theme })} desktop={nameAt(managing.nodeId)}
+                back={{ label: "Close", onPress: () => setManaging(null) }} draw={() => (<ChatSteps key={`${managing.nodeId}/${managing.chatId}/${desktops.level(managing.nodeId)}`} open manage={manage} {...managing} desktop={nameAt(managing.nodeId)} onClose={() => setManaging(null)} onCopyMove={() => { setCopying(managing); setManaging(null); }} {...steps} />)} />}
+              {copying && paired(copying.nodeId) && !shut(copying.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[copying.nodeId, "copy", copying.chatId]} look={lookOf({ theme })} desktop={nameAt(copying.nodeId)}
+                back={{ label: "Close", onPress: () => setCopying(null) }} draw={() => (<CopyMovePage key={`${copying.nodeId}/${copying.chatId}/${desktops.level(copying.nodeId)}`} open copyMove={copyMove} manage={manage} {...copying} desktop={nameAt(copying.nodeId)}
                 onBack={() => { setManaging(copying); setCopying(null); }} onClose={() => setCopying(null)}
                 // The chat may be open below, and it isn't read again by itself: Files and Git would go on in its old folder.
                 onChanged={() => { sessions.retry(copying.nodeId); steps.onChanged(); }}
-                onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); }} />)} />}
+                onOpen={(c) => { setCopying(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.name }); }} />)} />}
               <ScreenRecovery kind="page" shape="cover" at={["checks"]} open={checking} look={lookOf({ theme })}
                 back={{ label: "Close", onPress: () => setChecking(false) }} draw={() => (<AppChecksPage checks={checks} machines={data.machines} loading={data.loading} vault={vault} desktop={app.desktop} net={net} version={build.expo.version} open={checking}
                 onClose={() => setChecking(false)} onConnection={(id) => { setChecking(false); connection(id); }} />)} />
@@ -583,15 +598,15 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                   nav.closeSheets(); nav.openSheet({ k: "new", machine, project, words: r.words });
                   return null;
                 }} />)} />}
-              {sharing && paired(sharing.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[sharing.nodeId, "shares", sharing.review?.id ?? ""]} open={sharing.on} look={lookOf({ theme })} desktop={nameAt(sharing.nodeId)}
-                back={{ label: "Close", onPress: () => setSharing({ ...sharing, on: false }) }} draw={() => (<TeamSharesPage key={sharing.nodeId} shares={shares} nodeId={sharing.nodeId} desktop={nameAt(sharing.nodeId)} open={sharing.on} review={sharing.review} onClose={() => setSharing({ ...sharing, on: false })} />)} />}
+              {sharing && paired(sharing.nodeId) && !(sharing.review && shut(sharing.nodeId)) && <ScreenRecovery kind="page" shape="cover" at={[sharing.nodeId, "shares", sharing.review?.id ?? ""]} open={sharing.on} look={lookOf({ theme })} desktop={nameAt(sharing.nodeId)}
+                back={{ label: "Close", onPress: () => setSharing((s) => s && { ...s, on: false }) }} draw={() => (<TeamSharesPage key={sharing.nodeId} shares={sharing.by ?? shares} nodeId={sharing.nodeId} desktop={nameAt(sharing.nodeId)} open={sharing.on} review={sharing.review} onClose={() => setSharing((s) => s && { ...s, on: false })} />)} />}
               {panels.now && <ScreenRecovery kind="page" shape="cover" at={panelPlace(panels.now)} open={panels.on} look={lookOf({ theme })} desktop={nameAt(panels.now.nodeId)}
                 back={{ label: "Close", onPress: () => { const p = panels.now; panels.close(); if (p?.k === "providers") onLogins(p.nodeId); } }} draw={() => (<AgentPanels panels={panels} tools={agentTools} providers={providers} setups={setups} machines={data.machines} nameAt={nameAt} onProfiles={(id) => setProfiles({ nodeId: id, on: true })}
                 usageAt={nav.state.chat?.machine ?? null} onUsage={(id) => { if (last.chat?.machine === id) { nav.closeSheets(); nav.openDetail("usage"); } }}
                 onLogins={onLogins}
                 onMade={(m) => { nav.closeSheets(); nav.openChat({ machine: m.nodeId, id: m.chatId, project: m.project, title: m.title }); }} onLists={() => void desktops.refresh()}
                 onRole={(c) => { sessions.retry(c.nodeId); void desktops.refresh(); if (paired(c.nodeId) && !access.locked(c.nodeId)) void readBoard(butlers, c); }} />)} />}
-              {archived && <ScreenRecovery kind="page" shape="cover" at={["archived"]} look={lookOf({ theme })} back={{ label: "Close", onPress: () => setArchived(false) }} draw={() => (<ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online")} start={null} onClose={() => setArchived(false)} {...steps} />)} />}
+              {archived && <ScreenRecovery kind="page" shape="cover" at={["archived"]} look={lookOf({ theme })} back={{ label: "Close", onPress: () => setArchived(false) }} draw={() => (<ArchivedPage open manage={manage} desktops={data.machines.filter((m) => m.state === "online").map((m) => ({ id: m.id, name: m.name, level: desktops.level(m.id) }))} start={null} onClose={() => setArchived(false)} {...steps} />)} />}
               <ScreenRecovery kind="page" shape="cover" at={["link", linkNote]} open={linkUp} look={lookOf({ theme })} onDown={(down) => { if (down) links.failed(); }}
                 draw={() => <ChatLinkPage inbox={links} data={data} latest={desktops.data} onOpenChat={nav.openChat} />} />
             </>}
@@ -612,10 +627,12 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                   <WithLimit limits={limits} desktops={desktops} access={access} at={at} desktop={nameAt(at.ref.machine)} paging={limit?.nodeId === at.ref.machine && limit.chatId === at.ref.id} seq={limitSeq}
                     onOpen={() => openLimit(at.ref.machine, at.ref.id)} extras={extras}>{(extras) => (
                   <WithPins boards={pinned} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
+                  <WithFound jumps={jumps} desktops={desktops} lists={placed.rows} at={at} desktop={nameAt(at.ref.machine)} front={!nav.state.detail && !nav.state.sheets.length && !linkUp && !covered}>
                   <WithAside aside={aside} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
                   <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
                   </WithAside>
+                  </WithFound>
                   </WithPins>
                   )}</WithLimit>
                   </WithPictures>
@@ -624,7 +641,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                   </WithReports>
                   </WithViews>
                   </WithNamedFiles>
-                  <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
+                  <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} onShow={showFound} />
                 </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
@@ -662,7 +679,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                 : tab === "lessons"
                 ? <LessonsTab at={at} book={lessons} latch={learnLatch} level={desktops.level(at.ref.machine)} />
                 : tab === BROWSER_TAB.key
-                ? <BrowserTab looks={looks} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} chats={data.chats} />
+                ? <BrowserTab looks={looks} at={at} desktop={nameAt(at.ref.machine)} lets={lets(at.ref.machine)} chats={data.chats} rowOf={controls.rowOf} />
                 : tab === MAP_TAB.key
                 ? <MapTab at={at} desktops={desktops} controls={controls} client={mapsOn(at.ref.machine)}
                     onOpenFile={(file) => { setAsked({ chat: `${at.ref.machine}/${at.ref.id}`, file, from: "map" }); nav.openDetail("files"); }} />
@@ -683,7 +700,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
                       <DevServerLine at={at} onPress={() => nav.openDetail("devServers")} />
                       {full(at.ref.machine) && <ToolsRow at={at} controls={controls} onOpen={panels.open} />}
                       {full(at.ref.machine) && <RoleRow at={at} controls={controls} onOpen={panels.open} />}</Group>
-                    <ReviewShareRow chat={chat} onPress={() => setSharing({ nodeId: at.ref.machine, review: { id: at.ref.id, title: chat?.title ?? at.chat?.title ?? "" }, on: true })} /></View>} />),
+                    <ReviewShareRow chat={chat} onPress={() => { if (chat) lookAtSharing(at.ref.machine, shareOf(chat, controls.rowOf(at.ref.machine, at.ref.id).get(), at)); }} /></View>} />),
               runOptions: (m, p) => {
                 const level = m && desktops.level(m.id);
                 if (!m || !p || !level) return null;

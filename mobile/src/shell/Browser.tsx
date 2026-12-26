@@ -6,17 +6,20 @@ import { View } from "react-native";
 import { SharedBrowserPanel } from "../browserView";
 import type { BrowserLooks } from "../../../shared/browserView/index.ts";
 import type { EventRow } from "../../../shared/eventRows/index.ts";
+import { useStore, type PhoneControls } from "../controls";
 import { useChatSession } from "../sessions";
 import { Button, Txt, useLook, type ChatContext, type DetailTab } from "../sidebar";
 import { browserTarget } from "./browser.ts";
+import { openName, rowSpot } from "./chatLabel";
 import { shield } from "./shield";
 
 export const BROWSER_TAB: DetailTab = { key: "browser", icon: "laptop", label: "Browser" };
 
-export function BrowserTab({ looks, at, desktop, lets, chats }: { looks: BrowserLooks; at: ChatContext; desktop: string; /** False once this desktop refused the phone or another machine answered for it. */ lets: boolean; chats: Parameters<typeof browserTarget>[2] }) {
-  const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null, target = browserTarget(now, lets, chats);
+export function BrowserTab({ looks, at, desktop, lets, chats, rowOf }: { looks: BrowserLooks; at: ChatContext; rowOf: PhoneControls["rowOf"]; desktop: string; /** False once this desktop refused the phone or another machine answered for it. */ lets: boolean; chats: Parameters<typeof browserTarget>[2] }) {
+  const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null, target = browserTarget(now, lets, chats), row = useStore(rowOf(at.ref.machine, at.ref.id));
   if (!target || !now) return <Txt color={c.txm} style={{ padding: 16 }}>{`${desktop} hasn't said that this phone may see this chat's browser.`}</Txt>;
-  return <SharedBrowserPanel looks={looks} target={target} desktop={desktop} chat={now.title || at.ref.title || "this chat"} project={at.project?.name ?? target.project} shield={shield} />;
+  const { tabsOf } = target, name = openName(now, row, at), spot = tabsOf.k === "parent" ? rowSpot(rowOf(at.ref.machine, tabsOf.id).get(), tabsOf.title) : name.spot;
+  return <SharedBrowserPanel looks={looks} target={target} desktop={desktop} chat={name.chat} spot={spot} project={at.project?.name ?? target.project} shield={shield} />;
 }
 
 const Way = createContext<(() => void) | null>(null);

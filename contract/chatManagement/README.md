@@ -30,6 +30,14 @@ The desktop asks nothing before it archives, and then drops what would have woke
 
 A rename needs none of that. It is refused only for copies and a teammate's chats, and works during a turn.
 
+**A Rivendell job's chat** goes by the name the lists give it (`jobChat`), here, in Copy or move and in the archived list. Its own title can be the first words of the job's prompt, so it is only compared with (`title`) and never drawn (`name` is). Its Rename field starts empty and says why. The new name goes to the desktop; on the phone the chat keeps the job's.
+
+**The archived list can miss one kind of job.** `store.history` (89bc66d1) selects no `job`, and `profiles.history` adds none, so `GET history` tells a job only by `origin` (`rivendell:…`) or by its folder. `rivendell_jobs.backfill` files `{"kind": …}`, and no more, on an older run that came in from a terminal's record, whose origin stays what it was. For such a row the phone uses the job if it saw it in this connection: in the lists, in the brief that places an editor's chat, or on the chat's own page. What is missing is `job.kind` in that row, and nothing more is asked for it.
+
+Else the row can't tell such a job from an ordinary chat, but it does tell which chats can't be one: the backfill files a chat without a Rivendell origin or folder only when its title opens with "You are ", and leaves that title. So only a row that opens so, and of which this phone has no word on a job, is held back. It says "Terminal chat, name not shown" (or Editor, or Archived), with its project, mark, day and the end of its id. It isn't called a job. Opening it, as before, reads its page: then it has the job's name, or its own title back. That word is kept in memory for one desktop and one pairing (`placed.row`), and `placed.unname` drops it when the access ends.
+
+**Access.** Lowered to Run, refused, unpaired or another machine at the address: Manage chat, Copy or move and the look at sharing close at once and for good, with what was typed. Another level draws the page anew. `leave` closes that desktop's manager, so a press kept from before asks and sends nothing. Silence ends nothing.
+
 After the yes all of it is read again and compared, and the request leaves once. When its answer is lost, the chat is read, and shown as done or as not known. It is never sent again by itself. Going to the background, unpairing and lost access end every open review.
 
 ## A draft and its files
@@ -65,7 +73,7 @@ The desktop's routes compare nothing, so something can start between the last re
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 
 // Once, after `desktops`: the same link, sessions and storage as the rest.
-const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get() });
+const manage = createManagement({ app, link: pins.link, sessions, storage, files: (n, c) => controls.trays.of(n, c).get(), blocked: controls.blocked, rowOf: (n, c) => placed.row(n, c) });
 
 // In `fresh`, before desktops.clear: old answers stop counting, and the stars go.
 void manage.clear(id);
@@ -79,7 +87,7 @@ const hooks = {
   onChanged: () => void desktops.refresh(),
   // Leave the chat when it is the one on screen. Its draft stays on the shelf, by its id.
   onArchived: (c: ManagedChat) => { if (nav.state.chat?.machine === c.nodeId && nav.state.chat.id === c.chatId) nav.leave(c.nodeId); },
-  onOpen: (c: ManagedChat) => { setArchived(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.title }); },
+  onOpen: (c: ManagedChat) => { setArchived(null); nav.openChat({ machine: c.nodeId, id: c.chatId, project: c.project, title: c.name }); },
 };
 
 // In `over`, behind `paired(...)` as the other pages:

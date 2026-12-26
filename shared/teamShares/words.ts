@@ -1,5 +1,5 @@
 /** What the screens say. A review says what isn't known as plainly as what is. */
-import type { Room, Slot, Why } from "./book.ts";
+import type { Room, Slot, Source, Why } from "./book.ts";
 import { line, type Copy, type CopyTurn, type Coming, type Facts, type Overview, type Person, type Preview, type Received, type Sent, type SentState } from "./wire.ts";
 
 export const n = (count: number, one: string, many = `${one}s`): string => `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
@@ -43,13 +43,13 @@ export function sayFacts(kind: Received["kind"], f: Facts): string {
 /** The tag on a row: whether it takes another's place. */
 export const sayTag = (r: Pick<Received, "relation" | "version">): string | null =>
   (r.relation === "back" ? "Sent back" : r.relation === "update" ? (r.version > 1 ? `Update, version ${r.version}` : "Update") : null);
-export function sayRelation(r: Received, desktop: string): string | null {
+export function sayRelation(r: Received, desktop: string, /** From nameGot. */ own: GotName["own"] = null): string | null {
   if (!r.relation) return null;
   const fresh = r.newTurns === null ? "" : r.newTurns ? ` It has ${n(r.newTurns, "new turn")}.` : " It has no new turns.";
-  if (r.relation === "back") return `Your own chat came back${r.yours ? `. You have it on ${desktop} as “${r.yours}”` : ""}.${fresh}`;
+  if (r.relation === "back") return `Your own chat came back${!r.yours ? "" : !own ? `. You have a chat of it on ${desktop}, whose title isn't shown here` : own.job ? `. You have it on ${desktop}, and this phone calls it “${own.name}”` : `. You have it on ${desktop} as “${own.name}”`}.${fresh}`;
   const over = r.version > 1 ? ` It took the place of ${r.version === 2 ? "the version" : `the ${r.version - 1} versions`} sent before, whose copies are gone from ${desktop}.` : "";
   const since = r.prev ? ` The last one you ${r.prev.state}${r.prev.version ? ` was version ${r.prev.version}` : ""}.` : "";
-  return `A newer version of a chat you have.${over}${since}${fresh}${r.yours ? ` Your own chat in it is “${r.yours}”.` : ""}`;
+  return `A newer version of a chat you have.${over}${since}${fresh}${!r.yours ? "" : !own ? " You have a chat of your own in it, whose title isn't shown here." : ` Your own chat in it is ${own.job ? "what this phone calls " : ""}“${own.name}”.`}`;
 }
 
 const STATE: Record<SentState, string> = { queued: "Waits for its turn to end", failed: "Not sent", waiting: "Not delivered yet", delivered: "Delivered", opened: "Opened", continued: "Continued", dismissed: "Dismissed" };
@@ -72,6 +72,62 @@ export function saySentMore(s: Sent, desktop: string): string[] {
     "Mystical has no way to take back what was sent.",
   ];
 }
+/** What a sent one is called here. `why`: what the name isn't, null for an ordinary chat or a file under its own name. `facts`: as they may be said. */
+export interface SentName { label: string; why: string | null; facts: Facts }
+/**
+ * Names for what was sent. The title it went under can be the first words of a job's prompt, and no row
+ * says whether it is a job's. So only a chat that is an ordinary one in that desktop's list, by its thread and never
+ * by a name, keeps that title. A picture goes under its chat's title, so it gets its file's name.
+ */
+export function nameSent(sent: readonly Sent[], sources: ReadonlyMap<string, Source>, desktop: string): ReadonlyMap<Sent, SentName> {
+  const names = new Map(sent.map((s): [Sent, SentName] => {
+    if (s.kind !== "session") return [s, nameFile(s, desktop)];
+    const from = s.facts.thread ? sources.get(s.facts.thread) : undefined;
+    if (from && from.job === null) return [s, { label: s.title, why: null, facts: s.facts }];
+    // A branch can be made from the title (team.continue_plan), so it isn't said either.
+    const facts = { ...s.facts, branch: null };
+    if (from?.job) return [s, { label: from.job, facts, why: `That is what this phone calls the job's chat now. The title it went under can be the first words of the job's prompt, so it isn't shown here. ${desktop} has it.` }];
+    return [s, { label: facts.project ? `A chat in ${facts.project}` : "A chat", facts,
+      why: `This app can't tell which chat of ${desktop} this is. The title it went under isn't shown, because it can be the first words of a job's prompt. ${desktop} has it.` }];
+  }));
+  return unalike(names);
+}
+/** A picture is sent under the title of the chat it is in, so it goes by its file's name, here and there. */
+function nameFile(x: Pick<Sent, "kind" | "title" | "facts">, desktop: string): SentName {
+  const label = x.facts.name ?? (x.kind === "picture" ? "A picture" : "A file");
+  return { label, facts: x.facts, why: label === x.title ? null : `This is ${x.facts.name ? "the file's name" : "all this app can say of it"}. The title it was sent under can be a chat's, and so the first words of a job's prompt, so it isn't shown here. ${desktop} has it.` };
+}
+/** Safe names that would read alike get the end of the share's id. */
+function unalike<S extends { id: string }, N extends SentName>(names: ReadonlyMap<S, N>): ReadonlyMap<S, N> {
+  const alike = (label: string) => [...names].flatMap(([s, x]) => (same(x.label) === same(label) ? [s.id] : []));
+  return new Map([...names].map(([s, x]) => { const all = x.why === null ? [] : alike(x.label); return [s, all.length > 1 ? { ...x, label: `${x.label} (${endOf(s.id, all)})` } : x]; }));
+}
+/** `own`: what to call your own chat in it. Null: that isn't sure. */
+export interface GotName extends SentName { own: { name: string; job: boolean } | null }
+/**
+ * Names for what came. A chat of yours that comes back has the title it went under, or one made from it, and so has the
+ * chat that CONTINUE HERE makes of it (team.adopt). The thread is the sender's word. So the title is shown again only when
+ * the desktop's own record names the very chat that began the thread, by its id, and that is an ordinary one in its list.
+ * It can come back as an "update" too, from the second time on. What a teammate began keeps the title they gave it, until
+ * you sent your own chat of it on: then nothing here tells whose it was first.
+ * shortcut: a second or later update to a chat you continued there keeps its title when nothing says it was yours. It nearly
+ * always is a teammate's, but a job's that isn't listed and whose sent row is gone reads the same. The owner chose so.
+ */
+export function nameGot({ inbox }: Overview, { sources, roots, mine }: Pick<Room, "sources" | "roots" | "mine">, desktop: string): ReadonlyMap<Received, GotName> {
+  return unalike(new Map(inbox.map((r): [Received, GotName] => {
+    if (r.kind !== "session") return [r, { ...nameFile(r, desktop), own: null }];
+    const t = r.facts.thread, from = t ? sources.get(t) : undefined, root = r.own ? roots.get(r.own) : undefined, first = !!t && root === t;
+    const own = first && from ? { name: from.job ?? r.yours!, job: from.job !== null } : null;
+    const returned = r.relation === "back" || !!from || first || (!!t && mine.has(t)) || (r.yours !== null && root === undefined);
+    if (!returned || (own && !own.job)) return [r, { label: r.title, why: null, facts: r.facts, own }];
+    // A branch made for a share's code has the title in it (team.continue_plan).
+    const facts = { ...r.facts, branch: null };
+    return [r, from?.job ? { label: from.job, facts, own, why: `It goes back to the job's chat that this phone calls “${from.job}”. The title it came under can be the first words of the job's prompt, so it isn't shown here. ${desktop} has it.` }
+      : { label: facts.project ? `A chat of yours in ${facts.project}` : "A chat of yours", facts, own, why: `This app can't tell whether it began as a job's chat. The title it came under isn't shown, because it can be the first words of a job's prompt. ${desktop} has it.` }];
+  })));
+}
+/** What is on its way has no kind, thread or time in the desktop's answer. It is named once it has arrived and the list is read again. */
+export const nameComing = (all: readonly Coming[]): string[] => all.map((c) => (all.length > 1 ? `A share on its way (${endOf(c.id, all.map((x) => x.id))})` : "A share on its way"));
 /** Its row has a name and no id. */
 export const sayComing = (c: Coming, who: (p: Person) => string): string => `${c.stage === "filing" ? "Being put in place" : "Coming in"}, ${c.pct}%, from ${who({ id: "", name: c.from })}`;
 
@@ -146,14 +202,15 @@ export interface ReviewPart { title: string; points: Point[] }
  * What sharing a chat would include. The desktop's counts, and next to them what it doesn't count:
  * without those a short list would read as a promise.
  */
-export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, desktop: string, now: number): ReviewPart[] {
+export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, desktop: string, now: number, /** The name this phone has for a job's chat. Its own title is then not shown. */ job: string | null = null, /** It is only a chat that has a share's messages, or may: no job's, and not listed as one. */ continued = false): ReviewPart[] {
   const care = (text: string): Point => ({ text, care: true });
   return [
     { title: "Always goes along", points: [
       { text: `${n(p.turns, "turn")}: prompts, answers, the agent's thoughts, its steps and what they printed, and which model ran.` },
       care("Helpers' chats are counted in and go too. The desktop doesn't say how many of the turns are theirs."),
       ...(p.before ? [care(`The chat it was continued from goes too, in words: ${n(p.before.turns, "turn")} from ${who({ id: "", name: p.before.from })}.`)] : []),
-      { text: `Its title, its project (${p.project}), ${p.branch ? `its branch (${p.branch})` : "its branch if it has one"} and the repository's name on GitHub.` },
+      { text: `Its title, its project (${p.project}), ${!p.branch ? "its branch if it has one" : continued ? "its branch (its name can be made from that title, so it isn't shown here)" : `its branch (${p.branch})`} and the repository's name on GitHub.` },
+      ...(job === null ? [] : [care(`The title that goes is the one the chat has on ${desktop}, not “${job}”. It can be the first words of ${continued ? "a" : "the"} job's prompt, so it isn't shown here. Read it on ${desktop} before you send.`)]),
       ...(p.running || p.unfinished ? [care(`${p.running ? "A turn is running" : `${n(p.unfinished, "turn")} hasn't ended`}. Sent now, it goes unfinished. Sent when it ends, everything added until then goes too.`)] : []),
     ] },
     { title: "Goes along unless it is switched off", points: [p.pictures
@@ -167,7 +224,7 @@ export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, d
     ] },
     { title: "What this doesn't tell you", points: [
       care(`${p.blanked ? `${n(p.blanked, "text")} that looked like a secret ${p.blanked === 1 ? "is" : "are"} blanked.` : "Nothing that looks like a secret was found."} Only known kinds are looked for. A password in a sentence, a customer's name or an address stays.`),
-      care("These are counts and a title. No word, picture or file was shown to you or looked at by a person, so they don't prove what is in it."),
+      care(`${job === null ? "These are counts and a title" : "These are counts, and the title isn't shown"}. No word, picture or file was shown to you or looked at by a person, so they don't prove what is in it.`),
       { text: `${desktop} was asked for this very chat by its id, not by its title. Another chat can have the same title, so check on ${desktop} which one is open before you send it.` },
       ...(p.before ? [{ text: "Texts that were blanked in the chat before it aren't in that number." }] : []),
       care("If it is too big, what the tools printed is left out, then their steps. The oldest turns of a very long chat and very big pictures stay out too. The count doesn't say when any of that happens."),
@@ -176,7 +233,7 @@ export function sayReview(p: Preview, had: Sent[], who: (p: Person) => string, d
     ] },
     { title: `Send it on ${desktop}`, points: [
       { text: "This app doesn't send it. The desktop can't hold on to exactly what you just read, so a yes here could cover something else by the time it goes. What was sent can't be taken back." },
-      { text: `1. On ${desktop}, open this chat and read it through, its helpers and pictures too.` },
+      { text: `1. On ${desktop}, open ${job === null ? "this chat" : `this chat${continued ? "" : ", listed under Rivendell jobs"} (this phone calls it “${job}”; its name there may differ),`} and read it through, its helpers and pictures too.` },
       { text: "2. Open the Rivendell tab, then Team, and press the person. Check the whole name next to To: two people can have the same one." },
       { text: "3. Under Sends, switch pictures off if you don't need them, and leave the code off unless you mean it." },
       { text: "4. Write the note, then press Send." },

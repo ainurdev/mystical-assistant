@@ -91,6 +91,13 @@ export function laneOf(c: Chat, m: Machine | undefined): ShownLane {
   return live && m?.state !== "online" ? "lost" : c.lane;
 }
 
+/** What a row says of an editor or a terminal at its chat, or "". Only while its desktop answers, and never from an old
+ *  list: a minute later nobody knows. "Recently" is as much as the desktop says: a program that is open, and wrote lately. */
+export function editorLine(c: Chat, m: Machine | undefined, now: number): string {
+  if (!c.editor || m?.state !== "online" || now - c.editor.read >= 60) return "";
+  return c.editor.state === "working" ? "At work in an editor or terminal" : "Recently active in an editor or terminal";
+}
+
 export interface Counts { ask: number; done: number; work: number }
 
 /** The Attention tab's numbers, or a workspace's news. Plugin chats don't count: they list elsewhere. */
@@ -103,6 +110,13 @@ export function countsIn(data: SidebarData, scope: Scope): Counts {
   }
   return n;
 }
+
+/** Plugin chats that wait for you. The Plugins tab says how many, since no other tab lists them. */
+export function pluginAsks(data: SidebarData, scope: Scope): number {
+  return data.chats.filter((c) => c.plugin && c.lane === "ask" && within(c, scope)).length;
+}
+/** All that waits for you there, whichever tab it is under: for a mark on the way to it. */
+export const asksIn = (data: SidebarData, scope: Scope): number => countsIn(data, scope).ask + pluginAsks(data, scope);
 
 export type Item =
   | { t: "butlers"; key: string }
@@ -206,7 +220,8 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
 
   if (prefs.tab === "plugins") {
     split("plugins", (g) => {
-      const mine = data.chats.filter((c) => c.plugin && g.has(c)).sort(byRank);
+      // The ones that wait come first: this is the only list they are in.
+      const waits = (c: Chat) => Number(c.lane === "ask"), mine = data.chats.filter((c) => c.plugin && g.has(c)).sort((a, b) => waits(b) - waits(a) || byRank(a, b));
       return [...new Set(mine.map((c) => c.plugin!))].sort().flatMap((name) => {
         const rows = mine.filter((c) => c.plugin === name);
         return [{ t: "head" as const, key: `plugin:${g.key}:${name}`, label: name, count: rows.length }, ...rows.map((c) => row(c))];

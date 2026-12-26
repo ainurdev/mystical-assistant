@@ -2,3 +2,4 @@
 export * from "./identity.ts";
 export * from "./board.ts";
 export * from "./words.ts";
+export * from "./jump.ts";

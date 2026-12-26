@@ -96,7 +96,11 @@ test("the app gives nobody the bare connection", () => {
   assert.match(app, /quiet = quietLink\(checks\.watch\(node\.link\), !!unreleased\), gate = feedbackGate\(quiet\), placed = withholdReceived\(gate\.link\), pins = pinWorktrees\(placed, storage\), marks = createAppearanceBook\(pins\.link\), marksEditor = createAppearanceEditor\(marks\), link = ruleless\(marks\.link\)/);
   assert.match(app, /createTeamShares\(\{ link: sharesLink\(quiet, link\) \}\)/);
   assert.equal(app.match(/\bquiet\b(?!")/g)!.length, 3, "made, gated for everything, and the team shares' own narrow reads (data/shares.ts)");
-  assert.deepEqual(app.match(/\bplaced\b(?!\.rows|\.forget|=\{)/g)!.length, 2, "made, and given to the pins: nobody else reads through it");
+  assert.deepEqual(app.match(/\bplaced\b(?!\.\w|=\{)/g)!.length, 2, "made, and given to the pins: nobody else reads through it");
+  // Beside the lists it knows and forgetting them, these four and in these places alone: each only looks at or changes what is in memory (shared/sessions/received.check.ts).
+  assert.deepEqual(app.match(/\bplaced\.\w+/g)!.filter((s) => s !== "placed.rows" && s !== "placed.forget").sort(), ["placed.continued", "placed.hitName", "placed.row", "placed.unname"]);
+  assert.match(app, /lists: placed\.rows, hitName: placed\.hitName, seen: /);
+  assert.match(app, /if \(may !== "work"\) placed\.unname\(id\);/); assert.match(app, /rowOf: \(n, c\) => placed\.row\(n, c\) as Chat \| null \}\)/); assert.match(app, /placed\.continued\(id, \(shares\.room\(id\)\?\.list\?\.value\.inbox \?\? \[\]\)\.flatMap\(\(r\) => \(r\.own && r\.facts\.thread \? \[\{ chat: r\.own, thread: r\.facts\.thread \}\] : \[\]\)\)\);/);
   const src = new URL("../", import.meta.url);
   for (const f of readdirSync(src, { recursive: true, encoding: "utf8" })) if (/\.tsx?$/.test(f) && !/\.check\.ts$|quiet\.ts$/.test(f)) assert.doesNotMatch(readFileSync(new URL(f, src), "utf8"), /acp\/agents|api\/accounts|api\/state\b|["'`]accounts["'`/?]/, f);
 });

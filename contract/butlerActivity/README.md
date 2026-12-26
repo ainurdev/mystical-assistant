@@ -77,7 +77,7 @@ const activity = useActivity(at, { seen, listed, onOpen })
 
 ## When access is lost
 
-Two parts of the phone can hear it first, and one is enough: the open chat (refused, not found, not paired, removed there), or the list of desktops (not in it, removed, or at "own"). In the same drawing the cards, their opened text and their buttons are gone. Every other row is the same object in the same place, and is #66's to keep or drop.
+Two parts of the phone can hear it first, and one is enough: the open chat (refused, not found, not paired, removed there), or the list of desktops (not in it, removed, or at "own"). In the same drawing the cards, their opened text and their buttons are gone. This part leaves every other row as the same object in the same place. The open chat (#66) drops them itself, with the cards, once it knows the phone was removed or may no longer read the chat.
 
 They come back when nobody says so any more **and** the chat was read to its end after that. An answer that was on its way and comes in while the loss is known doesn't count. Nor does the list alone, or a desktop that is merely offline. Then they are shut, also those that were open.
 
@@ -131,7 +131,7 @@ Nothing here was drawn on a device. With both patches and the mock on, in Studio
 3. #4 and #5 have "Open its chat", and Back returns to the Butler. #6 has none: that chat is Laptop's.
 4. Leave the chat open, and in Settings press "In 15 seconds, the sample Butler sends a message between turns". Within 30 seconds one card more, at the end, and nothing you read moves. Again with Home in between.
 5. "Butler with nothing to tell": it opens on one line and "Earlier messages". Press it until the first card is there.
-6. Open a card and lower Studio to Run: within 15 seconds the cards are gone, the messages are not, and "Read this chat again" is there. Raise it again and press that: the cards are back, shut. Unpair Studio: the chat and its cards are gone.
+6. Open a card and lower Studio to Run: within 10 seconds the cards and the messages are gone, unless this phone made the chat: then its newest turn stays. Raise it again and open the chat again: the cards are back, shut. Unpair Studio: the chat and its cards are gone.
 7. Restart Studio while the chat is open: no card twice.
 8. TalkBack: a card reads title, state, note and time, then collapsed or expanded. Tab and Enter work. Back leaves the chat.
 9. A dark and a light theme, 200% text, 320 wide.

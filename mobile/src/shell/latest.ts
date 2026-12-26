@@ -1,8 +1,9 @@
 /**
  * What this phone may do in an open chat by the latest word of its desktop. Pure.
  *
- * Two places read a desktop's access: the lists, every few seconds, and the open chat, when it opens or follows a turn.
- * An idle chat isn't read again by itself, so its picture can be older. Whatever offers something over an open chat takes
+ * Two places read a desktop's access: the lists, about every ten seconds, and the open chat, when it opens, follows a turn,
+ * or looks again while idle, about every fifteen. Neither does in the background, and the chat not while it is offline, so
+ * either picture can be the older one. Whatever offers something over an open chat takes
  * the lower of the two, and nothing at all once the desktop refused this phone or another machine answered for it.
  */
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
