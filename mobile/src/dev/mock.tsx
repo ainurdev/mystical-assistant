@@ -172,6 +172,18 @@ let says: keyof typeof LOADS = "an ordinary load";
 const weather = addWeather(world), WEATHERS = { "overcast and 11 °C": WEATHER, "that its service failed": NONE, "nothing of what it is like now": PARTIAL } as const;
 /** The next suggestion of a command takes this long to be told: time to go back or lose access. */
 let slowRoute = false;
+/** Studio's next answer to what a chat runs with, which a Send waits for, comes after 50 seconds. Meanwhile this phone loses its access there and gets it back. */
+let holdSend: "work" | "pair" | null = null, sendHeld = "nothing";
+async function holdLook(how: "work" | "pair") {
+  const studio = world.desktop(IDS.studio), wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  holdSend = null; sendHeld = "held";
+  await wait(1_000);
+  if (how === "work") studio.setLevel("work"); else studio.removeDevice();
+  sendHeld = "held, access lowered"; await wait(24_000);
+  if (how === "work") studio.setLevel("admin"); else world.pairNow(IDS.studio, DEMO_PAIRING.studio.grant);
+  sendHeld = "held, access lowered, given back"; await wait(25_000);
+  sendHeld = "held, access lowered, given back, answered";
+}
 let slowWeather = false;
 weather.get(IDS.studio)!.body = WEATHER;
 /** Studio lets this phone in, and the part with its chats doesn't answer: as while it starts, or after it failed. */
@@ -199,6 +211,7 @@ const link: NodeLink = { ...world.link, async request(r) {
   if (slowLook && /api\/(files\/tree|commands)/.test(r.path)) { slowLook = false; await new Promise((ok) => setTimeout(ok, 8_000)); }
   if (slowAside && r.method === "POST" && /\/chat\/(?:explain|translate)$/.test(r.path)) { slowAside = false; await new Promise((ok) => setTimeout(ok, 15_000)); }
   const got = await world.link.request(r);
+  if (holdSend && r.nodeId === IDS.studio && /session\/settings/.test(r.path)) await holdLook(holdSend);
   if (slowRoute && r.path === "/node/api/route") { slowRoute = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   if (slowWeather && r.path === "/node/api/weather") { slowWeather = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   if (slowLimit && r.method === "POST" && isLimit.test(r.path)) { slowLimit = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
@@ -441,6 +454,8 @@ function Tools() {
         {lose("Lose the reply to the next critique", /design-critique$/)}
         <PickRow kind="switch" label="Studio forgets its critiques, as after a restart" on={false} onPress={act(() => boards.get(IDS.studio)!.restart())} />
         {lose("Lose the reply to the next question for a command", /api\/route$/)}
+        <PickRow kind="switch" label="From 20 seconds on, hold a Send while Studio is lowered to Work and back" on={holdSend === "work"} onPress={() => { setTimeout(() => { holdSend = "work"; }, 20_000); }} />
+        <PickRow kind="switch" label="From 20 seconds on, hold a Send while Studio is unpaired and paired again" on={holdSend === "pair"} onPress={() => { setTimeout(() => { holdSend = "pair"; }, 20_000); }} />
         <PickRow kind="switch" label="The next question for a command takes 20 seconds" on={slowRoute} onPress={act(() => { slowRoute = !slowRoute; })} />
         <PickRow kind="switch" label="The next weather takes 20 seconds" on={slowWeather} onPress={act(() => { slowWeather = !slowWeather; })} />
         <PickRow kind="switch" label="The share stand-in fails" on={shareFails} onPress={act(() => { shareFails = !shareFails; })} />
@@ -450,6 +465,7 @@ function Tools() {
       <Group radio label="What Studio says of the weather">
         {(Object.keys(WEATHERS) as (keyof typeof WEATHERS)[]).map((k, i) => <PickRow key={k} first={!i} label={k} on={weather.get(IDS.studio)!.body === WEATHERS[k]} onPress={act(() => { weather.get(IDS.studio)!.body = WEATHERS[k]; })} />)}
       </Group>
+      <Txt size={13} color={c.txm} testID="mock-held">{`A Send's last look: ${sendHeld}`}</Txt>
       <Txt size={13} color={c.txm} testID="mock-weather">{`Weather asked of Studio ${weather.get(IDS.studio)!.asked}, of Laptop ${weather.get(IDS.laptop)!.asked}`}</Txt>
       <Label>Texts the share stand-in got</Label>
       <Txt size={13} color={c.txm} testID="mock-shared">{`Handed over: ${handed.length}${handed.length ? `\n${handed.at(-1)}` : ""}`}</Txt>

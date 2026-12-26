@@ -19,6 +19,9 @@ export interface Butlers {
   /** The app left the screen, and came back. Coming back reads; it sends nothing. */
   suspend(): void;
   resume(): void;
+  /** That desktop lowered or ended this phone's access, as another part of the app heard: what its open Butlers show, and any
+   *  answer on its way, goes now, and each asks once anew what may still be seen. */
+  lowered(nodeId: string): void;
   /** The pinned Butlers of one desktop, where this phone is let see them. */
   find(nodeId: string): Promise<Found>;
   /** A task's chat is opened from a board, and which board that was. */
@@ -79,6 +82,7 @@ export function createButlers({ app, link, madeHere, starting, clock = wall }: {
       away = false;
       for (const d of desks.values()) if (d.users) void d.desk.open();
     },
+    lowered(nodeId) { if (!away) for (const d of desks.values()) if (d.users && d.desk.nodeId === nodeId) { d.desk.suspend(); void d.desk.open(); } },
     find: (nodeId) => findButlers(app.desktop(nodeId), createButlerClient(link, nodeId)),
     opened(nodeId, taskChat, f) { from.set(key(nodeId, taskChat), f); },
     openedFrom: (nodeId, chatId) => from.get(key(nodeId, chatId)) ?? null,

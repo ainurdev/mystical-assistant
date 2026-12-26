@@ -26,6 +26,8 @@ export interface BackgroundControlsProps {
 
 export function BackgroundControls({ client, desktop, chatId, project, may, news, children }: BackgroundControlsProps) {
   const { nodeId } = client, [open, setOpen] = useState<CommandRef | null>(null);
+  // This phone may not answer for it any more: what was read of it and its review go at once.
+  if (open && !may) setOpen(null);
   const here = useMemo<Here>(() => ({ nodeId, project, chatId, may, onManage: setOpen }), [nodeId, project, chatId, may]);
   return (
     <Ctx.Provider value={here}>

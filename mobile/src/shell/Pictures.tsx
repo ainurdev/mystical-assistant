@@ -8,12 +8,13 @@ import { useStore } from "../controls";
 import { ChatGallery, PictureButton } from "../gallery";
 import { useChatSession, type CaretAt } from "../sessions";
 import { Button, Txt, useLook, type ChatContext } from "../sidebar";
+import { accessNow, levelNow, type Listed } from "./latest";
 import type { PasteDesk } from "./paste";
 
-/** Round the whole chat. `lets` false: this desktop refused the phone or another machine answered for it, and nothing is asked or kept. */
-export function WithPictures({ pictures, at, desktop, lets, children }: { pictures: Pictures; at: ChatContext; desktop: string; lets: boolean; children: ReactNode }) {
+/** Round the whole chat, by the latest word of its desktop to any part of the app. `lets` false: this desktop refused the phone or another machine answered for it, and nothing is asked or kept. */
+export function WithPictures({ pictures, desktops, at, desktop, lets, children }: { pictures: Pictures; desktops: Listed; at: ChatContext; desktop: string; lets: boolean; children: ReactNode }) {
   const open = useChatSession(at.ref.machine, at.ref.id), now = lets && open.session ? open.now : null;
-  const access = now && !now.received && now.access !== "received" ? accessOf({ may: now.access, level: now.desktop?.rights.level }) : null;
+  const may = now && !now.received ? accessNow(desktops, now) : "received", access = now && may !== "received" ? accessOf({ may, level: levelNow(desktops, now.nodeId, now.desktop?.rights.level) }) : null;
   return <ChatGallery pictures={pictures} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} access={access} latest={now?.link === "online" ? now.chat?.updated : null}>{children}</ChatGallery>;
 }
 

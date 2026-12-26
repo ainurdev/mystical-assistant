@@ -11,6 +11,7 @@ import { ProjectDocs, type DrawView } from "../projectDocs";
 import { ProjectDetail } from "../projects";
 import { openName } from "./chatLabel";
 import { draftInto } from "./docs";
+import { accessNow, levelNow, type Listed } from "./latest";
 import { useChatSession, useSessions } from "../sessions";
 import { DETAIL_TABS, SidebarShell, Txt, useLook, type ChatContext, type Machine, type Project, type SidebarShellProps } from "../sidebar";
 import { createStore } from "../controls/store.ts";
@@ -46,10 +47,11 @@ export function FoundMessage({ controls, at, desktop, onShow }: { controls: Phon
   return <MessageSheet controls={controls} message={target && target !== read ? message : null} words={target?.q ?? ""} desktop={desktop} onClose={() => setRead(target)} onShow={(m, said) => { setRead(target); onShow(m, said); }} />;
 }
 
-/** Round a chat: its reports and plans open here, by what its desktop said last. A teammate's has none. */
-export function WithReports({ reports, at, desktop, renderText, children }: { reports: Reports; at: ChatContext; desktop: string; renderText: RenderText; children: ReactNode }) {
+/** Round a chat: its reports and plans open here, by what its desktop said last to any part of the app. A teammate's has none. */
+export function WithReports({ reports, desktops, at, desktop, renderText, children }: { reports: Reports; desktops: Listed; at: ChatContext; desktop: string; renderText: RenderText; children: ReactNode }) {
   const open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null;
-  const gate = !now || now.received || now.access === "received" ? null : gateOf({ access: now.access, level: now.desktop?.rights.level, chat: now.chat as PlacedChat | null });
+  const access = now && !now.received ? accessNow(desktops, now) : "received";
+  const gate = !now || access === "received" ? null : gateOf({ access, level: levelNow(desktops, now.nodeId, now.desktop?.rights.level), chat: now.chat as PlacedChat | null });
   return <ChatReports reports={reports} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} gate={gate} renderText={renderText}>{children}</ChatReports>;
 }
 
@@ -100,12 +102,13 @@ export function ProjectTab({ at, client, level, pins, workspace, onNewChat, appe
   return <ProjectDetail client={client} level={level} machine={at.machine} project={at.project} workspace={workspace} folder={chat?.cwd ?? null} chat={at.ref.id} pins={pins} onNewChat={onNewChat} appearance={appearance(at.machine, at.project, level)} extra={extra} design={design(at.machine, at.project, level, chat?.cwd ?? null)} />;
 }
 
-/** The docs of the chat's project. `on` false takes the panel away at once, and with it the visit: it is never kept out of sight. */
-export function DocsTab({ on, at, book, trays, onDrafted, drawView }: { drawView: DrawView; on: boolean; at: ChatContext; book: DocsBook; trays: PhoneControls["trays"]; onDrafted: () => void }) {
+/** The docs of the chat's project. `on` false takes the panel away at once, and with it the visit: it is never kept out of sight.
+ *  `lets` false ends it too: this desktop refused the phone or another machine answered for it, which the open chat can take a while to hear. */
+export function DocsTab({ on, lets, at, book, trays, onDrafted, drawView }: { drawView: DrawView; on: boolean; lets: boolean; at: ChatContext; book: DocsBook; trays: PhoneControls["trays"]; onDrafted: () => void }) {
   const { c } = useLook(), { machine: nodeId, id } = at.ref, open = useChatSession(nodeId, id), { session } = open;
   const draft = useMemo(() => (session ? draftInto(session, () => trays.of(nodeId, id).get()) : undefined), [session, trays, nodeId, id]);
   if (!on) return null;
   if (!at.machine || !open.session || open.now.access === "unknown") return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said yet what this phone may read here.`}</Txt>;
   const { access, received } = open.now;
-  return <ProjectDocs book={book} machine={at.machine} chatId={id} {...openName(open.now, null, at)} readable={!received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} drawView={drawView} />;
+  return <ProjectDocs book={book} machine={at.machine} chatId={id} {...openName(open.now, null, at)} readable={lets && !received && (access === "drive" || access === "read")} draft={access === "drive" ? draft : undefined} onDrafted={onDrafted} drawView={drawView} />;
 }

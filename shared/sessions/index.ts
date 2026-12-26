@@ -123,6 +123,8 @@ export interface Sessions {
   resume(): void;
   /** "Try again" on one desktop. */
   retry(nodeId: string): void;
+  /** This phone's access there changed, by what any part of the app heard. For its open chats: `HeldSession.heardAccess`. */
+  heardAccess(nodeId: string, why: Problem | null, lowered: boolean): void;
   /** That desktop said, to whichever part of the app, that this phone is off its list. What its open chats show goes now; drafts stay until `forget`. */
   removed(nodeId: string, why: Problem): void;
   /** Erases all this phone kept of a desktop, and closes its chats. Doesn't unpair: that is app.forget. */
@@ -280,6 +282,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     retry(nodeId) {
       for (const x of open.values()) if (x.session.nodeId === nodeId) void x.session.open();
     },
+    heardAccess(nodeId, why, lowered) { for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.heardAccess(why, lowered); },
     removed(nodeId, why) { for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },
     async forget(nodeId) {
       era++; elsewhere.delete(nodeId);
