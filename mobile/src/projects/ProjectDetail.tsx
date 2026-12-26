@@ -94,7 +94,7 @@ function Detail({ client, level, machine, project, workspace, folder, chat, pins
         <View style={{ gap: 3 }}>
           {here && <Txt w="600" color={c.txb}>{here.main ? `Main checkout, on ${here.branch ?? "no branch"}` : here.branch ?? "On no branch"}</Txt>}
           <Path>{folder}</Path>
-          {list?.repo && !here && <Note say tone="care">This folder isn't one of the project's worktrees now. It may have been removed, so check before you write to this chat.</Note>}
+          {list?.repo && !here && !(chat && pins) && <Note say tone="care">This folder isn't one of the project's worktrees now. It may have been removed, so check before you write to this chat.</Note>}
         </View>
       )}
 

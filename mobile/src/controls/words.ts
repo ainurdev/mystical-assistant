@@ -1,4 +1,5 @@
 /** What a control's problem means to the person holding the phone. */
+import { turnsOn } from "../../../shared/projects/index.ts";
 import { receivedChat, type Chat, type ControlProblem, type QueueItem, type RowOp } from "../../../shared/node/index.ts";
 import { sayProblem } from "../../../shared/sessions/index.ts";
 
@@ -38,7 +39,7 @@ export function sayControl(p: ControlProblem, desktop: string): string {
 export const shutOut = (p: ControlProblem): boolean => p.kind === "access" || p.kind === "refused" || p.kind === "not_paired" || p.kind === "wrong_machine";
 
 /** Turns that run on a third machine, copies of its chats, and a teammate's. This app doesn't touch their queue. */
-export const elsewhere = (c: Pick<Chat, "node" | "mirror" | "origin">): boolean => !!receivedChat(c) || !!c.node || !!c.mirror || (c.origin ?? "").startsWith("mirror:");
+export const elsewhere = (c: Pick<Chat, "node" | "mirror" | "origin">): boolean => !!receivedChat(c) || turnsOn(c, "") !== "here";   // a page's `node` is there for a chat that came back too
 
 /** What a person may do with a row. Mystical's own (a Butler update) is only ever read, whatever `can` says. */
 export const takes = (item: QueueItem, op: RowOp): boolean => !item.automatic && !!item.can?.includes(op);
