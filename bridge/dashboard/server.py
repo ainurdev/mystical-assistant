@@ -2307,8 +2307,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"text": "No path is running in this session."})
             turn = store.running_turn_id(s["id"]) or store.latest_turn_id(s["id"]) or ""
             choice = body.get("choice")
+            before = paths.get(s["id"])
             nxt = paths.step_done(s["id"], turn, choice if choice in ("here", "tickets") else None,
                                   str(body.get("branch") or ""))
+            after = paths.get(s["id"])
+            if after["done"] == before["done"]:   # said again, or by a prompt whose step was already done
+                moved = [f"The choice is now {choice}."] if after["path"] != before["path"] else []
+                if after["branch"] != before["branch"]:
+                    moved.append(f"The branch is now {after['branch'] or 'unnamed'}.")
+                return self._json({"text": "This step was already marked done"
+                                   + (f". {' '.join(moved)} " if moved else ", so nothing changed. ")
+                                   + (f"The next one, {nxt}, is already lined up. End your turn now: "
+                                      f"{nxt} does its own work." if nxt else "End your turn now.")})
             return self._json({"text": f"Step done. Next: {nxt}, which starts when this turn ends. "
                                f"Make this your last tool call: {nxt} does its own work."
                                if nxt else "Step done. That was the last step."})

@@ -207,7 +207,8 @@ def test_set_path_and_step_done_routes(server, flow_session, flows_on):
     assert r["flow"]["path"] == "build" and [p["path"] for p in r["past"]] == ["fix"]
     a = server.post("/local/flow/done", {"claude_session_id": "cf1"})
     b = server.post("/local/flow/done", {"claude_session_id": "cf1"})
-    assert paths.get(flow_session)["next"]["station"] == "spec" and a == b
+    assert paths.get(flow_session)["next"]["station"] == "spec"
+    assert a["obj"]["text"].startswith("Step done. Next: spec,") and "already marked done" in b["obj"]["text"]
     assert a["obj"]["text"].startswith("Step done. Next: spec")
     assert server.post("/local/flow/auto", {"session": flow_session, "on": False})["obj"] == {"ok": True}
     assert paths.get(flow_session)["auto"] is False

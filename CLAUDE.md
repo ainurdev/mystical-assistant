@@ -29,6 +29,12 @@ systemd cgroup and would kill yourself mid-turn. The dashboard's ⟳ (right rail
 above the changelog) shows what's on disk but not running and makes it live: point
 the user at it rather than restarting. Details: the **bridge-ship** skill.
 
+## Live records
+
+Diagnosing something a live session did: `~/.bridge_state/` holds `flows.json` (flow steps),
+`preview_queue.json` (queued prompts, with times) and `mystical.log`. Open `bridge.db` with
+`sqlite3 "file:$HOME/.bridge_state/bridge.db?immutable=1"`, which can miss the newest writes.
+
 ## Tests
 
 ```sh
