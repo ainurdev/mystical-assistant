@@ -152,7 +152,7 @@ node --import ../shared/themes/extless.mjs --test ../contract/chatLinks/chatLink
 
 ## On an emulator, for #62
 
-**Nothing here was drawn or pressed on a device.** L05 to L07 play the orders above in Node; these steps are what can prove them. With the patch, a new `build mock` and `install mock`, in `mobile/`:
+L05 to L07 play the orders above in Node; these steps are what can prove them. **Driven on Android's emulator, on the mock build:** a cold start, recent apps, a changed font size, a link over open sheets, over a page just closed and over a chat that couldn't be drawn, another link while the question is up, and access lowered meanwhile. Not each sheet of step 5, and not steps 7, 12 and 15 as a whole: TalkBack was never driven. For that, a new `build mock` and `install mock`, in `mobile/`:
 
 ```sh
 link() { scripts/android.sh adb shell am start -W -a android.intent.action.VIEW -d "'$1'" com.ainurdev.mystical; }
@@ -187,7 +187,7 @@ link() { scripts/android.sh adb shell am start -W -a android.intent.action.VIEW 
 ## Limits
 
 - **A link that comes while the app isn't drawn is lost,** in a good start too, and leaves the line. So does one that Android delivers while it makes the screen anew.
-- **Not seen on a screen:** all of the above, and everything on iPhone.
+- **Never seen:** a link on a real phone, and everything on iPhone.
 - **A link from a cold start takes two presses.**
 - **Android closes its own file or photo picker** when a link opens the app. Nothing was attached yet by then; files that were stay.
 - **A second press within a second** of closing the page is taken for a copy.

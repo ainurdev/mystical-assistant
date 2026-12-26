@@ -174,6 +174,8 @@ adb exec-out uiautomator dump /dev/tty | grep -c ZQX-sentinel-7731      # 0, aft
 
 A 0 in any of the first five means that the run proves nothing, whatever the sixth says. Report the sixth and the seventh apart. Keep the counts, not the log. `output.probe.mjs` presses the same nine buttons in Node, with 1, 6, 6, 6, 3, 0 and 3.
 
+Run on Android's emulator at `ae546c91`, over all of Android's logs: 2, 12, 6, 6, 3, 0, and apart from those 3. No word was on the screen after any press.
+
 ## Pins
 
 Base #68 `d256b929`; wired on #62 `cf376d05`; desktop `89bc66d1`; #84 `cdb17151`; read: #66 `c80bbf19`, #95 `0266958c`.

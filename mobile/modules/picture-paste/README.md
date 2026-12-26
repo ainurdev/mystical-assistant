@@ -33,4 +33,6 @@ node --import ./shared/themes/extless.mjs --test mobile/modules/picture-paste/ch
 
 **Can't be known:** what was copied between the finger and the press reaching JavaScript. On Android the clip holds an address and the app behind it answers, so it may give other bytes without copying anew. They are read once, and what was read is what is shown and sent. Android 7 can't notice a copy that reuses the same address.
 
-**Not shown by it:** the Kotlin and the Swift, which have never been compiled, and any real clipboard, menu, keyboard or "Allow Paste?" question. The iPhone way rests on the text field saying no to a clipboard with only a picture. Should it say yes on some iOS, Paste there does nothing and the attach sheet's row still works.
+**Seen on Android's emulator,** with an invented app that copies invented pictures: PNG, JPEG and WebP from the attach sheet, a PNG by Android's paste key in the message box, words winning over a picture beside them, a kind that isn't taken, one over 10 MB, a copy made while another is read, and a cancelled read.
+
+**Not shown by any of it:** the Swift, which has never been compiled, a real phone, the menu's own Paste, a keyboard that hands over a picture, and the "Allow Paste?" question. The iPhone way rests on the text field saying no to a clipboard with only a picture. Should it say yes on some iOS, Paste there does nothing and the attach sheet's row still works.
