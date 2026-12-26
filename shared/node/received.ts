@@ -108,9 +108,9 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
   const dress = async (nodeId: string, raw: unknown): Promise<unknown> => {
     const row = bare(nodeId, raw), kind = isObject(row) && kindAt(nodeId, row.id);
     if (!isObject(row) || (kind !== "team" && kind !== "ordinary")) return row;
-    const name = await copies.name(nodeId, row, kind === "team");
+    const got = await copies.name(nodeId, row, kind === "team");
     // One of their own keeps its title beside it: a new name is weighed against that (chatManagement).
-    return name === null ? row : { ...row, ...(kind === "team" ? { title: name } : { name_here: name }) };
+    return got === null ? row : { ...row, ...(kind === "team" ? { title: got.name } : { name_here: got.name, name_by: got.by }) };
   };
   const learn = (nodeId: string, row: unknown, age: number) => {
     if (!isObject(row) || typeof row.id !== "string" || !("origin" in row)) return;

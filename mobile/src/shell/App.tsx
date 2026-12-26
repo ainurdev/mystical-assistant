@@ -220,7 +220,7 @@ export function createApp({ node, streams, storage, picker, clipboard, tools, un
   /** What teammates sent, read on a press and never sent from here. Its own narrow link: everything else is kept from a teammate's words. */
   const shares = createTeamShares({ link: sharesLink(quiet, link) });
   /** A chat of theirs that goes on with a share is known by that alone, once somebody has read the shares: its title is the share's. */
-  shares.subscribe(() => { for (const { id } of desktops.data().machines) for (const r of shares.room(id)?.list?.value.inbox ?? []) if (r.own && r.facts.thread) placed.continued(id, [{ chat: r.own, thread: r.facts.thread }]); });
+  shares.subscribe(() => { for (const { id } of desktops.data().machines) placed.continued(id, (shares.room(id)?.list?.value.inbox ?? []).flatMap((r) => (r.own && r.facts.thread ? [{ chat: r.own, thread: r.facts.thread }] : []))); });
   /** Code maps are read, never made. What was read is the panel's own, and goes with it. */
   const maps = new Map<string, MapClient>();
   const mapsOn = (id: string): MapClient => {

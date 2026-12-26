@@ -9,8 +9,10 @@
  * goes back to a chat this very desktop lists is known by that chat: a job's, an ordinary one, or not said yet. A
  * continued chat's row has no such field, but its turns are the copy's, each with the time it began (store.copy_turns). So
  * its newest prompt is older than the chat itself, and began at the very moment that the copy's did: a list says both
- * (`asked`, `created`). A prompt of its own ends that, and its page still has the older turns. The shares, once a person
- * has read them, name it by its id as well. Of a chat that got no turns ("New session from it") only they tell.
+ * (`asked`, `created`). A prompt of its own ends that, and its page still has the older turns. But a duplicate of any chat
+ * has such times too, and equal ones prove no origin: so they only hold a title back that could be a job's prompt, and
+ * name no job. A job's name comes from an id alone: the thread of a received copy, or the desktop's own record of the
+ * chat that goes on with a share, which a person reads with the shares. That record also overrules the times.
  * Ids, hashes and those times alone decide; no title, name or count does. A title that opens like a prompt is held back when nothing
  * tells where the chat began, and that says of itself no more than that the name isn't shown.
  *
@@ -29,7 +31,9 @@ const isObject = (x: unknown): x is Row => typeof x === "object" && x !== null &
  */
 export const mayBePrompt = (title: unknown): boolean => typeof title === "string" && /^\s*you are /i.test(title);
 
-/** What this phone calls a chat of this person's that goes on with a share. `withholdReceived` puts it on the row. Null: it goes by its own title. */
+/** How sure that is: "share", by the desktop's record of its id, or "times", only that it holds a copy's turns. Null: it goes by its own title. */
+export const continuedBy = (c: object | null | undefined): "share" | "times" | null => (continuedName(c) === null ? null : (c as { name_by?: unknown }).name_by === "share" ? "share" : "times");
+/** What this phone calls a chat of this person's that goes on with a share, or may. `withholdReceived` puts it on the row. Null: it goes by its own title. */
 export const continuedName = (c: object | null | undefined): string | null => { const n = (c as { name_here?: unknown } | null | undefined)?.name_here; return typeof n === "string" && n ? n : null; };
 /** team._thread_hash, as in shared/teamShares/book.ts threadOf, which this file can't import: that one stands on this folder. */
 const threadOf = async (id: string): Promise<string> => (await sha256(Uint8Array.from(`team-thread:${id}`, (c) => c.charCodeAt(0)))).slice(0, 16);
@@ -38,18 +42,18 @@ const threadIn = (x: unknown): string | null => (typeof x === "string" && /^[0-9
 export interface CopyNames {
   /** What a desktop's row says. */
   learn(nodeId: string, row: Row, theirs: boolean): void;
-  /** Which chats go on with a share, by the desktop's own record of its shares. */
+  /** Which chats go on with a share, by the desktop's own record of its shares: all that one reading of them names. */
   continued(nodeId: string, of: readonly { chat: string; thread: string }[]): void;
   /** When the turns on a chat's own page began. */
   turns(nodeId: string, row: Row, started: readonly unknown[]): void;
   /** What to call it instead of its title, or null. */
-  name(nodeId: string, row: Row, theirs: boolean): Promise<string | null>;
+  name(nodeId: string, row: Row, theirs: boolean): Promise<{ name: string; by: "share" | "times" } | null>;
   forget(nodeId: string): void;
 }
 
 export function createCopyNames(): CopyNames {
   /** One desktop's. `own`: its ordinary chats; what a job's is called, null for none, undefined while no row said. */
-  interface Known { own: Map<string, string | null | undefined>; came: Map<string, { thread: string | null; by: string; asked: number | null }>; went: Map<string, string>; older: Map<string, readonly number[]> }
+  interface Known { own: Map<string, string | null | undefined>; came: Map<string, { thread: string | null; by: string; asked: number | null }>; went: Map<string, ReadonlySet<string>>; older: Map<string, readonly number[]> }
   const all = new Map<string, Known>(), hashes = new Map<string, string>();
   const of = (nodeId: string): Known => { let k = all.get(nodeId); if (!k) all.set(nodeId, k = { own: new Map(), came: new Map(), went: new Map(), older: new Map() }); return k; };
   const hash = async (id: string) => { const had = hashes.get(id) ?? await threadOf(id); hashes.set(id, had); return had; };
@@ -60,19 +64,17 @@ export function createCopyNames(): CopyNames {
   }
   /** The newest prompt a row tells of: a history's row has it under another name, which is the chat's own time when it has no turns. */
   const askedIn = (row: Row): number | null => { const t = "asked" in row ? row.asked : Number(row.turn_count) > 0 ? row.last_activity : null; return typeof t === "number" && t > 0 ? t : null; };
-  /** Prompts older than their chat came with a copy. Only CONTINUE HERE and Duplicate make such a chat, and a duplicate of one goes on with the same share. */
+  /** Prompts older than their chat came with a copy, of a share's chat or of any other (store.duplicate). What was seen of them stays while the chat is younger. */
   const older = (k: Known, row: Row, times: readonly unknown[]): void => {
-    const { created } = row, old = row.origin === "dashboard" && typeof created === "number" ? times.filter((t): t is number => typeof t === "number" && t > 0 && t < created) : [];
-    if (old.length) k.older.set(String(row.id), old);
+    const { created } = row, id = String(row.id);
+    if (row.origin !== "dashboard" || typeof created !== "number") return;
+    const old = [...new Set([...(k.older.get(id) ?? []), ...times])].filter((t): t is number => typeof t === "number" && t > 0 && t < created);
+    if (old.length) k.older.set(id, old); else k.older.delete(id);
   };
-  /** The share it goes on with: as the shares said, else the one whose copy ends with a prompt of the same moment. Two threads at once tell nothing. */
-  function threadOn(k: Known, id: string): string | null {
-    const said = k.went.get(id), old = k.older.get(id);
-    if (said || !old) return said ?? null;
-    const like = new Set([...k.came.values()].flatMap((c) => (c.thread && c.asked !== null && old.includes(c.asked) ? [c.thread] : []))), [one] = like;
-    if (!one || like.size > 1) return null;
-    k.went.set(id, one);
-    return one;
+  /** The one thread whose copy ends with a prompt of the same moment. It is no proof of whose chat this is, so it is worked out anew each time and never kept. */
+  function alike(k: Known, id: string): string | null {
+    const old = k.older.get(id) ?? [], like = new Set([...k.came.values()].flatMap((c) => (c.thread && c.asked !== null && old.includes(c.asked) ? [c.thread] : []))), [one] = like;
+    return one && like.size === 1 ? one : null;
   }
   return {
     learn(nodeId, row, theirs) {
@@ -90,20 +92,35 @@ export function createCopyNames(): CopyNames {
       k.own.set(id, "job" in row ? job?.title ?? null : had ?? job?.title ?? had);
       older(k, row, [askedIn(row)]);
     },
-    continued(nodeId, list) { for (const { chat, thread } of list) if (threadIn(thread)) of(nodeId).went.set(chat, thread); },
+    continued(nodeId, list) {
+      const now = new Map<string, Set<string>>();
+      for (const { chat, thread } of list) if (threadIn(thread)) now.set(chat, (now.get(chat) ?? new Set()).add(thread));
+      // A later reading takes the place of an earlier one. One that it leaves out stays: it names only the newest chat of a thread.
+      for (const [chat, threads] of now) of(nodeId).went.set(chat, threads);
+    },
     turns(nodeId, row, started) { older(of(nodeId), row, started); },
     async name(nodeId, row, theirs) {
       const k = all.get(nodeId), id = String(row.id), end = `(id …${id.slice(-6)})`;
       if (theirs) {
         const came = k?.came.get(id), by = came?.by, from = k ? await root(k, came?.thread) : null;
-        if (from) return from.job === null ? null : `${from.job ?? "A chat of yours"}, sent back${by ? ` by ${by}` : ""} ${end}`;
-        return mayBePrompt(row.title) ? `${by ? `Chat from ${by}` : "A teammate's chat"}, name not shown ${end}` : null;
+        if (from) return from.job === null ? null : { name: `${from.job ?? "A chat of yours"}, sent back${by ? ` by ${by}` : ""} ${end}`, by: "share" };
+        return mayBePrompt(row.title) ? { name: `${by ? `Chat from ${by}` : "A teammate's chat"}, name not shown ${end}`, by: "share" } : null;
       }
-      const thread = k && threadOn(k, id);
-      // The chat that began the thread is itself, and a job's has its name already.
-      if (!k || !thread || k.own.get(id) || await hash(id) === thread) return null;
-      const from = await root(k, thread);
-      return from?.job ? `${from.job}, continued ${end}` : from ? (from.job === null ? null : `A chat you continued, name not shown ${end}`) : mayBePrompt(row.title) ? `A chat you continued, name not shown ${end}` : null;
+      if (!k || k.own.get(id)) return null;                                       // a job's has its name already
+      /** Null: nothing is held back. */
+      const held = async (thread: string): Promise<{ job: string | null | undefined } | null> => {
+        if (await hash(id) === thread) return null;                               // it began that thread itself
+        const from = await root(k, thread);
+        return from ? (from.job === null ? null : from) : mayBePrompt(row.title) ? { job: undefined } : null;
+      };
+      const said = k.went.get(id);
+      // The desktop's record names the chat by its id, so nothing else counts beside it.
+      if (said) {
+        const from = (await Promise.all([...said].map(held))).filter((x) => x !== null);
+        return from.length ? { name: `${said.size === 1 && from[0]!.job ? `${from[0]!.job}, continued` : "A chat you continued, name not shown"} ${end}`, by: "share" } : null;
+      }
+      const like = alike(k, id);
+      return like && await held(like) ? { name: `Chat with copied messages, name not shown ${end}`, by: "times" } : null;
     },
     forget(nodeId) { all.delete(nodeId); },
   };

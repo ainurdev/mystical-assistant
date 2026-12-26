@@ -53,7 +53,7 @@ export type Why =
 export type Slot<T> = null | { k: "reading"; n: number } | { k: "no"; why: Why; said?: string } | { k: "got"; value: T; at: number };
 
 /** A chat to look at. The `id` alone picks it. `job`: a Rivendell job's chat, and `title` is what this phone calls it, not the title that desktop would send. */
-export interface OwnChat { id: string; title: string; job?: boolean }
+export interface OwnChat { id: string; title: string; job?: boolean; /** Not itself a job's: one that has a share's messages, or may. `job` is set too, as its title stays away the same. */ continued?: boolean }
 /** A chat as this app's own list of a desktop has it. `plugin`: a job's, and `title` is then what the lists call it. */
 export interface ListedChat { machine: string; id: string; title: string; plugin?: string }
 /** The chat a share's thread is, in that very desktop's list. `job`: what the lists call it, or null for an ordinary chat. */

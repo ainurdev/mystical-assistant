@@ -37,8 +37,8 @@ export function openName(now: Parameters<typeof openLabel>[0], row: Chat | null,
 
 /** The open chat, as the look at what sharing would include needs it: by its id, under the name it has on this phone. */
 export function shareOf(chat: Chat, row: Chat | null, at: { chat?: { title: string }; ref: { id: string; title?: string } }): OwnChat {
-  const mirror = chat.mirror ?? (row?.id === chat.id ? row.mirror : undefined), job = !!jobChat({ ...chat, mirror }) || !!continuedName(chat) || (row?.id === chat.id && !!continuedName(row));
-  return { id: at.ref.id, title: openLabel({ chat, title: chat.title ?? "", received: null }, row, at), ...(job ? { job } : {}) };
+  const mirror = chat.mirror ?? (row?.id === chat.id ? row.mirror : undefined), job = !!jobChat({ ...chat, mirror }), continued = !job && (!!continuedName(chat) || (row?.id === chat.id && !!continuedName(row)));
+  return { id: at.ref.id, title: openLabel({ chat, title: chat.title ?? "", received: null }, row, at), ...(job || continued ? { job: true } : {}), ...(continued ? { continued } : {}) };
 }
 
 /** The chat that made a board. `title`: what the board's desktop calls it, which doesn't say whose job it was. Null: no row of it, so nobody knows. */

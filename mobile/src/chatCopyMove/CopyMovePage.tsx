@@ -124,7 +124,7 @@ function Look({ review: { desktop, chat, action, title, to, notes }, busy, onYes
       <Group>
         <Fact first name="Desktop">{desktop}</Fact>
         <Fact name="Chat">{`${chat.name}\nid …${chat.chatId.slice(-6)}`}</Fact>
-        {copy && <Fact name="The new chat's name">{chat.job ? `The name this chat has on ${desktop}, with “(copy)” after it. It can be the first words of the job's prompt, so it isn't shown here.` : title}</Fact>}
+        {copy && <Fact name="The new chat's name">{chat.job ? `The name this chat has on ${desktop}, with “(copy)” after it. It can be the first words of ${chat.continued ? "a" : "the"} job's prompt, so it isn't shown here.` : title}</Fact>}
         <Fact name={copy ? "Original works in" : "From"}>{at(chat)}</Fact>
         <Fact name={copy ? "Copy works in" : "To"}>{at(to)}</Fact>
       </Group>

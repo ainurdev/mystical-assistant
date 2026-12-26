@@ -19,7 +19,7 @@
  * A write leaves once, for one confirmed review. When its answer is lost the chat is read, never
  * written again: `done` when it shows the change, else `unsure`, and a person decides.
  */
-import { continuedName, mayBePrompt, problemOf, receivedChat, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
+import { continuedBy, continuedName, mayBePrompt, problemOf, receivedChat, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
 import { jobChat } from "../rivendellJobs/index.ts";
 import type { Lifecycle, ManagedRow, StatusRow } from "./wire.ts";
 
@@ -53,8 +53,8 @@ export interface ManagedChat {
   name: string;
   /** A Rivendell job's chat: `name` is the job's then, whatever the chat is called there. */
   job: boolean;
-  /** It goes on with a chat that a teammate sent, and `name` is this phone's for it (shared/node/copies.ts). `job` is set too: its title is handled the same. */
-  continued?: boolean;
+  /** It goes on with a chat that a teammate sent ("share"), or only may ("times"), and `name` is this phone's for it (shared/node/copies.ts). `job` is set too: its title is handled the same. */
+  continued?: "share" | "times";
   /** An archived chat whose row doesn't say whether it is a job's, and whose title can be one's prompt. `name` holds nothing of that title. */
   unsure?: boolean;
   /** The project's key there, and its name. */
@@ -121,12 +121,12 @@ export interface ManagerOptions {
 }
 
 /** What to call a chat on a screen: a job's by the rule of the lists (jobChat), any other by its own title. `row`: as in ManagerOptions. */
-export function screenName(c: Chat, row: Chat | null = null): { name: string; job: boolean; continued?: boolean } {
+export function screenName(c: Chat, row: Chat | null = null): { name: string; job: boolean; continued?: "share" | "times" } {
   const had = row?.id === c.id ? row as ManagedRow : null, mirror = c.mirror ?? had?.mirror, whole = { ...c, ...(mirror ? { mirror } : {}), ...(!("job" in c) && had?.job ? { job: had.job } : {}) };
   const job = receivedChat(whole) ? null : jobChat(whole);
   if (job) return { name: job.title, job: true };
   const went = continuedName(c);
-  if (went) return { name: went, job: true, continued: true };
+  if (went) return { name: went, job: true, continued: continuedBy(c)! };
   // A copy whose original isn't known may be a job's.
   return { name: !mirror && (c.origin ?? "").startsWith("mirror:") ? "A chat of another machine" : c.title || "Untitled", job: false };
 }

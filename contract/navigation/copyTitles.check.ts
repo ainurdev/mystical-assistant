@@ -82,43 +82,46 @@ for (const level of ["run", "removed"] as const) test(`${level === "removed" ? "
 });
 
 /** As store.copy_turns leaves it: the copy's turns, at the moments they began, in a chat made later. A real list has both times. */
-const LAST = T - 7200.123456;
-function justContinued(x: Awaited<ReturnType<typeof setup>>, on = S, o: { asked?: number; title?: string } = {}) {
+const LAST = T - 7200.123456, COPIED = `Chat with copied messages, name not shown (id …${OWN.slice(-6)})`;
+function justContinued(x: Awaited<ReturnType<typeof setup>>, on = S, o: { asked?: number; created?: number; title?: string } = {}) {
   const chats = x.world.desktop(on)["chats"] as Map<string, MockChat>, copy = chats.get(COPY)!, mine = chats.get(OWN)!;
   Object.assign(copy.chat, { asked: LAST, created: T }); copy.turns = [{ ...copy.turns[0]!, started: LAST }];
   Object.assign(mine.chat, { created: T + 60, asked: LAST, ...o }); mine.turns = [{ ...copy.turns[0]!, id: "c0dea".padEnd(32, "1") }]; mine.events = [];
 }
 
-test("Continue here, before anybody read the shares: the lists alone tell it, on its page, in the archive and after a new pairing too", async (t) => {
+test("Continue here, before anybody read the shares: the lists alone hold its title back and name no job, on its page, in the archive and after a new pairing too; the shares name it", async (t) => {
   const x = await setup(t); justContinued(x); const n = x.world.traffic.length; await x.refresh();
-  assert.ok(x.called(ON).length); assert.ok(x.sees(ON)); x.clean("the sidebar"); assert.ok(x.called("Laptop's own lamp notes").length, "the same id there is another chat");
-  await x.tap(new RegExp(`^${NAME}, continued`)); await x.until(() => !!x.field("composer"), "the chat"); assert.ok(x.sees(ON)); x.clean("its page"); await x.tap(/^Back to the sidebar/);
-  assert.equal(x.shares.get(S)!.asked.length, 0, "the shares aren't read"); assert.ok(!x.world.traffic.slice(n).some((r) => r.path.includes("rivendell/team")));
-  x.world.desktop(S).removeDevice(); await x.refresh(); await wait(50); await x.settle(); assert.equal(x.called(ON).length, 0); x.clean("unpaired");
-  x.world.pairNow(S, DEMO_PAIRING.studio.grant); x.world.desktop(S).setLevel("admin"); await x.refresh(); await wait(50); await x.settle(); await x.until(() => x.called(ON).length > 0, "told anew by the lists"); x.clean("paired again");
-  x.chat(S, OWN).archived = 1; await x.refresh(); await x.archive(); assert.ok(x.called(ON).length); x.clean("the archive"); assert.equal(x.writes().length, 0);
+  assert.ok(x.called(COPIED).length); assert.ok(x.sees(COPIED)); assert.equal(x.called(ON).length, 0); x.clean("the sidebar"); assert.ok(x.called("Laptop's own lamp notes").length, "the same id there is another chat");
+  await x.tap(/^Chat with copied messages/); await x.until(() => !!x.field("composer"), "the chat"); assert.ok(x.sees(COPIED)); x.clean("its page");
+  await x.tap("About this chat"); await x.until(() => x.has(/^Manage chat/), "the Session tab"); await x.tap(/^What sharing would include/); await x.until(() => x.has("Count what would go"), "sharing"); assert.ok(!x.out().some((s) => /the job's chat/.test(s))); await x.tap("Count what would go"); await x.until(() => x.has("Count again"), "the count"); x.clean("the count"); assert.ok(!x.out().some((s) => /listed under Rivendell jobs/.test(s)), "it isn't listed there"); await x.tap("Close");
+  await x.tap(/^Manage chat/); await x.until(() => x.has("Rename"), "Manage"); await x.tap("Rename"); assert.ok(x.out().some((s) => s.startsWith("This chat has messages copied from another one, and this phone can't tell from which. It calls it"))); assert.ok(!x.out().some((s) => /This is the chat of a Rivendell job/.test(s))); x.clean("Rename"); await x.tap("Cancel"); await x.until(() => x.has("Rename"), "the menu"); await x.tap("Close"); await x.tap("Back to the chat"); await x.tap(/^Back to the sidebar/);
+  assert.deepEqual(x.world.traffic.slice(n).filter((r) => r.path.includes("rivendell/team")).map((r) => [r.nodeId, r.method, r.path]), [[S, "GET", `/node/api/rivendell/team/preview?session=${OWN}`]], "only the count that was pressed for, and never the shares");
+  x.world.desktop(S).removeDevice(); await x.refresh(); await wait(50); await x.settle(); assert.equal(x.called(COPIED).length, 0); x.clean("unpaired");
+  x.world.pairNow(S, DEMO_PAIRING.studio.grant); x.world.desktop(S).setLevel("admin"); await x.refresh(); await wait(50); await x.settle(); await x.until(() => x.called(COPIED).length > 0, "told anew by the lists"); x.clean("paired again");
+  x.chat(S, OWN).archived = 1; await x.refresh(); await x.archive(); assert.ok(x.called(COPIED).length); x.clean("the archive"); assert.equal(x.writes().length, 0);
+  x.chat(S, OWN).archived = 0; await x.tap("Close"); await x.read(); assert.ok(x.called(ON).length, "by the desktop's record of its id"); assert.equal(x.called(COPIED).length, 0); x.clean("after the shares");
 });
 
 test("Continue here, with a prompt of its own since: its page tells it by the turns that are older than the chat", async (t) => {
   const x = await setup(t); justContinued(x, S, { asked: T + 120 }); const mine = (x.world.desktop(S)["chats"] as Map<string, MockChat>).get(OWN)!; mine.turns.push({ ...mine.turns[0]!, id: "c0dea".padEnd(32, "2"), seq: 1, started: T + 120 });
   await x.refresh(); assert.ok(x.called(MINE).length, "its row alone doesn't"); await x.tap(new RegExp(`^${MINE}`)); await x.until(() => !!x.field("composer"), "the chat"); await x.tap(/^Back to the sidebar/); await x.refresh();
-  assert.ok(x.called(ON).length); x.clean("the sidebar"); assert.equal(x.shares.get(S)!.asked.length, 0);
+  assert.ok(x.called(COPIED).length); assert.equal(x.called(ON).length, 0); x.clean("the sidebar"); assert.equal(x.shares.get(S)!.asked.length, 0);
 });
 
 test("times that aren't exactly a copy's, a chat no older than its prompts, and one that goes on with an ordinary chat keep their title", async (t) => {
   for (const [why, o, job] of [["another moment", { asked: LAST + 0.001 }, JOB], ["its own prompt", { created: LAST - 1 }, JOB], ["an ordinary chat's", {}, null]] as const) {
-    const x = await setup(t, { job }); justContinued(x, S, o); await x.refresh(); assert.ok(x.called(MINE).length, why); assert.equal(x.called(ON).length, 0, why);
+    const x = await setup(t, { job }); justContinued(x, S, o); await x.refresh(); assert.ok(x.called(MINE).length, why); assert.equal(x.called(ON).length + x.called(COPIED).length, 0, why);
   }
 });
 
 test("Continue here on two desktops at once: each goes by what its own lists say of its own copy", async (t) => {
   const x = await setup(t); justContinued(x, S); justContinued(x, L); await x.refresh();
-  assert.ok(x.called(ON).length); assert.ok(x.called("Laptop's own lamp notes").length, "Laptop's copy goes back to an ordinary chat"); x.clean("both");
+  assert.ok(x.called(COPIED).length); assert.ok(x.called("Laptop's own lamp notes").length, "Laptop's copy goes back to an ordinary chat"); x.clean("both");
 });
 
 test("what a teammate began and somebody went on with: only a title that opens like a prompt is held back", async (t) => {
   for (const [title, held] of [["You are an experienced SENTINEL", true], ["Drawings of the pier", false]] as const) {
     const x = await setup(t), chats = x.world.desktop(S)["chats"] as Map<string, MockChat>; justContinued(x, S, { title }); const facts = JSON.parse(String((chats.get(COPY)!.chat as { team?: unknown }).team)); facts.meta.thread = "b".repeat(16); Object.assign(chats.get(COPY)!.chat, { title, team: JSON.stringify(facts) });
-    await x.refresh(); assert.equal(x.called(`A chat you continued, name not shown (id …${OWN.slice(-6)})`).length > 0, held); assert.equal(x.called(title).length > 0, !held);
+    await x.refresh(); assert.equal(x.called(COPIED).length > 0, held); assert.equal(x.called(title).length > 0, !held);
   }
 });

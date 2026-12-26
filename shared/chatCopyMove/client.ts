@@ -50,7 +50,7 @@ export type CopyMoveResult<T> = { ok: true; value: T } | { ok: false; problem: C
 /** Where a chat works, on the one desktop this is about. */
 export interface Place { project: string; projectName: string; /** "" when that desktop didn't say. */ folder: string }
 /** `title` is only to compare with; a screen shows `name` (chatManagement ManagedChat). */
-export interface PlacedOne extends Place { nodeId: string; chatId: string; title: string; name: string; job: boolean }
+export interface PlacedOne extends Place { nodeId: string; chatId: string; title: string; name: string; job: boolean; /** As in chatManagement. */ continued?: "share" | "times" }
 export interface Looked {
   desktop: string; chat: PlacedOne;
   /** This phone has the access for it. */

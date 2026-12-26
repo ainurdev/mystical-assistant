@@ -6,6 +6,7 @@ import { createMockWorld, demoDesktops, IDS } from "../../contract/mock/index.ts
 import { addReceived, DEVICE_RUN, MARK, TEAM_CHAT } from "../../contract/mock/received.ts";
 import { createSessions, type KeyValue } from "./index.ts";
 import { createMystical, readOnly, received, RECEIVED_REFUSAL, rights, withholdReceived, type NodeLink } from "../node/index.ts";
+import { threadOf } from "../teamShares/index.ts";
 
 const T0 = Date.UTC(2026, 11, 25, 9);
 const breathe = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
@@ -260,4 +261,29 @@ test("a row's name, its forgetting and what a share told are looked up in memory
   await list("a"); await list("b"); link.row("a", "c1"); link.continued("a", [{ chat: "c1", thread: "a".repeat(16) }, { chat: "c1", thread: "no thread" }]); assert.equal(asked, 2);
   // Where the thread began isn't known, and the title doesn't open like a prompt: it stays.
   assert.equal("name_here" in await list("a"), false); link.unname("a"); link.forget("b"); assert.equal(asked, 3);
+});
+
+test("times that are the same as a copy's name no job: they hold a title back, and the desktop's record of an id overrules them either way", async () => {
+  const T = 1000.123456, none = { project: "/shop", device: null, team: null, updated: 9, archived: 0 };
+  const JOB = { ...none, id: "job1", origin: "rivendell:x", title: "SENTINEL", created: 1, asked: 2, job: { kind: "review", title: "Lighthouse job" } }, PLAIN = { ...none, id: "plain", origin: "dashboard", title: "Holiday list", created: 900, asked: T, job: null };
+  const DUP = { ...none, id: "dup", origin: "dashboard", title: "Holiday list (copy)", created: 2000, asked: T, job: null }, COPIED = "Chat with copied messages, name not shown (id …dup)";
+  const came = async (of: string) => ({ ...none, id: "came", origin: "team:x", title: "SENTINEL", created: 3000, asked: T, job: null, team: { meta: { thread: await threadOf(of) }, from: { name: "Sam" } } });
+  let rows: Row[] = []; const link = withholdReceived({ async request() { return { status: 200, body: { sessions: rows } }; } });
+  const list = async (n = "a") => new Map(((await link.request({ nodeId: n, method: "GET", path: "/node/api/sessions" })).body as { sessions: Row[] }).sessions.map((r) => [r.id, r]));
+  const name = async (id = "dup", n = "a") => { const r = (await list(n)).get(id)!; return [r.name_here ?? r.title, r.name_by ?? null]; };
+  // A duplicate of a chat that has nothing to do with the job: no name of it, however often it is read. Its id, origin and title stay for what is done to it.
+  rows = [JOB, PLAIN, DUP, await came("job1")]; for (let i = 0; i < 3; i++) assert.deepEqual(await name(), [COPIED, "times"]);
+  const row = (await list()).get("dup")!; assert.deepEqual([row.id, row.origin, row.title, row.job, row.team], ["dup", "dashboard", "Holiday list (copy)", null, null]); assert.deepEqual(await name("plain"), ["Holiday list", null], "its own prompts");
+  // The desktop's record: it goes on with an ordinary chat. That stands against the times from then on; on another desktop nobody said so.
+  link.continued("a", [{ chat: "dup", thread: await threadOf("plain") }]); for (let i = 0; i < 2; i++) assert.deepEqual(await name(), ["Holiday list (copy)", null]); assert.deepEqual(await name("dup", "b"), [COPIED, "times"]);
+  // It began a thread itself; it does go on with the job; and a later reading takes the place of that one.
+  link.continued("a", [{ chat: "dup", thread: await threadOf("dup") }]); assert.deepEqual(await name(), ["Holiday list (copy)", null]);
+  link.continued("a", [{ chat: "dup", thread: await threadOf("job1") }]); assert.deepEqual(await name(), ["Lighthouse job, continued (id …dup)", "share"]);
+  link.continued("a", [{ chat: "dup", thread: await threadOf("job1") }, { chat: "dup", thread: await threadOf("plain") }]); assert.deepEqual(await name(), ["A chat you continued, name not shown (id …dup)", "share"], "two at once name neither");
+  link.continued("a", [{ chat: "dup", thread: await threadOf("plain") }]); assert.deepEqual(await name(), ["Holiday list (copy)", null]);
+  // Without that record the times count again, and nothing of them outlives what they were taken from.
+  link.forget("a"); assert.deepEqual(await name(), [COPIED, "times"]); rows = [JOB, PLAIN, { ...DUP, created: 900 }, await came("job1")]; assert.deepEqual(await name(), ["Holiday list (copy)", null], "no older than its prompts after all");
+  rows = [JOB, PLAIN, DUP, { ...await came("job1"), asked: T + 5 }]; assert.deepEqual(await name(), ["Holiday list (copy)", null], "the copy ends at another moment now");
+  // What it was copied from is gone, and the one copy that is like it began nowhere known here.
+  rows = [JOB, DUP, await came("gone")]; assert.deepEqual(await name(), ["Holiday list (copy)", null]); rows = [JOB, { ...DUP, title: "You are an experienced SENTINEL" }, await came("gone")]; assert.deepEqual(await name(), [COPIED, "times"]);
 });
