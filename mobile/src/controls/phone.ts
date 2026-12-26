@@ -367,8 +367,8 @@ export function createPhoneControls(o: {
   return {
     app: { ...o.app, desktop: client, async forget(nodeId) { await o.app.forget(nodeId); out.delete(nodeId); drop(nodeId); clients.delete(nodeId); } },
     picker: o.picker ?? {}, trays, modes, queue,
-    async put({ nodeId, chat, text }) {
-      const got = await trays.carry(nodeId, chat.id, text, (files) => queue(nodeId, chat).put(text, files),
+    async put({ nodeId, chat, text, still }) {
+      const got = await trays.carry(nodeId, chat.id, text, (files) => queue(nodeId, chat).put(text, files, still),
         (r) => (r.state === "queued" ? "sent" : r.state === "refused" ? "kept" : "unsure"));
       return "refused" in got ? { state: "refused", message: `Not queued. ${got.refused}` } : got;
     },

@@ -85,7 +85,7 @@ export interface Queue extends Store<QueueView> {
   /** Into another chat of that desktop. `to`: its row as the person saw it, its mode above all. */
   toChat(item: QueueItem, to: Chat): Promise<void>;
   /** Behind the composer's Queue button. Never called twice for one tap. */
-  put(text: string, files: Attachment[]): Promise<QueueOutcome>;
+  put(text: string, files: Attachment[], still?: () => boolean): Promise<QueueOutcome>;
   dismiss(): void;
 }
 
@@ -257,7 +257,7 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
       await write(item, () => controls.moveQueued(chat, item, now), (v) => ({ list: v.queue, note: v.done ? { tone: "plain", text: "Moved to the other chat." } : { tone: "warn", text: "It's still here. It may have started." } }),
         (q) => (has(q, item.id) ? "It's still in this queue. Look at the other chat too before you repeat it." : "It left this queue. Look for it in the other chat."), { to: now });
     },
-    async put(text, files) {
+    async put(text, files, still) {
       if (elsewhere(chat)) return { state: "refused", message: `Not queued. ${third()}` };
       if (store.get().busy) return { state: "refused", message: "Not queued. Another change to the queue is still under way." };
       turn++;
@@ -270,6 +270,7 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
       const before = await controls.queue(chat);
       turn++;
       if (!before.ok) return end({}, { state: "refused", message: `Not queued. ${sayControl(before.problem, name())}` });
+      if (still?.() === false) return end({ list: before.value }, { state: "refused", message: `Not queued: this phone's access on ${name()} changed first. Your text is kept.` });
       const got = await controls.enqueue(chat, { text, ...(files.length ? { files } : {}) });
       turn++;
       if (got.ok) return end({ list: got.value.queue, problem: null }, { state: "queued" });

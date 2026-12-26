@@ -138,15 +138,16 @@ export interface DesktopClient {
    * One tap, one call. `say` goes with a deny, `scope` with an allow the card offers it for.
    * An Allow on a card that starts helpers never leaves: helperCard() says why. Before an Allow or an
    * answer to one of Mystical's own cards ("gw-…") the turn is read, and nothing is sent unless the
-   * card is still there with the same words. So pass the card as `run` gave it.
+   * card is still there with the same words. So pass the card as `run` gave it. `still`, here and
+   * with a question: asked after that read, at the moment of the write. False: nothing is sent.
    */
-  answerPermission(ref: CardRef, choice: "allow" | "deny", more?: { say?: string; scope?: AllowScope; files?: Attachment[] }): Promise<Result<Answered>>;
+  answerPermission(ref: CardRef, choice: "allow" | "deny", more?: { say?: string; scope?: AllowScope; files?: Attachment[]; still?(): boolean }): Promise<Result<Answered>>;
   /**
    * One answer for each question, in order. Files, here and with a deny: `noted` false means
    * nobody knows that the agent got them, so send them again with a message. Not with an
    * allow: the desktop says "noted" there and drops them.
    */
-  answerQuestion(ref: CardRef, answers: QuestionAnswer[], files?: Attachment[]): Promise<Result<Answered>>;
+  answerQuestion(ref: CardRef, answers: QuestionAnswer[], files?: Attachment[], still?: () => boolean): Promise<Result<Answered>>;
   steer(jobId: string, text: string, files?: Attachment[]): Promise<Result<Run>>;
   /** ok means "asked to stop". It has stopped when a read says `exited`. */
   stop(jobId: string): Promise<Result<Run>>;
@@ -211,6 +212,7 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
   }
   const api = async <T>(m: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown) => result(await call<T>(m, `/node/api/${sub}`, check, body));
   const bytes = link.bytes?.bind(link);
+  const LATE = "this phone's access there changed first";
   /**
    * Why a yes or an answer to one of Mystical's own cards can't go, or null. The desktop goes by the id
    * alone: it takes a question's answer as a yes to start helpers. So the live card decides, not what a
@@ -324,13 +326,14 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       if (why) return bad(why);
       const stop = choice === "allow" ? await notAsShown(jobId, card) : null;
       if (stop) return stop;
+      if (more.still?.() === false) return bad(LATE);
       return api("POST", `run/${jobId}/respond`, isRun, {
         request_id: card.request_id, behavior: choice, ...(images.length ? { images } : {}),
         ...(choice === "deny" && more.say?.trim() ? { message: more.say.trim() } : {}),
         ...(more.scope ? { answers: [{ header: "scope", labels: [more.scope] }] } : {}),
       });
     },
-    async answerQuestion({ jobId, card }, answers, files = []) {
+    async answerQuestion({ jobId, card }, answers, files = [], still) {
       if (!isId(jobId)) return bad("not a turn id");
       if (card.kind !== "question" || answers.length !== (card.questions?.length ?? 0)) return bad("one answer for each question");
       const images = files.map(toDataUrl);
@@ -338,6 +341,7 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       if (why) return bad(why);
       const stop = await notAsShown(jobId, card);
       if (stop) return stop;
+      if (still?.() === false) return bad(LATE);
       // The route ignores `behavior` for a question; "allow" is what the web apps send with one.
       return api("POST", `run/${jobId}/respond`, isRun, { request_id: card.request_id, behavior: "allow", answers, ...(images.length ? { images } : {}) });
     },
