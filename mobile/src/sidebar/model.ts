@@ -98,15 +98,50 @@ export function editorLine(c: Chat, m: Machine | undefined, now: number): string
   return c.editor.state === "working" ? "At work in an editor or terminal" : "Recently active in an editor or terminal";
 }
 
+/** A Butler's tasks as its row tells them: those that ask you, and those at work. Never a total: the list doesn't have them all. */
+export interface Tasks { asks: number; runs: number }
+/** "1 task asking you, 2 working" */
+export const tasksLine = ({ asks, runs }: Tasks): string => {
+  const n = (k: number) => `${k} task${k === 1 ? "" : "s"}`;
+  return asks ? `${n(asks)} asking you${runs ? `, ${runs} working` : ""}` : runs ? `${n(runs)} working` : "";
+};
+interface Stand { lane: ShownLane; tasks?: Tasks; /** The tasks it stands there for. None: it does by itself. */ by: Chat[] }
+
+/**
+ * Where each chat stands, by its key. A Butler rests by design and its tasks do the work, so they lift its row as on the
+ * desktop (dashboard lib/lanes.ts rowView): it wants you while one asks, and works while one does. Whatever it does itself goes first.
+ * A task lifts only the Butler its own desktop names, which has to be in that desktop's list.
+ */
+function standings(data: SidebarData): (c: Chat) => Stand {
+  const machines = new Map(data.machines.map((m) => [m.id, m])), kids = new Map<string, Chat[]>();
+  for (const c of data.chats) {
+    if (!c.task || c.task.butler === c.id) continue;
+    const key = keyOf(c.machine, c.task.butler);
+    kids.set(key, [...(kids.get(key) ?? []), c]);
+  }
+  return (c) => {
+    const m = machines.get(c.machine), own = laneOf(c, m), mine = c.butler ? kids.get(chatKey(c)) ?? [] : [];
+    if (!mine.length) return { lane: own, by: [] };
+    const asks = mine.filter((k) => k.lane === "ask"), runs = mine.filter((k) => k.lane === "work" || k.lane === "watch" || k.lane === "wait");
+    // One that doesn't answer can't say what runs there now.
+    const now = m?.state === "online" ? runs.length : 0, tasks = asks.length || now ? { tasks: { asks: asks.length, runs: now } } : {};
+    if (asks.length && own !== "ask") return { lane: "ask", by: asks, ...tasks };
+    if (runs.length && c.lane && c.lane !== "ask" && c.lane !== "work") return { lane: laneOf({ ...c, lane: "work" }, m), by: runs, ...tasks };
+    return { lane: own, by: [], ...tasks };
+  };
+}
+/** Whether a row adds to its lane's number. A Butler that stands there only for tasks doesn't where one of them is counted in that lane itself. */
+const counts = (s: Stand, standing: (c: Chat) => Stand, here: (c: Chat) => boolean): boolean => !s.by.some((k) => here(k) && standing(k).lane === s.lane);
+
 export interface Counts { ask: number; done: number; work: number }
 
 /** The Attention tab's numbers, or a workspace's news. Plugin chats don't count: they list elsewhere. */
 export function countsIn(data: SidebarData, scope: Scope): Counts {
-  const by = new Map(data.machines.map((m) => [m.id, m])), n: Counts = { ask: 0, done: 0, work: 0 };
+  const standing = standings(data), n: Counts = { ask: 0, done: 0, work: 0 }, here = (c: Chat) => !c.plugin && within(c, scope);
   for (const c of data.chats) {
-    if (c.plugin || !within(c, scope)) continue;
-    const l = laneOf(c, by.get(c.machine));
-    if (l === "ask" || l === "done" || l === "work") n[l]++;
+    if (!here(c)) continue;
+    const s = standing(c), l = s.lane;
+    if ((l === "ask" || l === "done" || l === "work") && counts(s, standing, here)) n[l]++;
   }
   return n;
 }
@@ -125,7 +160,7 @@ export type Item =
   | { t: "lane"; key: string; lane: ShownLane; label: string; count: number; fold?: "open" | "shut" }
   | { t: "head"; key: string; label: string; count: number }
   | { t: "project"; key: string; project: Project; machine?: Machine; shut: boolean; count: number; lanes: ShownLane[] }
-  | { t: "chat"; key: string; chat: Chat; project: Project; machine?: Machine; lane: ShownLane;
+  | { t: "chat"; key: string; chat: Chat; project: Project; machine?: Machine; lane: ShownLane; /** A Butler's, while any of them asks or works. */ tasks?: Tasks;
       dot: boolean; named: boolean; inset: boolean; said?: string; target?: Target;
       /** It can't be told what it is, so a tap does nothing. */ dead?: true }
   /** This desktop lets the phone list only the chats it started. */
@@ -171,10 +206,10 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
   const projects = new Map(data.projects.map((p) => [keyOf(p.machine, p.id), p]));
   const projectOf = (x: { machine: string; workspace: string; project: string }) =>
     projects.get(keyOf(x.machine, x.project)) ?? stray(x.machine, x.workspace, x.project);
-  const all = scope.machine === null, groups = groupsOf(data, scope), out: Item[] = [];
-  const row = (chat: Chat, o: Partial<Extract<Item, { t: "chat" }>> = {}): Item => ({
+  const standing = standings(data), all = scope.machine === null, groups = groupsOf(data, scope), out: Item[] = [];
+  const row = (chat: Chat, o: Partial<Extract<Item, { t: "chat" }>> = {}, { lane, tasks } = standing(chat)): Item => ({
     t: "chat", key: `chat:${chatKey(chat)}`, chat, project: projectOf(chat), machine: machines.get(chat.machine),
-    lane: laneOf(chat, machines.get(chat.machine)), dot: true, named: true, inset: false, ...o,
+    lane, ...(tasks ? { tasks } : {}), dot: true, named: true, inset: false, ...o,
   });
   /** One part of the list, split by desktop and workspace on All. Empty groups leave no heading. */
   const split = (part: string, fill: (g: Group) => Item[]) => {
@@ -196,7 +231,7 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
     const projectHit = (p: Project) => has(p.name, p.id, machines.get(p.machine)?.name);
     split("find", (g) => {
       const items: Item[] = [], mine = data.chats.filter(g.has).sort(byRank);
-      const found = mine.filter((c) => has(c.title, c.branch) || projectHit(projectOf(c))), named = new Set(found.map(chatKey));
+      const found = mine.filter((c) => has(c.title, c.branch, c.butler?.name) || (c.task && q === `#${c.task.n}`) || projectHit(projectOf(c))), named = new Set(found.map(chatKey));
       const busy = new Set(mine.map((c) => c.project));
       const empty = data.projects.filter((p) => g.has(p) && !busy.has(p.id) && projectHit(p));
       if (found.length + empty.length) {
@@ -232,20 +267,24 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
 
   // A pinned Butler is one row, on top. Its own chat asking shows there, so nothing that waits is lost with the other row.
   const pinned = new Map(data.butlers.map((b) => [chatKey(b), b])), own = new Map(data.chats.filter((c) => pinned.has(chatKey(c))).map((c) => [chatKey(c), c]));
-  const pins = data.butlers.filter((b, n) => within(b, scope) && pinned.get(chatKey(b)) === data.butlers[n])
-    .map((b): ButlerPin => (own.get(chatKey(b))?.lane === "ask" && b.state !== "ask" ? { ...b, state: "ask", line: "Waits for your answer", needs: Math.max(1, b.needs) } : b));
+  // Where it is, its own row says; and what its tasks need doesn't include what it asks itself.
+  const pins = data.butlers.filter((b, n) => pinned.get(chatKey(b)) === data.butlers[n]).map((b): ButlerPin => {
+    const c = own.get(chatKey(b)), at = c ? { ...b, workspace: c.workspace } : b;
+    return c?.lane === "ask" ? { ...at, state: "ask", line: "Waits for your answer", needs: b.needs + 1 } : at;
+  }).filter((b) => within(b, scope));
   if (pins.length) {
     out.push({ t: "butlers", key: "butlers" });
     for (const pin of pins) out.push({ t: "butler", key: `butler:${chatKey(pin)}`, pin, project: projectOf(pin), machine: machines.get(pin.machine) });
   }
-  const chats = data.chats.filter((c) => !c.plugin && !pinned.has(chatKey(c)) && within(c, scope)).sort(byRank);
+  const chats = data.chats.filter((c) => !c.plugin && !pinned.has(chatKey(c)) && within(c, scope)).sort(byRank), stands = new Map(chats.map((c) => [chatKey(c), standing(c)]));
+  const standOf = (c: Chat) => stands.get(chatKey(c)) ?? standing(c), counted = (rows: Chat[]) => { const has = new Set(rows); return rows.filter((c) => counts(standOf(c), standOf, (k) => has.has(k))); };
 
   if (prefs.tab === "attention") {
     for (const { lane, label } of LANES) {
-      const rows = chats.filter((c) => laneOf(c, machines.get(c.machine)) === lane);
+      const rows = chats.filter((c) => standOf(c).lane === lane);
       if (!rows.length) continue;
       const fold = lane === "idle" || lane === "unknown" ? (prefs.openLanes.includes(lane) ? "open" : "shut") : undefined;
-      out.push({ t: "lane", key: `lane:${lane}`, lane, label, count: rows.length, fold });
+      out.push({ t: "lane", key: `lane:${lane}`, lane, label, count: counted(rows).length, fold });
       if (fold !== "shut") split(lane, (g) => rows.filter(g.has).map((c) => row(c, { dot: false })));
     }
   } else if (prefs.tab === "recent") {
@@ -264,7 +303,7 @@ function listOf({ data, prefs, scope, find, transcripts }: ListInput): Item[] {
       list.sort((a, b) => (prefs.order === "alpha" ? 0 : prefs.order === "biggest" ? size(b) - size(a) : last(b) - last(a)) || name(a, b));
       return list.flatMap((p) => {
         const key = keyOf(p.machine, p.id), rows = mine.get(p.id) ?? [], closed = shut.has(key);
-        const lanes = rows.map((c) => laneOf(c, machines.get(c.machine)));
+        const lanes = counted(rows).map((c) => standOf(c).lane);
         return [
           { t: "project" as const, key: `project:${g.key}:${p.id}`, project: p, machine: machines.get(p.machine), shut: closed, count: rows.length,
             lanes: closed ? lanes.filter((l) => l === "ask" || l === "work") : [] },

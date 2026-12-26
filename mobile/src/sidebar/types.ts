@@ -74,8 +74,11 @@ export interface Chat extends ChatRef {
   /** When you last asked it something. */
   at: Seconds;
   starred?: boolean;
-  /** The Butler's task it was made for: that Butler's chat id there, and the task's number. */
-  task?: { butler: string; n: number };
+  /** The Butler's task it was made for: that Butler's chat id there, and the task's number. `of`: that
+   *  Butler's name, only while its own chat is one you can see on the same desktop. */
+  task?: { butler: string; n: number; of?: string };
+  /** It is a Butler, pinned or not. */
+  butler?: { name: string };
   /** The plugin that started it, as its heading ("Rivendell jobs"). It lists under Plugins only. */
   plugin?: string;
   /** An editor or a terminal on its desktop was at it, as that desktop said at `read`. Left out: it didn't say so. */
@@ -97,6 +100,8 @@ export interface SidebarData {
   projects: Project[];
   chats: Chat[];
   butlers: ButlerPin[];
+  /** Older chats of Butlers' tasks. In no list, count or search: only a card that names one leads there. */
+  oldTasks?: Chat[];
   /** Nothing has been read yet, not even a saved copy. */
   loading?: boolean;
 }

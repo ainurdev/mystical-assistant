@@ -4,7 +4,7 @@ import { memo } from "react";
 import { View } from "react-native";
 import { mix } from "../../../shared/themes";
 import { useLook } from "./look";
-import { ageOf, laneSays, NO_PROJECT, type Item } from "./model";
+import { ageOf, laneSays, NO_PROJECT, tasksLine, type Item } from "./model";
 import { Icon, IconButton, LaneDot, MachineName, ProjectTile, Tap, TAP, tintOf, Txt } from "./parts";
 import type { Chat, Machine, OpenChat, Project } from "./types";
 
@@ -20,10 +20,13 @@ export const ChatRow = memo(function ChatRow({ item, age, editor, open, machines
 }) {
   const { c, theme, scale } = useLook();
   const { chat, project, machine, lane } = item, named = item.named && showProject;
-  const quiet = open ? c.txm : c.txd;
+  const quiet = open ? c.txm : c.txd, { butler, task } = chat, does = item.tasks ? tasksLine(item.tasks) : "";
+  // How a turn ended says nothing once something runs or asks, and a Butler's short name nothing beside the same title.
+  const ended = lane === "idle" || lane === "done" || lane === "unknown" ? chat.ended : undefined, short = butler && butler.name !== chat.title ? butler.name : "";
+  const wrap = scale > 1.3 ? "wrap" : "nowrap";
   return (
     <Tap role="button" state={{ selected: open }} disabled={item.dead}
-      label={spoken([chat.title, laneSays(lane), editor, chat.ended && `the last turn ${chat.ended === "failed" ? "failed" : "was stopped"}`,
+      label={spoken([chat.title, butler && `Butler${short ? ` ${short}` : ""}`, task && `task ${task.n}${task.of ? ` of the Butler ${task.of}` : " of a Butler"}`, laneSays(lane), does, editor, ended && `the last turn ${ended === "failed" ? "failed" : "was stopped"}`,
         machine && `on ${machine.name}${machine.state === "online" ? "" : ", not answering"}`, `project ${project.name}`,
         chat.branch && `branch ${chat.branch}`, chat.starred && "starred", spokenAge(age), item.said && `says: ${item.said}`])}
       onPress={() => onOpen({ machine: chat.machine, id: chat.id, title: chat.title, project: chat.project, target: item.target })}
@@ -35,10 +38,18 @@ export const ChatRow = memo(function ChatRow({ item, age, editor, open, machines
           {chat.starred && <View style={{ alignSelf: "center", marginRight: -5 }}><Icon name="star" size={13} color={c.warn} fill /></View>}
           <Txt size={12.5} color={lane === "work" ? c.ok : quiet}>{age}</Txt>
         </View>
-        {(machines || named || (showBranch && !!chat.branch) || !!chat.ended) && (
-          <View style={{ flexDirection: "row", flexWrap: scale > 1.3 ? "wrap" : "nowrap", alignItems: "center", columnGap: 9, rowGap: 3 }}>
+        {(butler || task) && (
+          <View style={{ flexDirection: "row", flexWrap: wrap, alignItems: "center", columnGap: 6, rowGap: 3 }}>
+            <Icon name="concierge-bell" size={13} color={c.butler} />
+            {task && <Txt size={13} w="600" color={c.txm}>{`#${task.n}`}</Txt>}
+            <Txt size={13} color={butler ? c.butler : quiet} lines={1} style={{ flexShrink: 1 }}>{butler ? short || "Butler" : task?.of ?? "Butler task"}</Txt>
+            {!!does && <Txt size={13} w={item.tasks!.asks ? "600" : "400"} color={item.tasks!.asks ? c.ask : c.txm} lines={scale > 1.3 ? 2 : 1} style={{ flexShrink: 1 }}>{does}</Txt>}
+          </View>
+        )}
+        {(machines || named || (showBranch && !!chat.branch) || !!ended) && (
+          <View style={{ flexDirection: "row", flexWrap: wrap, alignItems: "center", columnGap: 9, rowGap: 3 }}>
             {machines && machine && <MachineName machine={machine} on={open} />}
-            {chat.ended && <Txt size={12.5} w="600" color={chat.ended === "failed" ? c.err : c.warn}>{chat.ended === "failed" ? "Failed" : "Stopped"}</Txt>}
+            {ended && <Txt size={12.5} w="600" color={ended === "failed" ? c.err : c.warn}>{ended === "failed" ? "Failed" : "Stopped"}</Txt>}
             {named && (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}>
                 <ProjectTile project={project} size={16} />
