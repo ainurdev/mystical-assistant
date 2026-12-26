@@ -21,7 +21,7 @@ import type { MockWorld } from "../mock/world.ts";
 
 export interface MockTask {
   id: string; seq: number; title: string; brief: string; project: string; state: TaskState; session: string | null; after?: string; updated: number;
-  steps?: [title: string, status: "completed" | "in_progress" | "pending"][];
+  steps?: [title: string, status: "completed" | "in_progress" | "pending", more?: { note?: string; substeps?: [title: string, status: "completed" | "in_progress" | "pending"][] }][];
   line?: string; note?: string; branch?: string; designs?: Record<string, unknown>[]; pr?: Task["pr"]; node_name?: string;
 }
 export interface ButlerSeed {
@@ -99,7 +99,7 @@ export class MockButler {
       after: t.after ?? null, state: t.state, live, session: t.session, session_title: t.title, note: t.note ?? "", created: t.updated - 600, started: t.session ? t.updated - 500 : null,
       label: ({ needs: "waits for you", working: "working…", stopped: "its turn ended", queued: "starts when a slot frees" } as Record<string, string>)[live] ?? live,
       updated: Math.max(t.updated, turn?.started ?? 0), plan: steps.length ? { done: steps.filter((s) => s[1] === "completed").length, total: steps.length,
-        steps: steps.map(([title, status], i) => ({ id: `s${i + 1}`, title, status, note: "", substeps: [] })) } : null,
+        steps: steps.map(([title, status, more], i) => ({ id: `s${i + 1}`, title, status, note: more?.note ?? "", substeps: (more?.substeps ?? []).map(([t2, s2]) => ({ title: t2, status: s2 })) })) } : null,
       cards, branch: t.branch ?? "", ahead: null, pr: t.pr ?? null, line: t.line ?? "", ...(t.designs ? { designs: t.designs } : {}),
     };
   }

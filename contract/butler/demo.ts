@@ -31,7 +31,7 @@ function studio(at: number): ButlerSeed {
     id: BUTLER_IDS.butler, name: "Harbor release", title: "Get the harbor release out", project: "/shop", pinned: true,
     tasks: [
       { id: "task-publish", seq: 1, title: "Publish the spring page", brief: "Run the tests, then publish the spring page.", project: "/shop", state: "running", session: BUTLER_IDS.publish, updated: at - 60, branch: "feat/spring-page",
-        steps: [["Write the page", "completed"], ["Run the tests", "in_progress"], ["Publish it", "pending"]] },
+        steps: [["Write the page", "completed", { note: "The winter page is kept in old/winter." }], ["Run the tests", "in_progress", { substeps: [["The shop's own", "completed"], ["The payment page", "in_progress"]] }], ["Publish it", "pending"]] },
       { id: "task-basket", seq: 2, title: "Settle the empty basket", brief: "Decide what an empty basket shows and build it.", project: "/shop", state: "running", session: BUTLER_IDS.basket, updated: at - 50, branch: "fix/empty-basket" },
       { id: "task-notes", seq: 3, title: "Read the old notes", brief: "Read all sixty notes and list what still holds.", project: "/notes", state: "running", session: BUTLER_IDS.notes, updated: at - 40,
         steps: [["Read the notes", "in_progress"], ["List what holds", "pending"]] },
