@@ -8,8 +8,9 @@
 **Done in the app** (`mobile/src/shell/App.tsx` and `Chat.tsx`), with four differences from the list below:
 
 - The engine gets `controls.app` and the guarded link, never the bare one, and `starting: controls.starting`: what holds
-  a chat's prompts (a change of login under way, a folder that can't be told, a worktree of its own) also holds the
-  tasks, recommendations and Retros its Butler would start. Answers, cancels and notes go on.
+  a chat's prompts (a change of login under way, a prompt whose fate isn't known) also holds the tasks, recommendations
+  and Retros its Butler would start. Answers, cancels and notes go on. The folder of the Butler's own chat holds back none
+  of them: the desktop starts a task in the task's project, or a new worktree of it, and a Retro in no project at all.
 - A request is the chat's own card (`LiveCard`, sessions/Cards.tsx) with #86's rules, and the desk asks the same rules
   again before anything leaves. It reads the card again only while its explanation is still on the way.
 - A pinned Butler is one row in the sidebar, on top. When its own chat waits for you, that row says so.
@@ -81,6 +82,7 @@ Add `createButlerDemo`, `attachButlers`, `MockButler`, `Harbor release` and `the
 ```sh
 tsc -p contract/butler/tsconfig.json      # strict, noUncheckedIndexedAccess
 node --test contract/butler/butler.check.ts
+node --test contract/butler/real.check.ts   # against the bridge's own code, offline; BUTLER_DESKTOP=<checkout> for another one
 ```
 
 ## On an emulator
@@ -135,7 +137,8 @@ protection for the desktop.
 | run or guest, any other Butler | nothing. It isn't asked about | nothing |
 | not paired | nothing | nothing |
 
-A Butler another machine made is read only at every level. Experimental off: nothing is read, and the tab says where to turn it on.
+A copy of another machine's Butler (`origin: mirror:…`) is read only at every level. One that another device made *on this
+desktop* (`node:…`) is this desktop's own, and goes by the table. Experimental off: nothing is read, and the tab says where to turn it on.
 
 **Before anything is fetched or shown**, and again before each write: the desktop is asked who it is
 and what this phone's level is, then for the chat's own row. At `run` there is no row to
@@ -174,12 +177,18 @@ sends nothing to an agent. Sending the Retro is left to the desktop.
 **The chat's prompts and queue** aren't touched here: the Butler's screens send no prompt, so there is no
 `pick_once` to pass on, and a Butler's automatic messages show only in the chat.
 
+**A Butler whose turns run on another machine** has nothing there before its first message: the desktop answers every read
+with an empty board, which isn't a former Butler's. From its first turn on, its board carries the id it has over there. The
+desktop passes its parts and board writes on, so those work, but not its overlaps (409). Its tasks' chats and turns aren't on
+this desktop, so their requests can't be answered from the phone: the board shows them, and says to answer on the desktop.
+
 ## What the routes can't do yet
 
 Left to the desktop, and said so on screen:
 
 - **`butler/respond` names a task and a request, not the turn.** Request ids repeat between turns.
-  It isn't used. So a card of a task on a third machine, or at `run`, can't be answered on the board. Wanted: `job_id`.
+  It also doesn't ask whose device it is. It isn't used. So a card of a Butler that runs on a third machine, or at `run`,
+  can't be answered on the board. Wanted: `job_id`, a 409 when it isn't that task's newest turn, and `_via_owns`.
 - **`butler/tell`** can turn into the answer to a question nobody saw. Wanted: a mode that only messages.
 - **`butler/clear`** hides whatever is finished by then. Wanted: the task ids.
 - **`butler/retro/submit` and `/dismiss`** name no Retro, and a submit answers live cards. Wanted: the Retro's id, and each card's turn.
