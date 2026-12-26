@@ -22,13 +22,13 @@ It was written on `d256b929` (#68), where neither the app nor its screens are. I
 
 ## Support summary (DESK-10)
 
-The page's last part. **Look at the summary** shows the whole text, and **Share this text** under it opens the phone's share choices. `support.ts` writes the text: this app's version as three short numbers, phone, network, saved pairings, and per numbered desktop its status, kind of connection, chats part, access and connection setting. Values only pick between words written there; anything else reads "not known".
+The page's last part. **Look at the summary** shows the whole text, and **Share this text** under it opens the phone's share menu. `support.ts` writes the text: this app's version as three short numbers, phone, network, saved pairings, and per numbered desktop its status, kind of connection, chats part, access and connection setting. Values only pick between words written there; anything else reads "not known".
 
 - Not in it: names, addresses, ids, times, extras, error texts, and a desktop's version, which is that desktop's own text.
 - The text is made again at the press. If it reads differently, or the desktops aren't the same ones, the review closes and nothing is shared. Leaving the app, Back, Cancel and Close end it too.
-- Opening or closing the share choices is never read as sent. It asks no desktop, and stores and logs nothing.
+- Opening or closing the share menu is never read as sent. It asks no desktop, and stores and logs nothing.
 
-**For #62.** No wiring is needed: the page has all it uses. For an emulator, a mock may pass `share={(text) => { … }}` to `<AppChecksPage>`, fixed while the page is mounted, so no share choices open. DESK-10 in `contract/parity/parity.json` is still "missing" and is #62's to rate.
+**For #62.** No wiring is needed: the page has all it uses. For an emulator, a mock may pass `share={(text) => { … }}` to `<AppChecksPage>`, fixed while the page is mounted, so no share menu opens. DESK-10 in `contract/parity/parity.json` is still "missing" and is #62's to rate.
 
 On the emulator, with that stub and invented desktops:
 
@@ -37,7 +37,7 @@ On the emulator, with that stub and invented desktops:
 3. Look again, wait a second, Share this text: the stub got exactly the lines shown, once. The page says it can't tell whether it was sent.
 4. Look again and set Laptop to Run from the sample tools: within 10 s "The summary changed", and the stub got nothing more.
 5. Look again, Home, return: "The summary was closed".
-6. A stub that throws: "Your phone's share choices didn't work".
+6. A stub that throws: "Your phone's share menu didn't work".
 7. Text at 200 %, 320 dp wide, a light and a dark theme, TalkBack: each line is read by itself and both buttons are reached.
 
 ## Wiring for #62

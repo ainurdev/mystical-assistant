@@ -1,5 +1,5 @@
 /* The support summary in the app itself, drawn by React Native's own renderer in Node (contract/navigation/app.ts), over the
-   pretend desktops. What is on screen must be what goes out. `Share` is a list here: no share choices open. */
+   pretend desktops. What is on screen must be what goes out. `Share` is a list here: no share menu opens. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SETTLE_MS } from "../../mobile/src/appChecks/support.ts";
@@ -16,13 +16,14 @@ async function checksPage() {
   await x.until(() => x.has("Settings"), "the sidebar"); await x.tap("Settings");
   await x.until(() => x.has(/^Check the app/), "the settings"); await x.tap(/^Check the app/);
   await x.until(() => x.has(/^Studio, Works$/) && x.has(/^Laptop, Works$/), "both desktops");
-  const preview = () => { const t = x.texts(), from = t.findIndex((s) => s.startsWith("This is all that would be shared.")), to = t.findIndex((s) => s.startsWith("The next step opens")); assert.ok(from >= 0 && to > from); return t.slice(from + 1, to).join("\n"); };
+  const preview = () => { const t = x.texts(), from = t.findIndex((s) => s.startsWith("This is all that would be shared.")), to = t.findIndex((s) => s.startsWith("Share this text hands it to")); assert.ok(from >= 0 && to > from); return t.slice(from + 1, to).join("\n"); };
   const back = async () => { (x.nodes().findLast((n) => n.type === "Modal")!.props["onRequestClose"] as () => void)(); await x.settle(); };
   return { x, world, sent, is, preview, back };
 }
 
 test("the text on screen is the text that goes, on a second press of its own", async () => {
   const { x, world, sent, is, preview, back } = await checksPage(), asked = world.traffic.length;
+  assert.ok(x.sees(/Check again asks the desktop you picked\.$/) && x.sees(/Looking at it asks no desktop and shares nothing\.$/));
   await x.tap(LOOK);
   const text = preview();
   assert.match(text, /^Mystical app, support summary\nApp version: \d+\.\d+\.\d+\nPhone: Android\n/);
@@ -38,7 +39,7 @@ test("the text on screen is the text that goes, on a second press of its own", a
   await x.until(() => x.sees("This app can't tell whether it was sent, or to whom."), "what became of it");
   is.fails = true;
   await x.tap(LOOK); await settled(); await x.tap(SEND);
-  await x.until(() => x.sees("Your phone's share choices didn't work"), "the failure");
+  await x.until(() => x.sees("Your phone's share menu didn't work"), "the failure");
   assert.ok(!x.texts().some((t) => t.includes("invented")));
   assert.equal(world.traffic.length, asked, "no desktop was asked anything for it");
   await x.end();

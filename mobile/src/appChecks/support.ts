@@ -67,12 +67,12 @@ export function supportSummary(k: Known): Summary {
 }
 
 export type Told = "changed" | "left" | "opened" | "failed";
-/** The phone's answer isn't used for more than this: opening or closing the choices says nothing of what was sent. */
+/** The phone's answer isn't used for more than this: opening or closing the menu says nothing of what was sent. */
 export const TOLD: Record<Told, { tone: "ok" | "warn"; words: Words }> = {
   changed: { tone: "warn", words: { title: "The summary changed", body: "What it says is different now, so it was closed. Nothing was shared. Look at the new one first." } },
   left: { tone: "warn", words: { title: "The summary was closed", body: "You left the app. Nothing was shared." } },
-  opened: { tone: "ok", words: { title: "Your phone took the text for its share choices", body: "This app can't tell whether it was sent, or to whom." } },
-  failed: { tone: "warn", words: { title: "Your phone's share choices didn't work", body: "This app can't tell more. You can look at the summary and try again." } },
+  opened: { tone: "ok", words: { title: "The text went to your phone's share menu", body: "This app can't tell whether it was sent, or to whom." } },
+  failed: { tone: "warn", words: { title: "Your phone's share menu didn't work", body: "This app can't tell more. You can look at the summary and try again." } },
 };
 
 export interface SupportShare extends Store<{ review: Summary | null; told: Told | null }> {
@@ -88,7 +88,7 @@ export interface SupportShare extends Store<{ review: Summary | null; told: Told
 }
 /** A double tap on what opens the review may land on its Share button. */
 export const SETTLE_MS = 500;
-/** `send` opens the phone's share choices. It gets the reviewed text, once for each `confirm` that holds. */
+/** `send` opens the phone's share menu. It gets the reviewed text, once for each `confirm` that holds. */
 export function createSupportShare(send: (text: string) => unknown, clock: () => number = Date.now): SupportShare {
   const store = createStore<{ review: Summary | null; told: Told | null }>({ review: null, told: null });
   let turn = 0, since = 0;

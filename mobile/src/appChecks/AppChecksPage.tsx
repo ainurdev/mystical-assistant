@@ -3,7 +3,7 @@
    desktop's connection sheet; nothing here pairs, moves, starts or grants anything.
 
    Its last part is the support summary (support.ts): the whole text first, then a press of its own
-   that opens the phone's share choices. */
+   that opens the phone's share menu. */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState, Platform, Share, View } from "react-native";
 import type { DesktopClient } from "../../../shared/node/index.ts";
@@ -29,7 +29,7 @@ export interface AppChecksPageProps {
   open: boolean; onClose: () => void;
   /** Close this page and open that desktop's connection sheet. */
   onConnection: (id: string) => void;
-  /** Opens the system's share choices with this text. Only a check or a mock gives its own, for as long as the page is mounted. */
+  /** Opens the system's share menu with this text. Only a check or a mock gives its own, for as long as the page is mounted. */
   share?: (text: string) => unknown;
 }
 const shareText = (text: string): unknown => Share.share({ message: text });
@@ -69,7 +69,7 @@ function Checks({ checks, machines, loading, vault, desktop, net, version, onCon
   return (
     <>
       {told && <Outcome {...TOLD[told]} />}
-      <Note>Opening this page sends nothing. It shows what your desktops last told this app. Nothing here leaves this phone unless you share a support summary.</Note>
+      <Note>Opening this page sends nothing. It shows what your desktops last told this app. Check again asks the desktop you picked.</Note>
       <Label>This phone</Label>
       <Group>{phoneReport({ ...phone, lan: lanNow(machines, all, here) }).map((f, i) => <Fact key={f.name} first={!i} {...f} />)}</Group>
       <Label>Paired desktops</Label>
@@ -94,7 +94,7 @@ function Checks({ checks, machines, loading, vault, desktop, net, version, onCon
         );
       })}
       <Label>Support summary</Label>
-      <Note>A short text about this page for whoever helps you. It has no names, addresses, chats or times. You see all of it before you share it.</Note>
+      <Note>A short text about this page for whoever helps you. It has no names, addresses, chats or times. Looking at it asks no desktop and shares nothing.</Note>
       <Acts><Button label="Look at the summary" onPress={() => support.open(summary(Date.now()))} /></Acts>
     </>
   );
@@ -105,11 +105,11 @@ function Review({ text, onCancel, onShare }: { text: string; onCancel: () => voi
   const { c, theme } = useLook();
   return (
     <>
-      <Note>This is all that would be shared. Desktops only have a number. Nothing has left this phone yet.</Note>
+      <Note>This is all that would be shared. Desktops only have a number. Nothing of it is shared before you press Share this text.</Note>
       <View style={{ marginTop: 14, padding: 12, gap: 4, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.m, backgroundColor: c.panel3 }}>
         {text.split("\n").map((line, i) => <Txt key={i} mono size={13} lead={1.45} color={c.txh} accessible>{line}</Txt>)}
       </View>
-      <Note>The next step opens your phone's share choices. You pick there who gets it, or close them.</Note>
+      <Note>Share this text hands it to your phone's share menu. You pick there who gets it, or close it. This app can't tell whether it was sent.</Note>
       <Acts><Button label="Cancel" onPress={onCancel} /><Button primary label="Share this text" onPress={onShare} /></Acts>
     </>
   );

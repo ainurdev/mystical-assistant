@@ -55,7 +55,7 @@ test("the reviewed text goes once, on its own press, and nothing is said of who 
   assert.deepEqual([share.confirm(now), share.confirm(now)], [true, false]);
   assert.deepEqual(sent, [now.text]);
   await tick();
-  assert.deepEqual(share.get(), { review: null, told: "opened" }, "closing the choices reads the same as using them");
+  assert.deepEqual(share.get(), { review: null, told: "opened" }, "closing the menu reads the same as using them");
   open(now); share.close();
   assert.deepEqual([share.confirm(now), sent.length, share.get().told], [false, 1, null]);
 });
