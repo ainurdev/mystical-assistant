@@ -88,7 +88,7 @@ function Wait() {
 
 function Home({ go }: { go: (v: View_) => void }) {
   const { c } = useLook(), { desk, now, name } = usePanel(), b = now.board!, online = now.link === "online";
-  useEffect(() => { if (online) void desk.load("recs"); }, [desk, online]);
+  useEffect(() => { if (online && !b.butler.unstarted) void desk.load("recs"); }, [desk, online, b.butler.unstarted]);
   const recs = now.recs.value ? openRecs(now.recs.value.cards).length : 0, r = b.retro;
   const rows: { k: keyof typeof TITLES; sub: string; count?: string }[] = [
     { k: "updates", sub: b.updates?.highlight || "What the tasks have said", count: b.updates?.unread ? `${b.updates.unread} new` : "" },
@@ -105,8 +105,9 @@ function Home({ go }: { go: (v: View_) => void }) {
       </View>
       {!now.access.act && <Hint icon="lock">{b.butler.former ? "Read only. This chat isn't a Butler any more. These are its old tasks." : now.access.why === "received" ? "Read only. This is a teammate's chat." : now.access.why === "other_machine" ? "Read only. This Butler belongs to another machine." : `Read only. To act from this phone, raise its access on ${name}, under Settings, Nodes.`}</Hint>}
       <TaskList onTask={(id) => go({ k: "task", id })} />
-      <Label>Also here</Label>
-      <Group>{rows.map((x, i) => <Row key={x.k} first={!i} title={TITLES[x.k]} sub={x.sub} count={x.count} onPress={() => go({ k: x.k })} />)}</Group>
+      {/* On another machine and not begun: there is nothing behind these yet, and the board's note says how it starts. */}
+      {!b.butler.unstarted && <><Label>Also here</Label>
+      <Group>{rows.map((x, i) => <Row key={x.k} first={!i} title={TITLES[x.k]} sub={x.sub} count={x.count} onPress={() => go({ k: x.k })} />)}</Group></>}
       {now.access.act && now.desktop?.rights.level === "admin" && (
         <View style={{ paddingTop: 16 }}><Buttons>
           <Sure key={String(b.butler.pinned)} label={b.butler.pinned ? "Unpin this Butler" : "Pin this Butler"} yes={b.butler.pinned ? "Unpin it" : "Pin it"} onYes={() => void desk.setPinned(!b.butler.pinned)}

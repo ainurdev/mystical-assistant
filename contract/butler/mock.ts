@@ -46,6 +46,8 @@ export class MockButler {
   away = false;
   /** Its chat is an ordinary one again. The board of its old tasks can still be read. */
   steppedDown = false;
+  /** Its turns run on another machine: "new" before its first one, else the id it has there. */
+  far: "new" | (string & {}) | null = null;
 
   constructor(d: MockDesktop, seed: ButlerSeed, clock: Clock, plain: MockDesktop["handle"]) {
     this.d = d; this.seed = seed; this.clock = clock; this.plain = plain;
@@ -101,11 +103,15 @@ export class MockButler {
       cards, branch: t.branch ?? "", ahead: null, pr: t.pr ?? null, line: t.line ?? "", ...(t.designs ? { designs: t.designs } : {}),
     };
   }
+  /** butler._stub_board: the same answer whatever was asked. */
+  private stub(): object {
+    return { butler: { id: this.seed.id, title: this.seed.title, since: null, by: null, busy: false, pinned: this.seed.pinned, name: this.seed.name }, tasks: [], counts: {}, needs: 0, max_running: 3, note: "It starts on its machine with your first message." };
+  }
   private board(): object {
     const s = this.seed, open = s.followups.filter((f) => f.state === "open"), r = s.retro.retro;
     const lively = r && (r.state === "building" || r.state === "ready");
     return {
-      butler: { id: s.id, title: s.title, name: s.name, busy: false, pinned: s.pinned, since: this.steppedDown ? null : 1 }, tasks: s.tasks.map((t) => this.view(t)), max_running: 3,
+      butler: { id: this.far ?? s.id, title: s.title, name: s.name, busy: false, pinned: s.pinned, since: this.steppedDown ? null : 1 }, counts: { working: 0, done: 0 }, tasks: s.tasks.map((t) => this.view(t)), max_running: 3,
       updates: { unread: new Set(s.updates.filter((u) => !u.read).map((u) => u.task)).size, highlight: s.updates.find((u) => !u.read)?.heading ?? "" },
       followups: this.owns() ? { yours: open.filter((f) => f.owes === "you").length, agents: open.filter((f) => f.owes === "agent").length, later: s.followups.filter((f) => f.state === "later").length } : null,
       locks: s.limits, retro: lively ? { id: r.id, seq: r.seq, state: r.state, total: s.retro.items.length, handled: s.retro.items.filter((i) => i.state !== "open").length } : null,
@@ -127,6 +133,7 @@ export class MockButler {
 
   read(sub: string, q: Map<string, string>): Reply {
     const s = this.seed;
+    if (this.far === "new") return ok(this.stub());
     if ((sub === "butler/followups" || sub === "butler/overlap") && !this.owns()) return no(404, "not found");
     if (this.away) return no(503, "the Butler's machine doesn't answer", { offline: true });
     switch (sub) {
@@ -152,6 +159,7 @@ export class MockButler {
     const s = this.seed, now = this.now(), id = String(b.id ?? "");
     if (sub.startsWith("butler/followup/") && !this.owns()) return no(404, "not found");
     if (this.away) return no(503, "the Butler's machine doesn't answer", { offline: true });
+    if (this.far === "new" && sub !== "butler/pin") return no(409, "Send it a first message: it starts on its machine then.");
     const rec = s.recs.find((r) => r.id === id), follow = s.followups.find((f) => f.id === id);
     switch (sub) {
       case "butler/task": {
@@ -171,7 +179,7 @@ export class MockButler {
       case "butler/pin":
         if (this.steppedDown) return no(400, "This chat isn't a Butler.");
         s.pinned = b.on === true;
-        return ok(this.board());
+        return ok(this.far === "new" ? this.stub() : this.board());
       case "butler/recs/start": {
         const rows = (b.ids as string[]).map((x) => s.recs.find((r) => r.id === x));
         if (rows.some((r) => !r)) return no(400, "No such recommendation on this board.");
@@ -262,6 +270,11 @@ export function attachButlers(world: MockWorld, desktopId: string, seeds: Butler
     const [bare = "", search = ""] = path.split("?", 2), sub = bare.replace(/^\/node\/api\//, "");
     const pins = method === "GET" && sub === "butlers", read = method === "GET" && READS.test(sub), write = method === "POST" && WRITES.test(sub);
     if (method === "GET" && sub === "sessions") return named(plain(from, method, path, sent), butlers);
+    const far = method === "GET" && butlers.find((b) => b.far && sub === `sessions/${b.seed.id}`);
+    if (far) {
+      const got = plain(from, method, path, sent), page = got.body as { session?: object };
+      return got.status === 200 ? ok({ ...page, session: { ...page.session, node: "another-machine" } }) : got;
+    }
     if (!bare.startsWith("/node/api/") || !(pins || read || write)) return plain(from, method, path, sent);
     // Who asks, from where and when is the desktop's to judge, in its own words.
     const info = plain(from, "GET", "/node/info", undefined);

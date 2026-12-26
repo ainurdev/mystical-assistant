@@ -65,8 +65,11 @@ export interface Limit { name: string; limit: number; note: string; used: number
 export interface Limits { locks: Limit[]; unenforced: { node: string; name: string; why: string; tasks: number[] }[] }
 
 export interface Board {
-  /** `former`: it is an ordinary chat again, and this is what its board was. Only to read. */
-  butler: { id: string; title: string; name: string; busy: boolean; pinned: boolean; former: boolean };
+  /**
+   * `former`: it is an ordinary chat again, and this is what its board was. Only to read.
+   * `unstarted`: it runs on another machine, which has nothing of it before its first message.
+   */
+  butler: { id: string; title: string; name: string; busy: boolean; pinned: boolean; former: boolean; unstarted: boolean };
   tasks: Task[];
   max_running: number | null;
   updates: { unread: number; highlight?: string } | null;
@@ -171,11 +174,14 @@ function asTask(r: Raw): Task | null {
 }
 
 /** The board, or null when `b` isn't one. A row that can't be told from another is left out. */
+/** What a desktop answers on every Butler read for one on another machine that hasn't had its first turn there
+ *  (butler._stub_board). It too has no `since`, but a real board, a former Butler's as well, counts every state. */
+export const isStub = (b: Raw): boolean => isObject(b.butler) && b.butler.since == null && isObject(b.counts) && !Object.keys(b.counts).length;
 export function asBoard(b: Raw): Board | null {
   if (!isObject(b.butler) || typeof b.butler.id !== "string" || !Array.isArray(b.tasks)) return null;
   const locks = isObject(b.locks) ? b.locks : null, health = isObject(b.health) ? b.health : {};
   return {
-    butler: { id: b.butler.id, title: text(b.butler.title) || "Butler", name: text(b.butler.name), busy: b.butler.busy === true, pinned: b.butler.pinned === true, former: typeof b.butler.since !== "number" },
+    butler: { id: b.butler.id, title: text(b.butler.title) || "Butler", name: text(b.butler.name), busy: b.butler.busy === true, pinned: b.butler.pinned === true, former: typeof b.butler.since !== "number" && !isStub(b), unstarted: isStub(b) },
     tasks: list(b.tasks).map(asTask).filter((t): t is Task => t !== null),
     max_running: typeof b.max_running === "number" ? b.max_running : null,
     updates: isObject(b.updates) ? { unread: count(b.updates.unread), ...(text(b.updates.highlight) ? { highlight: text(b.updates.highlight) } : {}) } : null,

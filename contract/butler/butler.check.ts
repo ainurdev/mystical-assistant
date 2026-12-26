@@ -386,3 +386,13 @@ test("recommendations, follow-ups, updates and Retro: once, and only as they wer
   assert.equal(await s.desk.draftRetro(winter!, { state: "answered", picks: [1], none: false, reply: "" }), false);
   assert.equal(s.posts().filter((r) => /tell|clear|respond|submit|dismiss|locks/.test(r.path)).length, 0);
 });
+
+test("a Butler on another machine: before its first turn, and after, in the mock as in the desktop", async () => {
+  const s = await setup();
+  s.studio.far = "new";
+  await s.desk.open();
+  assert.deepEqual([s.now().board!.butler.unstarted, s.now().board!.butler.former, s.now().access.act], [true, false, true]);
+  s.studio.far = "a1".repeat(16);
+  assert.equal(await s.desk.setPinned(false), true);
+  assert.deepEqual([s.now().problem, s.now().elsewhere, s.now().board!.tasks.length], [null, true, 6]);
+});

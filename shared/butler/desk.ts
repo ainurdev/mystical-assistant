@@ -24,7 +24,7 @@ import { explanationOf, isCard, refuseAllow, refuseAnswer, refuseText, refuseWor
 import { checkCard, sameCard, type Card, type CardRef, type Desktop, type DesktopClient, type QuestionAnswer, type Result } from "../node/index.ts";
 import { butlerAccess, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
-import type { ButlerClient, ButlerProblem, ButlerResult } from "./client.ts";
+import { answerThere, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
 import type { Board, BoardCard, FollowUp, FollowUps, Overlap, Rec, Recs, RetroDraft, RetroItem, RetroScope, RetroView, Task, Update, UpdateMode, Updates } from "./wire.ts";
 import { sayTrouble } from "./words.ts";
 
@@ -57,6 +57,8 @@ export interface DeskSnapshot {
    */
   mode: string | null;
   board: Board | null;
+  /** This desktop only passes the Butler on: it and its tasks' chats are on another machine. So no request of theirs has a turn here to answer. */
+  elsewhere: boolean;
   /** When `board` was read, epoch seconds on this phone. */
   readAt: number | null;
   card: OpenCard | null;
@@ -140,15 +142,15 @@ const DID: Record<TaskAct, string> = { done: "marked done", cancelled: "cancelle
 export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHere, clock }: DeskDeps): ButlerDesk {
   const part = { loading: false, problem: null };
   let now: DeskSnapshot = {
-    nodeId: d.nodeId, chatId, link: "opening", problem: null, desktop: null, access: NO_ACCESS, mode: null, board: null, readAt: null, card: null, busy: null, notice: null,
+    nodeId: d.nodeId, chatId, link: "opening", problem: null, desktop: null, access: NO_ACCESS, mode: null, board: null, elsewhere: false, readAt: null, card: null, busy: null, notice: null,
     updates: { ...part, mode: "", query: "" }, recs: part, followups: part, overlap: part, retro: part,
   };
   const heard = new Set<() => void>();
   let gen = 0, reads = 0, adopted = 0, shown = 0;
   /** The chat's row, as the desktop gave it on this level. */
   let origin: { origin?: string | null } | null = null, level: string | null = null;
-  /** Whether the Butler runs on a third machine, and the id its board carries. */
-  let elsewhere = false, boardId: string | null = null;
+  /** Whether the Butler runs on a third machine, null while that can't be read ("run"), and the id it has there. */
+  let elsewhere: boolean | null = null, boardId: string | null = null;
   /** A write that may be out. What to say if the app leaves before its answer. */
   /** What is said of the write now going on if it is cut off: it had not left, or it had. `doubt`: that, once it was. */
   let unsent: ((cut: Cut) => string) | null = null, out: ((cut: Cut) => string) | null = null, doubt: string | null = null;
@@ -161,13 +163,13 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
 
   const PARTS = ["updates", "recs", "followups", "overlap", "retro"] as const;
   /** Nothing of the Butler is left in memory. What was typed into the search stays. */
-  const nothing = (): Partial<DeskSnapshot> => ({ board: null, readAt: null, card: null, mode: null, ...Object.fromEntries(PARTS.map((p) => [p, { ...now[p], value: undefined, loading: false, problem: null }])) });
+  const nothing = (): Partial<DeskSnapshot> => ({ board: null, elsewhere: false, readAt: null, card: null, mode: null, ...Object.fromEntries(PARTS.map((p) => [p, { ...now[p], value: undefined, loading: false, problem: null }])) });
 
   function adopt(board: Board): void {
     const { card } = now;
     const gone = card?.state === "open" && !board.tasks.some((t) => t.id === card.task.id && t.session === card.task.session
       && t.cards.some((c) => c.job_id === card.ref.jobId && same(shows(c), shows(card.ref.card))));
-    set({ board, readAt: clock.now() / 1000, link: "online", problem: null, ...(board.butler.former ? { access: { ...now.access, act: false, answer: false } } : {}),
+    set({ board, elsewhere: board.butler.unstarted || board.butler.id !== chatId, readAt: clock.now() / 1000, link: "online", problem: null, ...(board.butler.former ? { access: { ...now.access, act: false, answer: false } } : {}),
       ...(gone ? { card: null, notice: { tone: "plain" as const, text: `#${card.task.seq}'s request is no longer open.` } } : {}) });
   }
   function failed(problem: ButlerProblem): void {
@@ -181,9 +183,10 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     let got = await butler.board(chatId);
     if (got.ok) {
       const { id } = got.value.butler;
-      // A Butler that runs on a third machine has another id there. Whichever it is, it doesn't change.
-      if (elsewhere ? boardId !== null && id !== boardId : id !== chatId) got = { ok: false, problem: { kind: "not_found", message: "another Butler's board came back" } };
-      else if (g === gen) boardId = id;
+      // A Butler that runs on a third machine has another id there, from its first turn on. Before that its board
+      // carries this chat's own. Whichever id it got, it doesn't change.
+      if (id !== chatId && (elsewhere === false || (boardId !== null && id !== boardId))) got = { ok: false, problem: { kind: "not_found", message: "another Butler's board came back" } };
+      else if (g === gen) boardId = id === chatId ? null : id;
     }
     // An older read that comes in late says nothing about now.
     if (g === gen && n > adopted) { adopted = n; if (got.ok) adopt(got.value); else failed(got.problem); }
@@ -212,7 +215,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     } else if (!origin && madeHere?.()) {
       const own = await butler.followups(chatId);
       if (!own.ok && own.problem.kind !== "not_found" && own.problem.kind !== "access") return own;
-      if (own.ok && g === gen) { origin = { origin: `node:${deviceId}` }; elsewhere = false; }
+      if (own.ok && g === gen) { origin = { origin: `node:${deviceId}` }; elsewhere = null; }
     }
     return { ok: true, value: { desktop: who.value, access: butlerAccess(origin, deviceId, rights) } };
   }
@@ -478,8 +481,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       set({ busy: null });
       if (!got) return;
       if (got.ok) show({ id: task.id, seq: task.seq, title: task.title, session }, { chatId: session, jobId: card.job_id, card: got.card }, got.under);
-      // A 404: its turn runs through another machine, or it is over.
-      else if (got.problem) say(got.problem.kind === "not_found" ? `This request can't be answered from here. Open the task's chat, or answer it on ${name()}.` : sayTrouble(got.problem, name()), "warn");
+      // A 404: its turn is on another machine, where this phone doesn't reach, or it is over. A copy of the task's chat here is only to read.
+      else if (got.problem) say(got.problem.kind === "not_found" ? answerThere(name()) : sayTrouble(got.problem, name()), "warn");
       else { say(got.why === "over" ? `#${task.seq}'s request is no longer open.` : `#${task.seq} asks something else now.`); await readBoard(); }
     },
     closeCard() { if (now.card?.state === "open") set({ card: null }); },
