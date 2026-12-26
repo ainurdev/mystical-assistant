@@ -17,11 +17,12 @@ const WHY: Record<Extract<BoardProblem, { kind: "not_done" }>["why"], string> = 
   guard: "This app couldn't check whether a message may leave for this chat, so nothing was sent. Send the feedback on the desktop.",
   mode: "It can't be told which permission mode this would run in, so nothing was sent. Wait for the running turn to end or pick the mode in the chat, then review again. Or send the feedback on the desktop.",
   folder: "The folder this chat works in is gone, and the desktop would run it somewhere else. Look at the chat on the desktop.",
+  critique: "Nothing was asked.",
   full: "This board has 300 comments, which is as many as it keeps. Remove some first.",
 };
 export function sayBoardProblem(p: BoardProblem, desktop: string): string {
   switch (p.kind) {
-    case "not_done": return (p.why === "changed" || p.why === "held") && p.message ? p.message : WHY[p.why];
+    case "not_done": return (p.why === "changed" || p.why === "held" || p.why === "critique") && p.message ? p.message : WHY[p.why];
     case "gone": return p.what === "version" ? "The desktop doesn't keep that version any more. It keeps the last 30." : `${desktop} has no such board. It may have been removed there.`;
     case "unavailable":
       if (!("why" in p)) return `${desktop} can't do this.`;

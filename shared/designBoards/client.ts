@@ -2,10 +2,12 @@
  * The board routes of one desktop, over the same `NodeLink` as shared/node. Each call goes out once.
  *
  * All of them are POST, the reads too. A comment has an id the phone makes, and putting the same id
- * twice leaves one comment, so only here is a person's second try harmless. Not called: making,
- * deleting and critiquing boards, addresses and the shared browser.
+ * twice leaves one comment, so only here is a person's second try harmless. A critique is the opposite:
+ * each request for one can start a run (critique.ts). Not called: making and deleting boards, addresses
+ * and the shared browser.
  */
 import { problemOf, removedThere, type ErrorBody, type NodeLink, type Problem } from "../node/index.ts";
+import { critiqueOf, type CritiqueAnswer } from "./critique.ts";
 import { commentsOf, isBoardId, isChatId, isObject, line, listOf, readOf, type BoardRead, type Comment, type ListedBoard } from "./wire.ts";
 
 export type BoardProblem =
@@ -15,7 +17,7 @@ export type BoardProblem =
   /** The desktop has no such board, or no such version. */
   | { kind: "gone"; what: "board" | "version"; message: string }
   /** Stopped on this phone: nothing was sent. */
-  | { kind: "not_done"; why: "left" | "busy" | "changed" | "elsewhere" | "unclear" | "too_long" | "full" | "files" | "store" | "folder" | "held" | "guard" | "mode"; message: string };
+  | { kind: "not_done"; why: "left" | "busy" | "changed" | "elsewhere" | "unclear" | "too_long" | "full" | "files" | "store" | "folder" | "held" | "guard" | "mode" | "critique"; message: string };
 export type BoardResult<T> = { ok: true; value: T } | { ok: false; problem: BoardProblem };
 
 export const no = (problem: BoardProblem): { ok: false; problem: BoardProblem } => ({ ok: false, problem });
@@ -49,6 +51,8 @@ export interface BoardsClient {
   drop(chatId: string, board: string, id: string): Promise<BoardResult<Comment[]>>;
   /** Marks them "sent". It delivers nothing. */
   mark(chatId: string, board: string, ids: string[]): Promise<BoardResult<Comment[]>>;
+  /** May start a run that uses tokens, also without `fresh`. Only after a person confirmed this very request. */
+  critique(chatId: string, board: string, page: string, fresh: boolean): Promise<BoardResult<CritiqueAnswer>>;
 }
 
 export function createBoardsClient(link: NodeLink, nodeId: string): BoardsClient {
@@ -74,5 +78,6 @@ export function createBoardsClient(link: NodeLink, nodeId: string): BoardsClient
     put: (chatId, board, comment) => comments(chatId, board, { put: comment }),
     drop: (chatId, board, id) => comments(chatId, board, { drop: id }),
     mark: (chatId, board, ids) => comments(chatId, board, { sent: ids }),
+    critique: (chatId, board, page, fresh) => ask("design-critique", true, chatId, { board, page, fresh }, critiqueOf),
   };
 }

@@ -59,7 +59,7 @@ socket.create_connection = socket.getaddrinfo = _nowhere
 subprocess.run = subprocess.Popen = subprocess.check_output = _no_process
 sys.path.insert(0, root)
 
-from bridge import config, design_board, design_proxy, experimental, node_peer, node_trust, relevance, runner, store  # noqa: E402
+from bridge import aifeatures, config, design_audit, design_board, design_proxy, experimental, node_peer, node_trust, relevance, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -221,8 +221,65 @@ sends.append({"name": "how the chat reads", "the chat's own mode": store.get_ses
               "steers": [{k: e.get(k, "(not there)") for k in ("text", "sent_by")} for e in box["body"]["events"] if e["type"] == "steer"]})
 assert len(taken) == 2
 
+
+# ── A critique, for critique.json ──
+# The route, the memory of answers and the job are the real ones. Not real: the job's thread, which is held
+# until `finish`, and inside it the browser and the model. `runs` counts how often one was started, each of
+# which would use tokens. `before` is what happened at the desktop right before the request.
+critic, held, runs = [], [], [0]
+SAYS = {"verdict": "Calm, but the total is hard to find.", "fixes": [{"severity": "P1", "heuristic": "Visibility of system status", "where": "The total", "fix": "Set it larger."}]}
+
+
+class _Held:
+    def __init__(self, target, args, daemon):
+        self.go = lambda: target(*args)
+
+    def start(self):
+        runs[0] += 1
+        held.append(self)
+
+
+def _finish(reply, failed=False):
+    runner.run_blocking = lambda *a, **k: (reply, None, None, failed)
+    while held:
+        held.pop().go()
+
+
+design_audit.threading = types.SimpleNamespace(Thread=_Held)
+design_audit.inspect = lambda root, a: ("390px: no sideways overflow", [])
+AT = {"finish": lambda: _finish(json.dumps(SAYS)), "fail": lambda: _finish("no", True), "restart": lambda: (held.clear(), design_audit._critics.clear()),
+      "change the page": lambda: write("designs/basket.html", "<h1>basket three</h1>"),
+      "critic off": lambda: aifeatures.set_enabled("design_critic", False), "critic on": lambda: aifeatures.set_enabled("design_critic", True),
+      "Experimental off": lambda: experimental.set_enabled(False), "Experimental on": lambda: experimental.set_enabled(True)}
+
+
+def criticise(name, body=None, before=None, level="admin"):
+    if before:
+        AT[before]()
+        waiting.clear()
+    ask(f"critique, {name}", "design-critique", {**me, "board": B, "page": "Basket", "fresh": False, **(body or {})}, level)
+    critic.append({**log.pop(), "name": name, "before": before, "runs": runs[0]})
+
+
+criticise("at run", level="run")
+criticise("at work", level="work")
+criticise("Experimental is off", before="Experimental off")
+criticise("a chat that isn't there", {"session_id": lost}, before="Experimental on")
+criticise("a chat without a folder", {"session_id": bare})
+criticise("a board that isn't there", {"board": "nothing"})
+criticise("the critic is off", before="critic off")
+criticise("the first look starts one", before="critic on")
+criticise("a look while it runs")
+criticise("a new one while it runs", {"fresh": True})
+criticise("a look when it is done", before="finish")
+criticise("a look after the page changed gives the old one", before="change the page")
+criticise("a new one", {"fresh": True})
+criticise("a look after a restart starts another", before="restart")
+criticise("a look after it failed", before="fail")
+criticise("a page that isn't there starts one", {"page": "Nowhere"})
+
 assert not waiting
-for name, rows in (("answers.json", log), ("setup.json", setup), ("sends.json", sends)):
+for name, rows in (("answers.json", log), ("setup.json", setup), ("sends.json", sends), ("critique.json", critic)):
     text = "[\n" + ",\n".join(json.dumps(e, ensure_ascii=False) for e in rows) + "\n]\n"
     assert home not in text
     file = os.path.join(here, name)

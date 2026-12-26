@@ -12,6 +12,7 @@ import {
 } from "../../../shared/designBoards/index.ts";
 import { Button, Icon, Tap, Txt, useLook } from "../sidebar";
 import { Drawing, partName } from "./Drawing";
+import { CritiqueStep } from "./Critique";
 import { Fact, Field, Note, Page, Segments, Steps, TAP } from "./parts";
 
 /** What only the desktop can show. The app decides what to do with it, and may do nothing: this part opens nothing. */
@@ -30,7 +31,7 @@ export interface BoardPlace {
 }
 export interface OpenBoard { chatId: string; /** The chat's title, for the steps at the desktop. */ chat: string; /** Said there in place of its title. */ spot?: string; board: string; title: string }
 
-type Step = { k: "view" } | { k: "pages" } | { k: "versions" } | { k: "write" } | { k: "comments" } | { k: "send" };
+type Step = { k: "view" } | { k: "pages" } | { k: "versions" } | { k: "write" } | { k: "comments" } | { k: "send" } | { k: "critique" };
 interface Draft { id: string; page: string; version: number | null; hash: string | null; at: El | null; text: string; was?: Comment }
 type Wide = "phone" | "tablet" | "desktop";
 type Tone = "made" | "light" | "dark";
@@ -70,9 +71,10 @@ function Board({ desk, open, place, onClose, onBack }: { desk: BoardDesk; open: 
     setSaid(null);
     if (v.busy === "send") return;                     // what is on its way can't be taken back by leaving
     if (at.k === "send") desk.closeReview();           // also one that is still being read
-    if (v.review) return;
+    if (at.k === "critique") desk.closeCritique();
+    if (v.review || v.critic) return;
     if (picking) setPicking(false); else if (trail.length > 1) setTrail((t) => t.slice(0, -1)); else onClose();
-  }, [v.busy, v.review, desk, at.k, picking, trail.length, onClose]);
+  }, [v.busy, v.review, v.critic, desk, at.k, picking, trail.length, onClose]);
   useEffect(() => { onBack({ go: back }); }, [back, onBack]);
 
   const steps = (page?: string) => desktopSteps(name, open.chat, v.board?.title ?? open.title, page, open.spot);
@@ -131,6 +133,8 @@ function Board({ desk, open, place, onClose, onBack }: { desk: BoardDesk; open: 
     );
   }
 
+  if (at.k === "critique") return <CritiqueStep desk={desk} v={v} desktop={name} problem={said} onProblem={setSaid} onBack={back} />;
+
   if (at.k === "comments") return <CommentsStep v={v} desk={desk} desktop={name} busy={v.busy !== null} problem={problem} onProblem={setSaid} onBack={back}
     onEdit={(was) => { setDraft({ id: was.id, page: was.page, version: null, hash: null, at: null, text: was.text, was }); to({ k: "write" }); }} />;
 
@@ -157,14 +161,14 @@ function Board({ desk, open, place, onClose, onBack }: { desk: BoardDesk; open: 
       {v.old ? <Button label="Back to the newest" onPress={() => void desk.look(null)} /> : <Button label={draft ? "Go on with your comment" : "Comment"} disabled={!canComment} onPress={() => { if (draft) to({ k: "write" }); else if (v.now?.html) setPicking(true); else startAt(null); }} />}
       <Button label="Send feedback" primary={fresh > 0} onPress={() => to({ k: "send" })} /></>}>
       <Viewer v={v} place={place} wide={wide} onWide={setWide} tone={tone} onTone={setTone} onPick={picking ? startAt : null} here={here} steps={steps} open={open}
-        onPages={() => to({ k: "pages" })} onVersions={() => to({ k: "versions" })} desk={desk} />
+        onPages={() => to({ k: "pages" })} onVersions={() => to({ k: "versions" })} onCritique={() => to({ k: "critique" })} desk={desk} />
     </Page>
   );
 }
 
-function Viewer({ v, desk, place, open, wide, onWide, tone, onTone, onPick, here, steps, onPages, onVersions }: {
+function Viewer({ v, desk, place, open, wide, onWide, tone, onTone, onPick, here, steps, onPages, onVersions, onCritique }: {
   v: BoardView; desk: BoardDesk; place: BoardPlace; open: OpenBoard; wide: Wide; onWide: (w: Wide) => void; tone: Tone; onTone: (t: Tone) => void; onPick: ((e: El) => void) | null; here: Comment[];
-  steps: (page?: string) => string[]; onPages: () => void; onVersions: () => void;
+  steps: (page?: string) => string[]; onPages: () => void; onVersions: () => void; onCritique: () => void;
 }) {
   const look = useLook(), { c, theme, height } = look, [room, setRoom] = useState(0), [more, setMore] = useState(false), name = place.machine.name, board = v.board!, now = v.now, { head } = place;
   const html = v.old ? v.old.html : now?.html ?? null, width = Math.max(WIDE[wide], room), dark = tone === "dark" || (tone === "made" && !theme.light);
@@ -199,6 +203,7 @@ function Viewer({ v, desk, place, open, wide, onWide, tone, onTone, onPick, here
           </View>
         )}
         {v.twins.names.length > 0 && <View style={{ gap: 8, alignItems: "flex-start" }}><Note tone="care">{`The desktop keeps this page's versions together with those of ${v.twins.names.map((n) => `“${line(n)}”`).join(" and ")}, because their names are alike.${v.twins.oneFile ? " They also show the same file." : ""} So a version here can be the other page's, and this page is looked at only when you ask.`}</Note><Button label="Look again" disabled={v.looking} onPress={() => void desk.refresh()} /></View>}
+        {!v.old && !onPick && page && now && <Row title="Critique" sub="A model's list of problems. Nothing is asked before you confirm" hint="Opens it, and asks nothing" onPress={onCritique} more />}
         {html !== null && (
           <>
             <Segments label="Width" on={wide} of={[["phone", "Phone"], ["tablet", "Tablet"], ["desktop", "Desktop"]]} onPick={onWide} />

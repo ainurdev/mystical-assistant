@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["boards.check.ts"]
+  "include": ["boards.check.ts", "critique.check.ts"]
 }
