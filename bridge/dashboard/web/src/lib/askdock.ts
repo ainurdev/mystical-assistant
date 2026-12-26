@@ -1,7 +1,14 @@
-import type { AllowScope, Question, SpawnTargetInfo } from "../api";
+import type { AllowScope, AnswerSelection, Question, SpawnTargetInfo } from "../api";
 import type { Turn } from "../chat";
 import { askBack, type AskBack } from "./askback.ts";
 import { commandOf, isUnclear, type Command } from "./shellview.ts";
+
+/** Headerless questions can only be matched by position. */
+export function recordedAnswer(answers: AnswerSelection[] | undefined, index: number, header?: string) {
+  const sameSlot = answers?.[index];
+  if (!header) return sameSlot?.header ? undefined : sameSlot;
+  return sameSlot?.header === header ? sameSlot : answers?.find((a) => a.header === header);
+}
 
 /** What the open session waits on you for, docked on the prompt box
  *  (components/AskDock; .mystical/design-drafts/response-cards, C · DOCK). One

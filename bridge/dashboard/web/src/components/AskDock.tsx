@@ -4,7 +4,7 @@ import {
   KeyRound, Minimize2, MonitorCog, Plug, SquareTerminal, X,
 } from "lucide-react";
 import { api, scopeAnswer, scopeWord, type AllowScope, type AnswerSelection, type CardAnswer, type Question } from "../api";
-import { descBlocks, descInline, splitAsk, waited, type Docked } from "../lib/askdock";
+import { descBlocks, descInline, recordedAnswer, splitAsk, waited, type Docked } from "../lib/askdock";
 import { commandOf, type CommandMeta } from "../lib/shellview";
 import { frameOf, optionKey, parsePreview, previewTexts, sharedShot, staged } from "../lib/qpreview";
 import { clearDraft, readDraft, saveDraft } from "../lib/questionDraft";
@@ -885,7 +885,7 @@ export function AskRecord(p:
   if (p.kind === "question") {
     const task = isTask(p.questions);
     const rows = p.questions.map((q, qi) => {
-      const given = p.answered?.[qi]?.header === q.header ? p.answered[qi] : p.answered?.find((x) => x.header === q.header);
+      const given = recordedAnswer(p.answered, qi, q.header);
       const names = (given?.labels ?? []).map((l) => optionKey(l, q.options.findIndex((o) => o.label === l)));
       return { q, given, names, rec: names.some((n) => n.rec) };
     });

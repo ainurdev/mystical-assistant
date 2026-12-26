@@ -1,6 +1,6 @@
 // Run: node bridge/dashboard/web/src/lib/askdock.check.ts
 import { readFileSync } from "node:fs";
-import { descBlocks, descInline, docked, splitAsk, waited } from "./askdock.ts";
+import { descBlocks, descInline, docked, recordedAnswer, splitAsk, waited } from "./askdock.ts";
 import type { Turn } from "../chat.ts";
 
 const q = { header: "Ship", question: "When?", options: [{ label: "Now", description: "" }] };
@@ -104,3 +104,11 @@ console.log("askdock ok");
     [{ request_id: "s1", kind: "permission", tool_name: "spawn_on_node" }])], true);
   console.assert(s?.kind === "permission" && s.target?.path === target.path && s.target.machine === "gondor", "the target is docked");
 }
+
+// A question from the tool can omit its header before anyone answers.
+const unnamed = { header: "", labels: ["Yes"] };
+const named = { header: "Network", labels: ["Office"] };
+console.assert(recordedAnswer(undefined, 0, undefined) === undefined);
+console.assert(recordedAnswer([unnamed], 1, "") === undefined);
+console.assert(recordedAnswer([unnamed], 0, undefined) === unnamed);
+console.assert(recordedAnswer([named], 1, "Network") === named);
