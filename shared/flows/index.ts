@@ -4,4 +4,5 @@ export * from "./ask.ts";
 export * from "./client.ts";
 export * from "./desk.ts";
 export * from "./session.ts";
+export * from "./suggest.ts";
 export * from "./words.ts";

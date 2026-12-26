@@ -64,6 +64,12 @@ export class MockFlows {
   settings = settings();
   /** Flows go off right after a prompt passed the desktop's check for one: it then runs as typed, with the same answer. */
   offMidStart = false;
+  /** What `POST route` answers, in place of the desktop's rules. Invented: two words it knows. */
+  route: (text: string) => unknown = (text) => {
+    const say = (name: string, why: string, alts: [string, string][]) => ({ name: `mattpocock-skills:${name}`, desc: `The ${name} skill`, why, auto: false, arg: "", fresh: false, kind: "start", alts: alts.map(([n, y]) => ({ name: `mattpocock-skills:${n}`, desc: `The ${n} skill`, why: y })) });
+    return /\bbroken\b/i.test(text) ? say("diagnosing-bugs", "something's broken: get a failing loop first", [["tdd", "build it test-first, one slice at a time"]])
+      : /^add\b/i.test(text) ? say("grill-with-docs", "a new feature: settle it before building", [["prototype", "answer it with throwaway code first"], ["implement", "build it here, test-first"], ["grill-me", "the same interview, without touching the docs"]]) : null;
+  };
   readonly flows = new Map<string, Flow>();
   readonly sets = new Map<string, PartSet>();
   readonly councils = new Map<string, Council>();
@@ -134,6 +140,7 @@ export class MockFlows {
     if (sub === "git-level") return ok({ level: this.git[q("session")] ?? "ask", source: this.git[q("session")] ? "chat" : "default", levels: ["off", "ask", "commit", "push"] });
     if (sub === "flows") return method === "GET" ? ok(this.settings) : this.setting(body);
     if (sub === "tickets/decline") return this.decline(body);
+    if (sub === "route") return ok({ route: this.settings.on ? this.route(String(body.text ?? "")) : null });
     const id = shape.includes("<id>") ? sub.split("/")[1]! : q("session") || String(body.session ?? body.session_id ?? ""), chat = this.chat(id);
     if (sub.startsWith("worklist") || sub.startsWith("spinoffs")) if (!this.desktop.experimental) return OFF;
     if (!chat) return no(404, "not found");

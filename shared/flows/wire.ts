@@ -14,7 +14,7 @@ export const FLOW_ROUTES: readonly { method: "GET" | "POST"; path: string }[] = 
   ...["flow/step", "flow/auto", "flow/review", "flows", "tickets/decline", "council/<id>",
     "sessions/<id>/goal", "sessions/<id>/goal/act", "worklist/add", "worklist/update", "worklist/remove", "worklist/reorder", "worklist/start",
     "worklist/refine/send", "worklist/refine/accept", "worklist/plan/whole", "worklist/plan/ask", "worklist/plan/sooner", "worklist/plan/skip", "worklist/plan/task",
-    "spinoffs/start", "spinoffs/park", "spinoffs/follow"].map((path) => ({ method: "POST" as const, path })),
+    "spinoffs/start", "spinoffs/park", "spinoffs/follow", "route"].map((path) => ({ method: "POST" as const, path })),
 ];
 
 export type StepWho = "you" | "auto";
