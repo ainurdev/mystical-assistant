@@ -180,7 +180,8 @@ sends nothing to an agent. Sending the Retro is left to the desktop.
 **A Butler whose turns run on another machine** has nothing there before its first message: the desktop answers every read
 with an empty board, which isn't a former Butler's. From its first turn on, its board carries the id it has over there. The
 desktop passes its parts and board writes on, so those work, but not its overlaps (409). Its tasks' chats and turns aren't on
-this desktop, so their requests can't be answered from the phone: the board shows them, and says to answer on the desktop.
+this desktop, so their requests can't be answered from the phone: the board shows them as waiting, and says to answer on
+the desktop. Its chats here can only be copies, so none is asked whether a request still waits: the board is.
 
 ## What the routes can't do yet
 

@@ -154,8 +154,17 @@ test("its turns run on another machine: not started yet isn't stepped down, and 
   // Its task's chat and turn aren't on this desktop: the board alone names the request, and that is no turn to answer.
   await d.openCard(row(d, 1), row(d, 1).cards[0]!);
   assert.equal(d.getSnapshot().card, null);
-  assert.match(said(d), /runs on another machine/);
-  assert.doesNotMatch(said(d), /[Oo]pen the task's chat/);
+  assert.match(said(d), /#1 still waits.*on another machine.*own board/);
+  assert.doesNotMatch(said(d), /[Oo]pen the task's chat|no longer|over/);
+  assert.equal(row(d, 1).cards.length, 1, "and it is still there to see");
+  assert.deepEqual(await at("taken", { butler_id: far, seq: 1 }), []);
+  assert.deepEqual(p.writes(), ["butler/pin"]);
+  // One that was answered over there since it was read is over, and is called that.
+  const seen = row(d, 1);
+  await at("answer", { butler_id: far, seq: 1, rid: "req-1" });
+  await d.openCard(seen, seen.cards[0]!);
+  assert.match(said(d), /no longer open/);
+  assert.doesNotMatch(said(d), /still waits/);
   assert.deepEqual(p.writes(), ["butler/pin"]);
   // What the desktop does pass on goes on, and starts in the project's folder over there.
   for (const part of ["updates", "recs", "followups", "retro"] as const) { await d.load(part); assert.ok(d.getSnapshot()[part].value, part); }

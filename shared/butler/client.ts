@@ -37,8 +37,8 @@ export const UNSUPPORTED = {
   add: "To hand over new work, write to the Butler in its chat.",
 } as const;
 
-/** A request whose turn isn't on this desktop. Only its own board can pass the answer on. */
-export const answerThere = (desktop: string): string => `This task runs on another machine, or its request is over, so it can't be answered from this phone. Answer it on ${desktop}'s own board.`;
+/** For a request the board still lists while its turn isn't on this desktop. Never for one that is over. */
+export const answerThere = (seq: number, desktop: string): string => `#${seq} still waits for an answer, but this phone can't give it: its turn runs on another machine. Answer it on ${desktop}'s own board.`;
 
 export interface FollowSave { source: string; title: string; owes: "you" | "agent" }
 

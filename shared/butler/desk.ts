@@ -488,14 +488,22 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       const g = gen, session = task.session;
       set({ busy: `open:${cardId(task, card)}`, card: null, notice: null });
       const mine = await prove() && g === gen && now.access.answer;
-      const got = mine ? await whole(session, card.job_id, card) : null;
+      // A Butler that runs elsewhere: a chat of that id here would be a copy, which can be behind. It isn't asked.
+      const got = !mine ? null : now.elsewhere ? { ok: false as const, why: "closed" as const, problem: { kind: "not_found" as const, message: "" } } : await whole(session, card.job_id, card);
+      if (g !== gen) return;
+      if (!got || got.ok) set({ busy: null });
+      if (!got) return;
+      if (got.ok) return show({ id: task.id, seq: task.seq, title: task.title, session }, { chatId: session, jobId: card.job_id, card: got.card }, got.under);
+      if (got.problem && got.problem.kind !== "not_found") { set({ busy: null }); return say(sayTrouble(got.problem, name()), "warn"); }
+      // Not found, or not that chat's running turn: only the board knows whether it still waits, so it is asked before a word is said.
+      const board = await readBoard();
       if (g !== gen) return;
       set({ busy: null });
-      if (!got) return;
-      if (got.ok) show({ id: task.id, seq: task.seq, title: task.title, session }, { chatId: session, jobId: card.job_id, card: got.card }, got.under);
-      // A 404: its turn is on another machine, where this phone doesn't reach, or it is over. A copy of the task's chat here is only to read.
-      else if (got.problem) say(got.problem.kind === "not_found" ? answerThere(name()) : sayTrouble(got.problem, name()), "warn");
-      else { say(got.why === "over" ? `#${task.seq}'s request is no longer open.` : `#${task.seq} asks something else now.`); await readBoard(); }
+      if (!board.ok) return;
+      const waits = board.value.tasks.some((t) => t.id === task.id && t.cards.some((c) => cardId(t, c) === cardId(task, card)));
+      if (got.why === "changed") say(`#${task.seq} asks something else now.`);
+      else if (!waits) say(`#${task.seq}'s request is no longer open.`);
+      else say(got.problem ? answerThere(task.seq, name()) : `The board still lists #${task.seq}'s request, but its chat doesn't show it now. Try again in a moment.`, "warn");
     },
     closeCard() { if (now.card?.state === "open") set({ card: null }); },
     async answerPermission(key, choice, more) {
