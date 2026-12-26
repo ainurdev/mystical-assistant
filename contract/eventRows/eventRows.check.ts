@@ -25,6 +25,7 @@ test("each kind the desktop makes has words of its own", () => {
   assert.deepEqual([S.butler_started, S.butler_held, S.butler_answered, S.butler_failed].map((e) => { const r = only(e); return [r.outcome, r.word]; }), [["none", undefined], ["none", undefined], ["ok", "Answered"], ["failed", "Not delivered"]]);
   assert.deepEqual(says(only(S.rule_blocked)), ["refused", "Blocked", "Rule: Protect paths", "It didn't run, Edit"]);
   assert.equal(only(S.ratelimit).until, 1798200000);
+  assert.deepEqual(says(only(S.browser)), ["none", undefined, "Opened a page in the Mystical browser", "shop.example"], "its site, and nothing of the rest of its address");
   assert.equal(only(S.report).items?.[0]?.text, "The whole report is on the desktop.");
   assert.deepEqual(only(S.report_kept).parts?.map((p) => p.label), ["Summary", "The report, as it was then"]);
   // Every type the source has a literal for is drawn as something this app knows.

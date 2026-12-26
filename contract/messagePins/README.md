@@ -102,7 +102,9 @@ all chats. It uses the pins' rules for which row a message is, their mark and th
 - Older turns are read with `ChatSession.loadOlder`, `JUMP_PAGES` for one press. Then a person chooses to read on. A page that
   comes after access is gone is dropped, not drawn.
 - A touch in the chat, a letter in the draft, a panel or page over it, the background, leaving the chat or less access ends it, and nothing scrolls later.
-- `contract/navigation/jump.check.ts` holds this in the app with a pretend list. Whether a phone's screen really gets there needs an emulator.
+- `contract/navigation/jump.check.ts` holds this in the app with a pretend list. That a screen really gets there was seen on the emulator only, with 130 turns: a list without
+  known heights scrolls no further than it has drawn, so `useAim` goes on in steps while each gets further, and gives up after some seconds without.
+- Stop takes the mark away. A touch ends the scrolling and leaves the mark for whoever gets there by hand.
 
 ## Mock and release
 
