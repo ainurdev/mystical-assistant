@@ -94,7 +94,7 @@ function find(words, chat) {
   see(/^About this chat$/);
 }
 /** The tabs beside a chat are a strip wider than the screen: it goes to the end, then back. */
-const TABS = /^(Session|Files|Terminals|Git|Project|Docs|Dev servers|Computer|Usage|Automations)$/;
+const TABS = /^(Session|Files|Terminals|Git|Project|Work|Rivendell|Docs|Lessons|Agents|Board|Dev servers|Computer|Usage|Automations)$/;
 function tab(name) {
   for (let i = 0; i < 12; i++) {
     const there = screen().filter((e) => e.taps && TABS.test(e.says)), it = there.find((e) => e.says === name);
@@ -194,7 +194,7 @@ see(/^Opening this page sends nothing\./);
 see(/^Studio, Works$/);
 shot("checks");
 back();
-see(/^This phone$/);
+see(/^Check the app/);
 back();
 step("dev servers and computer use say what they know, a load is read on a tap, and the app checks itself");
 
@@ -251,6 +251,47 @@ see(/^Message to Studio$|^Reply$/);
 home();
 tap(/^Clear search$/);
 step("a limit's review sends nothing by itself, and the Git level, the compact point, the automations and the usage of a chat are its own desktop's");
+
+find("early apples", /^Press the early apples, /);
+tap(/^Usage limit: the desktop asks what to do\. /);
+reach(/^Providers and accounts, /);
+tap(/^Providers and accounts, /);
+see(/^Read its accounts\?$/); see(/^Read the accounts of Studio$/);
+must(!screen().some((e) => /\(login \d\)/.test(e.says)), "accounts are shown before a person asked for them");
+shot("providers-ask");
+tap(/^Read the accounts of Studio$/);
+see(/^work \(login 2\), Used for reviews, Signed in$/);
+tap(/^work \(login 2\), /);
+tap(/^Review turning it off$/);
+see(/^Turn off work \(login 2\)\?$/); see(/^Waiting prompts can go to another account\./);
+shot("providers-review");
+back();
+see(/^Review turning it off$/);
+back();
+see(/^work \(login 2\), /);
+back();
+see(/^About this chat$/);
+pause(600); // a press during a slide is lost
+home();
+tap(/^Clear search$/);
+step("a limit leads to its desktop's logins, which are read only when asked for, and a review of turning one off sends nothing");
+
+find("basket rules", /^Split the basket rules, /);
+tap(/^About this chat$/);
+tab("Work");
+see(/^Build, step 3 of 8: Split into parts, waits$/); see(/^Go to another step$/);
+shot("work");
+tab("Rivendell");
+see(/^See which project this is about$/); see(/^Nothing has been asked yet\./);
+tab("Agents");
+see(/^Docs waits for your answer, /); see(/^Tests, .*Helper, writes in its own copy$/);
+reach(/^Find every use of applyDiscount, Working\./);
+shot("agents");
+back();
+see(/^Message to Studio$|^Reply$/);
+home();
+tap(/^Clear search$/);
+step("a chat's flow and its agents are shown, and of Rivendell nothing is asked by opening its tab");
 
 tap(/^New chat$/);
 tap(/^Studio, /);
