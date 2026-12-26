@@ -1349,6 +1349,47 @@
    "status": 200,
    "sent": [],
    "ran": []
+  },
+  "in a project outside, not allowed any more by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/elsewhere/notes"
+   ]
+  },
+  "in a worktree, in another checkout by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ]
+  },
+  "in a worktree, removed by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ]
+  },
+  "in a worktree, on another branch by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/work/.worktrees/shop/late"
+   ]
+  },
+  "came back, on the other machine again by then": {
+   "status": 200,
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": []
   }
  },
  "busy": {

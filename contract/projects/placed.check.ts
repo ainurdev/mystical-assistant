@@ -52,8 +52,12 @@ test("T01 a chat that came back from another machine takes a message, in its own
   assert.equal(x.posts.length, 1);
   assert.equal((x.posts[0]!.body as Obj).cwd, undefined);
   assert.deepEqual(await x.pins.mayRun(D, x.id), { ok: true, folder: null, branch: null, basis: "fresh" });
-  assert.equal(why(await x.pins.mayQueue(D, x.id)), "ok", "and so does its queue");
-  assert.deepEqual(await queueTargetFrom(x.pins)(D, x.is.list as Chat), { state: "exact" });
+  // Its queue stays shut: nothing in a queued row says that this machine was meant, and it has moved before.
+  assert.equal(why(await x.pins.mayQueue(D, x.id)), "returned");
+  assert.deepEqual(await queueTargetFrom(x.pins)(D, x.is.list as Chat), { state: "worktree", why: "This chat has worked on another machine before." });
+  for (const op of ["enqueue", "resume", "retry", "steer"]) assert.deepEqual(await x.post(`queue/${op}`, { item_id: "q1" }).then((r) => [r.status, (r.body as Obj).why]), [409, "folder_returned"], op);
+  assert.equal((await x.post("queue/move", { session_id: "f".repeat(32), to: x.id })).status, 409);
+  assert.equal(x.posts.length, 1, "none of it left");
   // The desktop's own id means the same.
   const y = desk("came back"); y.node((m) => { m.id = D; });
   assert.equal((await y.send()).status, 200);
@@ -61,7 +65,7 @@ test("T01 a chat that came back from another machine takes a message, in its own
 
 test("T02 a chat that runs on another machine gets no plain message: nothing a phone can send names the machine", async () => {
   // Changed after the phone looked, and the desktop said 200 to each.
-  assert.deepEqual(Object.values(raced).map((x) => x.status), [200, 200, 200, 200]);
+  assert.ok(Object.values(raced).every((x) => x.status === 200));
   assert.equal(raced["on the other machine, back on the desktop by then"]!.ran[0], SHOP, "it ran on the desktop itself");
   assert.equal(raced["on the other machine, in another project by then"]!.sent[0]!.project, "/other");
   for (const name of ["on the other machine", "on the other machine, a Butler's task", "on the other machine, in a folder of its own", "on a machine that isn't paired any more", "on the other machine, made by this phone, at work"]) {
@@ -217,6 +221,23 @@ test("T12 whose machine runs it, from a list's row and from a page", () => {
   for (const c of ["came back", "on the desktop", "a project outside"]) assert.deepEqual([at(of(c).list!), at(of(c).page.body.session)], ["here", "here"], c);
   for (const c of ["on the other machine", "on the other machine, a Butler's task"]) assert.deepEqual([at(of(c).list!), at(of(c).page.body.session)], ["away", "away"], c);
   for (const [name, c] of Object.entries(cases)) for (const row of [c.list, c.page.body.session]) if (row) assert.equal(elsewhere(row as Chat), at(row) !== "here", name);
-  assert.equal(elsewhere(of("came back").page.body.session as Chat), false, "its queue is the desktop's own");
+  assert.equal(elsewhere(of("came back").page.body.session as Chat), false, "its turns are the desktop's own");
   assert.deepEqual([at(of("a copy of the other machine's").list!), at(of("a copy of the other machine's").page.body.session)], ["copy", "copy"]);
+});
+
+test("T13 what a named folder doesn't close: the desktop looks at it before its relevance check, and not again", async () => {
+  const at = (what: string) => raced[what]!, tree = "/home/you/work/.worktrees/shop/late";
+  assert.deepEqual(at("in a project outside, not allowed any more by then").ran, ["/home/you/elsewhere/notes"], "leave taken back meanwhile: it still ran there");
+  assert.deepEqual(at("in a worktree, in another checkout by then").ran, [SHOP]);
+  assert.deepEqual(at("in a worktree, removed by then").ran, [SHOP]);
+  assert.deepEqual(at("in a worktree, on another branch by then").ran, [tree], "the right folder, on another branch");
+  assert.deepEqual([at("came back, on the other machine again by then").ran, at("came back, on the other machine again by then").sent[0]!.project], [[], "/till"]);
+  // What changed before the phone's last read never leaves the phone.
+  for (const [name, change] of [["a project outside", (x: ReturnType<typeof desk>) => { x.is.trees = of("a project outside, not allowed any more").trees; }], ["a folder inside a worktree", (x: ReturnType<typeof desk>) => { x.at.cwd = SHOP; }],
+    ["came back", (x: ReturnType<typeof desk>) => { x.at.node = of("on the other machine").page.body.session.node; }]] as const) {
+    const x = desk(name);
+    assert.equal((await x.send()).status, 200, name);
+    change(x);
+    assert.deepEqual([(await x.send()).status, x.posts.length], [410, 1], name);
+  }
 });

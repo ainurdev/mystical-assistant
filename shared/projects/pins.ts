@@ -12,7 +12,8 @@
  *
  * So this link reads the chat right before each prompt, and for a worktree the project's list
  * too, sends that folder along, and refuses what isn't as it was. And it starts nothing
- * through the queue unless the chat works in the project's own folder.
+ * through the queue unless the chat works in the project's own folder. A chat that came back from
+ * another machine gets nothing through the queue either: its row names no machine, as P10 has it.
  *
  * A chat whose turns run on a machine paired with that desktop gets no prompt (cc07d702). The desktop
  * would pass one on, but reads which machine, project and folder only when it starts the turn, and
@@ -56,6 +57,7 @@ export type TargetWhy =
   | "branch"      // the same folder, on another branch
   | "outside"     // that desktop lets no device work there
   | "unverified"  // it couldn't be read, so nobody knows
+  | "returned"    // it came back from another machine, and a queued prompt doesn't say which one it is for
   | "queue";      // a worktree, and that desktop's queue can't hold on to one
 /**
  * "fresh": that desktop said so just now, for this very answer.
@@ -116,6 +118,9 @@ export function turnsOn(row: { node?: unknown; mirror?: unknown; origin?: unknow
   if (!isObject(m) || typeof m.id !== "string") return "unclear";
   return !m.id || m.id === desktopId ? "here" : "away";
 }
+
+/** Runs on the desktop, and has run on another machine before. Only a chat's page tells: a list's row is "" for this as for any other. */
+export const cameBack = (row: { node?: unknown; mirror?: unknown; origin?: unknown }, desktopId: string): boolean => !!row.node && turnsOn(row, desktopId) === "here";
 
 /** A folder that is under `top`, by plain names all the way. */
 const under = (top: string, folder: string) => folder.startsWith(`${top}/`);
@@ -195,7 +200,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
   }
 
   /** `within`: the checkout this folder is inside of. `name`: say the folder to the desktop, so it looks once more itself. */
-  interface Facts { project: string; folder: string; main: boolean; listed: boolean; usable: boolean; branch: string | null; within?: string; name?: boolean }
+  interface Facts { project: string; folder: string; main: boolean; listed: boolean; usable: boolean; branch: string | null; within?: string; /** It has run on another machine before. */ back?: boolean; name?: boolean }
   async function look(nodeId: string, chatId: string, still?: () => boolean): Promise<Facts | Extract<Target, { ok: false }>> {
     const unread = (what: string, status: number) => no("unverified", status === 403 ? `This phone's access there doesn't let it check ${what}, so nothing was sent.` : `It couldn't be checked ${what}, so nothing was sent.`);
     const one = await read(nodeId, `sessions/${encodeURIComponent(chatId)}?tail=1`, still);
@@ -221,11 +226,12 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     }
     // A project outside the projects folder is only as good as the owner's leave for it, which can be taken back: the next read says.
     const own = pathOf(bases.get(nodeId)!, project), outside = outsideKey(project);
-    if (folder === own && !outside) return { project, folder, main: true, listed: true, usable: true, branch: null };
+    const back = cameBack(row, nodeId);
+    if (folder === own && !outside) return { project, folder, main: true, listed: true, usable: true, branch: null, back };
     const t = await read(nodeId, `git/worktrees?project=${encodeURIComponent(project)}`, still), trees = isObject(t.body) ? (t.body as Partial<WorktreesWire>).worktrees : undefined;
     if (outside && t.status === 400) return { project, folder, main: folder === own, listed: true, usable: false, branch: null };
     if (t.status !== 200 || !Array.isArray(trees)) return unread("this chat's worktree", t.status);
-    if (folder === own) return { project, folder, main: true, listed: true, usable: true, branch: null, name: true };
+    if (folder === own) return { project, folder, main: true, listed: true, usable: true, branch: null, name: true, back };
     const tree = trees.find((x) => x.path === folder), branchOf = (x: typeof tree) => (x && !x.detached && x.branch ? x.branch : null);
     if (tree) return { project, folder, main: !!tree.is_main, listed: true, usable: tree.rel !== null, branch: branchOf(tree) };
     const lost = { project, folder, main: false, listed: false, usable: false, branch: null };
@@ -242,6 +248,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
 
   /** Never kept as the main checkout, which "saved" would trust with nothing read. Answers about a project's own folder that is outside the projects folder: named to the desktop, which answers 410 when its owner took that away since. */
   const named = new WeakMap<Target, string>();
+  const returned = new WeakSet<Target>();
   /** The chat as it is, held against what was known. `seen`: what a person agreed to instead. */
   async function check(nodeId: string, chatId: string, seen?: { folder: string; branch: string | null }, still?: () => boolean): Promise<Target> {
     const age = ageOf(nodeId), f = await look(nodeId, chatId, still);
@@ -259,6 +266,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     if (age === ageOf(nodeId)) await put(nodeId, chatId, { project: f.project, folder: f.folder, main: f.name ? null : f.main, ...(f.main ? {} : { branch: f.branch }), ...(f.within ? { within: f.within } : {}) });
     const ok: Target = { ok: true, folder: f.main ? null : f.folder, branch: f.branch, basis: "fresh" };
     if (f.name) named.set(ok, f.folder);
+    if (f.back) returned.add(ok);
     return ok;
   }
   /** For a caller that isn't the link: a desktop that can't be asked is an answer too. */
@@ -272,6 +280,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
   };
   const queue = async (nodeId: string, chatId: string): Promise<Target> => {
     const t = await check(nodeId, chatId);
+    if (t.ok && returned.has(t)) return no("returned", "This chat has worked on another machine before, and that desktop's queue doesn't say which machine a waiting prompt is for. Nothing was queued. Send it when the turn has ended.");
     return t.ok && t.folder ? no("queue", "This chat works in its own worktree or in a folder inside its project. That desktop's queue doesn't hold on to the folder, so a waiting prompt could end up in the project's main one. Nothing was queued. Send it when the turn has ended.") : t;
   };
 

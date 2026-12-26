@@ -1,5 +1,6 @@
 /** What a problem means to the person holding the phone, in one or two plain sentences. */
 import type { Problem, Received } from "../node/index.ts";
+import { turnsOn } from "../projects/pins.ts";
 import type { Snapshot } from "./session.ts";
 
 export function sayProblem(p: Problem, desktop: string): string {
@@ -30,6 +31,19 @@ export function emptyWords(now: Pick<Snapshot, "link" | "access" | "older" | "hi
   if (now.link !== "online") return `This phone has no copy of this chat, and ${desktop} isn't connected.`;
   if (now.older !== "none") return "The newest turns had nothing for you. There are earlier messages.";
   return now.history === "last_turn" ? "This phone hasn't seen anything said here." : "Nothing said here yet.";
+}
+
+/** Where a chat's agent works, and what this phone can do in one that isn't refused as a whole. `may` null: as its access says. */
+export function placeWords(chat: Snapshot["chat"], nodeId: string, desktop: string): { on: string; works: string; may: string | null } {
+  const there = "The agent works on another machine with that machine's rights, not on this phone.";
+  // This phone's own chat at "run" has no row to read: that is no word that it runs on the desktop.
+  if (!chat || chat.node === undefined && turnsOn(chat, nodeId) === "here") return { on: "Not known here", works: "The agent works with the rights of the computer it runs on, not on this phone.", may: null };
+  switch (turnsOn(chat, nodeId)) {
+    case "here": return { on: desktop, works: `The agent works on ${desktop} with that computer's rights, not on this phone.`, may: null };
+    case "away": return { on: `Another machine, through ${desktop}`, works: there, may: "Read it, add to its turn while it works, answer and stop it" };
+    case "copy": return { on: `Another machine. ${desktop} has a copy`, works: there, may: null };
+    default: return { on: `Not clear from what ${desktop} says`, works: "The agent works with the rights of the computer it runs on, not on this phone.", may: "Read it, add to its turn while it works, answer and stop it" };
+  }
 }
 
 /** In place of a teammate's chat, which this app doesn't show. */

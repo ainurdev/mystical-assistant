@@ -26,7 +26,7 @@ export function sayControl(p: ControlProblem, desktop: string): string {
       case "automatic": return "Mystical queued that one itself, so it can't be changed.";
       case "paused": return "The queue is paused, so nothing was sent.";
       case "busy": return "The running turn can't take a message now. It stays in the queue.";
-      case "folder_queue": case "folder_gone": case "folder_moved": case "folder_branch": case "folder_outside": case "folder_unverified":
+      case "folder_queue": case "folder_gone": case "folder_moved": case "folder_branch": case "folder_outside": case "folder_returned": case "folder_unverified":
         return `${folderWords(p.why.slice(7))} Nothing was sent.`;
       case "unsaved": return `${desktop} couldn't save the change.`;
       default: return noPaths(p.message);
@@ -55,6 +55,7 @@ export function folderWords(why: string): string {
     case "moved": return "This chat works in another folder than before.";
     case "branch": return "This chat's worktree is on another branch than before.";
     case "outside": return "This chat works in a folder this phone may not use.";
+    case "returned": return "This chat has worked on another machine before.";
     default: return "It couldn't be checked which folder this chat works in.";
   }
 }

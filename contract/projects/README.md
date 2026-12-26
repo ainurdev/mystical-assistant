@@ -128,7 +128,7 @@ Only that 403 lets a saved pin stand. No answer, a 404 or a 500 stops the prompt
 
 | The chat, by its page's row | A plain message | The queue |
 |---|---|---|
-| `node` is JSON with `id: ""`: it came back | goes, as for any chat there | as for any chat there |
+| `node` is JSON with `id: ""`: it came back | goes, as for any chat there | refused, `folder_returned`: it has moved before, and a waiting prompt names no machine (P10) |
 | `node.id` is another machine | refused | refused |
 | `origin` is `mirror:…`: a copy | refused. The desktop answers 403 too | refused |
 | `node` can't be read | refused | refused |
@@ -138,6 +138,9 @@ Only that 403 lets a saved pin stand. No answer, a 404 or a 500 stops the prompt
 - **Why another machine is refused.** The desktop would pass a message on. It reads the machine, project and folder when it starts the turn, after its relevance check, and answers 200 whatever they are by then. `raced` has a message meant for the other machine that ran on the desktop. The same can happen to a chat of the desktop's own that is put on another machine in that moment, which is the gap named above.
 - **What does go to a chat on another machine:** words added to the turn that runs (`run/<turn>/steer`). They name that turn, the chat can't change machine under it, and once it is over the answer is 409. A plain send to a busy chat is 409 and queues nothing.
 - **The managing desktop's queue.** On its own page a prompt for a busy task waits, one for a busy Butler goes into the running turn, and "Steer" puts a waiting one into it. The waiting row names no machine and no folder. Where the chat's worktree on the other machine is gone by then, and nobody named it, the turn runs in that machine's main checkout (`arrived`).
+
+- **What a named `cwd` doesn't close.** The desktop looks at it when the prompt comes in, then runs its relevance check (up to 25 seconds), and starts the turn in the folder the chat has by then. `raced` has one prompt each: leave for a project outside taken back meanwhile, and it ran there all the same; the chat put in another checkout, or its worktree removed, and it ran in the main checkout; another branch in the same folder, and it ran on that. All 200. The phone's last read can't see any of it. P5 and P10 are the desktop's part.
+- **On screen.** `noQueue` of an open chat goes by the same `turnsOn` and `cameBack`, before anything is asked. The Session tab's words are `placeWords`. `placedChat.check.ts` holds both to the recorded rows.
 
 ### The queue
 
@@ -202,7 +205,7 @@ None of this is built, and no code here pretends it is.
 | P7 | A clone that reports back after two minutes | It ends as `uncertain`, and the project turns up in the list |
 | P8 | Removing or hiding a project | Not offered |
 | P9 | In the sidebar's New chat: "Where it edits" that shows a picked worktree | The pick stands beside Start as "Instead, works in …" |
-| P10 | `run` and `queue/enqueue` take `target: {node, project, folder, branch}`, kept on the queued row. Compared with the chat under its run slot, after the relevance check, and passed on: the machine that runs the turn compares the folder and branch with its own session's right before the start. Any difference is a 409 `target_changed`, nothing starts, and a queued row stays, held. Never another folder. Said in `/node/info` as a feature, `run_target` | No plain message and no queue for a chat on another machine |
+| P10 | `run` and `queue/enqueue` take `target: {node, project, folder, branch}`, kept on the queued row. Compared with the chat under its run slot, after the relevance check, and passed on: the machine that runs the turn compares the folder and branch with its own session's right before the start. Any difference is a 409 `target_changed`, nothing starts, and a queued row stays, held. Never another folder. Said in `/node/info` as a feature, `run_target` | No plain message and no queue for a chat on another machine, and no queue for one that came back |
 
 ## The mock
 

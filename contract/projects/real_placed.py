@@ -303,6 +303,32 @@ r3 = away(chat("Raced unpaired"))
 race("on the other machine, not paired by then", r3, lambda: paired.clear())
 paired[OTHER] = {"id": OTHER, "name": "Laptop"}
 
+# A turn on the desktop itself, whose folder is another matter by then. The folder was named, and there, when the prompt came in.
+late, lost_tree = (os.path.join(base, ".worktrees", "shop", n) for n in ("late", "lost"))
+for tree in (late, lost_tree):
+    git(shop, "worktree", "add", "-q", "-b", "wt/" + os.path.basename(tree), tree)
+roots.add(notes)
+r4 = chat("Raced outside", project=outside, cwd=notes)
+
+
+def take_back():
+    with open(roots._file(), "w", encoding="utf-8") as f:
+        f.write("[]")
+    os.utime(roots._file(), (2, 2))
+    assert ask("POST", "run", {"session_id": r4, "project": outside, "prompt": "Go on", "cwd": notes})["status"] == 410, "asked anew it is a no"
+
+
+race("in a project outside, not allowed any more by then", r4, take_back, {"project": outside, "cwd": notes})
+r5 = chat("Raced checkout", cwd=late)
+race("in a worktree, in another checkout by then", r5, lambda: store.set_cwd(r5, shop), {"cwd": late})
+r6 = chat("Raced removed", cwd=lost_tree)
+race("in a worktree, removed by then", r6, lambda: git(shop, "worktree", "remove", "--force", lost_tree), {"cwd": lost_tree})
+r7 = chat("Raced branch", cwd=late)
+race("in a worktree, on another branch by then", r7, lambda: git(late, "checkout", "-q", "-b", "wt/other"), {"cwd": late})
+r8 = away(chat("Raced, came back"))
+node_run.set_node(store.get_session(r8), "")
+race("came back, on the other machine again by then", r8, lambda: away(r8) and None)
+
 # A chat whose turn runs. What each action comes to, and whose it is.
 busy = {}
 
