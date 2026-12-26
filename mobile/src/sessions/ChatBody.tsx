@@ -123,7 +123,7 @@ function draftNote(now: Snapshot, desktop: string): string {
 }
 
 function Composer({ session, now, desktop, bottom, extras }: { session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
-  const { c, theme, face, scale } = useLook();
+  const { c, theme, face, scale, height } = useLook();
   const [focus, setFocus] = useState(false), [asking, setAsking] = useState(false);
   const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
   const [sel, setSel] = useState<{ start: number; end: number } | undefined>(undefined), at = useRef<{ start: number; end: number } | null>(null);
@@ -160,6 +160,8 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   return (
     // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
     <View style={{ flexShrink: 0.01, paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
+      {/* These scroll, so at large text they can't push the field and Send off the screen. What matters most is asked again before it leaves. */}
+      {(!!active || first || (!!note && !docked)) && <ScrollView persistentScrollbar keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1, maxHeight: height * (docked ? 0.2 : 0.3) }}>
       {!!active && <Txt testID="editor-activity" size={13} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{active}</Txt>}
       {first && (
         <Txt testID="first-mode" size={13} lead={1.4} color={mode.tone === "asks" ? c.txm : c.warn} style={{ paddingHorizontal: 4, paddingBottom: 8 }}>
@@ -167,6 +169,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
         </Txt>
       )}
       {!!note && !docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{note}</Txt>}
+      </ScrollView>}
       {extras?.suggest?.(now, session, box)}
       <View style={{ flexShrink: 1, borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
         {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
