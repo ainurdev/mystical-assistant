@@ -1,9 +1,11 @@
-/* The Terminals, Dev servers and Computer tabs of the open chat, and a desktop's load in its own sheet. Each goes the
+/* The Terminals, Dev servers and Computer tabs of the open chat, and a desktop's load and weather in its own sheet. Each goes the
    moment any answer here shows that this phone isn't let in there now, whoever asked (work.ts `shutOut`), and with it
    what it held: a stream, words not sent yet, a reading, an answer still on its way. */
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { ComputerLooks } from "../../../shared/computerStatus/index.ts";
 import type { DesktopLoads } from "../../../shared/desktopLoad/index.ts";
+import type { DesktopWeathers } from "../../../shared/desktopWeather/index.ts";
+import type { Level } from "../../../shared/node/index.ts";
 import type { ProjectsClient } from "../../../shared/projects/index.ts";
 import type { TerminalsClient } from "../../../shared/terminals/index.ts";
 import type { AppChecks } from "../appChecks";
@@ -11,6 +13,7 @@ import { ComputerStatusPanel } from "../computerStatus";
 import { useStore, type PhoneControls } from "../controls";
 import type { Desktops } from "../data/desktops";
 import { DesktopLoad } from "../desktopLoad";
+import { DesktopWeather } from "../desktopWeather";
 import { DevServerMark, DevServersPanel } from "../devServers";
 import type { Shield } from "../pairing";
 import { useChatSession } from "../sessions";
@@ -71,4 +74,9 @@ export function MachineLoad({ checks, loads, machine: m }: { checks: AppChecks; 
   const { c } = useLook(), gone = m.state === "removed";
   if (!useShutOut(checks, m.id) || gone) return <DesktopLoad loads={loads} nodeId={m.id} desktop={m.name} removed={gone} />;
   return <><Label>{`Load on ${m.name}`}</Label><Txt testID="load-closed" size={14} color={c.txm} style={{ paddingHorizontal: 2 }}>{shutWords(m.name)}</Txt></>;
+}
+
+/** Nothing of it when this phone isn't let in: the load beside it says that already. */
+export function MachineWeather({ checks, weathers, machine: m, level }: { checks: AppChecks; weathers: DesktopWeathers; machine: Machine; level: Level | null }) {
+  return useShutOut(checks, m.id) ? null : <DesktopWeather weathers={weathers} nodeId={m.id} desktop={m.name} level={level} removed={m.state === "removed"} />;
 }

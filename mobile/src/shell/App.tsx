@@ -11,6 +11,7 @@ import { createButlers } from "../../../shared/butler/index.ts";
 import { createLinkInbox } from "../../../shared/chatLinks/index.ts";
 import { createComputerLooks } from "../../../shared/computerStatus/index.ts";
 import { createDesktopLoads } from "../../../shared/desktopLoad/index.ts";
+import { createDesktopWeather } from "../../../shared/desktopWeather/index.ts";
 import { createDesignSystemsClient, type DesignSystemsClient } from "../../../shared/designSystems/index.ts";
 import { chatAt, endsAccess } from "../../../shared/deviceRuns/index.ts";
 import { createEdits, createFilesClient, type FilesClient, type FileTarget } from "../../../shared/files/index.ts";
@@ -90,7 +91,7 @@ import { confirmStart } from "./confirm";
 import { followAccess, whileLetIn } from "./figures";
 import { QueueOf, WithLimit } from "./Limits";
 import { WithNamedFiles } from "./Named";
-import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, TerminalsTab } from "./Panels";
+import { ComputerTab, DevServerLine, DevServersTab, MachineLoad, MachineWeather, TerminalsTab } from "./Panels";
 import { UsageTab } from "./UsageTab";
 import { createUsageBook } from "../usage";
 import { shareOf } from "./chatLabel";
@@ -190,7 +191,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
     return w;
   };
   /** Heard before the screen is drawn: what was read or reviewed there is void, also when the access is back a moment later. Before everything that asks it: they hear the lists after it did. */
-  const access = followAccess(desktops, { lost(id) { usage.forget(id); compact.leave(id); limits.shut(id); }, level(id, now) { usage.saw(id, now); if (now !== "admin") compact.leave(id); limits.saw(id, now); } });
+  const access = followAccess(desktops, { lost(id) { usage.forget(id); compact.leave(id); limits.shut(id); weathers.forget(id); }, level(id, now) { usage.saw(id, now); if (now !== "admin") { compact.leave(id); weathers.forget(id); } limits.saw(id, now); } });
   /** What runs by itself there. Its writes go over the guarded link like any other, and what holds a chat's prompts holds a run or a wait that would go on in it. */
   const autos = createAutos({ link, contact: desktops.contact, onLost: () => void desktops.refresh(), mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting, locked: access.locked });
   /** Flows, reviews, goals and work lists. Prompts leave through `controls.begin`, and nothing that a desktop starts for them passes its holds. */
@@ -301,6 +302,9 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
   const computers = createComputerLooks(link), loads = createDesktopLoads(link);
   // An answer to anything in the app can show that this phone isn't let in there now. The reading goes then, and one still on its way.
   checks.subscribe(() => { const id = loads.get().nodeId; if (id !== null && shutOut(checks.get()[id]?.link?.value) && (loads.get().last || loads.get().asking)) loads.forget(id); });
+  // On a tap only: the desktop may then ask a weather service on the internet, about the place saved there. Never about where this phone is.
+  const weathers = createDesktopWeather(link, (id) => desktops.level(id) === "admin" && !access.barred(id) && !shutOut(checks.get()[id]?.link?.value));
+  checks.subscribe(() => { const id = weathers.get().nodeId; if (id !== null && shutOut(checks.get()[id]?.link?.value) && (weathers.get().last || weathers.get().asking)) weathers.forget(id); });
   /** What was read of each desktop's settings, in memory only. It goes with this phone's access, as soon as the lists hear of that. */
   const settings = createSettingsBook(link);
   /** The Git levels of chats and projects. It only reads. */
@@ -346,6 +350,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
     checks.clear(id);
     computers.forget(id);
     loads.forget(id);
+    weathers.forget(id);
     compact.clear(id);
     if (id === null) usage.forgetAll(); else usage.forget(id);
     lessons.forget(id);
@@ -714,7 +719,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
               },
               machine: (m) => {
                 const link = <DesktopConnection pairing={pairing} nodeId={m.id} name={m.name} shield={shield} onPair={pair} loses={wordsLost(m.id)} />, level = desktops.level(m.id);
-                const load = <MachineLoad checks={checks} loads={loads} machine={m} />;
+                const load = <><MachineLoad checks={checks} loads={loads} machine={m} /><MachineWeather checks={checks} weathers={weathers} machine={m} level={level} /></>;
                 return m.state === "online" && level
                   ? <DesktopPanel client={desktops.projects(m.id)} level={level} desktop={m.name} onChoose={(p) => newIn(m.id, p.key)} onChanged={() => void desktops.refresh()}>{load}<InScroller>{link}</InScroller></DesktopPanel>
                   : <Body><InScroller>{link}</InScroller>{load}</Body>;

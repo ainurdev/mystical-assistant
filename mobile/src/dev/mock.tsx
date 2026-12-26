@@ -47,6 +47,7 @@ import { demoGitLevels, GIT_CHATS } from "../../../contract/gitLevels/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addComputers } from "../../../contract/computerStatus/mock.ts";
 import { addLoads, NO_PSUTIL, SAMPLE } from "../../../contract/desktopLoad/mock.ts";
+import { addWeather, NONE, PARTIAL, SAMPLE as WEATHER } from "../../../contract/desktopWeather/mock.ts";
 import { LOUD } from "../../../contract/devServers/mock.ts";
 import { addTerminals } from "../../../contract/terminals/mock.ts";
 import { addAppearance } from "../../../contract/projectAppearance/mock.ts";
@@ -167,6 +168,10 @@ const computer = addComputers(world).get(IDS.studio)!, load = addLoads(world).ge
 /** What Studio says of its load, one after the other. */
 const LOADS = { "an ordinary load": SAMPLE, "a high load": { ...SAMPLE, cpu: 97, mem_pct: 91 }, "0 for its processor": { ...SAMPLE, cpu: 0 }, "no memory": { ...SAMPLE, mem_total: 0, mem_pct: 0 }, "that it can't measure": NO_PSUTIL, "something unreadable": { available: "?" } };
 let says: keyof typeof LOADS = "an ordinary load";
+/** What the desktops say of the weather, all invented, and the next answer slow enough to turn to another desktop. */
+const weather = addWeather(world), WEATHERS = { "overcast and 11 °C": WEATHER, "that its service failed": NONE, "nothing of what it is like now": PARTIAL } as const;
+let slowWeather = false;
+weather.get(IDS.studio)!.body = WEATHER;
 /** Studio lets this phone in, and the part with its chats doesn't answer: as while it starts, or after it failed. */
 let down = false;
 const limits = addLimits(world);
@@ -192,6 +197,7 @@ const link: NodeLink = { ...world.link, async request(r) {
   if (slowLook && /api\/(files\/tree|commands)/.test(r.path)) { slowLook = false; await new Promise((ok) => setTimeout(ok, 8_000)); }
   if (slowAside && r.method === "POST" && /\/chat\/(?:explain|translate)$/.test(r.path)) { slowAside = false; await new Promise((ok) => setTimeout(ok, 15_000)); }
   const got = await world.link.request(r);
+  if (slowWeather && r.path === "/node/api/weather") { slowWeather = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   if (slowLimit && r.method === "POST" && isLimit.test(r.path)) { slowLimit = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
   return got;
 } };
@@ -431,9 +437,15 @@ function Tools() {
         <PickRow kind="switch" label="Studio archives the job 'Client health' itself" on={!!studio["chats"].get(JOBS.outside)?.chat.archived} onPress={act(() => { const c = studio["chats"].get(JOBS.outside)?.chat; if (c) c.archived = c.archived ? 0 : 1; })} />
         {lose("Lose the reply to the next critique", /design-critique$/)}
         <PickRow kind="switch" label="Studio forgets its critiques, as after a restart" on={false} onPress={act(() => boards.get(IDS.studio)!.restart())} />
+        <PickRow kind="switch" label="The next weather takes 20 seconds" on={slowWeather} onPress={act(() => { slowWeather = !slowWeather; })} />
         <PickRow kind="switch" label="The share stand-in fails" on={shareFails} onPress={act(() => { shareFails = !shareFails; })} />
       </Group>
       <Txt size={13} color={c.txm} testID="mock-critiques">{`Critique runs Studio started: ${boards.get(IDS.studio)!.runs.length}`}</Txt>
+      <Label>What Studio says of the weather</Label>
+      <Group radio label="What Studio says of the weather">
+        {(Object.keys(WEATHERS) as (keyof typeof WEATHERS)[]).map((k, i) => <PickRow key={k} first={!i} label={k} on={weather.get(IDS.studio)!.body === WEATHERS[k]} onPress={act(() => { weather.get(IDS.studio)!.body = WEATHERS[k]; })} />)}
+      </Group>
+      <Txt size={13} color={c.txm} testID="mock-weather">{`Weather asked of Studio ${weather.get(IDS.studio)!.asked}, of Laptop ${weather.get(IDS.laptop)!.asked}`}</Txt>
       <Label>Texts the share stand-in got</Label>
       <Txt size={13} color={c.txm} testID="mock-shared">{`Handed over: ${handed.length}${handed.length ? `\n${handed.at(-1)}` : ""}`}</Txt>
     </>
