@@ -94,7 +94,7 @@ function find(words, chat) {
   see(/^About this chat$/);
 }
 /** The tabs beside a chat are a strip wider than the screen: it goes to the end, then back. */
-const TABS = /^(Session|Files|Terminals|Git|Project|Work|Rivendell|Docs|Lessons|Agents|Board|Dev servers|Computer|Usage|Automations)$/;
+const TABS = /^(Session|Files|Terminals|Git|Project|Work|Rivendell|Docs|Lessons|Agents|Board|Dev servers|Computer|Usage|Automations|Designs|Views|Map|Browser)$/;
 function tab(name) {
   for (let i = 0; i < 12; i++) {
     const there = screen().filter((e) => e.taps && TABS.test(e.says)), it = there.find((e) => e.says === name);
@@ -292,6 +292,49 @@ see(/^Message to Studio$|^Reply$/);
 home();
 tap(/^Clear search$/);
 step("a chat's flow and its agents are shown, and of Rivendell nothing is asked by opening its tab");
+
+find("basket rules", /^Split the basket rules, /);
+tap(/^About this chat$/);
+tab("Designs");
+tap(/^Checkout ideas, /);
+see(/^Your basket$/); see(/^Send feedback$/);
+shot("board");
+back();
+see(/^Odd pages, /);
+tab("Map");
+tap(/^Open the map$/);
+see(/^Close the map$/); see(/^Tax/);
+shot("map");
+back();
+tab("Browser");
+see(/^Look at the tabs$/);
+must(!screen().some((e) => /Pretend shop/.test(e.says)), "the browser's tabs are shown before a person asked for them");
+back();
+tap(/^Actions and models$/);
+see(/^Next steps\. /); see(/^Files of this project\. /);
+shot("palette");
+back();
+see(/^Message to Studio$/);
+home();
+tap(/^Clear search$/);
+step("a design board and the code map of a chat's own checkout open, its browser's tabs are only asked for on a press, and the actions name where they lead");
+
+find("Close the month", /^Close the month, /);
+reach(/^How the total is rounded\. Code change, /);
+shot("view");
+home();
+tap(/^Clear search$/);
+step("an answer's charts, boards and code changes are drawn in the chat");
+
+adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "'mystical://session/ccccccccccccccccccccccccccccccc2'", "com.ainurdev.mystical");
+see(/^Open a chat from a link\?$/);
+tap(/^Studio$/);
+see(/^This phone's list of Studio has that chat\.$/); see(/^Open on Studio$/);
+shot("link");
+tap(/^Don't open$/);
+see(/^New chat$/);
+pause(1200); // links are refused for a moment, and a press during a slide is lost
+step("a link to a chat asks which desktop and whether to open it, and opens nothing by itself");
 
 tap(/^New chat$/);
 tap(/^Studio, /);
