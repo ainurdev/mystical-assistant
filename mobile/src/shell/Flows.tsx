@@ -1,7 +1,7 @@
 /* The Work tab of the open chat, drawn only while that desktop lets this phone do everything (flowHub.ts), and the line above
    the message box while a flow or review that was started from here has no known end, or this phone can't tell whether one was. */
 import { useEffect, useReducer, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { ScrollView, useWindowDimensions, View } from "react-native";
 import { FlowsDetail } from "../flows";
 import { useStore, type PhoneControls } from "../controls";
 import { useChatSession } from "../sessions";
@@ -23,16 +23,19 @@ export function FlowsTab({ at, flows, onOpenChat }: { at: ChatContext; flows: Fl
 
 /** Beside the message box. It asks nobody: looking is opening the chat, and only a person can say that they did. */
 export function StartNote({ controls, nodeId, chatId }: { controls: PhoneControls; nodeId: string; chatId: string }) {
-  const { c } = useLook(), [, again] = useReducer((n: number) => n + 1, 0);
+  const { c } = useLook(), { height } = useWindowDimensions(), [, again] = useReducer((n: number) => n + 1, 0);
   useStore(controls.starts);
   const s = controls.startOf(nodeId, chatId), until = s?.state === "wait" ? s.until : null;
   useEffect(() => { if (until === null) return; const t = setTimeout(again, Math.max(0, until - Date.now()) + 50); return () => clearTimeout(t); }, [until]);
   if (!s) return null;
   return (
     <View testID="start-note" style={{ paddingHorizontal: 8, paddingTop: 4, gap: 6, alignItems: "flex-start" }}>
-      <Txt size={13} lead={1.35} color={c.warn} accessibilityLiveRegion="polite">
-        {controls.startSaid(nodeId, chatId)}
-      </Txt>
+      {/* It asks to look at the chat: in large text it would take the whole screen, so past a fifth of it these words scroll. */}
+      <ScrollView persistentScrollbar style={{ flexGrow: 0, maxHeight: height / 5 }}>
+        <Txt size={13} lead={1.35} color={c.warn} accessibilityLiveRegion="polite">
+          {controls.startSaid(nodeId, chatId)}
+        </Txt>
+      </ScrollView>
       {s.state === "look" && <Button label="I looked. Let messages go" onPress={() => { controls.startSeen(nodeId, chatId); }} />}
     </View>
   );
