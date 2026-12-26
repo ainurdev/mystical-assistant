@@ -71,6 +71,7 @@ export interface DeskSnapshot {
 }
 export type PartName = "updates" | "recs" | "followups" | "overlap" | "retro";
 
+export type Cut = "left" | "access";
 export interface ButlerDesk {
   readonly nodeId: string;
   readonly chatId: string;
@@ -80,8 +81,8 @@ export interface ButlerDesk {
   open(): Promise<void>;
   /** Keeps the board fresh while a screen shows it. Returns the way to stop. */
   watch(everyMs?: number): () => void;
-  /** The app left the screen. */
-  suspend(): void;
+  /** The app left the screen, or with "access" this phone's access there was lowered or ended. What it says of a write then depends on which. */
+  suspend(cut?: Cut): void;
   /** Reads one part. A screen calls it when it shows that part. */
   load(part: PartName): Promise<void>;
   findUpdates(mode: UpdateMode, query: string): Promise<void>;
@@ -149,7 +150,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   /** Whether the Butler runs on a third machine, and the id its board carries. */
   let elsewhere = false, boardId: string | null = null;
   /** A write that may be out. What to say if the app leaves before its answer. */
-  let out: string | null = null, doubt: string | null = null;
+  /** What is said of the write now going on if it is cut off: it had not left, or it had. `doubt`: that, once it was. */
+  let unsent: ((cut: Cut) => string) | null = null, out: ((cut: Cut) => string) | null = null, doubt: string | null = null;
 
   const set = (p: Partial<DeskSnapshot>) => { now = { ...now, ...p }; for (const f of [...heard]) f(); };
   const say = (text: string, tone: Notice["tone"] = "plain") => set({ notice: { text, tone } });
@@ -239,8 +241,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   }
 
   async function open(): Promise<void> {
-    const g = ++gen, said = doubt;
-    doubt = null;
+    const g = ++gen, said = doubt ?? unsent?.("left") ?? null;
+    doubt = unsent = null;
     origin = null; boardId = null; level = null;
     set({ ...nothing(), access: NO_ACCESS, link: "opening", problem: null, busy: null, ...(said ? { notice: { tone: "warn" as const, text: said } } : {}) });
     if (await prove() && g === gen) await readBoard();
@@ -288,8 +290,9 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     if (now.busy || now.link !== "online" || !now.access.act) return false;
     const g = gen, gone = () => g !== gen;
     set({ busy: key, notice: null });
-    doubt = `The app left the screen before this was sent: ${a.what}. Nothing was sent.`;
-    const stop = (text: string, tone: Notice["tone"] = "warn"): false => { doubt = out = null; set({ busy: null, notice: { text, tone } }); return false; };
+    doubt = null;
+    unsent = (cut) => `${cut === "access" ? `This phone's access on ${name()} changed or was lost` : "The app left the screen"} before this was sent: ${a.what}. Nothing was sent.`;
+    const stop = (text: string, tone: Notice["tone"] = "warn"): false => { unsent = out = null; set({ busy: null, notice: { text, tone } }); return false; };
     const who = await identify(true);
     if (gone()) return false;
     if (!who.ok) { failed(who.problem); return stop(`Nothing was sent. ${sayTrouble(who.problem, name())}`); }
@@ -297,8 +300,9 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const why = await a.still();
     if (gone()) return false;
     if (why) return stop(why);
-    doubt = null;
-    out = `The app left the screen while this was on its way: ${a.what}. It isn't known whether it arrived. This is how it stands now.`;
+    out = (cut) => (cut === "access" ? `This phone's access on ${name()} changed or was lost while this was on its way: ${a.what}. It isn't known whether it arrived. Look there before you do it again.`
+      : `The app left the screen while this was on its way: ${a.what}. It isn't known whether it arrived. This is how it stands now.`);
+    unsent = null;
     const got = await a.send();
     if (gone()) return false;
     if (got.ok) {
@@ -311,7 +315,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const p = got.problem;
     const told = p.kind === "uncertain" ? `No answer came back. It isn't known whether this arrived: ${a.what}.` : p.kind === "unreachable" ? `Nothing was sent. ${sayTrouble(p, name())}` : `Not done. ${sayTrouble(p, name())}`;
     // Said again if the app leaves while this reads.
-    out = told;
+    out = () => told;
     const more = p.kind === "unreachable" ? "" : a.after ? await a.after(p) : (await readBoard(), "");
     if (gone()) return false;
     return stop([told, more].filter(Boolean).join(" "));
@@ -438,11 +442,11 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       })();
       return () => { on = false; };
     },
-    suspend() {
+    suspend(cut = "left") {
       if (now.link === "away") return;
       gen++;
-      doubt = out ?? doubt;
-      out = null;
+      doubt = (out ?? unsent)?.(cut) ?? doubt;
+      unsent = out = null;
       // Whose this is gets asked anew on the way back, so until then none of it is kept or shown.
       set({ ...nothing(), access: NO_ACCESS, link: "away", busy: null });
     },
@@ -481,11 +485,11 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     closeCard() { if (now.card?.state === "open") set({ card: null }); },
     async answerPermission(key, choice, more) {
       // The rules of the chat's own card (shared/cardDetails): what can't be allowed there can't be here.
-      const words = choice === "deny" ? more?.trim() ?? "" : "";
-      return answer(key, choice === "deny" ? "deny" : "allow once", (ref) => d.answerPermission(ref, choice === "deny" ? "deny" : "allow", words ? { say: words } : {}),
+      const words = choice === "deny" ? more?.trim() ?? "" : "", g = gen;
+      return answer(key, choice === "deny" ? "deny" : "allow once", (ref) => d.answerPermission(ref, choice === "deny" ? "deny" : "allow", { still: () => g === gen, ...(words ? { say: words } : {}) }),
         (c) => (choice !== "deny" ? refuseAllow(c, name()) : words ? refuseWords(c) ?? refuseText(words) : null), (v) => (words ? sayNoted(v.noted, name()) : null));
     },
-    answerQuestion: (key, answers) => answer(key, answers.map((a) => [...a.labels, a.notes ?? ""].filter(Boolean).join(", ")).join("; ").slice(0, 120), (ref) => d.answerQuestion(ref, answers), (c) => refuseAnswer(c, answers, name())),
+    answerQuestion: (key, answers) => ((g) => answer(key, answers.map((a) => [...a.labels, a.notes ?? ""].filter(Boolean).join(", ")).join("; ").slice(0, 120), (ref) => d.answerQuestion(ref, answers, undefined, () => g === gen), (c) => refuseAnswer(c, answers, name())))(gen),
 
     async setTask(seen, to) {
       if (to === "queued" ? seen.state !== "failed" && seen.state !== "cancelled" : finished(seen)) return false;

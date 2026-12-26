@@ -11,6 +11,7 @@ import { addBoards } from "../designBoards/mock.ts";
 import { addGallery } from "../gallery/mock.ts";
 import type { DesktopSpec, MockChat } from "../mock/desktop.ts";
 import { DEMO_PAIRING, IDS } from "../mock/index.ts";
+import { SCRIPTS } from "../mock/scripts.ts";
 import { addDocs } from "../projectDocs/mock.ts";
 import { addViews } from "../views/mock.ts";
 import { SAMPLES } from "../views/samples.gen.ts";
@@ -30,7 +31,7 @@ async function setup(t: TestContext, o: { butler?: boolean; background?: boolean
   if (o.background) demoBackground(addBackground(world));
   if (o.mine) chats(S).get(READING)!.chat.origin = `node:${world.desktop(S).device!.id}`;
   const held: { of: RegExp | null; go: (() => void)[] } = { of: null, go: [] }, real = world.link.request.bind(world.link);
-  Object.assign(world.link, { request: async (r: LinkRequest) => { const got = await real(r); if (r.nodeId === S && held.of?.test(r.path)) await new Promise<void>((ok) => { held.go.push(ok); }); return got; } });
+  Object.assign(world.link, { request: async (r: LinkRequest) => { const got = await real(r); if (r.nodeId === S && held.of?.test(`${r.method} ${r.path}`)) await new Promise<void>((ok) => { held.go.push(ok); }); return got; } });
   const x = createAppHarness(world); t.after(() => x.end());
   await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(/^Tidy the reading list/), "the lists");
   const chat = async (name: RegExp) => { await x.tap(name); await x.until(() => x.has("About this chat"), "the chat"); await wait(30); await x.settle(); };
@@ -168,4 +169,45 @@ for (const to of ["work", "another machine"] as const) test(`the message box: a 
   const x = await setup(t); await x.chat(/^Tidy the reading list, .*Studio/); await x.tap(/Change how it runs/); await x.until(() => x.has(/^Model/) && !!x.grab(/^Model/), "the settings"); await x.tap(/^Model/); await x.until(() => x.has(/^Sonnet/) && !!x.grab(/^Sonnet/), "the models");
   const pick = x.grab(/^Sonnet/)!, before = leaves(x); await x.change(to); pick(); await wait(100); await x.settle();
   assert.equal(leaves(x), before);
+});
+
+// ── What waits between the tap and the write ─────────────────────────────────
+
+/** A card of Mystical's own: the turn is read a second time before its Allow leaves. */
+SCRIPTS["ledger"] = { about: "One command of Mystical's own card", steps: () => [{ after: 200, ask: { request_id: "gw-00000000c0de", kind: "permission", tool_name: "Bash", summary: "npm test", input: { command: "npm test" }, cmd: { complete: true, digest: "mock-ledger" }, scopes: ["turn", "chat"] }, allow: [], deny: [] }, { after: 60_000, end: "done" }] };
+const CROSSED = { // `held`: the read that the write waits for
+  "add to the turn, at its last look": { prompt: "long", press: /^Add to the work on Studio/, held: /session\/settings/, writes: /\/steer$/ },
+  "queued message, at its last look": { prompt: "long", press: /^Queue$/, held: /session\/settings/, writes: /queue\/enqueue$/ },
+  "queued message, at the queue's own read": { prompt: "long", press: /^Queue$/, held: /api\/queue\?/, writes: /queue\/enqueue$/ },
+  "card answer, at its last look": { prompt: "approve", press: /^Allow once$/, held: /run\/\w+\?cursor=\d{1,3}(&|$)/, writes: /\/respond$/ },
+  "card answer, at the second read": { prompt: "ledger", press: /^Allow once$/, held: /run\/\w+\?cursor=1000000000/, writes: /\/respond$/ },
+};
+for (const [what, c] of Object.entries(CROSSED)) for (const how of ["Work", "another machine", "a new pairing"] as const) test(`${what}: tapped before ${how}, it never leaves once full access is back, and a new tap still does`, async (t) => {
+  const x = await written(t), sent = () => x.world.traffic.filter((r) => r.method === "POST" && c.writes.test(r.path)).length;
+  await x.type("composer", c.prompt); await x.tap(/^Send to Studio/);
+  const ready = async () => {
+    if (c.prompt === "long") { if (!x.has(c.press)) await x.until(() => x.has(/^Add to the work/), "the live turn"); if (x.draft() !== DRAFT) await x.type("composer", DRAFT); }
+    else { await x.until(() => x.has("Allow once"), "the card"); await x.readCard(); }
+    for (let i = 0; i < 40 && !(x.has(c.press) && x.grab(c.press)); i++) { await wait(50); await x.settle(); }
+    assert.ok(x.grab(c.press), "it can be pressed");
+  };
+  await wait(400); await x.settle(); await ready();
+  x.held.of = c.held; x.grab(c.press)!(); for (let i = 0; i < 40 && !x.held.go.length; i++) { await wait(25); await x.settle(); }
+  await wait(100); assert.ok(x.held.go.length, "it waits"); assert.equal(sent(), 0);
+  const d = x.world.desktop(S); await x.change(how === "Work" ? "work" : how === "another machine" ? how : "removed"); x.held.of = null;
+  if (how === "Work") d.setLevel("admin"); else if (how === "another machine") x.world.impostors.delete(S); else x.world.pairNow(S, DEMO_PAIRING.studio.grant);
+  await x.refresh(); await wait(50); await x.settle(); await x.release(); await wait(200); await x.settle();
+  assert.equal(sent(), 0, "the old tap");
+  if (how === "Work") for (let i = 0; i < 2; i++) { await x.appState("background"); await x.appState("active"); await wait(100); await x.settle(); } // or it learns of the raise at its own next look
+  await ready(); await x.tap(c.press); await wait(300); await x.settle(); assert.equal(sent(), 1, "the new tap");
+});
+
+for (const to of ["work", "another machine"] as const) test(`a Butler's change already sent when access is ${to}: said to be unknown, for the right reason, and not sent again`, async (t) => {
+  const x = await setup(t, { butler: true }); await x.chat(/Harbor release/); await x.tab("Butler"); await x.until(() => x.says(/Publish the spring page/), "the board");
+  await x.tap(/^Follow-ups/); await x.until(() => x.says(/Install the image converter/), "the follow-ups"); await x.tap("Later"); await x.until(() => x.has("Tomorrow") && !!x.grab("Tomorrow"), "the days");
+  const before = x.writes().length; x.held.of = /^POST .*butler/; await x.tap("Tomorrow"); await x.until(() => x.held.go.length > 0, "its answer on the way");
+  const told = () => x.says(/^This phone's access on Studio changed or was lost while this was on its way: .*It isn't known whether it arrived\. Look there before you do it again\.$/);
+  await x.change(to); if (to === "work") await x.until(told, "the note"); else assert.ok(told(), x.texts().slice(-14).join(" | "));
+  assert.equal(x.says(/left the screen|Nothing was sent/), false); await x.release(); await wait(100); await x.settle(); assert.ok(told());
+  assert.equal(x.writes().length, before + 1);
 });

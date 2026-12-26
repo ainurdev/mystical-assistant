@@ -129,8 +129,9 @@ export interface Snapshot {
   notice: Notice | null;
 }
 
-/** What the queue's own client is given. `chat` is this chat on this desktop, never a copy from a third machine. */
-export interface QueueRequest { nodeId: string; chat: Chat; text: string }
+/** What the queue's own client is given. `chat` is this chat on this desktop, never a copy from a third machine. `still`: to be asked after its
+ *  last read, at the moment of the write. False: this phone's access changed since the tap, and nothing may be sent. */
+export interface QueueRequest { nodeId: string; chat: Chat; text: string; still?(): boolean }
 /** unsure: the reply was lost, or it can't be told. Say that rather than "refused"; a throw counts as unsure. */
 export type QueueOutcome = { state: "queued" } | { state: "refused"; message: string } | { state: "unsure"; message?: string };
 export type QueuePut = (req: QueueRequest) => Promise<QueueOutcome>;
@@ -851,7 +852,7 @@ export function createSession(o: SessionDeps): HeldSession {
       changed();
       return false;
     }
-    const got = await put({ nodeId: client.nodeId, chat: chat!, text }).catch((): QueueOutcome => ({ state: "unsure" }));
+    const got = await put({ nodeId: client.nodeId, chat: chat!, text, still: mayLeave }).catch((): QueueOutcome => ({ state: "unsure" }));
     busy = null;
     if (got.state === "queued") { emptyDraft(); say("plain", `Queued on ${name()}.`); }
     else if (got.state === "refused") { unmark(undefined); say("warn", got.message); }
@@ -905,7 +906,9 @@ export function createSession(o: SessionDeps): HeldSession {
     const look = await client.run(ref.jobId, live?.id === ref.jobId ? live.next : 0);
     if (!look.ok) { say("warn", `Nothing was sent. ${sayProblem(look.problem, name())}`); return after(look.problem); }
     // `gen` moved: the app was away or the picture was read anew, so this tap was for another one.
-    if (g !== gen || closed || tapped !== told) { busy = null; say("warn", "The chat was read again before your answer left. Nothing was sent."); return changed(); }
+    if (g !== gen || closed) { busy = null; say("warn", "The chat was read again before your answer left. Nothing was sent."); return changed(); }
+    // The same picture still, so nothing else would open this card again.
+    if (tapped !== told) { busy = null; say("warn", `Nothing was sent: this phone's access on ${name()} changed first.`); return show("open"); }
     const now = look.value.pending.filter((card) => isCard(card) && card.request_id === ref.card.request_id); // two under one id: which one is meant can't be told
     if (look.value.exited || now.length !== 1 || !sameCard({ ...ref, card: now[0]! }, ref) || !sameAsk(now[0]!, ref.card)) {
       say("warn", "The card changed or went away before your answer. Nothing was sent.");
@@ -1031,9 +1034,9 @@ export function createSession(o: SessionDeps): HeldSession {
       changed();
     },
     setDraft, send, add, queue, stop, recheck,
-    answerPermission: (key, choice, scope, words) => answer(key, (ref) => client.answerPermission(ref, choice, { ...(scope ? { scope } : {}), ...(words?.trim() ? { say: words.trim() } : {}) }),
+    answerPermission: (key, choice, scope, words) => answer(key, (ref) => client.answerPermission(ref, choice, { still: mayLeave, ...(scope ? { scope } : {}), ...(words?.trim() ? { say: words.trim() } : {}) }),
       ({ card }) => (choice !== "deny" ? refuseAllow(card, name()) : words?.trim() ? refuseWords(card) ?? refuseText(words) : null), !!words?.trim()),
-    answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers), ({ card }) => refuseAnswer(card, answers, name())),
+    answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers, undefined, mayLeave), ({ card }) => refuseAnswer(card, answers, name())),
     dismissHeld() { held = null; changed(); },
     dismissNotice() { notice = null; changed(); },
   };

@@ -82,7 +82,7 @@ export function createButlers({ app, link, madeHere, starting, clock = wall }: {
       away = false;
       for (const d of desks.values()) if (d.users) void d.desk.open();
     },
-    lowered(nodeId) { if (!away) for (const d of desks.values()) if (d.users && d.desk.nodeId === nodeId) { d.desk.suspend(); void d.desk.open(); } },
+    lowered(nodeId) { if (!away) for (const d of desks.values()) if (d.users && d.desk.nodeId === nodeId) { d.desk.suspend("access"); void d.desk.open(); } },
     find: (nodeId) => findButlers(app.desktop(nodeId), createButlerClient(link, nodeId)),
     opened(nodeId, taskChat, f) { from.set(key(nodeId, taskChat), f); },
     openedFrom: (nodeId, chatId) => from.get(key(nodeId, chatId)) ?? null,

@@ -216,9 +216,9 @@ export function withFiles(client: DesktopClient, trays: Trays): DesktopClient & 
       before.delete(ref.chatId);
       return trays.carryAnswer(nodeId, ref.chatId, ref.card.request_id, (staged) => client.answerPermission(ref, choice, staged.length ? { ...more, files: [...(more.files ?? []), ...staged] } : more), answered);
     },
-    async answerQuestion(ref, answers, files = []) {
+    async answerQuestion(ref, answers, files = [], still) {
       before.delete(ref.chatId);
-      return trays.carryAnswer(nodeId, ref.chatId, ref.card.request_id, (staged) => client.answerQuestion(ref, answers, [...files, ...staged]), answered);
+      return trays.carryAnswer(nodeId, ref.chatId, ref.card.request_id, (staged) => client.answerQuestion(ref, answers, [...files, ...staged], still), answered);
     },
     async steer(jobId, text, files = []) {
       const chatId = chats.get(jobId);
