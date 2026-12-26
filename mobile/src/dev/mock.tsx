@@ -183,9 +183,16 @@ const chats = new Map<string, string>(), ours = (k: string) => k.startsWith("mys
 const KEEP = "mock-keep-chats";
 let keeps = false;
 const asked = AsyncStorage.getItem(KEEP).then((x) => { keeps = x === "1"; });
+/** What this phone can't read at its next start, once: its note of flows it started, that of login changes, or that one and the paired desktops. */
+const UNREAD = "mock-unreadable", UNREADS = { starts: "its note of started flows", holds: "its note of login changes", both: "that note and its paired desktops" } as const;
+let unread: string | null = null, next: string | null = null;
+const began = Date.now(), unreadAsked = AsyncStorage.getItem(UNREAD).then((x) => { unread = x; if (x) void AsyncStorage.removeItem(UNREAD); });
+/** Stored and there, as on a phone whose storage fails: nothing is changed by it. */
+async function readable(k: string): Promise<void> { await unreadAsked; if (k.startsWith("mystical.starts") ? unread === "starts" : k.startsWith("mystical.holds") && (unread === "holds" || unread === "both")) throw new Error("made up: storage failed"); }
+const phones: typeof world.pairing = { ...world.pairing, async list() { await unreadAsked; if (unread === "both" && Date.now() - began < 5000) throw new Error("made up: storage failed"); return world.pairing.list(); } };
 const memory = (k: string) => ours(k) && !keeps;
 const storage: KeyValue = {
-  async getItem(k) { await asked; return memory(k) ? chats.get(k) ?? null : AsyncStorage.getItem(`mock.${k}`); },
+  async getItem(k) { await asked; await readable(k); return memory(k) ? chats.get(k) ?? null : AsyncStorage.getItem(`mock.${k}`); },
   async setItem(k, v) { await asked; if (memory(k)) chats.set(k, v); else await AsyncStorage.setItem(`mock.${k}`, v); },
   async removeItem(k) { await asked; if (memory(k)) chats.delete(k); else await AsyncStorage.removeItem(`mock.${k}`); },
   async getAllKeys() { await asked; return keeps ? (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith("mock.")).map((k) => k.slice(5)) : [...chats.keys()]; },
@@ -275,6 +282,7 @@ function Tools() {
         ))}
         <PickRow kind="switch" label="In 30 seconds, take this phone off Studio's list" on={false} onPress={() => { setTimeout(() => studio.removeDevice(), 30_000); }} />
         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
+        {(Object.keys(UNREADS) as (keyof typeof UNREADS)[]).map((k) => <PickRow key={k} kind="switch" label={`At the next start, this phone can't read ${UNREADS[k]}`} on={next === k} onPress={act(() => { next = next === k ? null : k; void (next ? AsyncStorage.setItem(UNREAD, next) : AsyncStorage.removeItem(UNREAD)); })} />)}
         <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
         <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
         <PickRow kind="switch" label="In 15 seconds, the sample Butler sends a message between turns" on={false} onPress={() => { setTimeout(() => actBetween(studio, BUTLER_CHATS.butler, Date.now() / 1000), 15_000); }} />
@@ -353,4 +361,4 @@ function Tools() {
 }
 
 void profiles;
-export const mock: Parts = { node: { link, pairing: world.pairing }, streams: terms.streams, storage, picker, tools: () => <Tools />, unreleased: { git: PROPOSED } };
+export const mock: Parts = { node: { link, pairing: phones }, streams: terms.streams, storage, picker, tools: () => <Tools />, unreleased: { git: PROPOSED } };
