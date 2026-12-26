@@ -12,7 +12,7 @@ export type Block =
   | { t: "code"; text: string }
   | { t: "rule" };
 
-const INLINE = /`([^`\n]+)`|\*\*([^*\n](?:[^\n]*?[^*\n])?)\*\*|(?<![\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![\w*])|(?<!!)\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+const INLINE = /`([^`\n]+)`|\*\*([^*\n](?:[^\n]*?[^*\n])?)\*\*|(?<![\w*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![\w*])|(?<!!)\[((?!!\[)[^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
 
 export function spansOf(line: string): Span[] {
   const out: Span[] = [];

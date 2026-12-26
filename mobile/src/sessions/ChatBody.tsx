@@ -2,14 +2,17 @@
    the shell's `slots.chat`. It pads itself for the keyboard and the bottom inset.
 
    Every rule about what may be sent, and when, is in shared/sessions; this file only shows it. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
+import type { Picture, Place } from "../../../shared/gallery/index.ts";
 import { mix } from "../../../shared/themes";
 import { useSuggestBox, type SuggestBox } from "../composerSuggestions";
+import { linkHolds } from "../chatLinks/holds";
+import { guarded } from "../screenRecovery";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
-import { CardDock, Held } from "./Cards";
+import { CardDock as Dock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
 import { ActivityGone, useActivity, type ActivityFrom } from "../butlerActivity";
@@ -17,11 +20,14 @@ import type { EventRowViewProps } from "../eventRows";
 import { Plain } from "../themeEffects/stage";
 import { Transcript } from "./Transcript";
 
+/** A card that can't be drawn is said to be there, and the next one is drawn anew. */
+const CardDock = guarded("card", Dock, (p) => [p.now.nodeId, p.now.chatId, p.now.cards[0]?.key], (p) => p.desktop);
+
 /** What another part of the app adds to the composer. What isn't given isn't drawn. */
 export interface ChatExtras {
   /** What other parts draw of the chat's events. Made once, outside render. A helper's chat opens through `onOpenChat`
    *  of this view, unless this has one of its own. */
-  events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail">;
+  events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail" | "under">;
   /** Model, permissions, attachments: at the left of the composer's bar, in place of the mode's
    *  name. After a change call `session.open()`, which reads the chat again.
    *  A change to Bypass while a turn runs also allows the cards that wait (`now.cards`): ask first. */
@@ -36,9 +42,20 @@ export interface ChatExtras {
   suggest?: (now: Snapshot, session: ChatSession, box: SuggestBox) => ReactNode;
   /** A press on this chat's Stop. It calls `plain`, which stops the turn of `now` and no later one, or leads to where it is looked at first. */
   stop?: (now: Snapshot, plain: () => Promise<void> | void) => Promise<void>;
+  /** Inside the message box, above its words: pictures that are in them or on their way there. */
+  field?: (now: Snapshot, session: ChatSession, caret: CaretAt) => ReactNode;
+  /** Round the text field, always the same element: a Paste of a picture there. `on`: whether it can be written in. */
+  box?: (now: Snapshot, field: ReactNode, on: boolean) => ReactNode;
+  /** Something is on its way into this chat's message: nothing is sent before it is there. */
+  waits?: (nodeId: string, chatId: string) => { get(): boolean; subscribe(changed: () => void): () => void };
+  /** The chat's pictures, with this phone's own copies where it has them. Made once, outside render. */
+  local?: (at: Place, all: readonly Picture[]) => readonly Picture[];
   /** In the chat's place, when it is a teammate's device run. */
   hosted?: (now: Snapshot) => ReactNode;
 }
+/** Where the caret stands in the message box. `get` null: it was never there. */
+export interface CaretAt { get(): { start: number; end: number } | null; put(at: number): void }
+const NO_WAIT = { get: () => false, subscribe: () => () => {} };
 /** `project` and `title` are empty where only the id is known: a helper's chat, opened from a record of it. */
 export interface OpenedChat { nodeId: string; chatId: string; project: string; title: string }
 export interface ChatBodyProps {
@@ -109,8 +126,15 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const { c, theme, face, scale } = useLook();
   const [focus, setFocus] = useState(false), [asking, setAsking] = useState(false);
   const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
+  const [sel, setSel] = useState<{ start: number; end: number } | undefined>(undefined), at = useRef<{ start: number; end: number } | null>(null);
+  // One caret for the pictures and the suggestions: a suggestion moves it before the field says so, and a picture's address changes the words without a letter typed.
+  const caret = useMemo<CaretAt>(() => {
+    const words = () => session.getSnapshot().draft.text;
+    return { get: () => { const b = box.get(); return b && b.text === words() ? { start: b.start, end: b.end } : at.current; }, put(n) { at.current = { start: n, end: n }; box.put(words(), n); setSel(at.current); } };
+  }, [box, session]);
+  const { waits } = extras ?? {}, wait = useMemo(() => waits?.(now.nodeId, now.chatId) ?? NO_WAIT, [waits, now.nodeId, now.chatId]), waiting = useSyncExternalStore(wait.subscribe, wait.get);
   const online = now.link === "online", docked = now.cards.length > 0, note = docked && now.notice ? "" : draftNote(now, desktop); // over a card there is room for one of the two, and the notice says it first
-  const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
+  const ready = online && !!text.trim() && (!waiting || !!now.draft.unsure) && !now.busy && now.turn.state !== "unclear";
   const queue = extras?.queue, queueing = now.busy === "queue";
   const edge = docked ? mix(c.ask, 0.55, c.line2) : focus ? c.acc : c.line2;
   const mode = sayMode(now.mode.id, desktop, now.mode);
@@ -123,8 +147,19 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
     void extras.stop(now, plain).finally(() => setAsking(false));
   };
   // A mode nobody can name needs its own yes, and not only a line above the field.
-  const send = () => (mode.tone !== "unknown" ? go() : Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel" }, { text: "Send anyway", onPress: go }], { cancelable: true }));
+  const send = () => {
+    if (mode.tone !== "unknown") return go();
+    const free = linkHolds.hold();
+    Alert.alert(`Send this to ${desktop}?`, `${mode.label}. ${mode.text}`, [{ text: "Don't send", style: "cancel", onPress: free }, { text: "Send anyway", onPress: () => { free(); go(); } }], { cancelable: true, onDismiss: free });
+  };
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
+  const writable = now.busy !== "send" && now.busy !== "add" && !queueing;
+  const field = (
+    <TextInput ref={box.field} testID="composer" value={text} multiline selection={sel} onSelectionChange={(e) => { at.current = e.nativeEvent.selection; box.moved(e); if (sel) setSel(undefined); }} editable={writable}
+      onChangeText={(t) => { box.typed(t); setSel(undefined); session.setDraft(t); }} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+      placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
+      style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
+  );
   return (
     // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
     <View style={{ flexShrink: 0.01, paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
@@ -137,10 +172,8 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
       {extras?.suggest?.(now, session, box)}
       <View style={{ flexShrink: 1, borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
         {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
-        <TextInput ref={box.field} testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
-          onChangeText={(t) => { box.typed(t); session.setDraft(t); }} onSelectionChange={box.moved} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
-          placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
-          style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
+        {extras?.field?.(now, session, caret)}
+        {extras?.box ? extras.box(now, field, writable) : field}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
           {/* Beside Stop and Queue too little is left for what waits: at large text it once pushed Stop off the screen. */}
           <View style={{ ...(live && extras?.options ? { width: "100%" } : { flexGrow: 1, flexShrink: 1, flexBasis: 90 }), paddingLeft: extras?.options ? 0 : 10 }}>
@@ -176,6 +209,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
   useEffect(() => { go.current = onOpenChat; });
   const given = extras?.events, goes = !!onOpenChat;
   const events = useMemo(() => ({ ...(goes ? { onOpenChat: (id: string) => go.current?.({ nodeId, chatId: id, project: "", title: "" }) } : {}), ...given }), [nodeId, given, goes]);
+  const own = extras?.local, local = useCallback((all: readonly Picture[]) => own?.({ nodeId, chatId }, all) ?? all, [own, nodeId, chatId]);
   if (!at.session) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 28 }}>
@@ -215,7 +249,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
           <Button label="Try again" onPress={() => void session.open()} />
         </View>
       )}
-      <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} limitRow={extras?.limitRow} />
+      <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} limitRow={extras?.limitRow} local={local} />
       {activity.gone && !stuck && now.link === "online" && <ActivityGone onRead={() => void session.open()} />}
       <Line now={now} session={session} desktop={desktop} />
       {!now.cards.length && !keys && extras?.above?.(now)}

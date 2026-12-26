@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Modal, View, type HostInstance } from "react-native";
 import { canAskAgain, pinName, sayPinProblem, sayScope, sayUnfit, type Pin, type PinBoard, type PinOutcome, type PinProblem, type PinRef, type PinReview, type ShownRow, type Unfit } from "../../../shared/messagePins/index.ts";
+import { useHold } from "../chatLinks/holds";
 import { Button, Group, Label, Txt, useLook } from "../sidebar";
 import { SheetFrame } from "../sidebar/sheets";
 import { whenOf } from "./when";
@@ -29,6 +30,7 @@ export function PinSteps({ open, board, ask, desktop, onClose }: { open: boolean
     setStep({ k: "sending", review });
     void board.confirm(review, { confirmed: true }).then((r) => { if (mine === turn.current) setStep(r.ok ? { k: "after", review, outcome: r.value } : { k: "no", problem: r.problem }); });
   };
+  useHold(there);
   if (!there) return null;
   // While the one request is out, Back and the cross wait: what became of it would be lost.
   const close = () => { if (step.k !== "sending") onClose(); };

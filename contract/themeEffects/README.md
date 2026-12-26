@@ -36,7 +36,7 @@ Also left out: the boot and channel flicker, because they flash.
 - While pairing, on a desktop's connection sheet, on every page over the shell that `App.tsx` opens (agent, profiles, managing, copying, archived chats, Git levels, release notes), and when secure storage is broken (`plain`).
 - On the pages of Settings, a desktop's and the themes' (`<Plain why="page" />`).
 - While a card waits in the open chat, or a Butler's task's on its board (`<Plain why="card" />`), unless a sheet covers it, so the switches still show what they do.
-- While a failed screen's fallback is up (`<Plain why="fault" />`, for #105: nothing draws it yet). The standard look is Amroth, which has none.
+- While a failed screen's fallback is up (`<Plain why="fault" />`, in `screenRecovery/Fallback.tsx`). The standard look is Amroth, which has none.
 
 ## Cost
 
@@ -54,7 +54,7 @@ Off, or on another theme: two contexts and one plain `View`, no listener, nothin
 - `theme` is what is **worn**. `family` is what is **picked**.
 - A new sheet or page with codes, keys or rules belongs in `plain`, or draws a `Plain` of its own.
 - `LookPrefs` stays `{ theme, follow }`. An older build ignores the new key.
-- #105's fallback draws `<Plain why="fault" />` beside itself, and its standard look goes to `ThemeEffects` as `theme`.
+- #105's fallback draws `<Plain why="fault" />` in itself, and its standard look goes to `ThemeEffects` as `theme`.
 
 ## Checks
 

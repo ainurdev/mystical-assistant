@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, KeyboardAvoidingView, Modal, ScrollView, TextInput, View, type HostInstance, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { Button, Icon, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { Plain } from "../themeEffects/stage";
 
@@ -53,6 +54,7 @@ export function Again({ children, onPress, show = true }: { children: string; on
 export function Page({ step, title, where, first, onBack, foot, after, children }: { /** Another step starts at its top, with a screen reader on its title. */ step: string; title: string; where: string; first: boolean; onBack: () => void; foot?: ReactNode;
   /** The foot stands after the text, so it is reached through it: for a page that is only read. React Native
       gives an iPhone's keyboard no stop on plain text, so beside a foot that stays, no stop would move the page. */ after?: boolean; children: ReactNode }) {
+  useHold(true);
   const { c, still, height, scale } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null);
   useEffect(() => {
     const t = setTimeout(() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }, 350);

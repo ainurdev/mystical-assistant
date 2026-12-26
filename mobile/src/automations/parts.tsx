@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, KeyboardAvoidingView, Modal, ScrollView, TextInput, View, type HostInstance, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { sayProblem, type AutoProblem, type AutoResult, type Desk } from "../../../shared/automations/index.ts";
 import { Button, Group, Icon, IconButton, PickRow, Tap, Txt, useLook, type Machine } from "../sidebar";
 
@@ -116,6 +117,7 @@ export function Danger({ label, onPress }: { label: string; onPress: () => void 
 
 /** A page over everything: what it is about and on which desktop, its body, and a foot above the keyboard. Android's Back is `onBack`. */
 export function Page({ step, title, where, first, onBack, foot, children }: { /** Another step starts at its top, with a screen reader on its title. */ step: string; title: string; where: string; first: boolean; onBack: () => void; foot?: ReactNode; children: ReactNode }) {
+  useHold(true);
   const { c, still, height, scale } = useLook(), inset = useSafeAreaInsets(), head = useRef<HostInstance>(null);
   useEffect(() => {
     const t = setTimeout(() => { if (head.current) AccessibilityInfo.sendAccessibilityEvent(head.current, "focus"); }, 350);

@@ -35,7 +35,9 @@ export interface SidebarProps {
   onRefresh?: () => void;
   refreshing?: boolean;
   /** Which of the app's own sheets exist: a button without one isn't drawn. */
-  has?: { notifications?: boolean; bell?: (of: readonly string[], open: () => void) => ReactNode; machine?: boolean; plugins?: (of: readonly Machine[]) => ReactNode };
+  has?: { notifications?: boolean; bell?: (of: readonly string[], open: () => void) => ReactNode; machine?: boolean; actions?: boolean; plugins?: (of: readonly Machine[]) => ReactNode };
+  /** Another number ends the search. */
+  cleared?: number;
   titleRef?: RefObject<HostInstance | null>;
 }
 
@@ -50,7 +52,8 @@ export function Sidebar(p: SidebarProps) {
   const { data, prefs, onPrefs, onOpen, onSheet, onSearch, open } = p;
   const { c, scale, height } = useLook();
   const inset = useSafeAreaInsets(), now = useNow();
-  const [find, setFind] = useState("");
+  const [find, setFind] = useState(""), [cleared, setCleared] = useState(p.cleared);
+  if (cleared !== p.cleared) { setCleared(p.cleared); setFind(""); }
   const scope = useMemo(() => scopeOf(data.machines, prefs), [data.machines, prefs]);
   const input = useMemo(() => ({ data, prefs, scope, find, transcripts: p.transcripts }), [data, prefs, scope, find, p.transcripts]);
   const items = useMemo(() => buildList(input), [input]);
@@ -112,7 +115,7 @@ export function Sidebar(p: SidebarProps) {
   const top = (
     <View>
       <MachineRow machines={data.machines} picked={scope.machine} onPick={(id) => set({ machine: id })} />
-      <Cap data={data} scope={scope} onSheet={onSheet} bell={!!p.has?.notifications} drawBell={p.has?.bell} titleRef={p.titleRef} />
+      <Cap data={data} scope={scope} onSheet={onSheet} bell={!!p.has?.notifications} drawBell={p.has?.bell} actions={!!p.has?.actions} titleRef={p.titleRef} />
       {machine && <ConnectionRow machine={machine} now={now} onPress={p.has?.machine ? () => onSheet({ k: "machine", id: machine.id }) : undefined} />}
       <Tabs tab={prefs.tab} counts={countsIn(data, scope)} onPick={(tab) => { setFind(""); set({ tab }); }} />
       <SearchRow find={find} onFind={setFind} onOptions={() => onSheet({ k: "options" })} onNew={() => onSheet({ k: "new" })} />
@@ -179,14 +182,14 @@ function MachineRow({ machines, picked, onPick }: { machines: Machine[]; picked:
 
 const said = (n: Counts) => [n.ask && `${n.ask} waiting on you`, n.done && `${n.done} finished`, n.work && `${n.work} working`].filter(Boolean).join(", ");
 
-function Cap({ data, scope, onSheet, bell, drawBell, titleRef }: { data: SidebarData; scope: Scope; onSheet: (s: Sheet) => void; bell: boolean; drawBell?: (of: readonly string[], open: () => void) => ReactNode; titleRef?: RefObject<HostInstance | null> }) {
+function Cap({ data, scope, onSheet, bell, drawBell, actions, titleRef }: { data: SidebarData; scope: Scope; onSheet: (s: Sheet) => void; bell: boolean; drawBell?: (of: readonly string[], open: () => void) => ReactNode; actions?: boolean; titleRef?: RefObject<HostInstance | null> }) {
   const { c, theme, scale, width, wordmark } = useLook(), glow = useGlow();
   const machine = data.machines.find((m) => m.id === scope.machine), all = machine ? workspacesOf(machine) : [];
   const here = all.find((w) => w.id === scope.workspace) ?? null;
   // What waits in this desktop's other workspaces. On All nothing is out of sight.
   const news = all.filter((w) => w.id !== here?.id).map((w) => countsIn(data, { machine: machine!.id, workspace: w.id }))
     .reduce((a, b) => ({ ask: a.ask + b.ask, done: a.done + b.done, work: a.work + b.work }), { ask: 0, done: 0, work: 0 });
-  const tight = width / scale < 360, name = here?.name ?? "All";
+  const tight = width / scale < (bell && actions ? 400 : 360), name = here?.name ?? "All";
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 9, minHeight: 54, paddingLeft: 16, paddingRight: 4 }}>
       <Emblem />
@@ -204,6 +207,7 @@ function Cap({ data, scope, onSheet, bell, drawBell, titleRef }: { data: Sidebar
         </Tap>
       )}
       <View style={{ flexDirection: "row" }}>
+        {actions && <IconButton icon="command" label="Actions and models" onPress={() => onSheet({ k: "actions" })} />}
         {bell && (drawBell?.(machine ? [machine.id] : data.machines.map((m) => m.id), () => onSheet({ k: "notifications" }))
           ?? <IconButton icon="bell" label="Notifications" onPress={() => onSheet({ k: "notifications" })} />)}
         <IconButton icon="settings" label="Settings" onPress={() => onSheet({ k: "settings" })} />

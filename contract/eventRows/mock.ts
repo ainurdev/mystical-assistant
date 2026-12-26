@@ -11,7 +11,8 @@ import { SCRIPTS, type Step } from "../mock/scripts.ts";
 import { RUN_PROJECT, RUN_TOOL } from "../../shared/eventRows/index.ts";
 import { SAMPLES as S } from "./samples.gen.ts";
 
-const id = (n: number) => n.toString(16).padStart(32, "d");
+/** From e1 on: contract/designBoards has the first ones, and its recorded answers name them. */
+const id = (n: number) => (0xe0 + n).toString(16).padStart(32, "d");
 export const EVENT_CHATS = { every: id(1), long: id(2), odd: id(3) } as const;
 const T0 = Date.UTC(2026, 11, 25, 8) / 1000;
 const said = (result: string): RunEvent => ({ type: "result", result, cost: 0, elapsed: 30, is_error: false });

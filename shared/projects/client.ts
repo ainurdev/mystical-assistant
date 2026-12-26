@@ -54,7 +54,7 @@ export interface ProjectInfo {
   path: string;
   /** GitHub "owner/repo". */
   remote?: string;
-  /** "#rrggbb", when it has its own. */
+  /** "#rrggbb" or a theme's ink, "var(--acc)", when it has its own. */
   color?: string;
   /** Someone hid it at the desktop. */
   hidden: boolean;
@@ -281,7 +281,7 @@ export function createProjectsClient(link: NodeLink, nodeId: string, { random = 
         const outside = key.startsWith("/.."), color = p.marks?.[key]?.color, remote = p.remotes?.[key];
         const path = pathOf(p.base, key);
         return { nodeId, key, name: p.names?.[key] || lastOf(key), kind: outside ? "outside" as const : talk && key.startsWith(talk) ? "chat" as const : "repo" as const, path,
-          ...(remote ? { remote } : {}), ...(color && /^#[0-9a-f]{6}$/i.test(color) ? { color } : {}), hidden: !!p.hidden?.includes(key) };
+          ...(remote ? { remote } : {}), ...(color && /^(#[0-9a-f]{6}|var\(--(acc|purple|ok|info|warn|err)\))$/i.test(color) ? { color } : {}), hidden: !!p.hidden?.includes(key) };
       }) } };
     },
     async browse(key) {

@@ -1,0 +1,8 @@
+[
+{"name": "a picture, with no browser running", "sent": {"op": "frame", "seq": 0}, "status": 200, "does": ["start Chromium", "Target.createTarget about:blank", "Target.attachToTarget", "Page.enable", "Runtime.enable", "Network.enable", "Runtime.addBinding", "Page.setLifecycleEventsEnabled", "Emulation.setFocusEmulationEnabled", "Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate", "Emulation.setDeviceMetricsOverride", "Runtime.evaluate", "Page.navigate http://localhost:5173/basket", "Page.bringToFront", "Page.startScreencast", "Page.captureScreenshot", "Page.bringToFront", "Page.stopScreencast", "Page.startScreencast", "Page.captureScreenshot"]},
+{"name": "a picture, with a tab open and nobody watching", "sent": {"op": "frame", "seq": 0}, "status": 200, "does": ["Page.bringToFront", "Page.startScreencast", "Page.captureScreenshot"]},
+{"name": "a picture, while a capture runs", "sent": {"op": "frame", "seq": 0}, "status": 200, "does": []},
+{"name": "a press", "sent": {"op": "input", "events": [{"t": "mouse", "type": "down", "x": 1, "y": 1, "button": 0, "buttons": 1}]}, "status": 200, "does": ["Input.dispatchMouseEvent"]},
+{"name": "another view", "sent": {"op": "mode", "mode": "native"}, "status": 200, "does": ["Page.bringToFront", "Page.stopScreencast", "Page.startScreencast", "Page.captureScreenshot"]},
+{"name": "clear", "sent": {"op": "clear", "which": "stream"}, "status": 200, "does": ["stop Chromium", "delete the project's sign-ins"]}
+]

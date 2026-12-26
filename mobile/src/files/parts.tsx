@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Modal, TextInput, View, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import Svg, { Path as Line } from "react-native-svg";
 import { sayFilesProblem, type Edit, type Edits, type FilesProblem, type FilesResult } from "../../../shared/files/index.ts";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
@@ -85,6 +86,7 @@ export function Segments<K extends string>({ label, on, of, onPick }: { label: s
 /** A page over everything: a head that says which file this is and where, its body, and a foot that stays above the keyboard. */
 export function Page({ title, where, onClose, foot, children }: { title: string; where: string; onClose: () => void; foot?: ReactNode; children: ReactNode }) {
   const { c, still } = useLook(), inset = useSafeAreaInsets();
+  useHold(true);
   return (
     <Modal visible animationType={still ? "none" : "slide"} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>

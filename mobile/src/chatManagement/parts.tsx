@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, KeyboardAvoidingView, Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useHold } from "../chatLinks/holds";
 import { sayManageProblem, type Block, type ManageProblem, type ManageResult } from "../../../shared/chatManagement/index.ts";
 import { Note } from "../projects/parts";
 import { Button, Icon, IconButton, Tap, Txt, useLook, type IconName } from "../sidebar";
@@ -50,6 +51,7 @@ export function Page({ open, title, on, busy, scroll = true, top, onBack, onClos
 }) {
   const { c, still } = useLook(), inset = useSafeAreaInsets();
   const held = (f: () => void) => () => { if (!busy) f(); };
+  useHold(open);
   return (
     <Modal visible={open} animationType={still ? "none" : "slide"} onRequestClose={held(onBack ?? onClose)} statusBarTranslucent navigationBarTranslucent>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.canvas, paddingTop: inset.top, paddingLeft: inset.left, paddingRight: inset.right }}>

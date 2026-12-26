@@ -4,14 +4,17 @@ import { sameChat } from "./model";
 import type { OpenChat } from "./types";
 
 export type Sheet =
-  | { k: "workspaces" } | { k: "options" } | { k: "settings" } | { k: "notifications" } | { k: "pairing" }
+  | { k: "workspaces" } | { k: "options" } | { k: "settings" } | { k: "notifications" } | { k: "pairing" } | { k: "actions" }
   | { k: "machine"; id: string }
   /** That desktop's Rivendell jobs. */
   | { k: "jobs"; id: string }
   /** A new chat, in this project when you came from its row. */
-  | { k: "new"; machine?: string; project?: string };
+  | { k: "new"; machine?: string; project?: string; /** For an empty message only: what is written there stays. */ words?: string };
 
 export interface NavState { chat: OpenChat | null; detail: string | null; sheets: Sheet[] }
+
+/** What a new chat's message is once the sheet opened with `words`: a person's own, also one being sent, is never replaced or added to. */
+export const wordsInto = (text: string, busy: boolean, words?: string): string => (words && !busy && !text.trim() ? words : text);
 
 export const HOME: NavState = { chat: null, detail: null, sheets: [] };
 

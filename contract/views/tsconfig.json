@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["../../shared/views", "."],
+  "exclude": ["*.check.ts"]
+}

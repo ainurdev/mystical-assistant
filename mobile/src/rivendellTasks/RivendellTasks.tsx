@@ -10,6 +10,7 @@ import {
   asksLine, branchAsk, branchLine, connectionLine, createWhy, dueLine, GROUPS, groupsOf, LIST_PRESS, listSteps, NOT_ASKED, orderLine, refOf, requestLine, sayTasksProblem, wideLine,
   type BoardTask, type Draft, type Place, type TasksBook, type TasksDesk,
 } from "../../../shared/rivendellTasks/index.ts";
+import { useHold } from "../chatLinks/holds";
 import { Button, Icon, Tap, Txt, useLook } from "../sidebar";
 import { Head, Note, Steps, TAP, Told } from "./parts";
 import { TaskPage } from "./TaskPage";
@@ -49,6 +50,8 @@ function Tasks({ book, machine, desk, draft, onDrafted, onChat }: RivendellTasks
     const sub = AppState.addEventListener("change", (s) => { if (s === "background") book.suspend(); });
     return () => sub.remove();
   }, [book]);
+  const up = !!(v.open && v.place);
+  useHold(up);
   const place = v.place, listed = v.listed, name = place?.desktop ?? machine.name, busy = v.busy !== null;
   const sections = useMemo(() => groupsOf(listed?.tasks ?? [], v.order ?? [], find).map((g) => ({ ...g, data: g.tasks })), [listed, v.order, find]);
   const names = new Map(listed?.connections.map((x) => [x.id, x.name])), several = new Set(listed?.projects.map((x) => x.connectionId)).size > 1;
@@ -98,7 +101,7 @@ function Tasks({ book, machine, desk, draft, onDrafted, onChat }: RivendellTasks
         renderSectionHeader={({ section: s }) => <View style={{ paddingTop: 16, paddingBottom: 5 }}><Head>{`${GROUPS[s.id]} (${s.tasks.length})`}</Head></View>}
         renderItem={({ item }) => <TaskRow t={item} from={several ? names.get(item.connectionId) : undefined} onPress={() => desk.openTask(refOf(item))} />}
         ListFooterComponent={listed ? <View style={{ paddingTop: 20 }}><Note>{createWhy(name)}</Note></View> : undefined} />
-      <Modal visible={!!(v.open && place)} animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent
+      <Modal visible={up} animationType={still ? "none" : "slide"} statusBarTranslucent navigationBarTranslucent
         onRequestClose={() => { if (v.review) desk.closeReview(); else desk.closeTask(); }}>
         {place && <TaskPage desk={desk} v={v} place={place} draft={draft} onDrafted={onDrafted} onChat={onChat} />}
       </Modal>

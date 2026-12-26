@@ -25,6 +25,8 @@ import { saidIn } from "../chatAside/said.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
 import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
+import { withoutRunCommands } from "../eventRows/index.ts";
+import { picturesOf, type Picture } from "../gallery/index.ts";
 import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
@@ -102,6 +104,8 @@ export interface Snapshot {
   /** last_turn: this phone's access doesn't include the chat's history, only its own newest turn. */
   history: "full" | "last_turn";
   rows: Row[];
+  /** All that the turns in `rows` carry or name, in order, by the same events: `at` is a row's or a step's key. Nothing is fetched, and none is a permission (shared/gallery). */
+  pictures: readonly Picture[];
   /** The turns that sent a device run or got one's report, as they came, for shared/deviceRuns sentRuns and never to be drawn. `partial`: earlier turns aren't loaded. Null: none. */
   runs: { turns: readonly TurnRead[]; partial: boolean } | null;
   /** When the chat was last read, epoch seconds by this phone's clock. */
@@ -225,8 +229,8 @@ export function createSession(o: SessionDeps): ChatSession {
   let turn: TurnView = IDLE, cards: CardView[] = [], shown = 0;
   let busy: Snapshot["busy"] = null, held: Snapshot["held"] = null, notice: Notice | null = null;
   let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
-  let rows: Row[] = [];
-  const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null }>();
+  let rows: Row[] = [], pictures: readonly Picture[] = [];
+  const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null; pictures: readonly Picture[] }>();
   let runs: readonly TurnRead[] = [], readAt: number | null = null;
   let snap: Snapshot | null = null;
   /** Once a teammate's, always: no later read makes it ours. */
@@ -246,14 +250,14 @@ export function createSession(o: SessionDeps): ChatSession {
     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
     const first = older === "none" ? 0 : turns.find((t) => by.get(t.id)?.some((e) => e.type !== ACTIVITY))?.seq ?? 0; // a late card can join a turn that isn't read yet
     const auto = checkIns(turns);
-    const out: Row[] = [], sent: TurnRead[] = [], lists = new Map<string, () => readonly RunEvent[]>();
+    const out: Row[] = [], sent: TurnRead[] = [], seen: Picture[] = [], lists = new Map<string, () => readonly RunEvent[]>();
     for (const [i, t] of turns.entries()) {
       if (t.seq < first) continue;
       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
       const state = !going ? "over" : turn.state === "live" && turn.lingering ? "lingering" : "live", row = readsChats() ? "desktop" : "phone", next = turns[i + 1];
       // A status or a reason can change without a new event, and with it what is an answer.
-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${t.runtime}/${JSON.stringify(t.outcome)}/${row}/${next?.id}`;
+      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${t.runtime}/${JSON.stringify(t.outcome)}/${row}/${next?.id}/${t.attachments?.length ?? 0}`;
       let have = folded.get(t.id);
       if (have?.of !== of) {
         // Joined first, since that tells two events apart by words the next step takes out.
@@ -264,15 +268,19 @@ export function createSession(o: SessionDeps): ChatSession {
         const made = quiet ? [] : foldTurn(shown, events, { live: going, ending });
         // From the stored events as they came: the live list has no numbers, and its turn isn't on record as finished.
         if (!going) for (const r of made) if (r.k === "text" && r.answer) { const said = saidIn(t, own, r.text); if (said) r.said = said; }
-        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], made), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
+        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], made),
+          pictures: quiet ? [] : keepSame(have?.pictures ?? [], picturesOf(shown, withoutRunCommands(events, shown.runtime))), run: sentRuns({ nodeId: client.nodeId, chatId }, [run]).marks.length ? run : null });
       }
       out.push(...have.rows);
+      seen.push(...have.pictures);
       if (have.run) sent.push(have.run);
       lists.set(t.id, () => joinActivity(own, now, joinLive));
     }
     rows = out; runs = sent;
     const had = new Map<string, readonly RunEvent[]>();
     drawn = { rows, turns, stored: first ? stored.filter((e) => lists.has(e.turn_id)) : stored, list(id) { let l = had.get(id); if (!l) had.set(id, l = lists.get(id)?.() ?? []); return l; } };
+    // The same list while it says the same, or each event would draw every picture again.
+    if (seen.length !== pictures.length || seen.some((p, i) => p !== pictures[i])) pictures = seen;
   }
 
   function limitNow(): Snapshot["limit"] {
@@ -285,7 +293,7 @@ export function createSession(o: SessionDeps): ChatSession {
     chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = [];
     folded.clear();
     past.clear();
-    rows = []; runs = []; readAt = null; drawn = { ...NOTHING, rows };
+    rows = []; runs = []; pictures = []; readAt = null; drawn = { ...NOTHING, rows };
   }
 
   function setCards(jobId: string, run: Pick<Run, "pending">): void {
@@ -889,7 +897,7 @@ export function createSession(o: SessionDeps): ChatSession {
       nodeId: client.nodeId, chatId, link, problem, desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? shelf.own(chatId)?.title ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
-      rows, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, held, notice,
+      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },

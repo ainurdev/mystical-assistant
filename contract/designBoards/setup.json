@@ -1,0 +1,7 @@
+[
+{"before": "the boards at run", "write": "designs/basket.html", "html": "<h1>basket one</h1>"},
+{"before": "the boards at run", "write": "designs/pay.html", "html": "<h1>pay one</h1>"},
+{"before": "the boards at run", "write": "designs/gone.html", "html": "<h1>gone one</h1>"},
+{"before": "the boards at run", "write": "designs/gone.html", "html": null},
+{"before": "the page after a change", "write": "designs/basket.html", "html": "<h1>basket two</h1>"}
+]

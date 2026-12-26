@@ -1,6 +1,8 @@
 /* The task board and one task. */
 import { Linking, View } from "react-native";
 import { cardLine, checksWord, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, overlapsOf, planWord, UNSUPPORTED, type Task } from "../../../shared/butler/index.ts";
+import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
+import { TaskDesigns } from "../designBoards";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Hint, LookDot, Prose, Row, Sure, useDead, usePanel, modeWord, when } from "./bits";
 
@@ -80,7 +82,10 @@ export function TaskView({ id }: { id: string }) {
         <Label>Details</Label>
         <Group>{facts.filter(([, v]) => v).map(([k, v], i) => <View key={k} accessible style={{ gap: 2, paddingHorizontal: 12, paddingVertical: 9, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}><Txt size={13} color={c.txd}>{k}</Txt><Txt color={c.txh}>{v}</Txt></View>)}</Group>
       </View>
-      {!!t.designs?.length && <Hint icon="monitor">{UNSUPPORTED.designs}</Hint>}
+      {!!t.designs?.length && (openChat && readTaskDesigns(t.designs).length
+        // Feedback goes to the chat that made the design, never to the Butler.
+        ? <View><Label>Designs</Label><TaskDesigns designs={t.designs} chatTitle={(chat) => (chat === t.session ? t.session_title || t.title : null)} /></View>
+        : <Hint icon="monitor">{UNSUPPORTED.designs}</Hint>)}
       {now.access.act && <Actions key={`${t.id}/${t.session}/${t.state}/${t.live}`} t={t} />}
     </View>
   );

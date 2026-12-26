@@ -1,15 +1,17 @@
-/* The Files and Git tabs of the open chat, in the folder its desktop says it works in. Neither looks for another
+/* The Files, Git and Map tabs of the open chat, in the folder its desktop says it works in. None looks for another
    folder, and what is on them goes with this phone's access, the pairing and the chat (work.ts). */
 import type { ReactNode } from "react";
 import type { Edits, FilesClient, FileTarget } from "../../../shared/files/index.ts";
+import type { MapClient } from "../../../shared/projectMap/index.ts";
 import type { GitClient } from "../../../shared/git/index.ts";
 import { useStore, type PhoneControls } from "../controls";
 import type { Desktops } from "../data/desktops";
 import { useHandedFile } from "../fileReferences";
 import { FilesDetail } from "../files";
 import { GitDetail } from "../git";
+import { ProjectMapPanel } from "../projectMap";
 import { useChatSession } from "../sessions";
-import { Txt, useLook, type ChatContext } from "../sidebar";
+import { Txt, useLook, type ChatContext, type DetailTab } from "../sidebar";
 import { draftInto } from "./docs";
 import { workplace } from "./work";
 
@@ -33,6 +35,15 @@ export function FilesTab({ client, edits, asked, onAskedClosed, onAskedGone, ...
   const folder = useHandedFile({ file: asked, folder: place.ok ? place.folder : null, shown: place.ok, onGone: onAskedGone });
   if (!place.ok || !machine || !project) return <Closed>{place.ok ? "" : place.say}</Closed>;
   return <FilesDetail client={client} edits={edits} machine={machine} project={project} folder={folder} openFile={asked} onFileClosed={onAskedClosed} />;
+}
+
+/** `puzzle` until the desktop's own icon for it is among the sidebar's. */
+export const MAP_TAB: DetailTab = { key: "map", icon: "puzzle", label: "Map" };
+/** It only reads, and begins at the chat's own checkout. A file it names goes to Files, which looks at that checkout again itself. */
+export function MapTab({ client, onOpenFile, ...base }: Base & { client: MapClient; onOpenFile: (f: FileTarget) => void }) {
+  const { place } = useWorkplace(base), { machine, project } = base.at;
+  if (!place.ok || !machine || !project) return <Closed>{place.ok ? "" : place.say}</Closed>;
+  return <ProjectMapPanel client={client} level={place.level} machine={machine} project={project} folder={place.folder} onOpenFile={onOpenFile} />;
 }
 
 export function GitTab({ client, onOpenFile, onChat, ...base }: Base & { client: GitClient; onOpenFile: (f: FileTarget) => void; /** Back to the chat, where drafted words are. */ onChat: () => void }) {

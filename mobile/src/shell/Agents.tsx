@@ -17,6 +17,8 @@ import { chatRefOf } from "./agentTools.ts";
 export type AgentPanel = { nodeId: string } & ({ k: "tools"; chat?: ChatRef } | { k: "plugins" } | { k: "providers" } | { k: "newButler"; project: string; worktree: string | null } | { k: "role"; chatId: string; to: Role });
 export interface Panels { now: AgentPanel | null; on: boolean; open: (p: AgentPanel) => void; close: () => void; /** Closes this one first: an iPhone shows one page at a time. */ then: (go: () => void) => void }
 const GONE_MS = 400;
+/** Which page it is, desktop first: a fault on one is never another's. */
+export const panelPlace = (p: AgentPanel): string[] => [p.nodeId, "panel", p.k, ...(p.k === "role" ? [p.chatId, p.to] : p.k === "newButler" ? [p.project, p.worktree ?? ""] : p.k === "tools" && p.chat ? [p.chat.id] : [])];
 
 export function useAgentPanels(machines: readonly Machine[]): Panels {
   const [at, setAt] = useState<{ panel: AgentPanel; on: boolean } | null>(null), waits = useRef<ReturnType<typeof setTimeout>>(undefined), live = useRef(machines);
