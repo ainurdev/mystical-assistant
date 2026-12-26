@@ -18,8 +18,8 @@
  *
  * In memory, for one desktop and one pairing. Nothing is asked for.
  */
-import { sha256 } from "../projectAppearance/picture.ts";
-import { jobChat } from "../rivendellJobs/wire.ts";
+import { sha256 } from "./hash.ts";
+import { jobChat } from "./jobs.ts";
 import type { Chat } from "./wire.ts";
 
 type Row = Record<string, unknown>;
