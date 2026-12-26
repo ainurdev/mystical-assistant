@@ -25,13 +25,17 @@
  * Reading a page isn't quite free: the desktop keeps a version whenever the file differs from the last
  * one in its version folder (design_board._read_page). Two pages that share a folder push each other's
  * versions out that way, so such a page is read when a person opens it, and never by the clock.
+ *
+ * A critique is reviewed and confirmed in the same way, for every request: each can start a run (critique.ts).
+ * What came of it stays with the desktop here, so a reply that comes after the screen closed isn't lost.
  */
 import { ASKS_NOTHING, continuedName, resume, type CardRef, type Chat, type DesktopClient, type Level, type NodeLink, type Question } from "../node/index.ts";
 import { createBoardsClient, endsAccess, no, stop, type BoardProblem, type BoardResult, type BoardsClient } from "./client.ts";
+import { kindFor, noCritique, type Critique, type CritiqueReview } from "./critique.ts";
 import { askGuard, type FeedbackGate, type SendGuard, type Slip } from "./gate.ts";
 import { feedbackText, refLine } from "./message.ts";
 import { jobChat } from "../rivendellJobs/index.ts";
-import { isChatId, isObject, MAX_COMMENTS, twinsOf, words, type Board, type BoardRead, type Comment, type ListedBoard } from "./wire.ts";
+import { isChatId, isObject, line, MAX_COMMENTS, twinsOf, words, type Board, type BoardRead, type Comment, type ListedBoard } from "./wire.ts";
 
 /** Where feedback goes. turn: a new one starts. steer: into the running one. answer: to the question that waits there. */
 export type Way = { k: "turn" } | { k: "steer"; jobId: string; /** Approval cards that wait first. */ cards: number } | { k: "answer"; ref: CardRef };
@@ -116,6 +120,9 @@ export interface BoardView {
   busy: null | "comment" | "review" | "send";
   review: Review | null;
   outcome: Outcome | null;
+  /** What this phone knows of a critique of the page on screen. */
+  critique: Critique | null;
+  critic: CritiqueReview | null;
 }
 export interface ListView { level: Level | null; boards: readonly ListedBoard[] | null; fresh: boolean; looking: boolean; problem: BoardProblem | null }
 const NO_LIST: ListView = { level: null, boards: null, fresh: false, looking: false, problem: null };
@@ -140,6 +147,12 @@ export interface BoardDesk {
   closeReview(): void;
   /** Step 3, with the review that was on screen. `force`: a person said it belongs in this chat after `held`. `again`: one said to send what may have arrived. */
   confirm(r: Review, o?: { force?: boolean; again?: boolean }): Promise<BoardResult<Outcome>>;
+  /** The first step of a critique of the page on screen. Reads the chat and the page, and never whether there is a critique. */
+  reviewCritique(): Promise<BoardResult<CritiqueReview>>;
+  /** The second, with the review that was on screen. Goes out once. What came of it is `critique`. */
+  confirmCritique(r: CritiqueReview): Promise<BoardResult<true>>;
+  /** Asks nothing. `warned`: a person read the warning about a lost reply, which ends it. */
+  closeCritique(warned?: boolean): void;
   /** Looks once more for the messages to this chat whose reply was lost. Sends nothing. */
   check(): Promise<void>;
   /**
@@ -178,7 +191,7 @@ export interface BoardsOptions {
 type Sent = { way: Way; text: string; known: readonly string[]; keyed: boolean; ids: { id: string; is: string }[]; board: string; title: string; mode: string | null };
 /** A message that left, or is about to, and isn't known to have arrived. */
 type Doubt = UnsureNote & { flying: boolean; sent: Sent | null };
-interface Desk { client: BoardsClient; lists: Map<string, ListView>; open: Set<{ gone(p: BoardProblem | null, level: Level | null): void; leave(): void; late(): void }>; busy: boolean; asked: Map<string, number> }
+interface Desk { client: BoardsClient; lists: Map<string, ListView>; open: Set<{ gone(p: BoardProblem | null, level: Level | null): void; leave(): void; late(): void; critique(): void }>; busy: boolean; asked: Map<string, number>; /** By chat, board and page. */ critiques: Map<string, Critique> }
 const MOST = 60_000;
 /** All of a comment as it came, whatever this app knows of it, but for its mark. */
 const same = (c: Comment): string => JSON.stringify(Object.entries(c.raw).filter(([k]) => k !== "status").sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -189,6 +202,9 @@ const EDITORS = new Set(["vscode", "terminal"]);
 const textOf = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
 /** The mode a turn got, which its row says. */
 const modeOf = (turn: unknown): string | null => (isObject(turn) ? textOf(turn.permission_mode) : null);
+/** The board is on the machine the chat runs on, and one desktop doesn't pass a phone on to the next. */
+const elsewhere = (chat: Chat, session: Chat, row: Chat | undefined): boolean => !!(chat.mirror || chat.origin?.startsWith("mirror:") || session.node || row?.node);
+const nameOf = (chat: Chat): string => jobChat(chat)?.title ?? continuedName(chat) ?? (chat.title?.trim() || "New chat");
 const random = (): string => `p${Date.now().toString(36)}${Array.from({ length: 3 }, () => Math.floor(Math.random() * 2 ** 32).toString(36)).join("")}`.slice(0, 40);
 
 export function createBoards(o: BoardsOptions): Boards {
@@ -196,7 +212,7 @@ export function createBoards(o: BoardsOptions): Boards {
   const tell = () => { for (const f of [...heard]) f(); };
   const deskOf = (id: string): Desk => {
     let d = desks.get(id);
-    if (!d) desks.set(id, d = { client: createBoardsClient(o.link, id), lists: new Map(), open: new Set(), busy: false, asked: new Map() });
+    if (!d) desks.set(id, d = { client: createBoardsClient(o.link, id), lists: new Map(), open: new Set(), busy: false, asked: new Map(), critiques: new Map() });
     return d;
   };
   let doubts: Doubt[] = [], broken = false, all = false, writing: Promise<unknown> = Promise.resolve();
@@ -259,15 +275,17 @@ export function createBoards(o: BoardsOptions): Boards {
     const open_ = () => doubts.filter((x) => x.nodeId === nodeId && x.chatId === chatId && !x.flying);
     let d = deskOf(nodeId), closed = false, asked = 0, visit = 0, hash = "";
     const listeners = new Set<() => void>();
-    const start = (): BoardView => ({ nodeId, chatId, boardId, level: null, board: null, page: "", now: null, old: null, comments: [], twins: { names: [], oneFile: false }, gonePage: null, fresh: false, looking: false, problem: null, busy: null, review: null, outcome: null });
+    const start = (): BoardView => ({ nodeId, chatId, boardId, level: null, board: null, page: "", now: null, old: null, comments: [], twins: { names: [], oneFile: false }, gonePage: null, fresh: false, looking: false, problem: null, busy: null, review: null, outcome: null, critique: null, critic: null });
     let v = start();
-    const put = (more: Partial<BoardView>) => { v = { ...v, ...more }; for (const f of [...listeners]) f(); };
+    const pageKey = (page: string) => `${chatId}\n${boardId}\n${page}`;
+    const put = (more: Partial<BoardView>) => { v = { ...v, ...more }; v.critique = d.critiques.get(pageKey(v.page)) ?? null; for (const f of [...listeners]) f(); };
     /** Still this screen, on this pairing. */
     const here = (then: Desk) => !closed && d === then && live(nodeId, then);
     const me = {
       gone(problem: BoardProblem | null, level: Level | null) { visit++; asked++; hash = ""; d = deskOf(nodeId); d.open.add(me); v = { ...start(), level, problem }; put({}); me.late(); },
-      leave() { visit++; if (v.review || v.busy === "review") put({ review: null, ...(v.busy === "review" ? { busy: null } : {}) }); },
+      leave() { visit++; if (v.review || v.critic || v.busy === "review") put({ review: null, critic: null, ...(v.busy === "review" ? { busy: null } : {}) }); },
       late() { const x = open_().at(-1); if (broken) put({ outcome: { k: "unread" } }); else if (v.outcome?.k === "unread") { put({ outcome: null }); me.late(); } else if (x && !v.outcome) put({ outcome: { k: "unsure", title: x.sent?.title ?? "", at: x.at } }); },
+      critique() { put({}); },
     };
     d.open.add(me);
     me.late();
@@ -276,7 +294,7 @@ export function createBoards(o: BoardsOptions): Boards {
     function failed(then: Desk, p: BoardProblem): BoardProblem {
       if (!here(then)) return p;
       if (endsAccess(p)) wipe(nodeId, p.kind === "access" && (p.message === "run" || p.message === "work") ? p.message : null, p);
-      else if (p.kind === "gone" && p.what === "board") { hash = ""; put({ board: null, now: null, old: null, comments: [], review: null, fresh: false, problem: p }); }
+      else if (p.kind === "gone" && p.what === "board") { hash = ""; put({ board: null, now: null, old: null, comments: [], review: null, critic: null, fresh: false, problem: p }); }
       else put({ fresh: false, problem: p });
       return p;
     }
@@ -378,8 +396,7 @@ export function createBoards(o: BoardsOptions): Boards {
       if (rows.value.stale) return stop("unclear", "the desktop's list of chats is an old one");
       if (!set.ok) return set.problem.kind === "unavailable" || set.problem.kind === "queue" ? stop("unclear", "its permission mode can't be read") : no(set.problem);
       const { page: p, run, state } = seen.value, row = rows.value.sessions.find((c) => c.id === chatId), chat: Chat = { ...p.session, ...row };
-      // The board is on the machine the chat runs on, and one desktop doesn't pass a phone on to the next.
-      if (chat.mirror || chat.origin?.startsWith("mirror:") || p.session.node || row?.node) return stop("elsewhere");
+      if (elsewhere(chat, p.session, row)) return stop("elsewhere");
       if (state === "unclear") return stop("unclear", "the desktop's own reads disagree about the running turn");
       const ask = run?.pending.find((c) => c.kind === "question");
       // One that only waits for background work takes a new message as its next turn, as the composer does it.
@@ -408,7 +425,7 @@ export function createBoards(o: BoardsOptions): Boards {
       const mode = way.k === "turn" ? next : modeOf(seen.value.turn) === next && next !== "plan" ? next : null, place = (k: "cwd" | "branch") => textOf((row as Record<string, unknown> | undefined)?.[k]) ?? textOf((p.session as unknown as Record<string, unknown>)[k]);
       if (way.k === "turn" && chat.missing) return stop("folder");
       if (mode === null) return stop("mode");
-      const target: Target = { nodeId, desktop: at.value, chatId, title: jobChat(chat)?.title ?? continuedName(chat) ?? (chat.title?.trim() || "New chat"), project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: place("cwd"), branch: place("branch"), free: ASKS_NOTHING.has(mode) };
+      const target: Target = { nodeId, desktop: at.value, chatId, title: nameOf(chat), project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: place("cwd"), branch: place("branch"), free: ASKS_NOTHING.has(mode) };
       const last = askGuard(o.guard, nodeId, chatId);
       if (last) return stop(last.why, last.message);
       return { ok: true, value: {
@@ -558,6 +575,83 @@ export function createBoards(o: BoardsOptions): Boards {
       });
     }
 
+    // ── A critique ─────────────────────────────────────────────────────────────
+
+    /** Why no request may leave now. Files in the composer don't go along with one, so they are no reason. */
+    const kept = () => { const g = askGuard(o.guard, nodeId, chatId); return !g || g.why === "files" ? null : g.why === "held" ? stop("held", g.message) : stop("critique", "This app couldn't check whether a request may leave for this chat, so nothing was asked."); };
+    async function look_(then: Desk, page: string): Promise<BoardResult<{ review: CritiqueReview; read: BoardRead; parts: Record<string, string> }>> {
+      const off = kept();
+      if (off) return off;
+      const known = then.critiques.get(pageKey(page)) ?? null;
+      if (known?.k === "unsure") return stop("critique", "The last reply was lost. Read that warning first. Nothing was asked.");
+      const app = o.desktop(nodeId), at = await who(nodeId);
+      if (!at.ok) return at;
+      const [one, rows] = [await app.chat(chatId, { tail: 1 }), await app.chats()];
+      if (!one.ok) return one.problem.kind === "not_found" ? no({ kind: "unavailable", why: "missing", message: one.problem.message }) : one;
+      if (!rows.ok) return rows;
+      if (rows.value.stale) return stop("critique", "The desktop's list of chats is an old one, so nothing was asked. Look again in a moment.");
+      const row = rows.value.sessions.find((c) => c.id === chatId), chat: Chat = { ...one.value.session, ...row };
+      if (elsewhere(chat, one.value.session, row)) return stop("critique", "This chat runs on another machine, and a phone can't pass through one desktop to the next. Nothing was asked.");
+      const got = await then.client.read(chatId, boardId, page, hash || undefined);
+      if (!got.ok) return got;
+      const read = got.value, { board, version } = read, none = noCritique(board, page, read);
+      if (none) return stop("critique", none);
+      const cwd = (row as Record<string, unknown> | undefined)?.cwd ?? (one.value.session as unknown as Record<string, unknown>).cwd;
+      return { ok: true, value: { read,
+        review: { desktop: at.value, chat: line(nameOf(chat)), project: line(chat.project), board: board.title, page, version: version!, hash: read.hash, kind: kindFor(known), changed: [] },
+        parts: {
+          // The chat's own login. The one that pays is the desktop's default, which no safe read names (README).
+          "the chat, its project or its own login": JSON.stringify([at.value, nameOf(chat), chat.title, chat.project, cwd ?? null, chat.account ?? null, chat.profile_id ?? null]),
+          "the board": JSON.stringify([board.title, board.maker]),
+          "the page": JSON.stringify([version, read.hash, board.pages.find((p) => p.name === page)]),
+          "what is known of a critique": kindFor(known),
+        } } };
+    }
+    let asking: { of: CritiqueReview; parts: Record<string, string> } | null = null;
+    const reviewCritique: BoardDesk["reviewCritique"] = () => alone("review", async (then, still) => {
+      const page = v.page, got = await look_(then, page);
+      if (!got.ok) return got;
+      if (!still() || v.page !== page) return stop("left");
+      took(got.value.read);
+      asking = { of: got.value.review, parts: got.value.parts };
+      put({ critic: got.value.review });
+      return { ok: true, value: got.value.review };
+    });
+    const confirmCritique: BoardDesk["confirmCritique"] = (r) => alone("send", async (then, still) => {
+      const from = asking, on = () => v.critic === r && v.page === r.page;
+      if (!from || from.of !== r || !on()) return stop("changed");
+      const got = await look_(then, r.page);
+      if (!got.ok) return got;
+      if (!still() || !on()) return stop("left");
+      took(got.value.read);
+      const { review: next, parts } = got.value, changed = Object.keys(parts).filter((k) => parts[k] !== from.parts[k]);
+      if (changed.length) {
+        const review = { ...next, changed };
+        asking = { of: review, parts };
+        put({ critic: review });
+        return stop("changed");
+      }
+      const off = kept();
+      if (off) return off;
+      asking = null;                              // whatever comes now, this review asks nothing more
+      const key = pageKey(r.page), before = then.critiques.get(key), set = (c: Critique | undefined) => {
+        if (!live(nodeId, then)) return;
+        if (c) then.critiques.set(key, c); else then.critiques.delete(key);
+        for (const b of [...then.open]) b.critique();
+      };
+      set({ k: "asking" });
+      put({ critic: null });
+      const a = await then.client.critique(chatId, boardId, r.page, r.kind === "new");
+      if (!a.ok) {
+        const lost_ = a.problem.kind === "uncertain";
+        set(lost_ ? { k: "unsure" } : before);
+        return lost_ ? { ok: true, value: true } : a;
+      }
+      const c = a.value, began = c.k === "running" && c.began, read = r.kind === "read";
+      set({ ...c, asked: began ? { version: r.version, hash: r.hash } : read && before && "asked" in before ? before.asked : null, again: began && read });
+      return { ok: true, value: true };
+    });
+
     return {
       get: () => v,
       subscribe(f) { listeners.add(f); return () => { listeners.delete(f); }; },
@@ -576,7 +670,12 @@ export function createBoards(o: BoardsOptions): Boards {
         if (!here(then) || v.page !== page || v.old?.version !== version) return;
         if (got.ok) put({ old: { version, html: got.value } }); else { put({ old: null }); failed(then, got.problem); }
       },
-      save, drop, review,
+      save, drop, review, reviewCritique, confirmCritique,
+      closeCritique(warned) {
+        asking = null; visit++;
+        if (warned && v.critique?.k === "unsure") { d.critiques.delete(pageKey(v.page)); for (const b of [...d.open]) b.critique(); }
+        put({ critic: null });
+      },
       closeReview() { base = null; visit++; put({ review: null }); },
       confirm,
       async check() {

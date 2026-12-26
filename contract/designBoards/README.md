@@ -12,9 +12,10 @@ was changed, and no shared node or contract file is needed beyond what #68 has (
 | A board, a page, its comments | `POST chat/design` | the same |
 | An older version | `POST chat/design-version` | the same |
 | Put, remove, mark comments | `POST chat/design-comments` | the same |
+| Ask for a critique, or look for its answer | `POST chat/design-critique` | the same, and Design critic on in Settings, AI |
 | Feedback | `POST run`, `run/<job>/steer`, `run/<job>/respond`, through the app's own `DesktopClient` | the same |
 
-Not called: making, deleting and critiquing boards, addresses, the live proxy and the shared browser.
+Not called: making and deleting boards, addresses, the live proxy and the shared browser.
 
 Facts of the signed desktop (89bc66d1) this is built round:
 
@@ -101,6 +102,35 @@ Each review makes a random reference, and the message ends with `(Feedback refer
 - **First use or unreadable.** `getItem` resolving `null` is a first use. A reject, any other answer, broken JSON, another version or one odd row is "unreadable": every board says so and nothing is sent. "I looked, stop warning" reads once more, and only if that fails too begins an empty note. The note is read back after each write; if it isn't there, nothing is sent.
 - **Unpairing.** A write stores what is so when its turn comes, so one that was waiting can't bring a forgotten desktop's rows back.
 
+## A critique of a page
+
+The desktop has one route for it (`design_audit.critique`), and **looking can start a run**. `critique.json` is what the real route and job
+answered, with the number of runs started by then:
+
+| Request | Nothing kept | One running | One done or failed |
+|---|---|---|---|
+| `fresh: false` | **starts a run** | that one | the kept answer, however old |
+| `fresh: true` | **starts a run** | that one | **starts a run** |
+
+- Answers are in that process's memory, by project, board and page name. A restart of Mystical loses them, also the running ones, and no route says that it restarted. So the look for an answer can start and use another run.
+- Only a run begun by this very request is answered without `at`. That is how the phone says "started" or "already running".
+- No answer says which version it looked at. A changed page leaves the old answer in place. For a page name it doesn't find, the desktop starts a run on the board's first page.
+- A run is one Claude Sonnet call in Plan mode on the desktop's **default** login (`run_blocking` without `account_slot`: whatever Claude finds in the bridge's own environment, which can be an API key), not the chat's. About 50,000 tokens is the desktop's own figure (`aifeatures.py`).
+
+So on the phone:
+
+- **Every request is reviewed and confirmed**, the look for an answer too. Nothing asks by a clock, at opening, on return or again after a failure. The desktop's own window polls; the phone doesn't.
+- The review names desktop, project, chat, board, page and version, what goes to the model, whose login, the tokens, and that it can't be stopped from here. The confirm reads access, chat, board and page again. A difference asks nothing and shows a new review.
+- **The last button says the cost**, seen and spoken: "Ask, may start a paid run", "Look again, may start a paid run", "Start a new paid run". The buttons before it only open the review ("Review before …").
+- **Who pays isn't rechecked.** The review says that it is the desktop's default login and that the phone can't check it. What the confirm compares is the chat's own login and profile, as the desktop's list names them: a changed chat, not a changed payer. `GET accounts` isn't read for it: it answers with whole addresses and sign-in links and can save a setting, an API key would outrank what it names, and the login can still change before the model is called.
+- `fresh: true` goes only while an answer is on screen, under "Start a new paid run".
+- **A lost reply** is said to be one: a run may have started. Nothing more can be asked for that page until a person presses "I read this, ask nothing", and then it takes a new review, without `fresh`, so a run that did start is the answer.
+- Offered only for the newest version of a page that is a file, with a name of its own. Not for an address, a missing file, or names that share versions.
+- The answer is at most 8 problems as cut lines of plain text. No link, comment, message or button is made of it, and the browser's `facts` are dropped. The screen always says that the version isn't known.
+- In memory, with the desktop's other boards: gone with lost access, unpairing and a restart of the app. After an app restart the phone no longer knows of a lost reply; the first review says that asking can start a run.
+
+A safe way to follow a run by itself needs one thing on the desktop: a read that never starts one (`peek: true`, answering `{"state": "none"}`), best with the page's `hash` in the answer.
+
 ## What may leave
 
 All three ways out (`run`, `steer`, `respond`) ask the guard four times: at the review, after its reads, after the note is stored, and in the gate, as the request goes to native. Nothing waits after that last one.
@@ -145,7 +175,7 @@ All three ways out (`run`, `steer`, `respond`) ask the guard four times: at the 
 - A person who copies the whole message, reference included, from the chat and sends it again from a phone can't be told apart from this phone.
 - A store that answers `null` for something it did hold (the app's data was cleared) looks like a first use.
 - If the store fails when a row should go, the row stays and warns once too often, also after unpairing until the next write.
-- `answers.json`, `setup.json` and `sends.json` come from the real routes and store, with the start of the agent left out.
+- `answers.json`, `setup.json`, `sends.json` and `critique.json` come from the real routes and store, with the start of the agent, the browser and the critic's model left out.
 
 ## Development mock
 
@@ -157,8 +187,8 @@ in any order. `TASK_DESIGNS` is what a Butler's task would carry. Add `"MockBoar
 
 ```sh
 tsc -p contract/designBoards/tsconfig.json                         # the code and the mock, without the tests. Add both to the app's "check"
-tsc -p contract/designBoards/tsconfig.check.json --typeRoots mobile/node_modules/@types    # boards.check.ts
-node --test contract/designBoards/boards.check.ts
+tsc -p contract/designBoards/tsconfig.check.json --typeRoots mobile/node_modules/@types    # both checks
+node --test contract/designBoards/boards.check.ts contract/designBoards/critique.check.ts
 python3 -B contract/designBoards/real_answers.py <checkout of 89bc66d1>   # compares, writes nothing
 ```
 
@@ -182,3 +212,8 @@ On the emulator, with the mock:
 12. Studio to Work, remove the phone, or another machine: the open board goes at once.
 13. Largest text and display size, light and dark, 320 wide, hardware keyboard: every button is reachable and the field stays above the keyboard.
 14. iPhone: the same screen over the chat, swipe and VoiceOver included.
+15. Basket, Critique: the traffic list has no `design-critique`. "Review before asking", read it, Android back: still none. Again, then double-tap "Ask, may start a paid run": one, and "Studio started a run".
+    Wait 30 seconds, also with Home and back: still one. "Review before looking again", then "Look again, may start a paid run": two, and an invented answer. `<b onclick=steal()>` and the addresses in it are plain words, and nothing in it can be pressed.
+    "Lose the reply to" the next request, "Review before a new run" and "Start a new paid run": it says that a run may have started, and offers only "I read this, ask nothing".
+    `boards.get(IDS.studio).restart()` between asking and looking: it says that the earlier answer was gone and another run started. "Payment" and "The running shop" say why they can't be asked about.
+    Then in TalkBack, at the largest text, 320 wide, light and dark: the whole review scrolls, and both buttons stay in reach.
