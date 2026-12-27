@@ -176,7 +176,7 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     stopRetro: (b, retro) => post<RetroView>(b, "retro/stop", as("items"), { retro }, retro),
     draftRetro: (b, item, d) => post<RetroItem>(b, "retro/item", (r) => (typeof r.id === "string" ? (r as unknown as RetroItem) : null),
       "later" in d ? { item, later_until: d.later } : { item, ...d }, item),
-    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String), outcome: "outcome" in r ? String(r.outcome) : null, ...("pictures" in r ? { pictures: sentPictures(r.pictures) } : {}) } : null)),
+    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String), ...("unsure" in r ? { unsure: Array.isArray(r.unsure) && r.unsure.every((x) => typeof x === "string") ? r.unsure : null } : {}), outcome: "outcome" in r ? String(r.outcome) : null, ...("pictures" in r ? { pictures: sentPictures(r.pictures) } : {}) } : null)),
     dropRetro: (b, n, still) => end(b, "retro/drop", n, still, (r) => ({ again: r.again === true })),
     setPinned: (b, on) => post(b, "pin", (r) => r, { on }),
   };

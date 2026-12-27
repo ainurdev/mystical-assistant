@@ -670,6 +670,39 @@ test("Retro: every refusal and receipt says no more than is known", async () => 
   assert.match(receiptWords(v, { again: true, told: true, missed: [id], outcome: null }, "Studio"), /not all of it.*1 request got no answer: “Task #1 waits for your OK”.*nothing went twice/);
 });
 
+test("Retro: an answer that may have arrived is told apart from one that didn't, and a list that doesn't add up proves nothing", async () => {
+  const s = await reviewed(), v0 = s.seen(), ask = v0.items[2]!, other = { ...ask, id: "ask-2", title: "May it publish?" }, v = { ...v0, items: [...v0.items, other] }, plain = v0.items[0]!.id;
+  const r = { again: false, told: true, missed: [ask.id], unsure: [ask.id], outcome: null }, say = (x: object) => receiptWords(v, { ...r, ...x }, "Studio");
+  assert.equal(outcomeOf(v, r), "incomplete");
+  assert.match(say({}), /not all of it. Your answer to 1 request may have arrived, or not: “Task #1 waits for your OK”. Look at the task before you answer again. Nothing is sent again by itself/);
+  assert.doesNotMatch(say({}), /got no answer|May it publish/);
+  // One of each, by its own name, in any order.
+  assert.match(say({ missed: [other.id, ask.id] }), /1 request got no answer: “May it publish\?”\. Look at the task. Your answer to 1 request may have arrived, or not: “Task #1 waits for your OK”/);
+  assert.match(say({ missed: [ask.id, other.id], unsure: [other.id, ask.id] }), /Your answers to 2 requests may have arrived/);
+  assert.match(say({ again: true }), /may have arrived.*nothing went twice/);
+  // Nothing unsure, or a desktop that doesn't say: as before.
+  for (const unsure of [[], undefined]) { assert.equal(outcomeOf(v, { ...r, unsure }), "incomplete"); assert.match(say({ unsure }), /1 request got no answer: “Task #1/); assert.doesNotMatch(say({ unsure }), /may have arrived/); }
+  assert.equal(outcomeOf(v, { ...r, missed: [], unsure: [] }), "sent");
+  // The message isn't sure either: both are said.
+  assert.equal(outcomeOf(v, { ...r, told: false }), "uncertain"); assert.match(say({ told: false }), /isn't known whether the message reached the Butler.*may have arrived, or not: “Task #1/);
+  for (const odd of [{ unsure: null }, { missed: [] }, { unsure: [other.id] }, { unsure: [ask.id, ask.id] }, { missed: [ask.id, ask.id] }, { missed: ["gone"], unsure: [] }, { missed: [plain], unsure: [] }]) {
+    assert.equal(outcomeOf(v, { ...r, ...odd }), "mismatch", JSON.stringify(odd));
+    assert.match(say(odd), /isn't known what the Butler got, or whether a task got your answer. Look in its chat and at the tasks. Nothing is sent again/); assert.doesNotMatch(say(odd), /gone|“/);
+  }
+});
+
+test("Retro: the receipt's unsure list as it comes, one that can't be read, and one send whatever it says", async () => {
+  for (const [list, words] of [[undefined, null], [[], null], ["x", /isn't known what the Butler got/], [[1], /isn't known what the Butler got/], [["elsewhere"], /isn't known what the Butler got/]] as const) {
+    const s = await reviewed(), real = s.world.link.request.bind(s.world.link);
+    s.world.link.request = async (q) => { const got = await real(q); return q.path.endsWith("retro/send") && list !== undefined ? { ...got, body: { ...(got.body as object), unsure: list } } : got; };
+    const seen = s.seen(), ok = await s.desk.sendRetro(seen);
+    assert.equal(ok, words === null, JSON.stringify(list));
+    if (words) { assert.match(said(s.desk), words); assert.equal(s.now().notice!.tone, "warn"); }
+    assert.equal(await s.desk.sendRetro(seen), false);
+    assert.equal(s.ends().length, 1);
+  }
+});
+
 test("a task without a chat isn't said to have one to open", async () => {
   const s = await setup(); await s.desk.open();
   const waits = s.now().board!.tasks.find((t) => !t.session)!;

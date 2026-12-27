@@ -264,7 +264,9 @@ it goes: whether the Butler has read it isn't known. One that says less, or cont
 requests on their own card only, so it doesn't send such a Retro and says to do it on the desktop. It can drop it. A request that is
 only listed stays open.
 
-**What isn't known is said so.** The desktop's receipt tells whether the Butler got the message and which requests got no answer. A
+**What isn't known is said so.** The desktop's receipt tells whether the Butler got the message and which requests got no answer. From
+866076cb on it also names those of them (`unsure`) whose answer left and may have arrived: the phone says to look at the task first. A list
+that names anything but a request of that Retro, or an unsure one that isn't among the missed, makes the whole receipt prove nothing. A
 Retro that merely shows as sent tells neither. A refusal passed on by another machine comes without its reason, so the phone reads
 the Retro again and doesn't claim that nothing went.
 

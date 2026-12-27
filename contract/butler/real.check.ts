@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { briefOf, createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, mayStart, mayTask, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
+import { briefOf, createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, mayStart, mayTask, nameOf, outcomeOf, pictureWords, planWord, receiptWords, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -514,7 +514,9 @@ test("Retro, exact: it is sent once as it was read, what was left stays open, an
     assert.match(msg!.text, far ? /LEFT OPEN \(2/ : /LEFT OPEN \(3/);
     // The very same request once more, as a tap from an older screen would: the desktop gives the first one's receipt.
     const again = await createButlerClient(s.p.link, HERE).sendRetro(s.id, name);
-    assert.deepEqual(again, { ok: true, value: { again: true, told: true, missed: [], ...(counts ? { outcome: "sent", pictures: { saved: 0, sent: 0, items: {} } } : { outcome: null }) } });
+    // From 866076cb on it also lists the requests whose answer isn't sure: none here.
+    assert.ok(again.ok); const { unsure = [], ...first } = again.value; assert.deepEqual(unsure, []);
+    assert.deepEqual({ ok: true, value: first }, { ok: true, value: { again: true, told: true, missed: [], ...(counts ? { outcome: "sent", pictures: { saved: 0, sent: 0, items: {} } } : { outcome: null }) } });
     assert.equal((await s.told()).length, 1);
     if (!far) assert.deepEqual(await at("taken", { butler_id: s.id, seq: 1 }), [], "the task's request still waits");
   }
@@ -531,6 +533,29 @@ test("Retro, exact: one that would answer a task's request isn't sent from here,
   assert.equal(await s.d.dropRetro(s.seen()), true, said(s.d));
   assert.match(said(s.d), /is dropped. Nothing in it was sent/);
   assert.deepEqual([s.ends(), await s.told(), await s.decided(), await at("taken", { butler_id: s.id, seq: 1 })], [["butler/retro/drop"], [], [], []]);
+});
+
+test("Retro, receipt: an answer to a request that may have arrived is said so, and the same Retro again answers nothing twice", async () => {
+  for (const how of ["after", "before", "raised", "refused", "taken"]) {
+    const s = await retro({ task: true }), ask = s.seen().items[0]!, was = (await at<string[]>("tries")).length;
+    await at("losing", { butler_id: s.id, seq: 1, how });
+    await at("draft", { butler_id: s.id, item: ask.id, picks: [0], state: "answered" });
+    await s.d.load("retro");
+    const v = s.seen(), name = nameOf(v)!, raw = createButlerClient(s.p.link, HERE);
+    // This phone doesn't send such a Retro. By its client alone, for what the desktop then answers.
+    assert.equal(await s.d.sendRetro(v), false); assert.deepEqual(s.ends(), [], how);
+    const got = await raw.sendRetro(s.id, name);
+    assert.ok(got.ok, JSON.stringify(got));
+    const lost = ["after", "before", "raised"].includes(how), r = got.value, tells = r.unsure !== undefined, words = receiptWords(v, r, "Studio");
+    assert.deepEqual([r.told, r.missed, tells ? r.unsure : [], outcomeOf(v, r)], [true, how === "taken" ? [] : [ask.id], tells && lost ? [ask.id] : [], how === "taken" ? "sent" : "incomplete"], how);
+    if (tells && lost) { assert.match(words, /may have arrived, or not: “/); assert.doesNotMatch(words, /got no answer/); }
+    else if (how === "taken") assert.doesNotMatch(words, /request/);
+    else assert.match(words, /1 request got no answer: “/);
+    const reached = await at<unknown[]>("taken", { butler_id: s.id, seq: 1 });
+    assert.equal(reached.length, ["after", "raised", "taken"].includes(how) ? 1 : 0, how);
+    assert.deepEqual(await raw.sendRetro(s.id, name), { ok: true, value: { ...r, again: true } }, how);
+    assert.deepEqual([(await at<string[]>("tries")).length - was, (await at<unknown[]>("taken", { butler_id: s.id, seq: 1 })).length, (await s.told()).length, await s.decided()], [1, reached.length, 1, ["v2"]], `${how}: once`);
+  }
 });
 
 test("Retro, exact: a draft or a newer Retro from the desktop, before the tap or as it leaves, is never sent for", async () => {

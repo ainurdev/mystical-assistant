@@ -456,6 +456,31 @@ def prompt(butler_id, seq):
         return c.execute("SELECT prompt FROM turns WHERE session_id=? ORDER BY started LIMIT 1", (_task(butler_id, seq)["session"],)).fetchone()[0]
 
 
+def losing(butler_id, seq, how):
+    """What becomes of the next answer to that task's request. taken: as it is. refused: it was answered elsewhere. after and
+    before: whether it arrived when its machine's answer got lost, which its job tells by neither True nor False. raised: it
+    arrived and the call broke."""
+    job = _job(butler_id, seq)
+    real = job.respond
+
+    def respond(*a, **k):
+        tried.append(how)
+        if how in ("taken", "after", "raised"):
+            real(*a, **k)
+        if how == "raised":
+            raise TimeoutError("no answer")
+        return True if how == "taken" else False if how == "refused" else None
+    job.respond = respond
+
+
+tried = []
+
+
+def tries():
+    """Every answer that was given to such a job."""
+    return tried
+
+
 def role(butler_id, to):
     """What the chat's own row here says, without a word to anybody else."""
     store.set_session_field(butler_id, "butler", json.dumps({"since": 1.0, "by": "you"}) if to == "butler" else None)
@@ -477,7 +502,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, lock, prompt, over_there, passed_on)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, losing, tries, lock, prompt, over_there, passed_on)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:
