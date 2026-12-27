@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, readOnlyWord, sayTrouble, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, placeOf, readOnlyWord, sayTrouble, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { BUTLER_IDS, createButlerDemo, ELSEWHERE, type ButlerDemoOptions } from "./index.ts";
 
@@ -537,4 +537,16 @@ test("why it can't be done here isn't called missing access unless it is", async
   };
   assert.match(await word("work"), /raise its access on Studio/);
   assert.match(await word("admin", true), /isn't a Butler any more/);
+});
+
+test("a task without a machine of its own runs where its Butler does, which isn't the desktop that passed the board on", async () => {
+  const s = await setup();
+  s.studio.task(3).node_name = "Attic";
+  await s.desk.open();
+  const where = () => [1, 3].map((n) => placeOf(s.now(), s.task(n).node_name, "Studio"));
+  assert.deepEqual(where(), ["Studio", "Attic"]);
+  s.studio.far = "a1".repeat(16);
+  await s.desk.open();
+  assert.equal(s.task(1).node_name, "", "as the desktop sends it");
+  assert.deepEqual(where(), ["the Butler's own machine", "Attic"]);
 });

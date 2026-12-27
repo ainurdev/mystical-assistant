@@ -2,7 +2,7 @@
    is read when it is opened, and again when the connection comes back. */
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { dueLine, historyOf, limitLine, morning, newsOf, originOf, slotLine, startedWord, unenforcedLine, UNSUPPORTED, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
+import { dueLine, historyOf, limitLine, morning, newsOf, originOf, placeOf, slotLine, startedWord, unenforcedLine, UNSUPPORTED, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Choice, dayOf, Field, Hint, modeWord, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
 
@@ -184,7 +184,7 @@ function RecBox({ r }: { r: Rec }) {
           <Buttons>
             <Button label="Dismiss" grow disabled={dead || dirty} onPress={() => void desk.dismissRec(r, true)} />
             <Sure label={dirty ? "Save the note first" : "Start it"} primary disabled={dirty || now.recs.value?.can_start === false} yes="Start the task"
-              ask={[`Start “${r.title}” as a new task on ${r.node_name || name}?`, modeWord(now.mode, r.node_name || name)].filter(Boolean).join(" ")} onYes={() => void desk.startRecs([r])} />
+              ask={[`Start “${r.title}” as a new task on ${placeOf(now, r.node_name, name)}?`, modeWord(now.mode, placeOf(now, r.node_name, name))].filter(Boolean).join(" ")} onYes={() => void desk.startRecs([r])} />
           </Buttons>
         </>
       )}
@@ -227,7 +227,7 @@ export function RetroPart() {
         <View style={{ gap: 8 }}>
           <Label>Look back on</Label>
           <Group radio label="Look back on">{SCOPES.map(([s, label], i) => <PickRow key={s} first={!i} label={label} on={scope === s} onPress={() => setScope(s)} />)}</Group>
-          <Buttons><Sure key={scope} label="Start a Retro" primary ask={`Have the Butler look back now? It works on ${name} and uses that account's limits.`} yes="Start the Retro" onYes={() => void desk.startRetro(scope)} /></Buttons>
+          <Buttons><Sure key={scope} label="Start a Retro" primary ask={`Have the Butler look back now? It works on ${placeOf(now, "", name)} and uses that account's limits.`} yes="Start the Retro" onYes={() => void desk.startRetro(scope)} /></Buttons>
         </View>
       )}
       {!r && !now.access.act && <Hint>There is no Retro.</Hint>}

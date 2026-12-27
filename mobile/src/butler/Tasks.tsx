@@ -1,6 +1,6 @@
 /* The task board and one task. */
 import { Linking, View } from "react-native";
-import { answerThere, cardLine, checksWord, COPY_HERE, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, NO_CHAT_HERE, overlapsOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
+import { answerThere, cardLine, checksWord, COPY_HERE, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, NO_CHAT_HERE, overlapsOf, placeOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
 import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
 import { TaskDesigns } from "../designBoards";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
@@ -36,7 +36,7 @@ export function TaskView({ id }: { id: string }) {
   const chat = chatOf(t.session ?? "");
   const look = lookOf(t), wait = waitOf(t), after = t.after ? now.board?.tasks.find((x) => x.id === t.after) : undefined, clash = overlapsOf(now.overlap.value, t.id);
   const facts: [string, string][] = [
-    ["Project", t.project_name || t.project], ["Runs on", t.node_name || name], ["Branch", t.branch], ["Waits for", after ? `#${after.seq} ${after.title}` : ""], ["Changed", t.updated ? when(t.updated) : ""],
+    ["Project", t.project_name || t.project], ["Runs on", placeOf(now, t.node_name, name).replace(/^the /, "The ")], ["Branch", t.branch], ["Waits for", after ? `#${after.seq} ${after.title}` : ""], ["Changed", t.updated ? when(t.updated) : ""],
   ];
   return (
     <View style={{ gap: 12, paddingTop: 12 }}>
@@ -119,13 +119,13 @@ function PlanStep({ s, first }: { s: Step; first: boolean }) {
 
 function Actions({ t }: { t: Task }) {
   const { desk, now, name } = usePanel();
-  const again = t.state === "failed" || t.state === "cancelled";
+  const where = placeOf(now, t.node_name, name), again = t.state === "failed" || t.state === "cancelled";
   return (
     <View style={{ gap: 8 }}>
       <Buttons>
         {!finished(t) && <Sure label="Mark done" ask={`Mark #${t.seq} done? Tasks that wait for it can start. Its chat isn't stopped.`} yes="Mark it done" onYes={() => void desk.setTask(t, "done")} />}
         {!finished(t) && <Sure label="Cancel task" ask={`Cancel #${t.seq}? Its running turn stops, and tasks that wait for it don't start.`} yes="Cancel the task" onYes={() => void desk.setTask(t, "cancelled")} />}
-        {again && <Sure label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat, in ${t.project_name || t.project} on ${t.node_name || name}.`, modeWord(now.mode, t.node_name || name)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
+        {again && <Sure label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat, in ${t.project_name || t.project} on ${where}.`, modeWord(now.mode, where)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
       </Buttons>
       {!finished(t) && <Hint>{UNSUPPORTED.tell}</Hint>}
     </View>

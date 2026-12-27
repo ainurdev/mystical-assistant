@@ -23,6 +23,12 @@ export function taskChat(s: Pick<DeskSnapshot, "elsewhere" | "access" | "runsOn"
   const from = row?.id === id && chatKind(row) === "ordinary" && !receivedChat(row) && row.origin?.startsWith(COPY) ? row.origin.slice(COPY.length) : "";
   return from && from === s.runsOn && row?.mirror?.node === from ? "copy" : null;
 }
+/**
+ * Where a task runs, or would. `named`: the machine the board gives it. Without one it is the Butler's own
+ * machine, and a board that was passed on says that of a machine this phone has no name for: never of the
+ * desktop that passed it on.
+ */
+export const placeOf = (s: Pick<DeskSnapshot, "elsewhere" | "access">, named: string, desktop: string): string => named || (tasksAway(s) ? "the Butler's own machine" : desktop);
 export const NO_CHAT_HERE = "Its chat is on another machine, and this phone knows of no copy here. Open it there.";
 export const COPY_HERE = "This is a copy of another machine's chat. It is read only here and can be behind.";
 

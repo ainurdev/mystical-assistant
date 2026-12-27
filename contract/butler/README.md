@@ -127,7 +127,8 @@ The mock forgets on a reload, so each of these starts from a fresh one.
     Deny. The line says it isn't known and that the first answer may yet arrive. Read and answer again: the reason is there, the card says
     an earlier answer may still arrive, and "Writes that left this phone" shows one. The same on #2 with an option and own words.
     Then Back and open it again: empty. Again with Home in between, and with Studio set to `work` and back: empty.
-20. **A task's chat elsewhere.** `studio.far = "a1".repeat(16)`, task #3: no "Open its chat", but that it is on another machine. With `rowOf`
+20. **A task's chat elsewhere.** `studio.far = "a1".repeat(16)`, task #3: no "Open its chat", but that it is on another machine, and "Runs on: The Butler's own machine", not Studio.
+    "Run it again" on #6 and "Start a Retro" say the same place. With `rowOf`
     giving `{ id, origin: "mirror:" + ELSEWHERE, mirror: { node: ELSEWHERE, origin: "dashboard" }, device: null, team: null }` for that chat: "Read the copy of its chat". On a fresh mock: "Open its chat", as in 7.
 21. **Lower access.** Studio at `work`, task #1: its request "can't be answered from here", with nothing about access. The board's top still says how to raise it.
 
