@@ -55,7 +55,8 @@ function free(what, must_ = true) {
 }
 const pressFree = (what) => { const at = free(what); adb("shell", "input", "tap", `${at.x}`, `${at.y}`); };
 const on = (what) => screen().some((e) => what.test(e.says) || what.test(e.text));
-const RUN = /\/local\/run$/, ANSWER = /\/respond$/;
+/** A message that left: a new chat's first one by run, any other by send, which names where the chat runs. */
+const RUN = /\/local\/(run|send)$/, ANSWER = /\/respond$/;
 
 function home() {
   for (let i = 0; i < 8; i++) {
@@ -293,7 +294,7 @@ async function onlyNow(name, title, id, cwd) {
   say("count the jars"); pause(9000); shot(`${name}-idle`);
   let runs = (await since(n, RUN)).filter((r) => r.status === 200);
   if (runs.length !== 1 || await cellarRuns(m)) bad.push(`idle: ${runs.length} on Pantry, ${await cellarRuns(m)} on Cellar`);
-  if (cwd && runs[0]?.body.cwd !== cwd) bad.push(`idle: sent for ${runs[0]?.body.cwd}, not ${cwd}`);
+  if (cwd && /run$/.test(runs[0]?.path ?? "") && runs[0].body.cwd !== cwd) bad.push(`idle: sent for ${runs[0]?.body.cwd}, not ${cwd}`);
   const said = (await desk(`/local/sessions/${id}`)).events.filter((e) => e.type === "text").at(-1)?.text ?? "";
   if (!new RegExp(`in ${cwd ? "top" : "pantry"}\\. Counted on Pantry\\.`).test(said)) bad.push(`idle: it ran elsewhere: ${said}`);
   console.log(`     ${name}, idle: ${said}`);
@@ -1039,6 +1040,7 @@ const cases = {
     climb(/^Formatted$/); tap(/^Formatted$/); pause(800); see(/^Original$/);
     await shut(); if (on(/^Formatted$/)) { tap(/^Formatted$/); pause(800); see(/^Original$/); } else console.log("     reopened, it is formatted again by itself");
     if (!on(/^Original$/)) { tap(card); pause(1200); }
+    { const open = screen().filter((e) => e.taps && (card.test(e.says) || /^(Original|Formatted)$/.test(e.says))).map((e) => `${e.says.slice(0, 20)}@${e.box[1]}`); console.log(`     before its chat: ${open.join(", ") || "neither its title nor its switch is in view"}`); }
     reach(/^Open its chat$|^Open the chat$/); tap(/^Open its chat$|^Open the chat$/); see(/^Task #1, back to its Butler$/); shot("basket-its-chat");
     // The line above the chat leads back to the Butler. Android's own Back opens the sidebar, as from every chat.
     tap(/^Task #1, back to its Butler$/); pause(2500); if (!on(card)) for (let i = 0; i < 10 && !on(card); i++) { up(); pause(500); } see(card);
@@ -1060,7 +1062,8 @@ const cases = {
       const all = screen(), ime = /mInputShown=true/.test(adb("shell", "dumpsys", "input_method").toString()) ? Number(adb("shell", "dumpsys", "window", "InputMethod").toString().match(/mGivenContentInsets=\[\d+,(\d+)\]/)?.[1] || Infinity) : Infinity;
       const card = all.find((e) => /^(Question|Permission|Asked in the answer)/.test(e.says) && e.box[1] > 300)?.box[1] ?? Infinity, top = all.find((e) => /tasks? open|^No open tasks/.test(e.says))?.box[3] ?? 215, end = Math.min(card, ime, all.find((e) => /^Message to Pantry$/.test(e.says))?.box[1] ?? Infinity);
       const at = all.filter((e) => re.test(e.says)).map((e) => e.box), ok = at.some((b) => b[1] >= top && b[3] <= end && b[3] - b[1] >= 40);
-      return { ok, words: `${ok ? "readable" : "NOT readable"} ${JSON.stringify(at)}, free from ${top} to ${end}` };
+      const list = all.find((e) => /transcript$/.test(e.id))?.box;
+      return { ok, words: `${ok ? "readable" : "NOT readable"} ${JSON.stringify(at)}, free ${top} to ${end}, card ${card}, keyboard ${ime}, list ${list?.[1]}-${list?.[3]}` };
     };
     const keyboard = () => /mInputShown=true/.test(adb("shell", "dumpsys", "input_method").toString());
     const bad = [];
@@ -1069,11 +1072,13 @@ const cases = {
       const end = !on(/^Go to the newest message$/), n = await count();
       tap(/^Message to Pantry$/); type(words); const up0 = keyboard();
       tap(/^(Send to|Add to the work on) Pantry$/);
-      pause(9000);
+      // Where the sent words stand against the list's own edges, as the answer comes and the card takes its room.
+      const from = Date.now(), trail = [];
+      while (Date.now() - from < 9000) { const all = screen(), list = all.find((e) => /transcript$/.test(e.id))?.box, mine = all.find((e) => e.says === words)?.box; trail.push(`${((Date.now() - from) / 1000).toFixed(1)}s ${mine ? `${mine[1]}-${mine[3]}` : "not there"} of ${list?.[1]}-${list?.[3]}${all.some((e) => /^Go to the newest/.test(e.says)) ? " button" : ""}`); }
       shot(`sent-${name}`);
       const own = seen(new RegExp(`^${words}$`)), back1 = seen(what), sent = (await since(n, RUN)).length;
       console.log(`     ${name}: at the end before: ${end}; keyboard at Send: ${up0}, after: ${keyboard()}; no swipe before Send; message in view: ${own}, what came back: ${back1}; newest button: ${on(/^Go to the newest message$/)}; sent ${sent}`);
-      const mine = readable(new RegExp(`^${words}$`)); console.log(`     ${name}: the sent words ${mine.words}`); if (end && !mine.ok) bad.push(`${name}: the sent words can't be read`);
+      const mine = readable(new RegExp(`^${words}$`)); console.log(`     ${name}: the sent words ${mine.words}`); if (end && !mine.ok) bad.push(`${name}: the sent words can't be read: ${trail.join("; ")}`);
       tap(/^Message to Pantry$/); pause(1500); console.log(`     ${name}, with the keyboard open: the sent words ${readable(new RegExp(`^${words}$`)).words}`); shot(`sent-${name}-keyboard`); hideKeyboard(); pause(800);
       if (sent !== 1) bad.push(`${name}: ${sent} messages left`);
       if (end && !(own && back1)) bad.push(`${name}: below the screen`);
@@ -1356,6 +1361,55 @@ const cases = {
     adb("shell", "am", "start", "-n", "com.ainurdev.mystical/.MainActivity");
     answer([/^The tall one/], /You answered: .*The tall one/);
   },
+  /** A chat in a worktree: the line over the message box names it, and the message carries that very place and runs there, once. */
+  async place() {
+    const tree = await desk("/local/git/worktree", { project: "/pantry", branch: "wt/place", create: true, parent: "main" });
+    const { session } = await desk("/local/sessions", { project: "/pantry", title: "Placed errand", cwd: tree.path });
+    await desk("/local/run", { session_id: session.id, project: "/pantry", cwd: tree.path, prompt: "count the jars at the desk" }); pause(5000);
+    openRecent("Placed errand"); see(/^Message to Pantry$/);
+    const line = see(/^Runs on /).says; shot("place-line");
+    must(/^Runs on Pantry, /.test(line) && line.includes("on wt/place"), `the line says: ${line}`);
+    const n = await count(), m = await cellarCount();
+    say("count the jars from here"); pause(9000); shot("place-sent");
+    const sent = await since(n, RUN), [one] = sent, turns = (await desk(`/local/sessions/${session.id}`)).events.filter((e) => e.type === "text"), folder = tree.path.split("/").at(-1);
+    must(sent.length === 1 && one.status === 200 && /\/send$/.test(one.path) && one.body.session_id === session.id && one.body.target?.v === 1, `left: ${JSON.stringify(sent.map((x) => [x.path, x.status, Object.keys(x.body), x.said]))}`);
+    must(!(await cellarRuns(m)), "it reached Cellar");
+    must(turns.at(-1)?.text.includes(`in ${folder}. Counted on Pantry`), `it ran elsewhere: ${turns.at(-1)?.text}`);
+    console.log(`     ${line} -> ${turns.at(-1).text}`);
+  },
+  /** A task's own buttons name the attempt that was read. One waits for you and is cancelled. Another ended, and is woken at the desktop between the first tap and the second: the second does nothing. */
+  async attempts() {
+    const id = await another("Attempt Butler"), ACT = /\/butler\/(attempt|task)$/, of = async (title) => (await board(id)).tasks.find((t) => t.title === title);
+    const page = (title) => { if (!screen().some((e) => e.taps && new RegExp(`^#\\d+ ${title}`).test(e.says))) { home(); openPinned("Attempt Butler"); pause(1500); tap(/tasks? open|^No open tasks/); } const row = new RegExp(`^#\\d+ ${title}`); reach(row); tap(row); pause(1200); };
+    const asked = await asks(id, "Pick and drop"); must(asked.attempt, "this desktop names no attempt");
+    let n = await count();
+    page("Pick and drop"); reach(/^Cancel task$/); shot("attempt-waits");
+    must(on(/^Read and answer$/) || on(/needs? you/), "the task doesn't say that it waits");
+    pressFree(/^Cancel task$/); pause(1500); tap(/^Cancel the task$/); pause(5000); shot("attempt-cancelled");
+    let sent = await since(n, ACT);
+    must(sent.length === 1 && /attempt$/.test(sent[0].path) && sent[0].status === 200 && sent[0].body.attempt === asked.attempt && sent[0].body.task === asked.id && sent[0].body.state === "cancelled", `Cancel sent ${JSON.stringify(sent.map((x) => [x.path, x.body, x.status, x.said]))}`);
+    must((await of("Pick and drop")).state === "cancelled", "the desktop didn't cancel it");
+    await desk("/local/butler/add", { session_id: id, tasks: [{ title: "Label the lids", brief: "count the lids", project: "/pantry" }] });
+    await until("the end of Label the lids", (b) => b.tasks.find((t) => t.title === "Label the lids" && ["stopped", "done"].includes(t.live)), id);
+    await desk("/local/butler/task", { session_id: id, task: (await of("Label the lids")).id, state: "failed" });
+    const was = await of("Label the lids"); pause(6000);
+    page("Label the lids"); reach(/^Run it again$/); pressFree(/^Run it again$/); pause(1500); shot("attempt-asks-again");
+    const yes = free(/^Run it again$/); n = await count();
+    await desk("/local/butler/tell", { session_id: id, task: was.id, text: "count the lids once more, longrun" });
+    adb("shell", "input", "tap", `${yes.x}`, `${yes.y}`);
+    pause(6000); shot("attempt-stale");
+    const now = await of("Label the lids"), words = says().filter((x) => /set to work again|isn't what you saw|started again|new attempt/.test(x)); sent = await since(n, ACT);
+    console.log(`     woken: ${was.state} ${now.state}, ${now.attempt.startsWith(`${was.attempt}.`) ? "its name goes on after a dot" : "another name"}, same chat ${now.session === was.session}; left ${JSON.stringify(sent.map((x) => [x.body.state, x.status]))}; it says: ${words.join(" / ") || "nothing, the question closed by itself"}`);
+    must(now.attempt !== was.attempt && now.session === was.session && now.state === "running", "it wasn't woken, so this proves nothing");
+    must(!sent.some((x) => x.status === 200) && sent.length <= 1, "a tap for how it stood before changed it");
+    must(!words.some((x) => /started again|new attempt/.test(x)), `words of a restart: ${words}`);
+    // A fresh one, for how it stands now.
+    if (!on(/^Mark done$/)) page("Label the lids"); n = await count();
+    reach(/^Mark done$/); pressFree(/^Mark done$/); pause(1500); tap(/^Mark it done$/); pause(5000); shot("attempt-fresh");
+    sent = await since(n, ACT);
+    must(sent.length === 1 && sent[0].status === 200 && sent[0].body.attempt === now.attempt, `the fresh one sent ${JSON.stringify(sent.map((x) => [x.body, x.status, x.said]))}`);
+    must((await of("Label the lids")).state === "done", "the desktop didn't mark it done");
+  },
   /** A second desktop, with a code made for it on the first, which manages it. The phone goes to it directly. Last: two desktops from here on. */
   async second() {
     const { remotes } = await desk("/local/nodes"), cellar = remotes.find((r) => r.name === "Cellar");
@@ -1411,15 +1465,17 @@ let tries = 1;
 for (; port() !== "open" && tries < 30; tries++) pause(2000);
 console.log(`the desktop's port is ${port()} from the emulator, at try ${tries}`);
 adb("shell", "am", "start", "-W", "-n", "com.ainurdev.mystical/.MainActivity");
-const wanted = process.argv.slice(3), failed = [];
+const wanted = process.argv.slice(3), failed = [], passed = [], late = [];
 await deskButler();
 try { await pair(); console.log("ok pairs over the native link"); }
 catch (e) { shot("pairing-failed"); console.log(`FAIL pairing: ${e.message}\n     on screen: ${says().join(" | ").slice(-1500)}\n     port ${port()}; last connections: ${JSON.stringify(await get("/knocks"))}`); process.exit(1); }
 for (const [name, run] of Object.entries(cases)) {
   if (wanted.length && !wanted.includes(name)) continue;
+  // Whoever ends all this at the limit loses every result. One that may not be done by then isn't begun, and is named.
+  if (performance.now() > (Number(process.env.PAIRED_LIMIT ?? 1380) - 270) * 1000) { late.push(name); continue; }
   const before = await count();
-  try { home(); await room(); await run(); await reachable(`after ${name}`); console.log(`ok ${name}`); } catch (e) {
-    failed.push(name);
+  try { home(); await room(); await run(); await reachable(`after ${name}`); passed.push(name); console.log(`ok ${name}`); } catch (e) {
+    failed.push(`${name}: ${e.message.slice(0, 700)}${/^(not |never )/.test(e.message) ? ` · there: ${screen().filter((x) => x.taps && x.says && !/^(Pin this|Explain or)/.test(x.says)).map((x) => `${x.says.slice(0, 26)}@${x.box[1]}-${x.box[3]}`).slice(-14).join(" | ").slice(0, 520)}` : ""}`);
     shot(`${name}-failed`); await reachable(name).catch(() => {});
     console.log(`FAIL ${name}: ${e.message}\n     on screen: ${says().join(" | ").slice(0, 900)}`);
     if (on(/^Can't reach|not answering|offline/)) {
@@ -1432,4 +1488,5 @@ for (const [name, run] of Object.entries(cases)) {
   }
 }
 console.log(`files the emulator has open at the end: ${(() => { try { return execFileSync("bash", ["-c", "p=$(pgrep -o ^qemu); echo $(ls /proc/$p/fd | wc -l) of $(awk '/Max open files/{print $4}' /proc/$p/limits)"]).toString().trim(); } catch { return "not known"; } })()}`);
-if (failed.length) { console.log(`${failed.length} failed: ${failed.join(", ")}`); process.exit(1); }
+console.log(`passed: ${passed.join(", ") || "none"}${late.length ? `; no time left for: ${late.join(", ")}` : ""}`);
+if (failed.length) { console.log(`${failed.length} failed:\n${failed.join("\n")}`); process.exit(1); }
