@@ -10,6 +10,7 @@ child runs against a fresh state dir and never the live one.
 import json
 import logging
 import os
+import queue
 import sys
 import threading
 import time
@@ -98,6 +99,16 @@ dash.Handler._stream = _slow_stream
 mini.Handler._serve_static = _mini_boom
 
 
+TIMED = queue.Queue()      # each request's path, once the bridge has taken its time
+_bridge_call = reports.bridge_call
+
+
+def _timed_call(method, path, status, secs):
+    TIMED.put(path)
+    _bridge_call(method, path, status, secs)
+
+
+reports.bridge_call = _timed_call
 ERRORS = []
 
 
@@ -147,8 +158,11 @@ for step in case["steps"]:
     elif step == "mini":
         out["mini"] = _get(mport, "/boom/abc123def")[0]
     elif step.startswith("GET "):   # "GET /local/x?sleep=0.7": its code and time
-        code, _, took = _get(dport, step[4:])
-        out.setdefault("calls", []).append([code, took])
+        t = time.monotonic()
+        code = _get(dport, step[4:])[0]
+        while TIMED.get(timeout=30) != step[4:]:    # the bridge reads its clock after the answer: this time covers it
+            pass
+        out.setdefault("calls", []).append([code, time.monotonic() - t])
     elif step == "blank":        # a line that is not a request at all
         import socket
         with socket.create_connection(("127.0.0.1", dport), timeout=5) as sock:
