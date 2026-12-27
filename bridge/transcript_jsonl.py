@@ -25,6 +25,8 @@ import re
 import threading
 from datetime import datetime
 
+from bridge import qshort
+
 PROJECTS_DIR = os.path.expanduser("~/.claude/projects")
 
 # Parse memoization. Both HTTP servers poll a native transcript every ~1.5s while
@@ -598,7 +600,7 @@ def _parse_full(path: str, sidechain: bool = False) -> dict:
                     elif bt == "tool_use":
                         name = b.get("name", "tool")
                         if name == "AskUserQuestion":
-                            qs = (b.get("input") or {}).get("questions") or []
+                            qs = qshort.lift((b.get("input") or {}).get("questions") or [])
                             rid = b.get("id") or f"aq{state['seq']}"
                             aq[rid] = qs
                             emit({"type": "question", "request_id": rid, "questions": qs})

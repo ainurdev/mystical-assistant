@@ -27,7 +27,7 @@ import re
 import threading
 import uuid
 
-from bridge import askcmd, cmdexplain, config, store, telegram, tgtopics
+from bridge import askcmd, cmdexplain, config, qshort, store, telegram, tgtopics
 
 # shortcut: an unanswered ask, and every ping's message, stay until a restart (a few a day); prune if that grows.
 _asks: "dict[str, dict]" = {}          # token -> {chat, sid, job, rid, kind, options, header, html}
@@ -60,7 +60,7 @@ def message(title: str, entry: dict, token: str, panel: "dict | None") -> "tuple
         lead = (f"❓ <b>{_esc(title)}</b> asks" if simple
                 else f"❓ <b>{_esc(title)}</b> has {len(qs)} questions" if len(qs) > 1
                 else f"❓ <b>{_esc(title)}</b> asks (pick one or more)")
-        lines = [lead, _esc(q.get("question") or "")]
+        lines = [lead, _esc(qshort.plain(q))]
         if simple:
             lines += ["", "<i>Or reply to this message in your own words.</i>"]
         rows = [[{"text": o[:60], "callback_data": f"ta:{token}:{i}"}

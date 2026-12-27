@@ -25,7 +25,7 @@ Stdlib only. Best-effort: a failure here drops a fragment, never a turn.
 import json
 import sys
 
-from bridge import store
+from bridge import qshort, store
 
 ASK = (
     "You are working through Mystical with a human who is often on a phone. Lead "
@@ -110,7 +110,7 @@ RIVENDELL = (
 
 def _fragments(session: dict, cwd: "str | None", tools: set, graph: str, rivendell: bool,
                extra: "tuple[str, ...]") -> list:
-    rows = [(ASK, "ask_user"), (RUN, "run_project"), (SHOW, "show_image"), 
+    rows = [(ASK, "ask_user"), (qshort.NOTE, "ask_user"), (RUN, "run_project"), (SHOW, "show_image"), 
             (BUTLER_FOUND, "butler_recommend") if "butler_recommend" in tools else (SPIN_OFF, "spin_off"), (TIDY, None), *((e, None) for e in extra),
             (RIVENDELL if rivendell else "", "list_rivendell_tasks"), (HELPERS, "delegate")]
     out = [text for text, need in rows if text and (need is None or need in tools)]
