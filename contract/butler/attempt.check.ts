@@ -5,24 +5,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { UNSUPPORTED } from "../../shared/butler/index.ts";
-import type { DesktopSpec, MockChat } from "../mock/desktop.ts";
-import { IDS } from "../mock/index.ts";
-import { createAppHarness, twinWorld } from "../navigation/app.ts";
-import { addAttempts } from "./attempts.ts";
-import { withButlers } from "./index.ts";
+import { openBoard } from "./screens.ts";
 
-const S = IDS.studio;
 async function setup(t: TestContext, task: RegExp, older = false) {
-  const world = twinWorld(), chats = (id: string) => world.desktop(id)["chats"] as Map<string, MockChat>;
-  world.desktop(S).experimental = true;
-  const specs = [S, IDS.laptop].map((id) => ({ id, chats: [] as MockChat[] })), live = withButlers(specs as unknown as DesktopSpec[]);
-  for (const d of specs) for (const c of d.chats) chats(d.id).set(c.chat.id, c);
-  const { studio } = live(world), attempts = older ? null : addAttempts(world, S), x = createAppHarness(world); t.after(() => x.end());
-  const calm = async (ms = 60) => { await new Promise<void>((ok) => { setTimeout(ok, ms); }); await x.settle(); };
-  await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(/Harbor release/), "the lists");
-  await x.tap(/Harbor release/); await x.until(() => x.has("About this chat"), "the chat"); await calm(); await x.tap("About this chat"); await x.until(() => x.has("Butler"), "the tabs"); await x.tap("Butler");
+  const x = await openBoard(t, older);
   await x.until(() => x.has(task), "the board"); await x.tap(task); await x.until(() => x.sees("Details"), "the task");
-  return { ...x, studio, attempts: attempts!, calm, acts: () => world.traffic.filter((r) => /butler\/(attempt|task)$/.test(r.path)).map((r) => [r.path.replace("/node/api/", ""), (r.body as { attempt?: string }).attempt]) };
+  return { ...x, acts: () => x.world.traffic.filter((r) => /butler\/(attempt|task)$/.test(r.path)).map((r) => [r.path.replace("/node/api/", ""), (r.body as { attempt?: string }).attempt]) };
 }
 
 test("a question goes when the task is run again, however alike the next attempt looks, and its old button does nothing", async (t) => {

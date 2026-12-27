@@ -162,6 +162,7 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 34. **How far a Retro's message got.** `studio.delivery = { state: "waiting", why: "" }`, send as in 22: "waiting to go to the Butler", on top and in the
     notice. Then `state` as `"starting"`, `"delivered"`, `"unsure"`, or `"failed"` with a `why`: both follow within 4 s, and at once on coming
     back to the app. Still one `butler/retro/send`. `studio.delivery = undefined`: "submitted", and that it isn't said. The words must wrap at large text.
+    After a lost answer, as in 25, both follow in the same way, under "No answer came back".
 35. **A task run again under an open question.** `const attempts = addAttempts(world, IDS.studio)` where the pretend desktops are made. Open #4, tap
     Cancel task, then `attempts.again(studio.task(4).id)`: within about 4 seconds the question closes by itself and nothing was sent. Cancel it anew:
     "#4 cancelled." Without `addAttempts`: none of the three buttons, and a note to use the desktop.

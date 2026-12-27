@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
   "include": ["../../shared/butler", "../../shared/node", "."],
-  "exclude": ["*.check.ts"]
+  "exclude": ["*.check.ts", "screens.ts"]
 }

@@ -830,6 +830,27 @@ test("Retro, delivery: one that fails, or is lost, long after its receipt is sai
   }
 });
 
+test("Retro, delivery: after a lost answer the notice goes on with the Retro, by the desktop's own reads alone", async () => {
+  for (const ends of ["handed", "fails"]) {
+    const s = await queued();
+    s.p.losing((r) => r.path.endsWith("retro/send"));
+    assert.equal(await s.d.sendRetro(s.seen()), false);
+    if (!("delivery" in s.seen().retro!)) continue;
+    const agree = (word: string) => { const w = submittedWords(s.seen())!; assert.equal(w.word, word); assert.ok(said(s.d).includes(w.text), said(s.d)); assert.match(said(s.d), /^No answer came back.*sending Retro 1\. It shows as submitted now/); };
+    agree("waiting to go to the Butler");
+    if (ends === "fails") await at("moved", { ...s.on, how: "branch" });
+    await at("over", s.on);
+    if (ends === "handed") {
+      await s.turns(2); await s.again(); agree("on its way to the Butler");
+      await at("handed", s.on); await s.again(); agree("handed to the Butler");
+    } else { await s.again(); agree("saved, but not sent"); assert.match(said(s.d), /on another branch now/); }
+    assert.deepEqual([s.sends(), (await s.turns()).length, await s.decided()], [1, ends === "handed" ? 2 : 1, ["v2"]]);
+    await at("level", { to: null }); await s.again();
+    assert.deepEqual([s.seen(), said(s.d)], [undefined, "No answer came back. It isn't known whether this arrived: sending Retro 1."]);
+    await at("level", { to: "admin" });
+  }
+});
+
 test("Retro, delivery: a place that can't be made sure of refuses it with every draft kept, and once it can it goes", async () => {
   const s = await queued(), name = nameOf(s.seen()), items = JSON.stringify(s.seen().items);
   await at("moved", { ...s.on, how: "gone" });

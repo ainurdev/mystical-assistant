@@ -242,6 +242,11 @@ export function noWords(code: RetroNo, v: RetroView, items: readonly string[], d
 /** A refusal after which it isn't known what went out. */
 export const isUnsure = (code: RetroNo): boolean => code === "unknown" || code === "sending" || code === "unfinished";
 
+/** `v` as it was sent, when no receipt came: how far a message got doesn't say whether its pictures are in it. */
+export function picturesUnsaid(v: RetroView): string {
+  const all = allPictures(v);
+  return all ? `Whether ${all === 1 ? "the picture" : `all ${all} pictures`} in it went along isn't said.` : "";
+}
 /** How it stands after a try that wasn't confirmed. A state alone doesn't say whose answers went. */
 export function fateWords(was: RetroName, v: RetroView, unsure: boolean): string {
   const r = v.retro;

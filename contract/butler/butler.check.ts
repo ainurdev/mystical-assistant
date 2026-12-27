@@ -791,6 +791,130 @@ test("Retro, delivery: refused for its place keeps every draft, and an over Retr
   assert.equal(as("submitted", { ...v.items[2]!, state: "answered" }), "Answered in this Retro. Its task shows what came of that");
 });
 
+/** A desk whose polls are the test's own steps. `hold`: the next answer to such a read is kept until `go` is called. */
+async function stepped(s: Awaited<ReturnType<typeof reviewed>>) {
+  let tick = () => {}, held: { path: RegExp; got?: () => void } | null = null;
+  const plain = s.world.link.request.bind(s.world.link), pause = () => new Promise((done) => setTimeout(done, 10));
+  s.world.link.request = async (r) => { const got = await plain(r), h = held; if (h && !h.got && r.method === "GET" && h.path.test(r.path)) await new Promise<void>((done) => { h.got = done; }); return got; };
+  const desk = createButlerDesk({ desktop: s.desktop, butler: s.butler, deviceId: DEVICE, clock: { now: s.clock.now, sleep: () => new Promise<void>((done) => { tick = done; }) }, chatId: BUTLER_IDS.butler });
+  await desk.open(); await desk.load("retro");
+  const stop = desk.watch(4000), now = () => desk.getSnapshot(), retro = () => now().retro.value!;
+  return { desk, now, retro, stop, pause, id: retro().retro!.id, set: (state: string, why = "") => { s.studio.delivery = { state, why }; },
+    step: async () => { s.clock.step(4000); tick(); await pause(); },
+    hold(path: RegExp) { const h: { path: RegExp; got?: () => void } = { path }; held = h; return () => { held = null; h.got!(); }; },
+    /** The words under the Retro's name are the ones in the notice. */
+    agree(word: string) { const w = submittedWords(retro())!; assert.equal(w.word, word); assert.ok(said(desk).includes(w.text), said(desk)); assert.match(said(desk), /^No answer came back. It isn't known whether this arrived: sending Retro 3\. /); assert.equal(now().notice!.tone, "warn"); },
+    lose: async (what: "reply" | "request" = "reply") => { s.world.lose(what, to("butler/retro/send")); assert.equal(await desk.sendRetro(retro()), false); } };
+}
+
+test("Retro, lost: the notice goes on with the Retro, to handed over or a late failure, and an older read that comes late moves neither", async () => {
+  for (const [state, why, word] of [["delivered", "", "handed to the Butler"], ["failed", "Not sent: another folder now.", "saved, but not sent"], ["unsure", "", "saved, not known to have arrived"]] as const) {
+    const s = await reviewed(), k = await stepped(s);
+    k.set("starting");
+    await k.lose(); k.agree("on its way to the Butler");
+    const go = k.hold(/butler\/retro\?/), late = k.desk.load("retro");
+    await k.pause();
+    k.set(state, why); await k.step(); k.agree(word);
+    go(); await late; k.agree(word); assert.doesNotMatch(said(k.desk), /has started/);
+    // Sent anew at the desktop after it failed: still the same Retro, and still followed.
+    if (state === "failed") { k.set("waiting"); await k.step(); k.agree("waiting to go to the Butler"); }
+    assert.equal(s.ends().length, 1); k.stop();
+  }
+});
+
+test("Retro, lost: a newer read that is there before the board is, counts for both", async () => {
+  const s = await reviewed(), k = await stepped(s);
+  k.set("starting");
+  s.world.lose("reply", to("butler/retro/send"));
+  const plain = s.world.link.request.bind(s.world.link);
+  let go = () => {};
+  s.world.link.request = async (r) => { if (r.path.endsWith("retro/send")) go = k.hold(/butler\?/); return plain(r); };
+  const tap = k.desk.sendRetro(k.retro());
+  await k.pause(); await k.pause(); assert.equal(s.ends().length, 1); assert.equal(submittedWords(k.retro())!.word, "on its way to the Butler");
+  k.set("delivered"); await k.desk.load("retro");
+  go(); assert.equal(await tap, false);
+  k.agree("handed to the Butler"); assert.equal(s.ends().length, 1); k.stop();
+});
+
+test("Retro, lost: a next Retro on the page says nothing of it, and what isn't said any more isn't kept", async () => {
+  const s = await reviewed(), k = await stepped(s);
+  k.set("starting"); await k.lose();
+  await s.butler.startRetro(BUTLER_IDS.butler, "open"); await k.desk.load("retro");
+  assert.notEqual(k.retro().retro!.id, k.id); assert.match(said(k.desk), /sending Retro 3.*has started/);
+  k.set("delivered"); await k.step();
+  assert.notEqual(k.retro().retro!.id, k.id); assert.match(said(k.desk), /sending Retro 3.*was handed to the Butler/);
+  k.stop();
+  const o = await reviewed(), j = await stepped(o);
+  j.set("starting"); await j.lose();
+  o.studio.delivery = undefined; await j.step(); j.agree("submitted"); assert.match(said(j.desk), /isn't said/);
+  j.desk.dismissNotice(); j.set("delivered"); await j.step();
+  assert.equal(j.now().notice, null, "closed by the person"); j.stop();
+});
+
+test("Retro, lost: still open, it is followed once it shows as submitted, and one that couldn't be read is once it can", async () => {
+  const s = await reviewed(), k = await stepped(s), name = nameOf(k.retro())!;
+  await k.lose("request");
+  assert.match(said(k.desk), /still open, as you read it. The first try may yet arrive/);
+  k.set("starting"); assert.ok((await s.butler.sendRetro(BUTLER_IDS.butler, name)).ok, "the first try, late");
+  await k.desk.load("retro"); k.agree("on its way to the Butler"); assert.doesNotMatch(said(k.desk), /still open/);
+  k.set("delivered"); await k.step(); k.agree("handed to the Butler"); k.stop();
+
+  const o = await reviewed(), j = await stepped(o), plain = o.world.link.request.bind(o.world.link);
+  let shut = false;
+  o.world.link.request = async (r) => { if (r.path.endsWith("retro/send")) shut = true; return shut && r.path.includes("butler/retro?") ? { status: 500, body: { error: "x" } } : plain(r); };
+  j.set("starting"); await j.lose();
+  assert.match(said(j.desk), /How it stands couldn't be read now\.$/);
+  shut = false; j.set("delivered"); await j.step(); j.agree("handed to the Butler"); assert.doesNotMatch(said(j.desk), /couldn't be read/);
+  assert.equal(o.ends().length, 1); j.stop();
+});
+
+test("Retro, lost: a lower role is told as much on both, and with the access all that was read goes, but not that it isn't known", async () => {
+  const s = await reviewed(), k = await stepped(s);
+  k.set("failed", "Not sent: the folder harbor-secret is gone."); await k.lose(); k.agree("saved, but not sent"); assert.match(said(k.desk), /harbor-secret/);
+  s.world.desktop(IDS.studio).setLevel("work"); await k.step();
+  k.agree("submitted"); assert.doesNotMatch(JSON.stringify(k.now()), /harbor-secret/);
+  s.world.desktop(IDS.studio).setLevel("admin"); k.set("failed", "Not sent: the folder harbor-secret is gone."); await k.desk.load("retro"); k.agree("saved, but not sent");
+  s.world.desktop(IDS.studio).setLevel("run"); await k.step();
+  assert.deepEqual([k.now().retro.value, said(k.desk)], [undefined, "No answer came back. It isn't known whether this arrived: sending Retro 3."]);
+  assert.equal(s.ends().length, 1); k.stop();
+  // It goes while the phone looks how the Retro stands, whose own read still came through.
+  for (const lost of [true, false]) {
+    const o = await reviewed(), j = await stepped(o), plain = o.world.link.request.bind(o.world.link);
+    let sent = 0;
+    j.set("failed", "Not sent: the folder harbor-secret is gone.");
+    o.world.link.request = async (r) => { if (r.path.endsWith("retro/send")) { sent++; const got = await plain(r); return lost ? { status: 500, body: { error: "x" } } : got; } if (sent && r.path.includes("butler?")) { await j.pause(); return { status: 404, body: { error: "not found" } }; } return plain(r); };
+    assert.equal(await j.desk.sendRetro(j.retro()), false);
+    assert.deepEqual([j.now().retro.value, j.now().notice!.tone, sent], [undefined, "warn", 1]);
+    assert.match(said(j.desk), lost ? /^No answer came back.*How it stands couldn't be read now\.$/ : /took it: sending Retro 3. This phone can't read/); assert.doesNotMatch(JSON.stringify(j.now()), /harbor-secret/); j.stop();
+  }
+});
+
+test("Retro, lost: pictures it may have left out are still said, and so is what a receipt missed, however far the message got", async () => {
+  const s = await reviewed();
+  s.studio.seed.retro.items[1]!.images = ["/invented/1-a.png", "/invented/1-b.png"];
+  const k = await stepped(s), left = /Whether all 2 pictures in it went along isn't said\./;
+  k.set("starting"); await k.lose(); k.agree("on its way to the Butler"); assert.match(said(k.desk), left);
+  k.set("delivered"); await k.step(); k.agree("handed to the Butler"); assert.match(said(k.desk), left); k.stop();
+
+  const o = await reviewed(), j = await stepped(o), plain = o.world.link.request.bind(o.world.link), ask = j.retro().items[2]!;
+  o.world.link.request = async (r) => { const got = await plain(r); return r.path.endsWith("retro/send") ? { ...got, body: { ...(got.body as object), missed: [ask.id], unsure: [ask.id], outcome: "incomplete" } } : got; };
+  j.set("starting"); assert.equal(await j.desk.sendRetro(j.retro()), false);
+  const maybe = /may have arrived, or not: “Task #1 waits for your OK”/;
+  assert.match(said(j.desk), /has started/); assert.match(said(j.desk), maybe);
+  j.set("delivered"); await j.step();
+  assert.match(said(j.desk), /was handed to the Butler/); assert.match(said(j.desk), maybe); assert.equal(j.now().notice!.tone, "warn"); assert.doesNotMatch(said(j.desk), /has started/); j.stop();
+});
+
+test("Retro, lost: one refused because it had gone from elsewhere is followed too", async () => {
+  const s = await reviewed(), k = await stepped(s), name = nameOf(k.retro())!, plain = s.world.link.request.bind(s.world.link);
+  k.set("starting");
+  s.world.link.request = async (r) => { if (r.path.endsWith("retro/send")) { await plain({ ...r, body: { session_id: BUTLER_IDS.butler, ...name } }); return { status: 409, body: { error: "already submitted", code: "submitted" } }; } return plain(r); };
+  assert.equal(await k.desk.sendRetro(k.retro()), false);
+  assert.match(said(k.desk), /had been submitted already, with other answers.*has started/);
+  k.set("delivered"); await k.step();
+  assert.match(said(k.desk), /had been submitted already, with other answers.*was handed to the Butler/); assert.doesNotMatch(said(k.desk), /has started/); k.stop();
+});
+
 const acts = (s: Awaited<ReturnType<typeof setup>>) => s.posts().filter((r) => /butler\/(attempt|task)$/.test(r.path)).map((r) => [r.path.replace("/node/api/", ""), r.body]);
 
 test("Attempt: a tap names the one that was on screen, and one started since is left alone however alike it looks", async () => {
