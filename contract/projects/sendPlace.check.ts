@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test, type TestContext } from "node:test";
@@ -390,6 +390,8 @@ test("P19 changed while an offered review or design feedback is on its way: it r
 });
 
 test("P20 a flow's start still goes by run, which no place holds: this is that gap, as it is", held, async (t) => {
+  // Newer desktops ask again whether the phone is still let in before `run` starts. The place is still nobody's to hold.
+  const asks = readFileSync(`${NEW}/bridge/dashboard/server.py`, "utf8").includes("def _via_run_refusal(");
   const seen: string[] = [];
   for (const change of ["sent out", "moved", "branch", "worktree gone", "phone removed"]) {
     const d = await desk(t), chat = await d.tell("chat", { at: "tidy" }); await d.tell("offer", { chat }); const { flows } = await d.work();
@@ -397,7 +399,7 @@ test("P20 a flow's start still goes by run, which no place holds: this is that g
     await d.change(change, { chat, when: "waiting" }); const got = await flows.commit(plan, { confirmed: true }) as Got, ran = await d.ran();
     seen.push(`${change}: ${got.ok ? "ok" : got.problem.kind}, ${d.ways()[0]}, ${ran[0]?.cwd}@${ran[0]?.branch}`);
   }
-  assert.equal(seen.join("\n"), ["sent out: ok, run, far@main", "moved: ok, run, other@main", "branch: ok, run, .worktrees/shop/tidy@another", "worktree gone: ok, run, shop@main", "phone removed: ok, run, .worktrees/shop/tidy@wt/tidy"].join("\n"));
+  assert.equal(seen.join("\n"), ["sent out: ok, run, far@main", "moved: ok, run, other@main", "branch: ok, run, .worktrees/shop/tidy@another", "worktree gone: ok, run, shop@main", asks ? "phone removed: invalid, run, undefined@undefined" : "phone removed: ok, run, .worktrees/shop/tidy@wt/tidy"].join("\n"));
 });
 
 test("P21 no answer, no place, no start yet, or another turn there: said, never sent twice, and never called done when it wasn't", reviewed, async (t) => {

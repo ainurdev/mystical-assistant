@@ -533,13 +533,14 @@ test("P29 the queue starts nothing for a worktree, a lost one, or a chat nobody 
   }
 });
 
-test("P30 the main checkout's queue works, and what starts nothing always passes", async () => {
+test("P30 a queue that can't hold a place starts nothing in the main checkout either, and what starts nothing always passes", async () => {
   const x = await inTree(), queue = (op: string, body: Record<string, unknown>) => x.post(`queue/${op}`, body);
-  assert.equal((await queue("enqueue", { session_id: IDS.shortChat, project: "/shop", text: "Later" })).status, 200);
-  for (const [op, more] of [["resume", {}], ["retry", { item_id: "q1" }], ["steer", { item_id: "q1" }], ["move", { item_id: "q1", to: IDS.shortChat }]] as const) await queue(op, { session_id: op === "move" ? x.id : IDS.shortChat, ...more });
-  assert.deepEqual(x.left(), ["enqueue", "resume", "retry", "steer", "move"].map((o) => `queue/${o}`), "a move is judged by where it goes");
+  for (const [op, more] of [["enqueue", { project: "/shop", text: "Later" }], ["resume", {}], ["retry", { item_id: "q1" }], ["steer", { item_id: "q1" }], ["move", { item_id: "q1", to: IDS.shortChat }], ["rewrite", { item_id: "q1", text: "New" }]] as const) {
+    const got = await queue(op, { session_id: op === "move" ? x.id : IDS.shortChat, ...more }); assert.deepEqual([got.status, (got.body as { why: string }).why], [409, "queue_old"], op);
+  }
+  assert.deepEqual(x.left(), [], "a move is judged by where it goes");
   x.there.removeThere("/shop", "wt/checkout");
-  const quiet = ["remove", "rewrite", "bump", "reorder", "pause", "cancel", "clear-done"], before = x.left().length;
+  const quiet = ["remove", "bump", "reorder", "pause", "cancel", "clear-done"], before = x.left().length;
   for (const op of quiet) { await queue(op, { session_id: x.id, item_id: "q1" }); assert.equal(queueStartsIn(op, { session_id: x.id }), null); }
   await queue("steer", { session_id: x.id, text: "into the turn that runs" });
   assert.equal(x.left().length, before + quiet.length + 1);
@@ -547,7 +548,7 @@ test("P30 the main checkout's queue works, and what starts nothing always passes
   assert.deepEqual([queueStartsIn("move", { session_id: "a", to: "b" }), queueStartsIn("enqueue", { session_id: "a" }), queueStartsIn("steer", { session_id: "a", text: "x" })], ["b", "a", null]);
   // Somebody there puts the main checkout's chat elsewhere: the queue is asked about each time.
   x.there.moveChat(IDS.shortChat, `${TREES}/fix-rounding`);
-  assert.equal((await queue("enqueue", { session_id: IDS.shortChat, project: "/shop", text: "Later" })).status, 409);
+  assert.equal(((await queue("enqueue", { session_id: IDS.shortChat, project: "/shop", text: "Later" })).body as { why: string }).why, "folder_moved");
 });
 
 test("P31 what already waits is not protected: Stop passes, and the next one starts by itself", async () => {
