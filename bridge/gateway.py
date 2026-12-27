@@ -748,6 +748,8 @@ def _call(s: dict, name: str, a: dict) -> dict:
     if name == "call_tool":
         if a.get("server") == "mystical":
             inner = str(a.get("tool") or "")
+            if not inner:
+                return _text("Say which tool: call_tool takes server, tool and arguments.", error=True)
             if inner not in {t["name"] for t in _extras(s)}:
                 return _text(f"{inner} isn't available to this session.", error=True)
             return gateway_tools.call(s, job, inner, a.get("arguments") or {})

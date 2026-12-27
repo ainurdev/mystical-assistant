@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { bashKind, bashSegments, testLine, testResult } from "./bashkind.ts";
 
 const cases: [string, ReturnType<typeof bashKind>][] = [
@@ -70,6 +71,16 @@ assert.equal(res("# pass 3\n# fail 1\n# skipped 0"), "3 passed, 1 failed");
 assert.equal(res("  5 passing (20ms)\n  1 failing"), "5 passed, 1 failed");
 assert.equal(res("Finished in 1s\n5 examples, 1 failure, 1 pending"), "3 passed, 1 failed, 1 skipped");
 assert.equal(res("ok  \tpkg/a\t0.2s\nok  \tpkg/b\t0.1s\n--- FAIL: TestX (0.00s)\nFAIL\tpkg/c\t0.1s"), "2 passed, 1 failed");
+assert.equal(res("ok  \tpkg/a\t0.2s\n# pass 3\n# fail 1\nFAIL src/x.test.ts\n"), "4 passed, 1 failed", "go and node --test add up");
+// The logs run_checks is held to. The pre-commit snapshot holds the web apps only, so they aren't in it; a push has them.
+const logs = new URL("../../../../../tests/fixtures/check_logs.json", import.meta.url);
+type Log = { name: string; out: string; pad?: number; passed: number | null; failed: number | null; skipped: number | null };
+if (existsSync(logs)) {
+  for (const l of JSON.parse(readFileSync(logs, "utf8")) as Log[]) {
+    const r = testResult(l.out + "x".repeat(l.pad ?? 0));
+    assert.deepEqual([r?.passed ?? null, r?.failed || null, r?.skipped || null], [l.passed, l.failed, l.skipped], l.name);
+  }
+}
 assert.equal(testResult("nothing to see"), null);
 assert.equal(testResult(undefined), null);
 assert.equal(testLine(null), "");
