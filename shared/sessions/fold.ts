@@ -8,6 +8,7 @@
  *
  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
  */
+import { FOLLOW, noteOf, promptText, type AutoNote } from "../automaticPrompts/index.ts";
 import type { Said } from "../chatAside/said.ts";
 import { withActivity } from "../butlerActivity/index.ts";
 import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
@@ -33,9 +34,9 @@ export interface Step {
 }
 export type NoteTone = "plain" | "ok" | "bad" | "ask";
 export type Row =
-  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean; /** Sent from a person's own surface, by the desktop's record. Left out when nobody knows. */ person?: true; /** How many, where files are all it was. */ files?: number }
+  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean; /** Sent from a person's own surface, by the desktop's record. Left out when nobody knows. */ person?: true; /** How many, where files are all it was. */ files?: number; /** Mystical's own name for itself as the sender. */ by?: string; /** How one that Mystical sent is drawn. `text` is then no more than a person may read of it. */ note?: AutoNote }
   /** Added to a running turn. */
-  | { k: "added"; key: string; turn: string; text: string; auto: boolean; person?: true }
+  | { k: "added"; key: string; turn: string; text: string; auto: boolean; person?: true; note?: AutoNote }
   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
   /** `answer`: said by the agent in a turn that is on record as ended well, by its row and by its events. Left out when nobody knows.
    *  `sound`: the turn's own row says that it ended well, and nothing against it. Neither is ever on a result's words. */
@@ -52,6 +53,8 @@ export type Row =
 const automatic = (by: string | null | undefined): boolean => !!by && /^(mystical:|browser$)/.test(by);
 /** Said by a person for sure: PEOPLE of bridge/sender.py. No sender at all proves nothing. */
 const person = (by: string | null | undefined): { person?: true } => (by && /^(?:dashboard|miniapp|telegram|native|you)$/.test(by) ? { person: true } : {});
+const sentBy = (by: string | null | undefined): { by?: string } => (by?.startsWith("mystical:") ? { by } : {});
+const noted = (note: AutoNote | null): { note?: AutoNote } => (note ? { note } : {});
 
 /** Enough to tell two events apart, without the fields a stored copy gains or loses. */
 function sign(e: RunEvent): string {
@@ -90,10 +93,10 @@ export interface FoldOptions {
 const BROKE = "An error came up here. Its details are on the desktop.";
 
 /** `turn`: its status and its reason as the desktop sent them last. Without them no row is an answer. */
-export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome" | "attachments">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
+export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome" | "attachments" | "sent_why">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
   const events = withoutRunCommands(given, turn.runtime);      // a Run's command can hold a password
   const rows: Row[] = [];
-  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by) });
+  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.sent_by === FOLLOW ? turn.prompt : promptText(turn), at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by), ...sentBy(turn.sent_by), ...noted(noteOf(turn)) });
   else if (turn.attachments?.length) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: "", at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by), files: turn.attachments.length });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
@@ -162,7 +165,9 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
         work(key).steps.push({ key, name: "Background work ended", text: `${e.text} (${e.state})`, state: e.state === "failed" ? "failed" : "done" });
         return;
       case "steer":
-        rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by), ...person(e.sent_by) });
+        // A check-in can come into a turn that has answered and still waits on background work (queue_manager._follow_up).
+        if (e.sent_by === FOLLOW) return;
+        rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by), ...person(e.sent_by), ...noted(noteOf({ prompt: e.text, sent_by: e.sent_by })) });
         return;
       case "error": if (!o.ending) note(key, "bad", BROKE); return;
       case "stopped": if (!o.ending) note(key, "plain", "The turn was stopped."); return;

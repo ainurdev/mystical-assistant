@@ -22,6 +22,7 @@
  * pin on one leads to the text that said the same words before it, or nowhere. A device run's report, which
  * comes into a chat as a prompt or as a message added to the work, is no message for the phone either.
  */
+import { promptText } from "../automaticPrompts/index.ts";
 import type { Chat, Level, RunEvent, StoredEvent, Turn } from "../node/index.ts";
 
 export const PIN_KINDS = ["prompt", "steer", "text", "result", "question"] as const;
@@ -143,9 +144,9 @@ function placeIn(list: readonly RunEvent[], own: readonly StoredEvent[], e: Stor
 const FITS: Record<string, readonly PinKind[]> = { prompt: ["prompt"], added: ["steer"], text: ["text"], note: ["question"] };
 
 /** The row says what the event says. A filter that changed the words, or a list that moved, makes this false. */
-function says(row: ShownRow, e: RunEvent | null, turn: Pick<Turn, "prompt">): boolean {
+function says(row: ShownRow, e: RunEvent | null, turn: Pick<Turn, "prompt" | "sent_by" | "sent_why">): boolean {
   if (typeof row.text !== "string") return false;
-  if (!e) return row.text === turn.prompt;
+  if (!e) return row.text === promptText(turn);
   if (e.type !== "question") return row.text === field(e, "text");
   // The fold writes "Asked: <question>", and "<question>" with a line about the answer once there is one.
   const qs = field(e, "questions"), what = Array.isArray(qs) ? qs.map((q) => text(field(q, "question"))).join(" ") : "";

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import { controlRights, messageKey, type ControlProblem, type MessageRef } from "../../../shared/node/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
+import { automatic, knownTurn, sift } from "../../../shared/automaticPrompts/index.ts";
 import { safeHit, type SafeHit } from "../../../shared/deviceRuns/index.ts";
 import { provenHit, WITHHELD } from "../../../shared/turnOutcomes/index.ts";
 import { Button, Group, Tap, Txt, useLook } from "../sidebar";
@@ -12,6 +13,7 @@ import { marked, readMessage, type Found } from "./search.ts";
 import { plural, sayControl } from "./words.ts";
 
 const WAIT_MS = 350;
+const whatOf = (h: SafeHit & { auto: boolean }): string => (!h.kind || h.withheld ? "Found" : h.auto ? "Mystical sent" : WHAT[h.kind]);
 const WHAT = { prompt: "You asked", steer: "You added", text: "It said", result: "It answered" } as const;
 
 function Marked({ text, words, size = 14 }: { text: string; words: string; size?: number }) {
@@ -52,7 +54,7 @@ export function MessageView({ controls, message, words, desktop, onShow }: {
   return (
     <View>
       {onShow && said && said !== WITHHELD && <View style={{ flexDirection: "row", paddingTop: 4 }}><Button primary label="Show it in the chat" onPress={() => { if (there.current) onShow(message, said); }} /></View>}
-      {block("prompt", byMystical ? "Mystical sent" : "You asked", prompt, promptHit)}
+      {!!prompt.trim() && block("prompt", byMystical ? "Mystical sent" : "You asked", prompt, promptHit)}
       {parts.map((p) => (
         <View key={p.key}>
           {p.steps > 0 && <Txt size={13} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{`${plural(p.steps, "step")} of work`}</Txt>}
@@ -72,7 +74,7 @@ export function MessageSheet({ controls, message, words, desktop, onClose, onSho
   return <Sheet open={!!message} title="Found message" tall onClose={onClose}>{last && <MessageView controls={controls} message={last} words={words} desktop={desktop} onShow={onShow} />}</Sheet>;
 }
 
-type State = { of: string; hits: SafeHit[] } | { of: string; problem: ControlProblem } | null;
+type State = { of: string; hits: (SafeHit & { auto: boolean })[] } | { of: string; problem: ControlProblem } | null;
 
 export function FindInChat({ controls, now, desktop, onShow }: { controls: PhoneControls; now: Snapshot; desktop: string; onShow?: ShowMessage }) {
   const { c, theme, face } = useLook();
@@ -85,7 +87,11 @@ export function FindInChat({ controls, now, desktop, onShow }: { controls: Phone
     if (!long || !may || id === undefined || project === undefined) return;
     let on = true;
     const t = setTimeout(() => {
-      void controls.app.desktop(nodeId).controls.searchChat({ id, project, title }, q).then((r) => { if (on) setState(r.ok ? { of: q, hits: r.value.flatMap((h) => safeHit(h, (n) => [...(controls.lists(n) ?? []), ...(shown.current.chat ? [shown.current.chat] : [])]) ?? []).map((h) => (h.withheld ? h : provenHit(h, () => shown.current.rows))) } : { of: q, problem: r.problem }); });
+      void controls.app.desktop(nodeId).controls.searchChat({ id, project, title }, q).then((r) => { if (on) setState(r.ok ? { of: q, hits: r.value.flatMap((h) => {
+        const turn = shown.current.turns.find((x) => x.id === h.message?.turnId), own = sift(h, q, shown.current.chat, turn && knownTurn(turn));
+        const safe = own && safeHit(own.hit, (n) => [...(controls.lists(n) ?? []), ...(shown.current.chat ? [shown.current.chat] : [])], own.from);
+        return safe ? [{ ...safe, auto: h.kind === "prompt" && !!turn && automatic(turn) }] : [];
+      }).map((h) => (h.withheld ? h : provenHit(h, () => shown.current.rows))) } : { of: q, problem: r.problem }); });
     }, WAIT_MS);
     return () => { on = false; clearTimeout(t); };
   }, [controls, nodeId, id, project, title, q, long, may]);
@@ -109,9 +115,9 @@ export function FindInChat({ controls, now, desktop, onShow }: { controls: Phone
       {hits.length > 0 && (
         <Group>
           {hits.map((h, i) => (
-            <Tap key={h.message ? messageKey(h.message) : i} label={`${h.kind && !h.withheld ? WHAT[h.kind] : "Found"}: ${h.snippet}`} disabled={!h.message || !h.opens} onPress={() => setOpen(h.message)}
+            <Tap key={h.message ? messageKey(h.message) : i} label={`${whatOf(h)}: ${h.snippet}`} disabled={!h.message || !h.opens} onPress={() => setOpen(h.message)}
               style={{ gap: 3, minHeight: 56, paddingHorizontal: 12, paddingVertical: 9, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
-              <Txt size={12.5} color={c.txd}>{h.kind && !h.withheld ? WHAT[h.kind] : "Found"}</Txt>
+              <Txt size={12.5} color={c.txd}>{whatOf(h)}</Txt>
               <Marked text={h.snippet} words={h.withheld ? "" : q} />
             </Tap>
           ))}

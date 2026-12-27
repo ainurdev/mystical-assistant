@@ -15,6 +15,7 @@
  * `gen` numbers the current picture. Whatever comes back for an older one is thrown away.
  * A desktop's refusal always wins over the rights worked out here.
  */
+import { automatic } from "../automaticPrompts/index.ts";
 import {
   checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
@@ -114,6 +115,8 @@ export interface Snapshot {
   /** When the chat was last read, epoch seconds by this phone's clock. */
   readAt: number | null;
   older: "none" | "more" | "loading";
+  /** All of the chat's turns that were read, those without rows too: who sent a prompt that a search found. Their words are for shared/automaticPrompts and not to be drawn. */
+  turns: readonly Turn[];
   turn: TurnView;
   /** A usage limit is, or was, in the newest turn's way, so its desktop is worth asking (shared/limitRecovery). row: by the turn's row.
    *  words: by what this phone's own turn ended with, where it gets no row. Never the words themselves. */
@@ -616,7 +619,7 @@ export function createSession(o: SessionDeps): HeldSession {
     cursor = page.next_cursor;
     const newest = turns.at(-1);
     if (madeHere(page.session, deviceId)) {
-      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title, turn: newest?.id ?? null, prompt: (newest?.prompt ?? "").slice(0, 4000), updated: page.session.updated, mode });
+      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title, turn: newest?.id ?? null, prompt: newest && !automatic(newest) ? newest.prompt.slice(0, 4000) : "", updated: page.session.updated, mode });
     } else shelf.dropOwn(chatId);
   }
 
@@ -1043,7 +1046,7 @@ export function createSession(o: SessionDeps): HeldSession {
   return {
     nodeId: client.nodeId, chatId,
     getSnapshot: () => (snap ??= {
-      nodeId: client.nodeId, chatId, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
+      nodeId: client.nodeId, chatId, turns, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? (access === "none" ? null : shelf.own(chatId)?.title) ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, asked: cards.length ? null : asked, draft, busy, held, notice,

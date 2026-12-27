@@ -311,7 +311,7 @@ test("an older desktop without pins, and nothing here reaches a mock, React or s
   assert.match(sayPinProblem(b.get().problem!, "Studio"), /older version/);
   for (const f of ["identity", "board", "words", "index"]) {
     const src = readFileSync(new URL(`../../shared/messagePins/${f}.ts`, import.meta.url), "utf8");
-    for (const [, from] of src.matchAll(/ from "([^"]+)"/g)) assert.match(from!, /^\.\/|^\.\.\/node\/index\.ts$/);
+    for (const [, from] of src.matchAll(/ from "([^"]+)"/g)) assert.match(from!, /^\.\/|^\.\.\/(node|automaticPrompts)\/index\.ts$/);
     assert.doesNotMatch(src, /console\.|setItem|\boutcome\??\.\w/);
   }
 });

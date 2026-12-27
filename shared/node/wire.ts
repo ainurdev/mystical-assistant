@@ -82,6 +82,8 @@ export interface Turn {
   elapsed: number | null;
   cost: number | null;
   sent_by?: string | null;
+  /** Why, for a prompt that Mystical sent by itself. */
+  sent_why?: string | null;
   /** What ran it: null for Claude on its default login, "claude:1", "acp:codex". Left out by a row this phone made itself. */
   runtime?: string | null;
   /** Why it failed, with status "error" only. For endingOf() of shared/turnOutcomes: `detail` can be an exception's own text, so it is never shown. */
