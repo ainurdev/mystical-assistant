@@ -17,14 +17,14 @@ import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { tellApart } from "../../../shared/profiles/index.ts";
 import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../../../shared/projects/index.ts";
 import { jobChat } from "../../../shared/rivendellJobs/index.ts";
-import { createSessions, sayMode, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
+import { createSessions, sayMode, type ChatList, type Clock, type KeyValue, type ModeWords, type Sessions } from "../../../shared/sessions/index.ts";
 import { accessAt, type Listed } from "../shell/latest";
 import { sidebarMachine, sidebarProjects } from "../projects/lists.ts";
 import { createPlaces, nameOf, placeStart, type Places } from "../projects/places.ts";
 import type { ButlerPin, ChatRef, Machine, SidebarData, StartRequest, Chat, Project } from "../sidebar/types";
 import { aboutLink, chatsOf, troubleOf } from "./rows";
 
-interface Read { machine: Machine; projects: Project[]; chats: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level; contact: Contact; /** What runs there now, by chat. Null: not read. */ busy: ReadonlySet<string> | null; /** Which wait for a usage limit there, as last said: silence leaves it. */ limited: ReadonlySet<string> | null }
+interface Read { machine: Machine; projects: Project[]; chats: Chat[]; /** Beside `chats`, and never in it. */ oldTasks?: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level; contact: Contact; /** What runs there now, by chat. Null: not read. */ busy: ReadonlySet<string> | null; /** Which wait for a usage limit there, as last said: silence leaves it. */ limited: ReadonlySet<string> | null }
 const UNKNOWN: Contact = { desktop: null, problem: null, readAt: null };
 
 /** What a person is asked before a new chat's first message goes out. */
@@ -88,14 +88,14 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     const all = order.flatMap((id) => reads.get(id) ?? []);
     // Two of one name are told apart by a home address or an id, never by a Cloudflare one.
     const named = nodes.map((n) => ({ ...n, name: reads.get(n.id)?.machine.name ?? n.name }));
-    seen = { machines: all.map((r) => ({ ...r.machine, name: tellApart(named, r.machine.id) })), projects: all.flatMap((r) => r.projects), chats: all.flatMap((r) => r.chats), butlers: all.flatMap((r) => r.butlers ?? []), loading: !listed };
+    seen = { machines: all.map((r) => ({ ...r.machine, name: tellApart(named, r.machine.id) })), projects: all.flatMap((r) => r.projects), chats: all.flatMap((r) => r.chats), butlers: all.flatMap((r) => r.butlers ?? []), oldTasks: all.flatMap((r) => r.oldTasks ?? []), loading: !listed };
     listeners.forEach((f) => f());
   };
   publish();
   const set = (id: string, part: Partial<Omit<Read, "machine">> & { machine?: Partial<Machine> }) => {
     const r = reads.get(id);
     if (!r) return;
-    reads.set(id, { contact: part.contact ?? r.contact, busy: part.busy === undefined ? r.busy : part.busy, limited: part.limited === undefined ? r.limited : part.limited, level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, butlers: part.butlers ?? r.butlers, own: part.own ?? r.own, machine: { ...r.machine, ...part.machine } });
+    reads.set(id, { contact: part.contact ?? r.contact, busy: part.busy === undefined ? r.busy : part.busy, limited: part.limited === undefined ? r.limited : part.limited, level: part.level ?? r.level, projects: part.projects ?? r.projects, chats: part.chats ?? r.chats, oldTasks: part.oldTasks ?? r.oldTasks, butlers: part.butlers ?? r.butlers, own: part.own ?? r.own, machine: { ...r.machine, ...part.machine } });
     publish();
   };
 
@@ -105,7 +105,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     const { state, trouble } = troubleOf(p);
     if (state === "removed") sessions.removed(id, p);
     const was = reads.get(id)?.contact ?? UNKNOWN, contact = { ...was, problem: was.problem && endsAccess(was.problem) && !endsAccess(p) ? was.problem : p, ...(state === "removed" ? { desktop: null } : {}) };
-    set(id, state === "removed" ? { contact, busy: null, limited: null, projects: [], chats: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, machine: { state, trouble } });
+    set(id, state === "removed" ? { contact, busy: null, limited: null, projects: [], chats: [], oldTasks: [], butlers: [], own: new Set(), machine: { state, trouble, lists: undefined, canStart: false } } : { contact, busy: null, ...(endsAccess(p) ? { oldTasks: [] } : {}), machine: { state, trouble } });
   }
 
   const heard: Listed = { contact: (id) => reads.get(id)?.contact ?? UNKNOWN, level: (id) => reads.get(id)?.level ?? null, data: () => seen };
@@ -139,12 +139,17 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     // Only full access lists them, so any other level has none, and at once.
     const pins = level === "admin" && o.butlers ? await o.butlers(id, (key) => projects.find((x) => x.id === key)?.workspace ?? "default").catch(() => null) : [];
     if (!here()) return;
+    /** In one go, so that an older task finds its Butler; then apart, and only those that found it. */
+    const sorted = ({ chats, oldTasks }: ChatList) => {
+      const all = chatsOf([...chats, ...oldTasks], projects, gone, order, level === "admin"), aside = new Set(oldTasks.map((c) => c.id));
+      return { chats: all.filter((c) => !aside.has(c.id)), oldTasks: all.filter((c) => aside.has(c.id) && c.task?.of) };
+    };
     set(id, {
       // A list that wasn't read leaves the age of the last one.
       contact: { desktop: hello.value, problem: chats.ok ? null : chats.problem.kind === "access" ? chats.problem : null, readAt: chats.ok ? now() : before.contact.readAt, ...(chats.ok && chats.value.stale ? { saved: true } : {}) },
       busy: chats.ok ? chats.value.busy : null, ...(chats.ok ? { limited: chats.value.limited } : chats.problem.kind === "access" ? { limited: null } : {}), level, projects, ...(pins ? { butlers: pins } : {}), ...(chats.ok ? { own: new Set(chats.value.chats.filter((c) => c.madeHere).map((c) => c.id)) } : {}),
       // A read that failed at the desktop leaves the last list; one it refuses leaves nothing of it.
-      chats: chats.ok ? chatsOf(chats.value.chats, projects, gone, order) : chats.problem.kind === "access" ? [] : before.chats,
+      ...(chats.ok ? sorted(chats.value) : chats.problem.kind === "access" ? { chats: [], oldTasks: [] } : { chats: before.chats, oldTasks: before.oldTasks }),
       machine: {
         name: hello.value.info.name, state: "online", trouble: undefined, seen: now(),
         lists: chats.ok ? chats.value.lists : hello.value.rights.readChats ? "all" : "own",

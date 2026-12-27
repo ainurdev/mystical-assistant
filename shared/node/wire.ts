@@ -66,8 +66,12 @@ export interface Chat {
   overrides?: string[];
 }
 
-/** GET sessions. `stale`: the saved list of the last run, while the real one is built. Ask again. */
-export interface Chats { sessions: Chat[]; stale?: boolean }
+/**
+ * GET sessions. `stale`: the saved list of the last run, while the real one is built. Ask again.
+ * `old_tasks`: chats of Butlers' tasks unused for 30 days, whose Butler is still in `sessions` (_sessions_payload at
+ * cc07d702). Left out when there are none. The desktop shows them under that Butler and in no other list.
+ */
+export interface Chats { sessions: Chat[]; old_tasks?: Chat[]; stale?: boolean }
 
 export interface Turn {
   id: string;

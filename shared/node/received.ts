@@ -139,7 +139,7 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
     chats.set(k, { kind, row: kind === "ordinary" ? { ...only(row, PLACE), ...(job === undefined ? {} : { job }) } : only(bare(nodeId, row) as Body, KEPT) });
     if (age === ageOf(nodeId) && (kind === "ordinary" || kind === "team")) copies.learn(nodeId, row, kind === "team");
   };
-  const take = (nodeId: string, body: unknown, age: number) => { if (isObject(body)) { learn(nodeId, body.session, age); for (const s of list(body.sessions)) learn(nodeId, s, age); } };
+  const take = (nodeId: string, body: unknown, age: number) => { if (isObject(body)) { learn(nodeId, body.session, age); for (const s of [...list(body.sessions), ...list(body.old_tasks)]) learn(nodeId, s, age); } };
   async function look(nodeId: string, sub: string): Promise<LinkResponse> {
     let got: LinkResponse; const age = ageOf(nodeId);
     try { got = await link.request({ nodeId, method: "GET", path: `/node/api/${sub}` }); } catch (e) {
@@ -212,7 +212,7 @@ export function withholdReceived(link: NodeLink): NodeLink & Placed {
       if (!isObject(got.body)) return got;
       if (page && age === ageOf(nodeId) && isObject(got.body.session) && got.body.session.id === page && kindAt(nodeId, page) === "ordinary") copies.turns(nodeId, got.body.session, list(got.body.turns).map((t) => t.started));
       if (sub === "history") await placeRest(nodeId, list(got.body.sessions));
-      const body = { ...got.body, ...("session" in got.body ? { session: await dress(nodeId, got.body.session) } : {}), ...(Array.isArray(got.body.sessions) ? { sessions: await Promise.all(got.body.sessions.map((s) => dress(nodeId, s))) } : {}) } as Body, theirs = (x: Body) => isTheirs(nodeId, x.session_id);
+      const body = { ...got.body, ...("session" in got.body ? { session: await dress(nodeId, got.body.session) } : {}), ...(Array.isArray(got.body.sessions) ? { sessions: await Promise.all(got.body.sessions.map((s) => dress(nodeId, s))) } : {}), ...("old_tasks" in got.body ? { old_tasks: await Promise.all(list(got.body.old_tasks).map((s) => dress(nodeId, s))) } : {}) } as Body, theirs = (x: Body) => isTheirs(nodeId, x.session_id);
       // The page itself says otherwise than the list did: that counts too.
       if (page && r.method === "GET" && got.status === 200 && !chats.has(at(nodeId, page))) chats.set(at(nodeId, page), { kind: "unplaced", row: { id: page } });
       if (page && isTheirs(nodeId, page)) return { ...got, body: { session: await dress(nodeId, chats.get(at(nodeId, page))!.row), turns: [], events: [], next_cursor: 0, has_older: false } };

@@ -11,7 +11,7 @@
  * An id means nothing without its desktop, so everything here takes both. Nothing in this
  * folder imports a mock, React or a platform API.
  */
-import { continuedName, madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Desktop, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
+import { continuedName, madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Chats, type Desktop, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
 import { hostedEntry } from "../deviceRuns/index.ts";
 import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
 import { editorActivity, type EditorActivity } from "./elsewhere.ts";
@@ -55,6 +55,10 @@ export interface ListedChat {
   copyOf?: string;
   /** The Butler's task it was made for, by the desktop's own list. */
   task?: TaskOf;
+  /** It is a Butler, by the desktop's own list. `name`: the short one it was given there, or its title. */
+  butler?: { name: string };
+  /** How its newest turn ended, when not well, until its next one begins. Never told of a teammate's. */
+  ended?: "failed" | "interrupted";
   /** The plugin whose job it is, by the desktop's own list. Only for grouping: it says nothing about how that runs. */
   plugin?: string;
   /** An editor or a terminal there was at it, as the desktop said at `read`, in epoch seconds by this phone's clock. Left out: it didn't say so, which doesn't mean that none is. */
@@ -66,6 +70,9 @@ export interface ListedChat {
 export interface ChatList {
   rights: Rights;
   chats: ListedChat[];
+  /** Task chats past the list's age, each of a Butler that is in `chats`. Never a part of a list, a count or a search:
+   *  only for a way to one that something names. Without `lane`. */
+  oldTasks: ListedChat[];
   /** all: the desktop's own list. own: only the chats this phone remembers making in this pairing; its access gives no list. */
   lists: "all" | "own";
   /** The desktop is still building its list. Ask again soon. */
@@ -201,7 +208,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     return {
     ...(!kind && shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
     ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
-    ...(!kind && taskOf(c) ? { task: taskOf(c)! } : {}),
+    ...(!kind && taskOf(c) ? { task: taskOf(c)! } : {}), ...(kind ? {} : butlerFacts(c)),
     nodeId, id: c.id, ...(job ? { plugin: job.plugin } : {}), title: run?.title ?? job?.title ?? continuedName(c) ?? titleOf(c) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !closed && !continuedName(c) ? { branch: c.branch } : {}),
     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
@@ -232,19 +239,21 @@ export function createSessions(o: SessionsOptions): Sessions {
       const { rights } = who.value;
       if (!rights.readChats) {
         hear(nodeId, of, null, who.value);
-        return { ok: true, value: { rights, lists: "own", stale: false, busy: null, limited: null, chats: shelf.ownChats().map((c) =>
+        return { ok: true, value: { rights, lists: "own", stale: false, busy: null, limited: null, oldTasks: [], chats: shelf.ownChats().map((c) =>
           listed(nodeId, deviceId, rights, shelf, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
       }
       const [got, running] = await Promise.all([client.chats(), rights.seeRunning ? client.running() : null]);
       if (!got.ok) { hear(nodeId, of, null); return got; }
       const states = running?.ok ? running.value.status : null; // the list is worth showing without its badges
-      const lane = (id: string): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, id); const s = states[id]?.state; return s === undefined ? "idle" : LANES[s]; };
+      // Of another machine's chat this answer has only what this desktop runs in it itself (server.py /local/running, _via): nothing said isn't rest.
+      const lane = (c: Chat): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, c.id); const s = states[c.id]?.state; return s !== undefined ? LANES[s] : isCopy(c) ? undefined : "idle"; };
       const active = states && !got.value.stale ? editorActivity(states, got.value.sessions) : null, read = clock.now() / 1000;
       hear(nodeId, of, active);
       const editor = (id: string) => { const state = active?.get(id); return state ? { editor: { state, read } } : {}; };
       return { ok: true, value: { rights, lists: "all", stale: !!got.value.stale, busy: states && new Set(Object.keys(states)),
         limited: states && new Set(got.value.sessions.filter((c) => !receivedChat(c) && ["parked", "credits"].includes(states[c.id]?.state ?? "")).map((c) => c.id)),
-        chats: got.value.sessions.filter((c) => !c.archived).map((c) => ({ ...listed(nodeId, deviceId, rights, shelf, c, lane(c.id)), ...editor(c.id) })) } };
+        chats: got.value.sessions.filter((c) => !c.archived).map((c) => ({ ...listed(nodeId, deviceId, rights, shelf, c, lane(c)), ...editor(c.id) })),
+        oldTasks: got.value.stale ? [] : oldTasksOf(got.value).map((c) => listed(nodeId, deviceId, rights, shelf, c, undefined)) } };
     },
     seen: (nodeId, chatId) => open.get(at(nodeId, chatId))?.session.getSnapshot().rows ?? null,
     barred: (nodeId, chatId) => open.get(at(nodeId, chatId))?.session.getSnapshot().access === "none",
@@ -302,6 +311,24 @@ export function createSessions(o: SessionsOptions): Sessions {
       await pruneShelves(storage, "", []);             // also what couldn't be opened
     },
   };
+}
+
+const isCopy = (c: Chat): boolean => !!c.mirror || !!c.origin?.startsWith("mirror:");
+/** What a row says beyond shared/node's Chat (_session_brief, _butler_brief at cc07d702). */
+function butlerFacts(c: Chat): Pick<ListedChat, "butler" | "ended"> {
+  const { butler, butler_name: short, ended } = c as { butler?: unknown; butler_name?: unknown; ended?: unknown };
+  return {
+    ...(butler === true ? { butler: { name: (typeof short === "string" && short.trim()) || continuedName(c) || c.title?.trim() || "Butler" } } : {}),
+    ...(ended === "failed" || ended === "interrupted" ? { ended } : {}),
+  };
+}
+/** The older task chats that are what they say, by this one answer alone: each once, in no other list of it, and the task of a Butler that is in it. */
+function oldTasksOf({ sessions, old_tasks }: Chats): Chat[] {
+  if (!Array.isArray(old_tasks)) return [];
+  const listed = new Set(sessions.map((c) => c.id)), times = new Map<string, number>();
+  const butlers = new Set(sessions.filter((c) => !c.archived && !isCopy(c) && !receivedChat(c) && butlerFacts(c).butler).map((c) => c.id));
+  for (const c of old_tasks) times.set(c.id, (times.get(c.id) ?? 0) + 1);
+  return old_tasks.filter((c) => { const of = receivedChat(c) ? undefined : taskOf(c); return !!of && butlers.has(of.butler) && !c.archived && !listed.has(c.id) && times.get(c.id) === 1; });
 }
 
 /** Resolves when the first read is over, well or not. */

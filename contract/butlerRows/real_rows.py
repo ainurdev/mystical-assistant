@@ -1,0 +1,264 @@
+"""What a phone's sidebar is answered about Butlers and their tasks, by the desktop's own code, kept in real.json.
+
+    python3 -B contract/butlerRows/real_rows.py <a checkout at cc07d702>            compare
+    python3 -B contract/butlerRows/real_rows.py <a checkout at cc07d702> --write    record
+
+Real: the node port's gate and level check, the routes behind it, the list and its older tasks, the
+status map, the pins, the workspaces, the board and the store. Not real: the signature, and the agents
+(a job whose process does nothing, and that asks or ends when this file says so).
+
+It opens no port and starts no process, and a connection raises. HOME, the database and all that
+config reads point into one temp folder. Ids, times and folders are replaced by fixed ones.
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import closing
+
+args = [a for a in sys.argv[1:] if a != "--write"]
+if not args:
+    sys.exit("which checkout?")
+root, here = os.path.abspath(args[0]), os.path.dirname(os.path.abspath(__file__))
+tmp = tempfile.TemporaryDirectory(prefix="mystical-rows-")
+home = os.path.realpath(tmp.name)
+base = os.path.join(home, "work")
+for d in ("work/shop/.git", "work/web/.git", "work/attic/.git", "bin", "state"):
+    os.makedirs(os.path.join(home, d))
+for k in [k for k in os.environ if k not in ("LANG", "LC_ALL")]:
+    del os.environ[k]                       # a developer's shell carries the live bridge's settings
+os.environ.update(
+    TZ="UTC", HOME=home, PATH=os.path.join(home, "bin"), TMPDIR=home, BASE_PATH=base,
+    BRIDGE_DB=os.path.join(home, "state", "bridge.db"), ACCOUNTS_DIR=os.path.join(home, "accounts"),
+    CLAUDE_BIN=os.path.join(home, "no-claude"), CODEX_HOME=os.path.join(home, "codex"),
+    TELEGRAM_BOT_TOKEN="12345:TESTTOKEN", ALLOWED_CHAT_IDS="555", DASH_TOKEN="test", MCP_SERVERS="",
+    EXPLAIN_COMMANDS_ENABLE="0", MYSTICAL_UX_DIR=os.path.join(home, "ux"))
+
+
+def _nowhere(*_a, **_k):
+    raise OSError("this check goes nowhere")
+
+
+def _no_process(*_a, **_k):
+    raise FileNotFoundError("this check starts nothing")
+
+
+socket.socket.connect = socket.socket.connect_ex = _nowhere
+socket.create_connection = socket.getaddrinfo = _nowhere
+subprocess.run = subprocess.Popen = subprocess.check_output = _no_process
+sys.path.insert(0, root)
+
+from bridge import butler, config, experimental, models, node_peer, node_trust, runner, store, workspaces  # noqa: E402
+from bridge.dashboard import server as dash  # noqa: E402
+
+store.init()
+CHAT, PHONE = config.DASH_CHAT_ID, "f0" * 16
+peer = {"id": PHONE, "name": "Phone", "kind": "mine", "level": "admin", "network": "both"}
+models.get_models = lambda: [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]
+store.default_disabled_tools = lambda: []
+experimental.enabled = lambda: True                         # a Butler needs that switch
+runner.notify_awaiting = lambda *a, **k: None
+node_trust.verify = lambda *a, **k: dict(peer)
+node_trust.peer = lambda dev: dict(peer) if dev == PHONE else None
+node_trust.touch_peer = lambda *a, **k: None
+
+
+class Never:
+    """The wait before a check-in, which never ends here."""
+
+    def __init__(self, *_a, **_k): self.daemon = True
+    def start(self): pass
+    def cancel(self): pass
+
+
+butler.threading = type("Threading", (), {**{k: getattr(butler.threading, k) for k in dir(butler.threading) if not k.startswith("__")}, "Timer": Never})
+
+
+class Child:
+    def __init__(self): self.stdin = self
+    def write(self, _s): pass
+    def flush(self): pass
+    def close(self): pass
+    def poll(self): return None
+    def terminate(self): pass
+    kill = terminate
+
+
+def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=None, sent_by=None, sent_why=None, **_k):
+    if runner.live_job(session_id):
+        return None
+    job = runner.Job(job_id or os.urandom(16).hex(), chat_id, session_id)
+    job.proc, job.cwd, job.sent_by = Child(), base, sent_by
+    with runner._jobs_lock:
+        runner._jobs[job.id] = job
+    store.start_turn(session_id, job.id, prompt, image_paths, sent_by=sent_by, sent_why=sent_why)
+    return job
+
+
+runner.start_streaming_job = start
+runner._journal_q = type("Now", (), {"put": staticmethod(runner._journal_one), "get": lambda *_a: time.sleep(3600)})     # to the store at once
+
+
+def finish(sid, status="done", stopped=False):
+    job = runner.live_job(sid)
+    job.pending = []
+    job.add({"type": "stopped"} if stopped else {"type": "error", "message": "It broke."} if status == "error"
+            else {"type": "result", "result": "Done.", "cost": 0.0, "elapsed": 3, "is_error": False})
+    job.status, job.result, job.cost, job.elapsed = status, "Done.", 0.0, 3
+    store.finish_turn(job.id, status, 0.0, 3)
+    job.exited.set()
+    job.proc = None
+
+
+def asks(sid, question):
+    runner.live_job(sid).pending = [{"request_id": "r1", "kind": "question", "at": time.time(), "questions": [
+        {"question": question, "header": "Pick", "options": [{"label": "Yes"}, {"label": "No"}]}]}]
+
+
+def _handler(cls, path, headers, box):
+    h = cls.__new__(cls)
+    h.path, h.headers = path, headers
+    h._json = lambda obj, code=200: box.update(status=code, body=json.loads(json.dumps(obj)))
+    h._send = lambda data, code=200, ctype="", cache="": box.update(status=code)
+    return h
+
+
+log: dict = {}
+
+
+def ask(step, *subs):
+    """Signed reads of the phone's, from the gate on."""
+    from urllib.parse import parse_qs, urlparse
+    for sub in subs:
+        box: dict = {}
+        h = _handler(node_peer._Handler, "/node/api/" + sub, {}, box)
+        h.route, h._gate, h._body = "lan", lambda: True, lambda cap=0: b""
+
+        def forward(_method, local, _b, _p, box=box):
+            u = urlparse(local)
+            _handler(dash.Handler, local, {"X-Mystical-Via-Node": PHONE}, box)._get_api(u.path, parse_qs(u.query))
+        h._forward = forward
+        dash._sessions_cache.clear()
+        h._handle("GET")
+        log.setdefault(step, {})[sub] = box
+
+
+LISTS = ("sessions", "running", "butlers")
+
+
+def chat(project, title):
+    s = store.create_session(CHAT, project, origin="dashboard", cwd=os.path.join(base, project.lstrip("/")))
+    store.rename(s["id"], title)
+    return s["id"]
+
+
+def make_butler(project, title):
+    sid = chat(project, title)
+    butler.elevate(store.get_session(sid))
+    return sid
+
+
+# ── two workspaces, a Butler in each, both with a task #1; neither is pinned ─────
+workspaces.save([{"id": "default", "name": "Default"}, {"id": "w-client00", "name": "Client"}], {"/web": "w-client00"})
+shop, web = make_butler("/shop", "Butler of the shop"), make_butler("/web", "Keep the site going")
+butler.set_pin(store.get_session(web), False, name="Web")
+plain = chat("/shop", "Tidy the reading list")
+row = store.get_session
+a1, a2 = butler.add(row(shop), [{"title": "Rounding in the basket", "brief": "Round once."}, {"title": "Receipt in two languages", "brief": "Dutch and English."}])
+b1, far = butler.add(row(web), [{"title": "New header", "brief": "One line."}, {"title": "Prices from the shop", "brief": "Read them.", "project": "/shop"}])
+kid = lambda t: butler.task(t["id"])["session"]  # noqa: E731
+first = kid(a1)
+asks(first, "Round up or down?")
+ask("asks", *LISTS, "workspaces", "projects")
+peer["level"] = "work"
+ask("asks, at work", *LISTS, "workspaces")
+peer["level"] = "run"
+ask("asks, at run", *LISTS)
+peer["level"] = "admin"
+
+# ── answered: that task works on ─────────────────────────────────────────────
+runner.live_job(first).pending = []
+ask("answered", *LISTS)
+
+# ── a task in another workspace than its Butler's asks ─────────────────────────
+asks(kid(far), "With tax?")
+ask("asks from another workspace", *LISTS)
+runner.live_job(kid(far)).pending = []
+
+# ── one failed, one was stopped, one done; and the Butler itself asks ──────────
+finish(first, "error")
+finish(kid(a2), stopped=True)
+finish(kid(b1))
+start(CHAT, "What is next?", [], session_id=shop, sent_by="dashboard")
+asks(shop, "Shall I file the rest?")
+ask("ended", *LISTS)
+finish(shop)
+
+# ── #1 again: its earlier chat is no task's any more. And the shop's Butler is pinned ─
+butler.update(row(shop), "1", "failed")
+butler.update(row(shop), "1", "queued")
+butler.pump(shop)
+again = kid(a1)
+asks(again, "And negative totals?")
+butler.set_pin(row(shop), True, name="Shop")
+ask("again, pinned", *LISTS)
+
+# ── a month later: two finished tasks are past the list's cutoff ───────────────
+finish(again)
+butler.update(row(shop), "2", "done")
+with closing(store._connect()) as c:
+    for sid in (kid(a2), kid(b1), first):
+        c.execute("UPDATE sessions SET updated=? WHERE id=?", (time.time() - store.LIST_MAX_AGE_SECS - 86400, sid))
+    c.commit()
+ask("a month later", *LISTS)
+
+# ── one Butler stepped down, the other archived: their tasks stay or go ────────
+butler.step_down(row(shop))
+store.archive(web)
+ask("no Butler any more", *LISTS)
+
+# ── fixed ids, times and folders ─────────────────────────────────────────────
+ids: dict = {PHONE: PHONE}
+TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended", "since", "last"}
+DROP = {"seen", "watched", "styling", "external", "self", "marks", "roots"}      # what the sidebar never reads, and differs by machine
+
+
+def fixed(x, key=""):
+    if isinstance(x, dict):
+        return {fixed(k): fixed(v, k) for k, v in x.items() if k not in DROP}
+    if isinstance(x, list):
+        return [fixed(v, key) for v in x]
+    if isinstance(x, (int, float)) and not isinstance(x, bool) and key in TIMES and x > 1e9:
+        return 1798189200 - (31 * 86400 if x < time.time() - 86400 else 0)
+    if isinstance(x, str):
+        x = x.replace(base, "/home/you/work").replace(home, "/home/you")
+        x = re.sub(r"\b1[789]\d{8}\.\d+\b", "1798189200", x)
+        x = re.sub(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", lambda m: ids.setdefault(m[0], f"{len(ids):032x}"), x)
+        return re.sub(r"\b([aqt])([0-9a-f]{10}|[0-9a-f]{7})\b", lambda m: ids.setdefault(m[0], f"{m[1]}{len(ids):0{len(m[2])}x}"), x)
+    return x
+
+
+names = fixed({"shop": shop, "web": web, "plain": plain, "one": first, "two": kid(a2), "header": kid(b1), "prices": kid(far), "again": again})
+got = {step: {sub: fixed(a) for sub, a in subs.items()} for step, subs in log.items()}
+target = os.path.join(here, "real.json")
+if "--write" in sys.argv:
+    with open(target, "w", encoding="utf-8") as f:
+        f.write('{\n"about": "Written by contract/butlerRows/real_rows.py from the desktop\'s own code at cc07d702. Invented content. Do not edit.",\n"ids": %s,\n"steps": {\n' % json.dumps(names))
+        f.write(",\n".join(f"{json.dumps(step)}: {{\n" + ",\n".join(f"  {json.dumps(sub)}: {json.dumps(a, ensure_ascii=False)}" for sub, a in subs.items()) + "\n}" for step, subs in got.items()) + "\n}\n}\n")
+    print(f"wrote {len(got)} steps")
+else:
+    with open(target, encoding="utf-8") as f:
+        want = json.load(f)
+    off = [f"{step}: {sub}" for step, subs in got.items() for sub, a in subs.items() if json.loads(json.dumps(a)) != want["steps"].get(step, {}).get(sub)]
+    if off or names != want["ids"]:
+        print(f"other answers than recorded: {off or 'their ids'}")
+        sys.stdout.flush()
+        os._exit(1)
+    print(f"ok: {len(got)} steps are what this checkout says")
+sys.stdout.flush()
+tmp.cleanup()    # its own temp folder, which _exit would leave
+os._exit(0)      # the bridge's own threads would hold the process

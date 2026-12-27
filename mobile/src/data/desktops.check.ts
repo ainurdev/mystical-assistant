@@ -28,7 +28,7 @@ const ask = (machine: string, text = "Say hello", project = "/shop") => ({ machi
 test("each desktop shows what it allows, and nothing of another", async () => {
   const { on } = await phone();
   assert.deepEqual(on(studio).chats.map((c) => c.title).sort(), ["Fix the wind arrow", "Listed from another machine", "Split the basket rules", "Tidy the reading list"]);
-  assert.ok(on(studio).chats.every((c) => c.lane === "idle"));
+  assert.ok(on(studio).chats.every((c) => c.lane === (c.title === "Listed from another machine" ? undefined : "idle")), "what a copy does on its own machine isn't told here");
   assert.deepEqual(on(laptop).chats.map((c) => [c.title, c.lane]), [["Try the new checkout", undefined]], "at work, who is busy isn't known");
   assert.deepEqual([on(laptop).machine?.lists, on(attic).machine?.lists, on(attic).chats], ["all", "own", []]);
   assert.deepEqual(on(studio).projects.map((p) => p.name), ["Shop", "notes", "weather"]);
