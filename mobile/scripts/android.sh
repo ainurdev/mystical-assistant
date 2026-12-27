@@ -62,6 +62,8 @@ image.sysdir.1=$image/
 tag.id=google_apis_playstore
 EOF
   adb start-server
+  # It runs out of the usual 1024 open files within minutes, and then every new connection from the device fails as "network unreachable".
+  ulimit -n "$(ulimit -Hn)"
   ANDROID_ADB_SERVER_PORT=5138 ANDROID_AVD_HOME=$state/avd ANDROID_EMULATOR_HOME=$state \
     setsid nohup "$ANDROID_HOME/emulator/emulator" -avd $avd -port $port -no-window -no-audio -no-boot-anim \
     -no-snapshot -no-metrics -gpu swiftshader_indirect >"$state/emulator.log" 2>&1 </dev/null &

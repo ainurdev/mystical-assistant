@@ -6,7 +6,8 @@ The checkout's own node port gate (real signatures), dashboard routes, run_targe
 one temp folder and database. Not real: the wire between the two (a call within this process), and the agent, a child that
 only writes down the folder and branch it was started in, what it was told, and the mode and model the desktop put on Claude's
 command line for it. So `ran` is where a message really went,
-whatever was answered. A checkout from before the two routes is the older desktop: it is asked as it is.
+whatever was answered. In the background only what a turn, its end, a check's word and the queue need runs (contract/contained.py); git makes
+the invented projects, without hooks, signing or a remote. A checkout from before the two routes is the older desktop: it is asked as it is.
 """
 
 import io
@@ -26,7 +27,7 @@ tmp = tempfile.TemporaryDirectory(prefix="mystical-send-")
 home = os.path.realpath(tmp.name)
 assert os.listdir(home) == []
 base, bin_, STATE, LOG = (os.path.join(home, n) for n in ("work", "bin", "state", "ran"))
-for d in (base, bin_, STATE):
+for d in (base, bin_, STATE, os.path.join(home, "no-template")):
     os.makedirs(d)
 
 
@@ -47,7 +48,8 @@ os.environ.update(
     TICKET_RUNS="0", TICKET_APPROVE="0", MINIAPP_TUNNEL="cloudflare", MYSTICAL_UX_DIR=os.path.join(home, "ux"),
     **{k: os.path.join(STATE, k.lower()) for k in ("MCP_SHARE_FILE", "SKILL_SHARE_FILE", "MCP_OAUTH_FILE", "TOOL_POLICY_FILE", "GIT_LEVEL_FILE", "RULES_FILE")},
     GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="none", GIT_CEILING_DIRECTORIES=os.path.dirname(home),
-    GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="main",
+    GIT_CONFIG_COUNT="4", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="main", GIT_CONFIG_KEY_1="core.hooksPath", GIT_CONFIG_VALUE_1=os.devnull,
+    GIT_CONFIG_KEY_2="commit.gpgSign", GIT_CONFIG_VALUE_2="false", GIT_CONFIG_KEY_3="gc.auto", GIT_CONFIG_VALUE_3="0", GIT_TEMPLATE_DIR=os.path.join(home, "no-template"),
     GIT_AUTHOR_NAME="Sample", GIT_AUTHOR_EMAIL="sample@example.com", GIT_COMMITTER_NAME="Sample", GIT_COMMITTER_EMAIL="sample@example.com")
 assert os.path.realpath(os.path.expanduser("~")) == home     # before anything of the bridge is imported
 out, sys.stdout = sys.stdout, sys.stderr
@@ -59,8 +61,14 @@ def _no_network(*_a, **_k):
 
 socket.socket.connect = socket.socket.connect_ex = _no_network
 socket.create_connection = socket.getaddrinfo = _no_network
-sys.path.insert(0, root)
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from contained import contain  # noqa: E402
+
+box = contain([os.path.join(bin_, "git"), sys.executable], {
+    "bridge.runner": None, "bridge.node_run": {"_run", "_resume", "_send_level"}, "bridge.channel": {"on_turn_end"}, "bridge.check_waits": None,
+    "bridge.queue_manager": None, "bridge.butler": {"turn_ended"}})
+sys.path[0] = root
 
 
 def git(at, *a):
@@ -472,5 +480,8 @@ for line in sys.stdin:
         said = {"n": cmd["n"], "error": repr(e)}
     out.write(json.dumps(said) + "\n")
     out.flush()
-tmp.cleanup()    # its own temp folder, which _exit would leave
-os._exit(0)      # the bridge's own threads would hold the process
+end = box.close(runner)
+tmp.cleanup()
+out.write(json.dumps({"end": end}) + "\n")
+out.flush()
+os._exit(1 if end["threads left"] or end["children left"] else 0)      # nothing is left to hold it, or it was said
