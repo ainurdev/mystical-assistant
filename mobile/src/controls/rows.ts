@@ -31,7 +31,7 @@ export type Shown = { ok: true; key: string; words: string } | { ok: false; word
 
 const OPS: ReadonlySet<RowOp> = new Set<RowOp>(["steer", "rewrite", "remove", "retry", "move"]);
 const FRESH_MS = 30_000;
-export const EMPTY: QueueView = { list: null, held: null, fits: null, unfit: null, resumes: "yes", problem: null, reading: false, busy: null, note: null, to: null };
+export const EMPTY: QueueView = { list: null, held: null, fits: null, unfit: null, resumes: "yes", edits: true, problem: null, reading: false, busy: null, note: null, to: null };
 
 export function createRows(o: QueueOptions & { port: RowsPort }, store: Store<QueueView> & { set(v: QueueView): void }) {
   const { controls, chat, port } = o, name = o.desktop;
@@ -138,7 +138,7 @@ export function createRows(o: QueueOptions & { port: RowsPort }, store: Store<Qu
       if (store.get().busy) return;
       if (elsewhere(chat)) return put({ list: null, to: null, fits: false, unfit: null, problem: "This chat's work runs on another machine, so its queue can't be used from this phone." });
       if (anew) { place = null; folderAt = -Infinity; put({ fits: null, unfit: null, to: null }); }
-      put({ held: o.blocked() });
+      put({ held: o.blocked(), edits: true });
       const age = life;
       await look(anew);
       await resumes();

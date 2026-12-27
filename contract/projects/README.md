@@ -215,7 +215,7 @@ with `place?: string | null` in its options, which `send(how)` then gets. P12 ha
 
 ## A queue that holds its place (`queue_rows`)
 
-Matched to desktop `8cab93a0`, a candidate. `mobile/src/controls/rows.ts` is used only when that desktop lists both `run_target` and `queue_rows` and this phone has full access. `queue_target` alone changes nothing. On any other desktop this phone makes nothing run through the queue: there `queue/enqueue` puts words into a Butler's running turn, in that turn's mode, and a row starts wherever its chat is by then (cc07d702, Q09 and Q13). Queue, Send now, Run again, Move and Resume say to update Mystical there. Reading, Edit, order, Remove, Pause and Stop go on, and so do Add and a card's answer, which never use the queue. `pinWorktrees` refuses the same at the link, after asking `/node/info` anew; `mayQueue` still means the folder alone, for its other users.
+Matched to desktop `8cab93a0`, a candidate. `mobile/src/controls/rows.ts` is used only when that desktop lists both `run_target` and `queue_rows` and this phone has full access. `queue_target` alone changes nothing. On any other desktop this phone makes nothing run through the queue: there `queue/enqueue` puts words into a Butler's running turn, in that turn's mode, and a row starts wherever its chat is by then (cc07d702, Q09 and Q13). Queue, Edit, Send now, Run again, Move and Resume say to update Mystical there: new words for a row go where the row goes (Q15). Reading, order, Remove, Pause and Stop go on, and so do Add and a card's answer, which never use the queue. `pinWorktrees` refuses the same at the link, after asking `/node/info` anew; `mayQueue` still means the folder alone, for its other users.
 
 | On the phone | Route |
 |---|---|

@@ -149,7 +149,8 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
         {isOpen && (sure?.id === i.id ? second(i, sure) : any ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
             {takes(i, "steer") && <Button label={live && !i.mine ? "Add to the work now" : "Send now"} disabled={held} onPress={() => void queue.sendNow(i)} />}
-            {takes(i, "rewrite") && !report && <Button label="Edit" disabled={stuck || !!edit} onPress={() => { queue.dismiss(); setEdit({ item: i, text: i.text, changed: false }); }} />}
+            {takes(i, "rewrite") && now.edits && !report && <Button label="Edit" disabled={stuck || !!edit} onPress={() => { queue.dismiss(); setEdit({ item: i, text: i.text, changed: false }); }} />}
+            {takes(i, "rewrite") && !now.edits && <Txt size={13} lead={1.45} color={c.txd} style={{ width: "100%" }}>{`Its words can't be changed from here: ${desktop} could send the new ones into another folder or a turn that runs. Update Mystical there first.`}</Txt>}
             {takes(i, "bump") && at > 1 && <Button label="Make it the first" disabled={stuck} onPress={() => void queue.first(i)} />}
             {canUp && <Button label="Move up" disabled={stuck} onPress={() => void queue.move(i, "up")} />}
             {canDown && <Button label="Move down" disabled={stuck} onPress={() => void queue.move(i, "down")} />}
@@ -172,7 +173,7 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
         {now.problem ? <Note tone="warn" action={<View style={{ flexDirection: "row" }}><Button label={now.reading ? "Reading…" : "Read again"} disabled={now.reading} onPress={() => void queue.read()} /></View>}>
           {list ? `${now.problem} This is the queue as it was last read.` : now.problem}</Note> : null}
         {!!now.note && <Note tone={now.note.tone}>{now.note.text}</Note>}
-        {!!now.held && <Note tone="warn">{`${now.held} So nothing here can be made to run from this phone. You can still read, edit, order and remove what waits, pause the queue, and stop the turn.`}</Note>}
+        {!!now.held && <Note tone="warn">{`${now.held} So nothing here can be made to run from this phone. You can still read, ${now.edits ? "edit, " : ""}order and remove what waits, pause the queue, and stop the turn.`}</Note>}
         {list?.paused && (
           <Note tone="warn" action={<View style={{ flexDirection: "row" }}><Button label="Resume" disabled={held} onPress={() => void queue.resume()} /></View>}>
             {`${waiting.length ? `Paused, so nothing starts by itself, Mystical's own updates included. A running turn goes on.${now.resumes === "yes" ? ` After Resume the next waiting prompt starts at once when the chat is free, in this chat's mode: ${mode}.` : ""}` : "Paused. What is queued now waits until it is resumed, Mystical's own updates included. A running turn goes on."}${stays}`}

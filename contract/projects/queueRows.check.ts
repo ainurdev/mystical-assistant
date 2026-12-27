@@ -209,7 +209,7 @@ test("Q09 a desktop without queue_rows gets no queued message: not a Butler's ru
   assert.deepEqual(seen, want);
 });
 
-test("Q13 what is in such a queue already: nothing of the phone starts it, sends it into a turn or runs it again. Reading, editing, pausing, removing and Add go on", older, async (t) => {
+test("Q13 what is in such a queue already: nothing of the phone starts it, sends it into a turn or runs it again. Reading, pausing, removing and Add go on", older, async (t) => {
   const seen: unknown[] = [], want: unknown[] = [];
   for (const kind of OLDER()) for (const what of ["send now", "run again", "move", "resume"]) {
     const d = await oldDesk(t, kind); let into: string, act: (q: Queue, i: QueueItem) => Promise<void>, chat: string, q: Queue, base: string[] = [];
@@ -229,12 +229,39 @@ test("Q13 what is in such a queue already: nothing of the phone starts it, sends
   for (const kind of OLDER()) {
     const d = await oldDesk(t, kind), { chat, s, q } = await d.busy(); await d.tell("queues", { chat, text: "Typed there" }); await d.tell("queues", { chat, text: "News", auto: true }); await q.read();
     const mine = () => q.get().list!.items.find((i) => !i.automatic)!, news = q.get().list!.items.find((i) => i.automatic)!;
-    assert.deepEqual(await q.edit(mine(), "Typed here"), { state: "saved" }, `${kind[0]}: ${note(q)}`); await q.pause(); await q.remove(mine()); for (const f of [() => q.remove(news), () => q.edit(news, "x"), () => q.sendNow(news), () => q.first(news)]) await f();
-    assert.deepEqual([d.ways(), await statuses(d, chat)], [["queue/rewrite", "queue/pause", "queue/remove"], [["queued", "News"]]], kind[0]);
+    await q.pause(); await q.remove(mine()); for (const f of [() => q.remove(news), () => q.edit(news, "x"), () => q.sendNow(news), () => q.first(news)]) await f();
+    assert.deepEqual([d.ways(), await statuses(d, chat)], [["queue/pause", "queue/remove"], [["queued", "News"]]], kind[0]);
     s.setDraft("For this turn"); await until("the turn", () => s.getSnapshot().turn.state === "live" && !s.getSnapshot().busy); assert.equal(await s.add({ shown: s.getSnapshot().mode.key }), true, notice(s));
     assert.match(d.ways().at(-1)!, /^run\/[0-9a-f]+\/steer$/); assert.equal((await d.tell("said_to", { chat })).got.length, 1, "Add names its turn, and goes");
   }
   assert.deepEqual(seen, want);
+});
+
+/** A prompt that waited there already gets new words from the phone, and then goes where it goes: where the old words went, and the new. */
+const NEW_WORDS = "New words from the phone", CHANGES = ["moved after the edit", "moved as the edit arrives", "sent to another desktop after it", "its turn, begun in another mode, answers and stays up"] as const;
+async function reworded(d: Awaited<ReturnType<typeof desk>>, what: (typeof CHANGES)[number], own: boolean) {
+  const { chat, s, q } = await d.busy({}, what === CHANGES[3] ? (id) => d.change("mode", { chat: id, mode: "plan" }) : undefined);
+  if (own) { s.setDraft("Typed there"); assert.ok(await d.tap(s), notice(s)); } else await d.tell("queues", { chat, text: "Typed there" });
+  await q.read(); const n = d.ways().length, item = only(q);
+  if (what === CHANGES[1]) d.net.before = { at: "queue/rewrite", go: () => d.change("moved", { chat }) };
+  const { state } = await q.edit(item, NEW_WORDS), why = note(q); d.net.before = undefined;
+  if (what === CHANGES[0]) await d.change("moved", { chat }); if (what === CHANGES[2]) await d.change("sent out", { chat });
+  await d.tell(what === CHANGES[3] ? "answers" : "ends", { chat }); await settled(d);
+  const went = [...(await d.ran()).map((x) => [x.cwd, JSON.stringify(x.told)]), ...(await d.tell("said_to", { chat })).got.map((x: unknown) => ["the running turn", JSON.stringify(x)])] as [string, string][], to = (words: string) => went.filter((x) => x[1].includes(words)).map((x) => x[0]);
+  return { state, ways: d.ways().slice(n), why, old: to("Typed there"), new: to(NEW_WORDS), left: await statuses(d, chat) };
+}
+test("Q15 new words for a prompt that waits on such a desktop aren't saved: it would send them to another project, another desktop or into a turn in another mode", older, async (t) => {
+  const seen: unknown[] = [], want: unknown[] = [];
+  for (const kind of OLDER()) for (const what of CHANGES) {
+    const got = await reworded(await oldDesk(t, kind), what, false); t.diagnostic(`edit ${kind[0].slice(0, 8)}|${CHANGES.indexOf(what)}|${got.state}|old ${got.old}|new ${got.new}`);
+    seen.push([kind[0], what, got.state, got.ways, got.new, /Update Mystical on/.test(got.why)]); want.push([kind[0], what, "no", [], [], true]);
+  }
+  assert.deepEqual(seen, want);
+});
+test("Q16 with queue_rows this phone's own prompt takes new words, and they run where it was shown or nowhere", rows, async (t) => {
+  for (const what of CHANGES) { const got = await reworded(await desk(t), what, true); t.diagnostic(`edit rows|${CHANGES.indexOf(what)}|${got.state}|old ${got.old}|new ${got.new}`); assert.deepEqual([got.state, got.ways, got.old, got.new], [what === CHANGES[1] ? "no" : "saved", ["send/queue/rewrite"], [], []], `${what}: ${got.why} ${JSON.stringify(got.left)}`); }
+  const d = await desk(t), { chat, s, q } = await d.busy({ at: "tidy" }); s.setDraft("Typed there"); assert.ok(await d.tap(s)); await q.read(); assert.deepEqual(await q.edit(only(q), NEW_WORDS), { state: "saved" });
+  await d.tell("ends", { chat }); assert.deepEqual(await d.quiet(chat), [".worktrees/shop/tidy"]); assert.match(JSON.stringify((await d.ran())[0]!.told), new RegExp(NEW_WORDS));
 });
 
 test("Q14 a message in doubt stays so over a restart of the app, a 404, a desktop that turns older and one that turns back. It is never sent again", rows, async (t) => {

@@ -331,6 +331,8 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
         const t = await run(nodeId, String(body?.session_id ?? "").trim());
         if (!t.ok && t !== AWAY) return { status: 410, body: { error: t.message, why: t.why } };
       }
+      // New words are a message of this phone's, and that row starts by itself wherever its chat is by then. `send/queue/rewrite` holds them.
+      if (post && sub === "queue/rewrite") return { status: 409, body: { error: "That desktop's queue can't hold new words to this chat's place, so they weren't saved. Update Mystical on that desktop, then open the chat again.", why: "queue_old" } };
       if (post && sub.startsWith("queue/")) {
         const chat = queueStartsIn(sub.slice(6), body);
         const t = chat ? await queue(nodeId, chat) : null;

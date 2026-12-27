@@ -15,7 +15,7 @@
  *
  * A desktop that lists `queue_rows` does hold a waiting prompt to its place. There all of it goes by rows.ts instead. On any other
  * nothing here makes a prompt run: the guard says "old", and the link under it refuses the same (shared/projects/pins.ts). What is in
- * its queue can still be read, edited, ordered, removed, paused and stopped.
+ * its queue can still be read, ordered, removed, paused and stopped. Its words can't be changed: the new ones would go where the row goes.
  */
 import { checkQueued, type Attachment, type Chat, type ControlProblem, type ControlResult, type QueueChat, type QueueItem, type QueueSnapshot, type SessionControls } from "../../../shared/node/index.ts";
 import type { QueueOutcome } from "../../../shared/sessions/index.ts";
@@ -35,6 +35,8 @@ export interface QueueView {
   unfit: string | null;
   /** Whether a paused queue could be resumed from here, as far as its folder goes. */
   resumes: "yes" | "no" | "maybe";
+  /** Whether a waiting prompt's words may be changed from here. Not on a desktop that could send the new ones somewhere else. */
+  edits: boolean;
   /** Why the last read failed. `list` is then older than it looks. */
   problem: string | null;
   reading: boolean;
@@ -197,7 +199,7 @@ export function createQueue(o: QueueOptions & { port?: RowsPort }): Queue {
       // The guard may have to read a few things there. Every write asks it again anyway.
       const held = await whyHeld(undefined, anew || Date.now() - asked > GUARD_MS);
       if (store.get().busy) return;
-      put({ held });
+      put({ held, edits: !o.port });
       await fetch();
     },
     async recheck() { if (!elsewhere(chat)) put({ held: await whyHeld() }); },

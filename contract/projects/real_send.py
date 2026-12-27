@@ -401,6 +401,14 @@ def ends(c):
     queue_manager.notify_job_done(c["chat"], busy_jobs[c["chat"]].id, "done", "ok", None, 1)
 
 
+def answers(c):
+    """The turn has answered, and its process stays up for something in the background. The queue looks at once, as the runner has it do."""
+    job = busy_jobs[c["chat"]]
+    job.bg = {"b1": {"kind": "agent"}}
+    job.status = "done"
+    queue_manager.kick_session(c["chat"])
+
+
 def lines(c):
     """The whole queue as it is on that desktop, whoever looks."""
     return [{k: i.get(k) for k in ("id", "status", "text", "automatic", "files", "device_why")} for i in queue_manager.snapshot(c["chat"])["items"]]
@@ -488,7 +496,7 @@ def copy(_c):
     return sid
 
 
-DO = {f.__name__: f for f in (request, chat, away, change, offer, board, editors, marked, modes, works, said_to, over, ends, lines, queues, rewrites, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
+DO = {f.__name__: f for f in (request, chat, away, change, offer, board, editors, marked, modes, works, said_to, over, ends, answers, lines, queues, rewrites, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
 for line in sys.stdin:
     cmd = json.loads(line)
     try:
