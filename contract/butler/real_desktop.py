@@ -528,6 +528,11 @@ def set_task(butler_id, seq, state):
     butler.update(store.get_session(butler_id), f"#{seq}", state)
 
 
+def tell(butler_id, seq, text):
+    """The Butler's own message to its task. After the task's end it wakes it."""
+    return butler.tell(store.get_session(butler_id), f"#{seq}", text)
+
+
 def further(butler_id, seq=0, state="", rec=""):
     """A task, in that state and without a chat, or a recommendation, that is for another machine."""
     with contextlib.closing(store._connect()) as c:
@@ -614,7 +619,7 @@ def switch(to):
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
                                begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, losing, tries, lock, prompt, over_there, passed_on,
-                               busy, started, handed, over, moved, resend, begins)}
+                               busy, started, handed, over, moved, resend, begins, tell)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

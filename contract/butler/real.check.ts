@@ -1252,7 +1252,7 @@ test("Attempt: each acts once on the attempt that was read, and Run again gives 
     const other = row(e, 1);
     assert.deepEqual(await Promise.all([d.setTask(over, "queued"), d.setTask(over, "queued")]), [true, false], said(d));
     assert.equal(said(d), "#1 queued to run again."); assert.notEqual(row(d, 1).attempt, first.attempt);
-    assert.equal(await e.setTask(other, "queued"), false); assert.match(said(e), /started again since, so nothing was sent/);
+    assert.equal(await e.setTask(other, "queued"), false); assert.match(said(e), /set to work again since you read it, so nothing was sent/);
     const raw = createButlerClient(p.link, HERE), twice = await raw.setTask(id, over.id, over.attempt, "queued");
     assert.equal(!twice.ok && twice.problem.kind, "stale", JSON.stringify(twice));
     assert.deepEqual([await begins(), p.writes(), q.writes()], [2, ["butler/attempt", "butler/attempt", "butler/attempt"], []], far ? "far" : "here");
@@ -1269,7 +1269,7 @@ test("Attempt: a Cancel, a Done or a Run again that lands after someone else's l
     const seen = row(d, 1);
     between(p, "butler?", async () => { if (to !== "queued") await at("set_task", { ...on, state: "cancelled" }); await at("set_task", { ...on, state: "queued" }); if (to === "queued") await at("set_task", { ...on, state: "failed" }); });
     assert.equal(await d.setTask(seen, to), false);
-    assert.match(said(d), /^Nothing was changed: it isn't what you saw any more.*#1 was started again since, and the board shows the new attempt/, `${to} ${far}`);
+    assert.match(said(d), /^Nothing was changed: it isn't what you saw any more.*#1 was set to work again since you read it, and the board shows it as \w+ now\..*Check the task again\.$/, `${to} ${far}`);
     const now = row(d, 1);
     assert.deepEqual([now.state, now.attempt !== seen.attempt, p.writes(), await at("begins", on)], [to === "queued" ? "failed" : "running", true, ["butler/attempt"], 2], `${to} ${far}`);
   }
@@ -1284,6 +1284,25 @@ test("Attempt: a Cancel, a Done or a Run again that lands after someone else's l
   assert.deepEqual([stateOf(d, 1), stateOf(d, 2), await at("begins", { butler_id: id, seq: 2 })], ["cancelled", "waiting", 0]);
 });
 
+test("Attempt: a message that wakes a finished task voids the tap for how it stood, and a fresh one acts", async () => {
+  for (const [end, to] of [["failed", "queued"], ["done", "done"]] as const) for (const late of [false, true]) {
+    const id = await harbor({}, TASKS), p = phone(), d = p.desk(id), on = { butler_id: id, seq: 1 }, wake = () => at("tell", { ...on, text: "One more thing" });
+    // Its turn is over: words to one that still runs go into that, and wake nothing.
+    const ends = async () => { await at("finish", { ...on, result: "That's all." }); await at("set_task", { ...on, state: end }); };
+    if (end === "failed") await ends();
+    await d.open();
+    const seen = row(d, 1), name = seen.attempt!;
+    const then = async () => { if (end === "done") await ends(); await wake(); };
+    if (late) between(p, "butler?", then); else await then();
+    assert.equal(await d.setTask(seen, to), false);
+    assert.match(said(d), late ? /^Nothing was changed: .*#1 was set to work again since you read it, and the board shows it as running now\..*Check the task again\.$/ : /^#1 was set to work again since you read it, so nothing was sent\. Check the task again\.$/, `${end} ${late}`);
+    const now = row(d, 1);
+    assert.deepEqual([now.state, now.session, now.attempt!.startsWith(`${name}.`), p.writes().length], ["running", seen.session, true, late ? 1 : 0], `${end} ${late}`);
+    assert.equal(await d.setTask(now, "cancelled"), true, said(d));
+    assert.deepEqual([stateOf(d, 1), row(d, 1).attempt, p.writes().length], ["cancelled", now.attempt, late ? 2 : 1]);
+  }
+});
+
 test("Attempt: one that never began is told from the next, and may begin under a Cancel", async () => {
   const id = await harbor({}, FULL), p = phone(), d = p.desk(id), last = { butler_id: id, seq: 7 };
   await d.open();
@@ -1293,7 +1312,7 @@ test("Attempt: one that never began is told from the next, and may begin under a
   await d.open();
   const next = row(d, 7);
   assert.deepEqual({ ...next, attempt: seen.attempt, updated: seen.updated }, seen, "but for when it changed, only the attempt differs");
-  assert.equal(await d.setTask(seen, "cancelled"), false); assert.match(said(d), /^#7 was started again since, so nothing was sent/);
+  assert.equal(await d.setTask(seen, "cancelled"), false); assert.match(said(d), /^#7 was set to work again since you read it, so nothing was sent/);
   assert.deepEqual(p.writes(), []);
   between(p, "butler?", () => at("set_task", { butler_id: id, seq: 1, state: "done" }));       // a slot frees as the Cancel leaves
   assert.equal(await d.setTask(next, "cancelled"), true, said(d));

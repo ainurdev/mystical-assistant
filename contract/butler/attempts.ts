@@ -11,10 +11,13 @@ type Row = { id: string; seq: number; state: string; attempt?: string };
 export interface Attempts {
   /** Someone at the desktop runs it again. Every other field of its row stays as it is, unless the caller changes it. */
   again(taskId: string): void;
+  /** A message to the task woke it after its end: at work again in the same chat, and what names its attempt goes on after a dot. The row is the caller's to change. */
+  woken(taskId: string): void;
 }
 export function addAttempts(world: MockWorld, desktopId: string = IDS.studio): Attempts {
-  const d = world.desktop(desktopId), plain = d.handle.bind(d), tries = new Map<string, number>();
-  const of = (id: string) => `${id}~${tries.get(id) ?? 1}`, again = (id: string) => { tries.set(id, (tries.get(id) ?? 1) + 1); };
+  const d = world.desktop(desktopId), plain = d.handle.bind(d), tries = new Map<string, string>(); let n = 1;
+  const of = (id: string) => tries.get(id) ?? `${id}~1`, again = (id: string) => { tries.set(id, `${id}~${++n}`); };
+  const woken = (id: string) => { tries.set(id, `${of(id).split(".")[0]}.${++n}`); };
   const no = (status: number, body: object) => ({ status, body });
   const told = (got: ReturnType<typeof plain>) => {
     const b = got.body as { butler?: unknown; tasks?: Row[] } | null;
@@ -35,5 +38,5 @@ export function addAttempts(world: MockWorld, desktopId: string = IDS.studio): A
     if (got.status === 200 && b.state === "queued") again(t.id);
     return told(got);
   };
-  return { again };
+  return { again, woken };
 }

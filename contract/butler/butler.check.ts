@@ -18,7 +18,7 @@ async function setup(o: ButlerDemoOptions & { on?: "studio" | "laptop" | "attic"
   const app = createMystical(demo.world), desktop = app.desktop(nodeId), butler = createButlerClient(demo.world.link, nodeId);
   const desk = createButlerDesk({ desktop, butler, deviceId: DEVICE, clock, chatId: o.chat ?? (on === "laptop" ? BUTLER_IDS.laptopButler : BUTLER_IDS.butler), madeHere: () => !!o.madeHere });
   const posts = () => demo.world.traffic.filter((r) => r.method === "POST");
-  return { ...demo, clock, desktop, butler, desk, posts, again: (seq: number) => attempts!.again(demo.studio.task(seq).id), now: () => desk.getSnapshot(), task: (seq: number): Task => desk.getSnapshot().board!.tasks.find((t) => t.seq === seq)! };
+  return { ...demo, clock, desktop, butler, desk, posts, again: (seq: number) => attempts!.again(demo.studio.task(seq).id), woken: (seq: number) => attempts!.woken(demo.studio.task(seq).id), now: () => desk.getSnapshot(), task: (seq: number): Task => desk.getSnapshot().board!.tasks.find((t) => t.seq === seq)! };
 }
 const said = (d: ButlerDesk) => d.getSnapshot().notice?.text ?? "";
 const to = (path: string) => (r: LinkRequest) => r.path.startsWith(`/node/api/${path}`);
@@ -140,7 +140,7 @@ test("a task started again is another attempt, and another mode is another decis
   assert.match(said(s.desk), /started again since/);
   s.again(1);
   assert.equal(await s.desk.setTask(old, "cancelled"), false);
-  assert.match(said(s.desk), /started again since/);
+  assert.match(said(s.desk), /set to work again since you read it/);
   // The board can be behind: the card it lists isn't the chat's newest turn any more.
   await s.desk.openCard(old, { ...old.cards[0]!, job_id: "0".repeat(32) });
   assert.equal(s.now().card, null);
@@ -928,13 +928,13 @@ test("Attempt: a tap names the one that was on screen, and one started since is 
     const next = s.task(seq);
     assert.deepEqual({ ...next, attempt: seen.attempt }, seen, "nothing else tells them apart");
     assert.equal(await s.desk.setTask(seen, to), false);
-    assert.match(said(s.desk), /^#\d was started again since, so nothing was sent\. This is the new attempt\.$/);
+    assert.match(said(s.desk), /^#\d was set to work again since you read it, so nothing was sent\. Check the task again\.$/);
     assert.deepEqual(acts(s), []);
     // Started again after the phone's last look: the desktop says so, and it isn't tried on the new one.
     const t = await setup(), was = (await t.desk.open(), t.task(seq)), plain = t.world.link.request.bind(t.world.link);
     t.world.link.request = async (r) => { if (r.path.endsWith("butler/attempt")) t.again(seq); return plain(r); };
     assert.equal(await t.desk.setTask(was, to), false);
-    assert.match(said(t.desk), /^Nothing was changed: it isn't what you saw any more.*was started again since, and the board shows the new attempt/); assert.doesNotMatch(said(t.desk), /yet arrive|isn't known/);
+    assert.match(said(t.desk), /^Nothing was changed: it isn't what you saw any more.*was set to work again since you read it, and the board shows it as \w+ now\..*Check the task again\.$/); assert.doesNotMatch(said(t.desk), /yet arrive|isn't known/);
     assert.deepEqual(acts(t), [["butler/attempt", { ...body, attempt: was.attempt }]]);
     assert.deepEqual([t.task(seq).state, t.task(seq).attempt !== was.attempt], [was.state, true]);
   }
@@ -1006,7 +1006,7 @@ test("Attempt: each answer says whether something was changed, once, and never b
   const plain = s.world.link.request.bind(s.world.link);
   s.world.link.request = async (r) => { if (!r.path.endsWith("butler/attempt")) return plain(r); await plain(r); s.studio.change(3, { state: "queued", session: null }); s.again(3); throw Object.assign(new Error("lost"), { code: "no_reply" }); };
   assert.equal(await s.desk.setTask(s.task(3), "cancelled"), false);
-  assert.match(said(s.desk), /isn't known whether this arrived.*#3 was started again since, and the board shows the new attempt, queued. Nothing was done to that one/); assert.doesNotMatch(said(s.desk), /yet arrive/);
+  assert.match(said(s.desk), /isn't known whether this arrived.*#3 was set to work again since you read it, and the board shows it as queued now\. What you tapped was only for how it stood before\. Check the task again\.$/); assert.doesNotMatch(said(s.desk), /yet arrive/);
   assert.equal(acts(s).length, 1);
 });
 
@@ -1033,4 +1033,29 @@ test("a task without a chat isn't said to have one to open", async () => {
   const waits = s.now().board!.tasks.find((t) => !t.session)!;
   assert.equal(tellWord(waits), "This task has no chat to message yet. It gets one once it starts.");
   assert.equal(tellWord(s.task(1)), UNSUPPORTED.tell);
+});
+
+test("a task woken by a message after its end: the tap for how it stood does nothing, no words claim a restart, and a fresh one acts once", async () => {
+  for (const at of ["before", "as it leaves", "answer lost"] as const) {
+    const s = await setup(), wake = () => { s.studio.change(6, { state: "running", session: BUTLER_IDS.images }); s.woken(6); };
+    await s.desk.open();
+    const seen = s.task(6), real = s.world.link.request.bind(s.world.link);
+    assert.equal(seen.state, "failed");
+    if (at === "before") wake();
+    else s.world.link.request = async (r) => {
+      if (!r.path.endsWith("butler/attempt")) return real(r);
+      s.world.link.request = real;
+      if (at === "as it leaves") { wake(); return real(r); }
+      await real(r); wake(); throw Object.assign(new Error("lost"), { code: "no_reply" });
+    };
+    assert.equal(await s.desk.setTask(seen, "queued"), false);
+    const words = said(s.desk), now = s.task(6), sent = acts(s).length;
+    assert.match(words, { before: /^#6 was set to work again since you read it, so nothing was sent\. Check the task again\.$/, "as it leaves": /^Nothing was changed.*#6 was set to work again since you read it, and the board shows it as running now\. It doesn't say from where\. Check the task again\.$/,
+      "answer lost": /isn't known whether this arrived.*#6 was set to work again since you read it, and the board shows it as running now\. It doesn't say from where\. Check the task again\.$/ }[at], at);
+    assert.doesNotMatch(words, /new attempt|started again/); if (at === "answer lost") assert.doesNotMatch(words, /othing was (changed|sent|done)/);
+    assert.deepEqual([now.state, /^[^.]+\.[^.]+$/.test(now.attempt!), now.session, sent], ["running", true, seen.session, at === "before" ? 0 : 1], at);
+    // The name with a dot in it goes back just as it came.
+    assert.equal(await s.desk.setTask(now, "cancelled"), true, said(s.desk));
+    assert.deepEqual([(acts(s).at(-1) as [string, { attempt: string }])[1].attempt, acts(s).length, s.task(6).state], [now.attempt, sent + 1, "cancelled"], at);
+  }
 });

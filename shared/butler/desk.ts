@@ -780,10 +780,11 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       if (!fits(seen, to) || !mayTask(now.access, seen, to) || now.busy || now.link !== "online") return false;
       const { attempt } = seen, no = `#${seen.seq}`;
       if (!attempt) { say(`Nothing was sent. ${UNSUPPORTED.attempt}`, "warn"); return false; }
-      /** How it stands after a try that wasn't confirmed. `late`: that one may still be on its way. It names its attempt, so a newer one is safe from it. */
+      /** Another attempt is there after Run again, and also when a message to the task woke it after its end. The board doesn't say which, so the words fit both.
+       *  How it stands after a try that wasn't confirmed. `late`: that one may still be on its way. It names its attempt, so a newer one is safe from it. */
       const how = (t: Task | null, late: boolean) => (!t ? "It isn't on the board now."
         : !t.attempt ? `The board shows ${no} as ${t.state} now, but not which attempt that is.`
-        : t.attempt !== attempt ? `${no} was started again since, and the board shows the new attempt, ${t.state}. ${to === "queued" ? "It doesn't say from where." : "Nothing was done to that one."}`
+        : t.attempt !== attempt ? `${no} was set to work again since you read it, and the board shows it as ${t.state} now. ${to === "queued" ? "It doesn't say from where." : "What you tapped was only for how it stood before."} Check the task again.`
         : t.state === to ? `The board shows ${no} as ${t.state} now. It doesn't say from where.` : `The board ${late ? "still shows" : "shows"} ${no} as ${t.state}.${late && fits(t, to) ? " The first try may yet arrive." : ""}`);
       const { mode } = now, g = gen;
       return act<Board>(`task:${seen.id}`, {
@@ -793,7 +794,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
           if (!got.ok) return got.why;
           if (!got.task) return `${no} isn't on the board now, so nothing was sent.`;
           if (!got.task.attempt) return `Nothing was sent. ${UNSUPPORTED.attempt}`;
-          if (got.task.attempt !== attempt) return `${no} was started again since, so nothing was sent. This is the new attempt.`;
+          if (got.task.attempt !== attempt) return `${no} was set to work again since you read it, so nothing was sent. Check the task again.`;
           if (!fits(got.task, to)) return `${no} is ${got.task.state} now, so nothing was sent.`;
           if (!same(taskStamp(got.task, to), taskStamp(seen, to))) return got.task.title !== seen.title ? CHANGED : `${no} is still the same attempt, but it went on since you read it, so nothing was sent. This is how it stands now.`;
           if (!mayTask(now.access, got.task, to)) return `Nothing was sent. This phone's access on ${name()} has changed.`;
@@ -806,7 +807,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
           const t = b.tasks.find((x) => x.id === seen.id);
           // It was done to that attempt or refused. By the time the board is drawn, the task can have gone on from there.
           if (to === "queued" ? t && t.attempt !== attempt && !finished(t) : t?.attempt === attempt && t.state === to) return t!.cancel && t!.cancel.state !== "confirmed" ? `${no}: ${t!.cancel.line}.` : `${no} ${DID[to]}.`;
-          return `${name()} took it: ${no} ${DID[to]}. ${!t ? "It isn't on the board now." : t.attempt && t.attempt !== attempt ? `The new attempt is ${t.state} now.` : `The board shows it as ${t.state} now.`}`;
+          return `${name()} took it: ${no} ${DID[to]}. ${!t ? "It isn't on the board now." : to !== "queued" && t.attempt && t.attempt !== attempt ? `It was set to work again since, and the board shows it as ${t.state} now. Check the task again.` : `The board shows it as ${t.state} now.`}`;
         },
         told: (p) => (p.kind === "stale" ? "Nothing was changed: it isn't what you saw any more, or this can't be done to it now." : null),
         async after(p) { const got = await taskNow(seen.id); return got.ok ? how(got.task, unsure(p)) : "How it stands couldn't be read now."; },
