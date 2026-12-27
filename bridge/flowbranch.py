@@ -242,11 +242,14 @@ def flow_files(session_id: str, since: int) -> list[str]:
     return out
 
 
-def ensure_feature_branch(session: dict, slug: str, prefix: str = "feat") -> tuple[str, str]:
+def ensure_feature_branch(session: dict, slug: str, prefix: str = "feat", fresh: bool = False) -> tuple[str, str]:
     """(branch, checkout) BUILD works in. A linked worktree already on a non-default
     branch is used as is; otherwise `<prefix>/<slug>` gets its own worktree. A branch of
     that name is joined, one that differs only by case too (a Mac's disk holds one of the
-    two); a prefix the repo has as a branch gives way to feat (git can't hold docs and docs/x)."""
+    two); a prefix the repo has as a branch gives way to feat (git can't hold docs and docs/x).
+    A new one starts from what the checkout has out: a chat's flow goes on from the branch its user is on
+    (GLOSSARY: Base branch). `fresh` starts it from the default branch, for a task nobody began in that
+    checkout: on 2026-12-27 a spin-off carried three commits of another session's unpushed branch."""
     co = _checkout(session)
     main = git.main_checkout(co)
     default = git.default_branch(main)
@@ -266,7 +269,8 @@ def ensure_feature_branch(session: dict, slug: str, prefix: str = "feat") -> tup
     wt = git.worktree_path_for(main, branch, free=True)
     os.makedirs(os.path.dirname(wt), exist_ok=True)
     exists = branch in have
-    ok, out = git.worktree_add(main, wt, branch, start="" if exists else "HEAD", create=not exists)
+    ok, out = git.worktree_add(main, wt, branch, start="" if exists else git.fresh_start(main) if fresh else "HEAD",
+                               create=not exists)
     if not ok:
         raise RuntimeError(f"feature worktree failed: {out}")
     git.copy_env(main, wt)

@@ -1387,6 +1387,17 @@ def default_branch(cwd: str) -> str:
     return current_branch(cwd) or "main"
 
 
+def fresh_start(cwd: str) -> str:
+    """The ref a task of its own starts from: the default branch, never whatever the checkout has out.
+    origin's copy, unless the local one holds commits origin lacks. "HEAD" when neither exists."""
+    d = default_branch(cwd)
+    ours, theirs = (_run(cwd, "rev-parse", "-q", "--verify", f"{r}^{{commit}}")[0] == 0
+                    for r in (f"refs/heads/{d}", f"refs/remotes/origin/{d}"))
+    if theirs and not (ours and _run(cwd, "merge-base", "--is-ancestor", f"refs/heads/{d}", f"refs/remotes/origin/{d}")[0]):
+        return f"origin/{d}"
+    return d if ours else "HEAD"
+
+
 def branches(cwd: str) -> list[str]:
     """Local branch names, current first."""
     if not is_repo(cwd):
@@ -1768,7 +1779,8 @@ def worktree_add(cwd: str, path: str, branch: str, start: str = "",
     # --end-of-options guards the positional path/commit-ish against a leading '-'
     # being read as an option (the -b value is consumed literally, so it's safe).
     if create:
-        args = ["worktree", "add", "-b", branch, "--end-of-options", path] + ([start] if start else [])
+        # --no-track: started from origin/master it would follow master, and look published before its first push
+        args = ["worktree", "add", "--no-track", "-b", branch, "--end-of-options", path] + ([start] if start else [])
     else:
         args = ["worktree", "add", "--end-of-options", path, branch]
     rc, out, err = _run(cwd, *args, timeout=30)

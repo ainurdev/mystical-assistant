@@ -20,7 +20,6 @@ import json
 import mimetypes
 import os
 import queue
-import socket
 import subprocess
 import sys
 import threading
@@ -46,7 +45,7 @@ from bridge import (acp_agents, acp_setup, agents, attribution, browser, config,
                     rivendell_instances, rivendell_video, runner, selfupdate,
                     share,
                     shell, skills, state, store, sysinfo, tabs, team, terminals, titler,
-                    usage, weather, workspaces, wsutil)
+                    weather, workspaces, wsutil)
 from bridge.miniapp.server import (_SERVABLE, _pre_title, _qs_int, _save_images,
                                    _session_brief,
                                    normalize_model_effort,

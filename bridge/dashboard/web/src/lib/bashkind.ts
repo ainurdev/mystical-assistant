@@ -201,61 +201,58 @@ export type TestResult = { passed?: number; failed?: number; skipped?: number };
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 
-const lastLine = (lines: string[], re: RegExp): string | undefined => {
-  for (let i = lines.length - 1; i >= 0; i--) if (re.test(lines[i])) return lines[i];
-  return undefined;
-};
+const COUNTED = "\\d+ (?:passed|failed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun|flaky|interrupted|" +
+  "did not run|subtests (?:passed|failed|skipped))";
+// A runner's own summary, whole lines only: a check prints text of its own, and "1 failed" in it is no result.
+const SUMMARY = new RegExp(
+  // pytest, Playwright (a line per count)
+  `^[= \\t]*(${COUNTED}(?:, ${COUNTED})*)(?: in [\\d.]+s)?(?: \\([^()\\n]*\\))?[= \\t]*$` +
+  // vitest, jest, a workspace's name before it; not their count of files
+  "|^(?:[\\w@/.:-]{1,80}(?: [\\w.:-]{1,40})?:)?[ \\t]*Tests:?[ \\t]+(\\d+ (?:passed|failed|skipped|todo|expected fail)\\b.*)$" +
+  // cargo, one per binary
+  "|^test result: \\w+\\. (\\d+ passed; .*)$", "gm");
+// node --test, spec and TAP
+const NODE = /^[ℹ#] pass (\d+)\n[ℹ#] fail (\d+)(?:\n[ℹ#] cancelled (\d+))?(?:\n[ℹ#] skipped (\d+))?$/gm;
 
-function num(line: string, re: RegExp): number | undefined {
-  const m = re.exec(line);
-  return m ? parseInt(m[1], 10) : undefined;
-}
-
-/** The runner's own summary, from the common ones: pytest, jest, vitest, mocha,
- *  rspec, cargo, go, node --test. null when none shows: the output is truncated or
- *  it's a runner this doesn't know. Never guesses from the exit code. */
+/** The runners' own summaries, added up when a command ran several: pytest,
+ *  Playwright, jest, vitest, cargo, node --test, mocha, rspec, go. null when none
+ *  shows: the output is truncated or it's a runner this doesn't know. Never guesses
+ *  from the exit code. The bridge's copy, for run_checks, is parse_output
+ *  (bridge/gateway_tools.py): tests/fixtures/check_logs.json holds both. */
 export function testResult(output: string | undefined | null): TestResult | null {
-  const lines = (output ?? "").replace(ANSI, "").split("\n");
-  // cargo prints one line per test binary, so they add up.
-  const cargo = lines.filter((l) => /^test result:/.test(l.trim()));
-  if (cargo.length) {
-    const sum = (re: RegExp) => cargo.reduce((t, l) => t + (num(l, re) ?? 0), 0);
-    return { passed: sum(/(\d+) passed/), failed: sum(/(\d+) failed/), skipped: sum(/(\d+) ignored/) };
+  const out = (output ?? "").replace(ANSI, "");
+  const sum: TestResult = {};
+  const add = (key: keyof TestResult, n: string | number | undefined) => {
+    if (n !== undefined) sum[key] = (sum[key] ?? 0) + Number(n);
+  };
+  for (const m of out.matchAll(SUMMARY)) {
+    for (const [, n, key] of (m[1] ?? m[2] ?? m[3]).matchAll(/(\d+) (passed|failed|error|skipped|ignored)/g)) {
+      add(key === "ignored" ? "skipped" : key === "error" ? "failed" : (key as keyof TestResult), n);
+    }
   }
-  // node --test: "# pass 3" or "ℹ pass 3".
-  const nodePass = lastLine(lines, /^\s*(#|ℹ)\s*pass \d+/);
-  if (nodePass) {
-    const nodeFail = lastLine(lines, /^\s*(#|ℹ)\s*fail \d+/);
-    const nodeSkip = lastLine(lines, /^\s*(#|ℹ)\s*skipped \d+/);
-    return { passed: num(nodePass, /pass (\d+)/), failed: nodeFail ? num(nodeFail, /fail (\d+)/) : 0, skipped: nodeSkip ? num(nodeSkip, /skipped (\d+)/) : undefined };
+  for (const [, pass, fail, cancelled, skipped] of out.matchAll(NODE)) {
+    add("passed", pass);
+    add("failed", Number(fail) + Number(cancelled ?? 0));
+    add("skipped", skipped);
   }
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const l = lines[i];
-    if (/Test Suites?:|Test Files/.test(l)) continue;     // jest and vitest count files on their own line
-    if (!/\b\d+\s+(passed|failed)\b/.test(l)) continue;
-    const err = num(l, /(\d+) errors?\b/) ?? 0;
-    const failed = num(l, /(\d+)\s+failed/);
-    return { passed: num(l, /(\d+)\s+passed/), failed: failed === undefined && !err ? undefined : (failed ?? 0) + err, skipped: num(l, /(\d+)\s+skipped/) };
-  }
-  // mocha: two lines, "5 passing" and "1 failing".
-  const passing = lastLine(lines, /^\s*\d+ passing\b/);
-  if (passing) {
-    const failing = lastLine(lines, /^\s*\d+ failing\b/);
-    const pending = lastLine(lines, /^\s*\d+ pending\b/);
-    return { passed: num(passing, /(\d+) passing/), failed: failing ? num(failing, /(\d+) failing/) : 0, skipped: pending ? num(pending, /(\d+) pending/) : undefined };
+  // mocha: a line per count.
+  for (const [, n, key] of out.matchAll(/^[ \t]*(\d+) (passing|failing|pending)\b/gm)) {
+    add(key === "passing" ? "passed" : key === "failing" ? "failed" : "skipped", n);
   }
   // rspec: "5 examples, 1 failure, 2 pending".
-  const rspec = lastLine(lines, /\b\d+ examples?, \d+ failures?/);
-  if (rspec) {
-    const total = num(rspec, /(\d+) examples?/) ?? 0, failed = num(rspec, /(\d+) failures?/) ?? 0, skipped = num(rspec, /(\d+) pending/);
-    return { passed: total - failed - (skipped ?? 0), failed, skipped };
+  for (const [, total, failed, pending] of out.matchAll(/^(\d+) examples?, (\d+) failures?(?:, (\d+) pending)?/gm)) {
+    add("passed", Number(total) - Number(failed) - Number(pending ?? 0));
+    add("failed", failed);
+    add("skipped", pending);
   }
-  // go test: a line per package and one per failing test.
-  const goOk = lines.filter((l) => /^ok\s+\S+/.test(l)).length;
-  const goFail = lines.filter((l) => /^--- FAIL:/.test(l.trim())).length;
-  const goPkgFail = lines.filter((l) => /^FAIL\s+\S+/.test(l)).length;
-  if (goOk || goFail || goPkgFail) return { passed: goOk, failed: goFail || goPkgFail };
-  return null;
+  // go test: a line per package and one per failing test. The tab tells it from jest's "FAIL a.test.ts" and TAP's "ok 1".
+  const count = (re: RegExp) => out.match(re)?.length ?? 0;
+  const ok = count(/^ok +\t/gm), pkgs = count(/^FAIL\t/gm), tests = count(/^[ \t]*--- FAIL:/gm);
+  if (ok || pkgs || tests) {
+    add("passed", ok);
+    add("failed", tests || pkgs);
+  }
+  return Object.keys(sum).length ? sum : null;
 }
 
 /** "3301 passed, 7 failed"; "" when there's nothing to say. Zero failures and

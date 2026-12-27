@@ -1,14 +1,17 @@
 """Repo conventions as checks, so a rule is enforced by a failing test with a fix in its
 message rather than by a paragraph in CLAUDE.md that an agent may not read.
 
-Why a test and not a linter: the backend is stdlib-only and has no lint step; the suite
+Why tests and no lint step of its own: the backend is stdlib-only, and the suite
 already runs on every push (.githooks/pre-push), so a check here is enforced there for free.
 Each check reads source with `ast`, never imports it, so it can't trigger the import-time
 side effects it guards against. Add a check here only for a rule that has been broken.
 """
 
 import ast
+import io
 import os
+
+import pytest
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 
@@ -105,3 +108,23 @@ def test_the_env_check_catches_what_it_should():
                    "S = \"os.environ['X'] = '1'\"\n")
     assert sum(_writes_env(n) for n in _runs_at_import(bad)) == 3
     assert not any(_writes_env(n) for n in _runs_at_import(ok))
+
+
+# --- pyflakes: no unused import, undefined name or lost value in our Python ---
+
+def test_our_python_is_clean_for_pyflakes():
+    """Zero, not a ratchet: the 15 it found on 2026-12-27 were cleared. bridge/_vendor isn't ours."""
+    api = pytest.importorskip("pyflakes.api", reason="pip install pyflakes into the test venv (CLAUDE.md)")
+    from pyflakes.reporter import Reporter
+    root = os.path.dirname(TESTS)
+    out = io.StringIO()
+    for d, dirs, names in os.walk(os.path.join(root, "bridge")):
+        dirs[:] = [x for x in dirs if x not in ("_vendor", "node_modules", "__pycache__")]
+        for name in sorted(names):
+            if name.endswith(".py"):
+                path = os.path.join(d, name)
+                with open(path, encoding="utf-8") as f:
+                    api.check(f.read(), os.path.relpath(path, root), Reporter(out, out))
+    assert not out.getvalue(), (
+        f"pyflakes:\n{out.getvalue()}Delete what is unused. An `e` it calls undefined is one a function made inside "
+        "`except … as e` reads: bind its text to a name first, since Python drops `e` when the block ends.")

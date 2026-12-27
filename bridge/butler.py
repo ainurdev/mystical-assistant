@@ -862,7 +862,7 @@ def _start(b: dict, t: dict) -> bool:
         if not node and t.get("flow") and os.path.exists(os.path.join(root, ".git")):
             # Children on one repo run side by side: each its own branch and worktree (as spin-offs, 2026-12-10).
             prefix = {"fix": "fix", "design": "design"}.get(t.get("flow") or "", "feat")
-            branch, cwd = flowbranch.ensure_feature_branch({"cwd": root}, flowbranch.title_slug(t["title"]), prefix)
+            branch, cwd = flowbranch.ensure_feature_branch({"cwd": root}, flowbranch.title_slug(t["title"]), prefix, fresh=True)
         pid = profiles.claude_default(rel)
         s = store.create_session(b["chat_id"], rel, origin="butler", cwd=None if node else cwd,
                                  permission_mode=None if pid else config.NEW_SESSION_PERMISSION_MODE, profile_id=pid)

@@ -1,9 +1,13 @@
-"""The pre-commit hook (.githooks/pre-commit): a Claude Code commit that changes a web app runs
+"""The git hooks. The pre-commit hook (.githooks/pre-commit): a Claude Code commit that changes a web app runs
 that app's `npm run check` on the staged snapshot. A fake npm records where it ran and what it saw."""
 
+import json
 import os
 import stat
 import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".githooks")
 
@@ -84,3 +88,81 @@ def test_a_claude_commit_message_is_one_short_line_unless_git_wrote_it(tmp_path)
     r = git("revert", "--no-edit", "HEAD^2", CLAUDECODE="1")    # 'Revert "a"' with git's own body
     assert r.returncode == 0, r.stdout + r.stderr
     assert git("log", "--format=%s", "-2").stdout.splitlines() == ['Revert "a"', f"Merge branch '{side}'"]
+
+
+# --- pre-push: the checks run once per tree, inside a Butler's `tests` limit ---
+
+def test_a_push_runs_the_checks_once_for_the_same_files(tmp_path):
+    repo, web, git, _ = _repo(tmp_path)
+    (repo / "bridge" / "miniapp" / "web" / "node_modules").mkdir()
+    log, py = tmp_path / "py.log", tmp_path / "bin" / "python3"
+    py.write_text('#!/bin/sh\necho "$*" >> "$PY_LOG"\ncase "$*" in *pytest*) exit "${FAKE_PYTEST_RC:-0}";; esac\n')
+    py.chmod(py.stat().st_mode | stat.S_IEXEC)
+    git("init", "-q", "--bare", str(tmp_path / "origin.git"))
+    git("remote", "add", "origin", str(tmp_path / "origin.git"))
+    env = {"CLAUDECODE": "1", "HOME": str(tmp_path), "PY_LOG": str(log)}
+
+    def push(**extra):
+        log.write_text("")
+        r = git("push", "-f", "origin", "HEAD:x", **env, **extra)
+        ran = log.read_text().splitlines()
+        return r, [l for l in ran if "pytest" in l], [l.split()[-1] for l in ran if "tests_slot.py" in l]
+
+    r, tests, slot = push(FAKE_PYTEST_RC="1")
+    assert r.returncode and len(tests) == 1 and slot == ["acquire", "release"]      # a red one gives it back too
+    r, tests, slot = push()
+    assert r.returncode == 0 and len(tests) == 1 and slot == ["acquire", "release"], r.stderr    # red is never kept
+    assert git("commit", "-q", "--amend", "-m", "reworded").returncode == 0
+    r, tests, slot = push()
+    assert r.returncode == 0 and (tests, slot) == ([], []) and "passed already" in r.stderr
+    (repo / "notes.md").write_text("n")
+    git("add", "-A"); git("commit", "-qm", "more")
+    assert len(push()[1]) == 1
+
+
+def test_the_push_waits_for_its_butlers_slot_and_never_on_itself():
+    asked, says = [], []
+
+    class Bridge(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert self.path == "/local/gateway" and self.headers["X-Gateway-Token"] == "tok"
+            asked.append(body["params"]["arguments"])
+            out = json.dumps({"content": [{"type": "text", "text": says.pop(0)}]}).encode()
+            self.send_response(200); self.end_headers(); self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), Bridge)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def run(action, *answers, **env):
+        asked.clear(); says[:] = answers
+        r = subprocess.run([sys.executable, "-I", os.path.join(HOOKS, "tests_slot.py"), action], capture_output=True, text=True,
+                           timeout=60, env={"MYSTICAL_HOOK_TOKEN": "tok",
+                                            "MYSTICAL_HOOK_URL": f"http://127.0.0.1:{srv.server_port}/local/hook", **env})
+        assert r.returncode == 0, r.stderr
+        return [a["action"] for a in asked], r.stderr
+    try:
+        did, said = run("acquire", "tests: 1 of 1 in use, 0 waiting", "NOT acquired yet: tests is full", "You hold tests.")
+        assert did == ["list", "acquire", "acquire"] and "waiting for a free" in said
+        assert asked[-1]["name"] == "tests" and asked[-1]["key"] == "pre-push"
+        assert run("acquire", "tests: 1 of 1 in use, 0 waiting. Now you hold it")[0] == ["list"]
+        assert run("release", "Released tests.")[0] == ["release"]
+        assert run("acquire", MYSTICAL_HOOK_TOKEN="")[0] == []       # a terminal
+    finally:
+        srv.shutdown(); srv.server_close()
+    assert run("acquire")[1] == ""                                   # the bridge is gone: the push goes on
+
+
+def test_use_lock_still_says_what_the_push_reads(monkeypatch):
+    from bridge import butler_locks as bl
+    row = {"id": 1, "butler": "b", "name": "tests", "session": "s", "state": "waiting"}
+    monkeypatch.setattr(bl, "_rows", lambda *a: [])
+    monkeypatch.setattr(bl, "acquire", lambda *a: row)
+    assert bl.tool({"id": "s"}, {"action": "acquire", "name": "tests"}).startswith("NOT acquired yet")
+    held = {"session": "s", "state": "held", "kind": "manual", "key": ""}
+    monkeypatch.setattr(bl, "owner", lambda s: {"butler": "b"})
+    monkeypatch.setattr(bl, "view", lambda *a, **k: {"locks": [{"name": "tests", "limit": 1, "used": 1, "note": "", "held": [held], "waiting": []}]})
+    [line] = bl.tool({"id": "s"}, {"action": "list"}).splitlines()
+    assert line.startswith("tests:") and "you hold it" in line

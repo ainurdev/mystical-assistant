@@ -46,7 +46,8 @@ npm run check                      # in bridge/dashboard/web or bridge/miniapp/w
 ```
 
 A push runs both of these on what it sends (`.githooks/pre-push`, on with
-`git config core.hooksPath .githooks`; ~5 min, so give an agent's push a 10-minute timeout)
+`git config core.hooksPath .githooks`; ~5 min, more while another
+suite runs, so an agent pushes in the background)
 and refuses a red one.
 
 Anything red is your change: run a red test alone first, then check the **bridge-tests**

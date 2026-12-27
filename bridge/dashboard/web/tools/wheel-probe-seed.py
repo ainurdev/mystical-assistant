@@ -7,7 +7,7 @@ Into a throwaway bridge only, never the live DB:
     python3 .claude/skills/bridge-eyes/throwaway.py start --dist <build> --port 8798
     python3 bridge/dashboard/web/tools/wheel-probe-seed.py <its "dir"> [N]   # prints the session id
 """
-import json, os, random, sys, sqlite3, time
+import os, random, sys, sqlite3
 root = sys.argv[1]
 os.environ.update({"HOME": f"{root}/home", "BRIDGE_DB": f"{root}/state/bridge.db", "BASE_PATH": f"{root}/base",
                    "DASH_TOKEN": "", "TELEGRAM_BOT_TOKEN": "", "ALLOWED_CHAT_IDS": "1", "DASH_CHAT_ID": "1",
