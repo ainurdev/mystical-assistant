@@ -76,6 +76,13 @@ node macos/eyes/compare.mjs /tmp/eyes-before /tmp/eyes-after '.setdlg,.setpage' 
   `await` fails without a word. `CLIP=x,y,w,h` crops, `full=1` grows the viewport
   to the page, `PRELOAD=<js>` runs before the page's own scripts, `UA=<ua>` fakes a
   user agent, and `EVAL_MAX=` lifts the 600-character eval print.
+- **Wait for the element, don't guess a time.** `FOR=<css selector>` ends cdp.mjs's
+  `waitMs` as soon as a match is visible, so `waitMs` is the most it waits;
+  `FOR2=<css selector>` does the same for `wait2Ms`, after evalJs (no evalJs, no
+  effect). Give generous limits, they cost nothing once it shows:
+  `FOR=.hudgrid FOR2=.setdlg node macos/eyes/cdp.mjs <url> out.png 1280 800 30000 "<open Settings>" 10000`.
+  If it never shows, it exits 1 naming the selector and writes no picture. An
+  element still fading in counts as visible. compare.mjs passes `FOR=` on, capped by `WAIT=`.
 - **One WebKit shot:** `swift macos/eyes/wkshot.swift <url> <out.png> <w> <h> <waitMs> [jsBody] [wait2Ms]`,
   `PRELOAD=` as above. jsBody is a function body: `await` works, `return x` is
   printed. If results look frozen, check `document.visibilityState` reads "visible".
