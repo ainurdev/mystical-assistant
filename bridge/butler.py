@@ -71,11 +71,11 @@ from bridge.butler_quiet import FOLLOW_SENT_BY, QUIET, follow_ids, strip
 
 DENIED = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 SENT_BY = "mystical:butler"                 # a task's first prompt, and what the Butler tells a child
-DEBOUNCE_S = 20.0
+DEBOUNCE_S = 5.0         # tasks that stop together make one check-in; 20 s made every one of them late (2026-12-27)
 NODE_LOOK_S = 30.0       # a task waiting for checks on another machine is looked at again this often
 NODE_QUIET_S = 120.0     # that machine silent for this long: its wait counts as lost
 STALL_S = 20 * 60
-MAX_RUNNING = 6          # children of one Butler working at once; the rest wait their turn, queued
+MAX_RUNNING = 6          # children of one Butler working at once (_working); the rest wait their turn, queued
 MAX_TASKS = 200
 FINISHED_READS = 3       # finished tasks whose git and plan one board read may look up (_board_row)
 FINISHED_TTL = 600.0     # how long a finished task's row is kept: its PR may still merge
@@ -786,6 +786,26 @@ def remove_finished(butler: dict) -> int:
 
 # ------- starting ----------------------------------------------------------------------
 
+def _working(b: dict, rows: list) -> int:
+    """How many running tasks hold one of the MAX_RUNNING slots. Not one whose turn ended well with nothing of its own
+    still going: it is done, or waits on a timer, a PR or another session. Counting every task not marked done left
+    ready ones queued for hours behind ended ones (Elvou, 2026-12-26). One that asks, is parked, runs checks or was
+    cut off keeps its slot: it goes on.
+    shortcut: a task that wakes takes no new slot, so more than MAX_RUNNING can work for a while. Make a wake
+    wait in line if that overloads a machine."""
+    held = [t for t in rows if t["state"] == "running"]
+    if len(held) < MAX_RUNNING:
+        return len(held)
+    from bridge import runner
+    status = runner.bridge_status(b["chat_id"])
+
+    def ended(t: dict) -> bool:
+        s, job = store.get_session(t.get("session") or ""), _job_of(t)
+        return bool(s and job is None and (store.last_turn(s["id"]) or {}).get("status") == "done"
+                    and not _checks_wait(t, job) and _live(t, s, status, job)[0] in ("stopped", "waiting"))
+    return sum(not ended(t) for t in held)
+
+
 def pump(butler_id: str) -> int:
     """Start what can start: queued tasks, and waiting ones whose `after` is done, up to MAX_RUNNING."""
     started = 0
@@ -806,10 +826,9 @@ def pump(butler_id: str) -> int:
                         _set(t["id"], note="Missing prerequisite. Check before starting.")
                 elif dep["state"] in ("failed", "cancelled") and "waits on" not in (t.get("note") or ""):
                     _set(t["id"], note=f"waits on #{dep['seq']}, which {dep['state']}")
-        running = sum(1 for t in rows if t["state"] == "running")
-        for t in rows:
-            if t["state"] != "queued":
-                continue
+        ready = [t for t in rows if t["state"] == "queued"]
+        running = _working(b, rows) if ready else 0
+        for t in ready:
             if running >= MAX_RUNNING:
                 break
             if _start(b, t):

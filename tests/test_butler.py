@@ -160,6 +160,48 @@ def test_more_than_the_running_cap_wait_queued_and_start_as_slots_free(b, monkey
     assert butler.task(made[2]["id"])["state"] == "running"
 
 
+def _turn_over(t, status="done"):
+    """The task's turn ends as the runner reports it."""
+    _end(t["session"], status=status)
+    butler.turn_ended(SimpleNamespace(store_session_id=t["session"], id="", status=status, interrupted=False,
+                                      events=[], result="", sent_by=butler.SENT_BY), False)
+
+
+def test_a_task_whose_turn_ended_gives_its_slot_to_the_next_before_the_butler_reviews_it(b, monkeypatch):
+    """The cap counted every task not marked done, so ready work sat queued for hours behind ended ones while
+    0 to 4 were in a turn (Elvou, 2026-12-26)."""
+    monkeypatch.setattr(butler, "MAX_RUNNING", 1)
+    one, two, three = butler.add(b.s, [{"title": x, "brief": "x"} for x in "ABC"])
+    assert (two["state"], three["state"]) == ("queued", "queued")
+    _turn_over(one)
+    assert butler.task(two["id"])["state"] == "running"             # no word from the Butler was needed
+    assert butler.task(one["id"])["state"] == "running"             # and it is still the Butler's to judge
+    assert butler.task(three["id"])["state"] == "queued"            # one slot, one start
+
+
+@pytest.mark.parametrize("why", ["a turn", "its checks", "a limit", "an error", "a question"])
+def test_a_task_still_at_work_or_about_to_go_on_keeps_its_slot(b, monkeypatch, why):
+    from bridge import check_waits
+    monkeypatch.setattr(butler, "MAX_RUNNING", 1)
+    one, two = butler.add(b.s, [{"title": x, "brief": "x"} for x in "AB"])
+    sid = one["session"]
+    if why == "a turn":
+        monkeypatch.setattr(runner, "live_job", lambda s: FakeJob(s) if s == sid else None)
+    if why == "its checks":
+        monkeypatch.setattr(check_waits, "pending", lambda s: {"kind": "checks", "checks": []} if s == sid else None)
+    if why in ("a limit", "a question"):
+        st = {"a limit": "parked", "a question": "asking"}[why]
+        monkeypatch.setattr(runner, "bridge_status", lambda chat: {sid: {"state": st}})
+    _turn_over(one, "error" if why == "an error" else "done")
+    assert butler.task(two["id"])["state"] == "queued"
+
+
+def test_a_task_after_another_still_waits_for_the_butlers_done(b):
+    first, second = butler.add(b.s, [{"title": "Migrate", "brief": "m"}, {"title": "Backfill", "brief": "b", "after": 1}])
+    _turn_over(first)
+    assert butler.task(second["id"])["state"] == "waiting"
+
+
 def test_a_task_that_cant_start_fails_with_why_and_the_butler_hears(b, monkeypatch):
     for rows, said in (([], "at least one"), ([{"title": " "}], "no title"),
                        ([{"title": "a", "project": "nowhere-at-all"}], "No project"),
