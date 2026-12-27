@@ -13,6 +13,8 @@
  *    left. Coming back reads everything anew and sends nothing.
  *  - A card is answered on its own turn (run/<turn>/respond), never by task and request, and
  *    only while that is the newest turn of the chat the task still runs in, set as it was.
+ *  - What was typed or picked on a card that didn't get through is kept here, in memory, for that
+ *    same request and no other, and is only ever put back into its fields (`Kept`).
  *
  * What stays open: the board's own writes name a task, a recommendation or a follow-up and
  * take no version, so something changed at the desktop between the last read and the write,
@@ -32,6 +34,8 @@ import { sayTrouble } from "./words.ts";
 export interface Clock { now(): number; sleep(ms: number): Promise<void> }
 export type TaskAct = "done" | "cancelled" | "queued";
 
+/** What the person typed with a Deny, and what they picked and typed for each question. */
+export interface Draft { say: string; picks: { labels: string[]; notes: string }[] }
 /** A request being looked at, whole, as its turn lists it. */
 export interface OpenCard {
   /** New each time it is shown anew: its buttons must start over with it. */
@@ -41,6 +45,8 @@ export interface OpenCard {
   under: string;
   ref: CardRef;
   state: "open" | "sending" | "checking";
+  /** An answer to this very request left this phone before, and nobody knows what became of it. */
+  note?: string;
 }
 export interface Part<T> { value?: T; loading: boolean; problem: ButlerProblem | null }
 export interface Notice { tone: "plain" | "warn"; text: string }
@@ -60,6 +66,8 @@ export interface DeskSnapshot {
   board: Board | null;
   /** This desktop only passes the Butler on: it and its tasks' chats are on another machine. So no request of theirs has a turn here to answer. */
   elsewhere: boolean;
+  /** The machine this chat's turns run on, by its own row. Null: this desktop, or it isn't known. */
+  runsOn: string | null;
   /** When `board` was read, epoch seconds on this phone. */
   readAt: number | null;
   card: OpenCard | null;
@@ -96,7 +104,12 @@ export interface ButlerDesk {
 
   /** Reads a request whole from its turn. Only then can it be answered. */
   openCard(task: Task, card: BoardCard): Promise<void>;
+  /** The person put it away, and what they typed with it. */
   closeCard(): void;
+  /** What is typed on the card shown under `key`, so that it is there again when the same request is read again. It sends nothing. */
+  keepDraft(key: string, draft: Draft): void;
+  /** What was typed on this very request before, or null. Only for the card that is on screen. */
+  draftOf(key: string): Draft | null;
   /** One tap on the card shown under `key`. No "for this turn" or "in this chat" from the board. */
   answerPermission(key: string, choice: "allow" | "deny", say?: string): Promise<boolean>;
   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<boolean>;
@@ -136,20 +149,30 @@ const recStamp = (r: Rec) => [r.id, r.title, r.brief, r.why, r.flow, r.project, 
 const followStamp = (f: FollowUp) => [f.id, f.kind, f.owes, f.state, f.title, f.until, f.at, f.result, f.asks.length];
 const retroStamp = (i: RetroItem) => [i.id, i.retro, i.title, i.body, i.presets, i.state, i.picks, i.none, i.reply, i.updated];
 const recsIn = (r: Recs): Rec[] => r.cards.flatMap((c) => c.rows);
+/** The machine in a chat page's `node`: JSON text whose id is "" for a chat that came back. */
+function machineOf(node: string | null | undefined): string | null {
+  try { const id = (JSON.parse(node || "null") as { id?: unknown } | null)?.id; return typeof id === "string" && id ? id : null; } catch { return null; }
+}
 /** Past every event: a turn's cards without its transcript. */
 const NO_EVENTS = 1_000_000_000;
 const CHANGED = "It changed before this left, so nothing was sent. This is how it stands now.";
 const OTHER_MODE = "The Butler's permission mode changed since you read this, and a new task takes it over. Nothing was sent.";
+/** An answer that failed so may have arrived all the same. A conflict too: for a turn that runs on another machine the desktop says "no such request" also when only its connection to there broke. */
+const unsure = (p: ButlerProblem): boolean => p.kind === "uncertain" || p.kind === "conflict";
+const MAY_ARRIVE = "An earlier answer to this left this phone and may still arrive. Nothing is sent again by itself.";
+/** One request that was on screen: whose words these are. `sent`: an answer to it left, and its fate isn't known. */
+interface Kept { task: OpenCard["task"]; ref: CardRef; draft: Draft | null; sent: boolean }
 const DID: Record<TaskAct, string> = { done: "marked done", cancelled: "cancelled", queued: "queued to run again" };
 
 export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHere, clock }: DeskDeps): ButlerDesk {
   const part = { loading: false, problem: null };
   let now: DeskSnapshot = {
-    nodeId: d.nodeId, chatId, link: "opening", problem: null, desktop: null, access: NO_ACCESS, mode: null, board: null, elsewhere: false, readAt: null, card: null, busy: null, notice: null,
+    nodeId: d.nodeId, chatId, link: "opening", problem: null, desktop: null, access: NO_ACCESS, mode: null, board: null, elsewhere: false, runsOn: null, readAt: null, card: null, busy: null, notice: null,
     updates: { ...part, mode: "", query: "" }, recs: part, followups: part, overlap: part, retro: part,
   };
   const heard = new Set<() => void>();
   let gen = 0, reads = 0, adopted = 0, shown = 0;
+  let kept: Kept[] = [];
   /** The chat's row, as the desktop gave it on this level. */
   let origin: { origin?: string | null } | null = null, level: string | null = null;
   /** Whether the Butler runs on a third machine, null while that can't be read ("run"), and the id it has there. */
@@ -170,20 +193,31 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
 
   const PARTS = ["updates", "recs", "followups", "overlap", "retro"] as const;
   /** Nothing of the Butler is left in memory. What was typed into the search stays. */
-  const nothing = (): Partial<DeskSnapshot> => ({ board: null, elsewhere: false, readAt: null, card: null, mode: null, ...Object.fromEntries(PARTS.map((p) => [p, { ...now[p], value: undefined, loading: false, problem: null }])) });
+  const nothing = (): Partial<DeskSnapshot> => ({ board: null, elsewhere: false, runsOn: null, readAt: null, card: null, mode: null, ...Object.fromEntries(PARTS.map((p) => [p, { ...now[p], value: undefined, loading: false, problem: null }])) });
 
   /** A board to read only: of a chat that is no Butler any more, by its board or by its row, or one of another machine that hasn't begun and that no row vouches for. */
   const idle = (b: Board | null): boolean => !!b && (b.butler.former || isButler === false || (b.butler.unstarted && isButler !== true));
+  /** Whether the board lists that very request, on the same attempt of its task. */
+  const lists = (board: Board, { task, ref }: Pick<OpenCard, "task" | "ref">): boolean => board.tasks.some((t) => t.id === task.id && t.session === task.session
+    && t.cards.some((c) => c.job_id === ref.jobId && same(shows(c), shows(ref.card))));
+  const isOne = (k: Kept, { task, ref }: Pick<OpenCard, "task" | "ref">): boolean => k.task.id === task.id && k.task.session === task.session && sameCard(k.ref, ref) && sameAsk(k.ref.card, ref.card);
+  const keptOf = (at: Pick<OpenCard, "task" | "ref">): Kept | undefined => kept.find((k) => isOne(k, at));
+  const keep = (at: Pick<OpenCard, "task" | "ref">, p: Partial<Pick<Kept, "draft" | "sent">>): void => {
+    const k: Kept = { draft: null, sent: false, ...keptOf(at), task: at.task, ref: at.ref, ...p };
+    kept = [...kept.filter((x) => !isOne(x, at)), ...(k.draft || k.sent ? [k] : [])];
+  };
   function adopt(board: Board): void {
     const { card } = now;
-    const gone = card?.state === "open" && !board.tasks.some((t) => t.id === card.task.id && t.session === card.task.session
-      && t.cards.some((c) => c.job_id === card.ref.jobId && same(shows(c), shows(card.ref.card))));
+    const gone = card?.state === "open" && !lists(board, card);
+    // Over, asked anew, or asked by another attempt: its words belong to nothing any more.
+    kept = idle(board) ? [] : kept.filter((k) => lists(board, k));
     set({ board, elsewhere: board.butler.unstarted || board.butler.id !== chatId, readAt: clock.now() / 1000, link: "online", problem: null, ...(idle(board) ? { access: { ...now.access, act: false, answer: false } } : {}),
       ...(gone ? { card: null, notice: { tone: "plain" as const, text: `#${card.task.seq}'s request is no longer open.` } } : {}) });
   }
   function failed(problem: ButlerProblem): void {
     // What was read may stay on screen, with its age, only while it is still ours to see and merely can't be read again.
     const quiet = problem.kind === "unreachable" || problem.kind === "desktop" || (problem.kind === "unavailable" && problem.why === "butler_offline");
+    if (!quiet) kept = [];
     // A card can't be trusted without the board behind it. One on its way keeps its place until its fate is read.
     set({ link: "offline", problem, ...(quiet ? (now.card?.state === "open" ? { card: null } : {}) : { ...nothing(), access: NO_ACCESS }) });
   }
@@ -222,7 +256,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         if (!page.ok) return page;
         const row = page.value.session;
         if (row.id !== chatId) return { ok: false, problem: { kind: "not_found", message: "another chat came back" } };
-        if (g === gen && n > rowTaken) { rowTaken = n; origin = row; elsewhere = !!row.node; isButler = storedButler(row); now = { ...now, mode: row.permission_mode || null }; }
+        if (g === gen && n > rowTaken) { rowTaken = n; origin = row; elsewhere = !!row.node; isButler = storedButler(row); now = { ...now, mode: row.permission_mode || null, runsOn: machineOf(row.node) }; }
       }
     } else if (!origin && madeHere?.()) {
       const own = await butler.followups(chatId);
@@ -235,6 +269,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   function take({ desktop, access: a }: { desktop: Desktop; access: ButlerAccess }): boolean {
     if (!a.read) { set({ desktop }); failed({ kind: "access", message: "this phone may not read that chat" }); return false; }
     const access = idle(now.board) ? { ...a, act: false, answer: false } : a;
+    if (!access.answer) kept = [];
     set({ desktop, access,
       ...(access.private ? {} : { followups: part, overlap: part, ...(now.board?.followups ? { board: { ...now.board, followups: null } } : {}) }),
       ...(access.answer || now.card?.state !== "open" ? {} : { card: null }) });
@@ -302,6 +337,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     done(v: T): string | null | Promise<string | null>;
     /** After a lost reply or a refusal: reads, and says how it stands. */
     after?(p: ButlerProblem): Promise<string>;
+    /** Its own first words for that. Null: the usual ones. */
+    told?(p: ButlerProblem): string | null;
   }
   async function act<T>(key: string, a: Act<T>): Promise<boolean> {
     if (now.busy || now.link !== "online" || !now.access.act) return false;
@@ -330,7 +367,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       return true;
     }
     const p = got.problem;
-    const told = p.kind === "uncertain" ? `No answer came back. It isn't known whether this arrived: ${a.what}.` : p.kind === "unreachable" ? `Nothing was sent. ${sayTrouble(p, name())}` : `Not done. ${sayTrouble(p, name())}`;
+    const told = a.told?.(p) ?? (p.kind === "uncertain" ? `No answer came back. It isn't known whether this arrived: ${a.what}.` : p.kind === "unreachable" ? `Nothing was sent. ${sayTrouble(p, name())}` : `Not done. ${sayTrouble(p, name())}`);
     // Said again if the app leaves while this reads.
     out = () => told;
     const more = p.kind === "unreachable" ? "" : a.after ? await a.after(p) : (await readBoard(), "");
@@ -394,7 +431,11 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     return card ? { ok: true, card, under: JSON.stringify([row.permission_mode ?? null, row.profile_id ?? null]) } : { ok: false, why: run.value.pending.length ? "changed" : "over" };
   }
 
-  const show = (task: OpenCard["task"], ref: CardRef, under: string) => set({ card: { key: `card-${++shown}`, task, ref, under, state: "open" } });
+  function show(task: OpenCard["task"], ref: CardRef, under: string): void {
+    // The same request id asking anything else: what was typed for the one before it goes.
+    kept = kept.filter((k) => k.ref.jobId !== ref.jobId || k.ref.card.request_id !== ref.card.request_id || isOne(k, { task, ref }));
+    set({ card: { key: `card-${++shown}`, task, ref, under, state: "open", ...(keptOf({ task, ref })?.sent ? { note: MAY_ARRIVE } : {}) } });
+  }
 
   async function answer<T>(key: string, what: string, send: (ref: CardRef) => Promise<Result<T>>, wrong: (c: Card) => string | null, more: (v: T) => string | null = () => null): Promise<boolean> {
     const at = now.card;
@@ -417,18 +458,29 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         if (!sameCard({ ...ref, card: at_.card }, ref) || !sameAsk(at_.card, ref.card)) return `#${task.seq}'s request changed, so nothing was sent. Read it again.`;
         return at_.under === at.under ? null : `#${task.seq}'s chat was set to another permission mode or profile since you read this, so nothing was sent. Read it again.`;
       },
-      send() { left = true; return send(ref); },
+      async send() {
+        left = true;
+        keep(at, { sent: true });
+        const got = await send(ref);
+        if (!got.ok && !unsure(got.problem)) keep(at, { sent: false });
+        return got;
+      },
+      told: (p) => (p.kind === "conflict" ? `${name()} didn't confirm this: your answer to #${task.seq} (${what}). It isn't known whether it counted.` : null),
       async done(v) {
+        keep(at, { draft: null, sent: false });
         set({ card: null });
         await readBoard();
         return [`${name()} took your answer to #${task.seq}: ${what}.`, more(v)].filter(Boolean).join(" ");
       },
-      async after() {
+      async after(p) {
+        const g = gen;
         put("checking");
         const fate = await checkCard(d, ref);
+        if (g !== gen) return "";
+        if (fate.state === "recorded" || fate.state === "changed") keep(at, { draft: null, sent: false });
         await readBoard();
         switch (fate.state) {
-          case "waiting": return "It still waits for an answer. The first one may yet arrive, so read it again before you choose.";
+          case "waiting": return unsure(p) ? `${name()} still lists it as waiting. The first answer may yet arrive, so read it again before you choose.` : "It still waits for an answer.";
           case "recorded": return "The chat shows that it was answered. It doesn't say by whom.";
           case "changed": return "It no longer waits. Something else does now.";
           default: return "It isn't known what became of it. Look in the task's chat.";
@@ -464,6 +516,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       gen++;
       doubt = (out ?? unsent)?.(cut) ?? doubt;
       unsent = out = null;
+      kept = [];
       // Whose this is gets asked anew on the way back, so until then none of it is kept or shown.
       set({ ...nothing(), access: NO_ACCESS, link: "away", busy: null });
     },
@@ -515,7 +568,18 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       else if (!waits) say(`#${task.seq}'s request is no longer open.`);
       else say(got.problem ? answerThere(task.seq, name()) : `The board still lists #${task.seq}'s request, but its chat doesn't show it now. Try again in a moment.`, "warn");
     },
-    closeCard() { if (now.card?.state === "open") set({ card: null }); },
+    closeCard() {
+      const at = now.card;
+      if (at?.state !== "open") return;
+      keep(at, { draft: null });
+      set({ card: null });
+    },
+    keepDraft(key, draft) {
+      const at = now.card;
+      if (at?.key !== key || at.state !== "open" || !now.access.answer) return;
+      keep(at, { draft: draft.say || draft.picks.some((p) => p.labels.length || p.notes) ? draft : null });
+    },
+    draftOf(key) { const at = now.card; return at?.key === key && now.access.answer ? keptOf(at)?.draft ?? null : null; },
     async answerPermission(key, choice, more) {
       // The rules of the chat's own card (shared/cardDetails): what can't be allowed there can't be here.
       const words = choice === "deny" ? more?.trim() ?? "" : "", g = gen;

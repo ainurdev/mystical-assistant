@@ -33,6 +33,8 @@ export interface ButlerSeed {
   limits: Board["locks"]; overlap: { tasks: [seq: number, seq: number]; files: string[] }[];
 }
 
+/** The third machine of a Butler that runs elsewhere (`far`). A copy of its chat here has origin `mirror:` and this. */
+export const ELSEWHERE = "e1".repeat(16);
 const no = (status: number, error: string, more: object = {}): Reply => ({ status, body: { error, ...more } });
 const ok = (body: unknown): Reply => ({ status: 200, body });
 const over = (s: string) => s === "done" || s === "failed" || s === "cancelled";
@@ -280,7 +282,7 @@ export function attachButlers(world: MockWorld, desktopId: string, seeds: Butler
     const own = method === "GET" && butlers.find((b) => sub === `sessions/${b.seed.id}`);
     if (own) {
       const got = plain(from, method, path, sent), page = got.body as { session?: object };
-      return got.status === 200 ? ok({ ...page, session: { ...page.session, ...(own.far ? { node: "another-machine" } : {}), butler: own.steppedDown ? null : '{"since": 1}' } }) : got;
+      return got.status === 200 ? ok({ ...page, session: { ...page.session, ...(own.far ? { node: JSON.stringify({ id: ELSEWHERE }) } : {}), butler: own.steppedDown ? null : '{"since": 1}' } }) : got;
     }
     if (!bare.startsWith("/node/api/") || !(pins || read || write)) return plain(from, method, path, sent);
     // Who asks, from where and when is the desktop's to judge, in its own words.

@@ -82,7 +82,7 @@ export interface CardHolder {
   answerPermission(key: string, choice: "allow" | "deny", scope?: "turn" | "chat", words?: string): Promise<unknown>;
   answerQuestion(key: string, answers: Parameters<ChatSession["answerQuestion"]>[1]): Promise<unknown>;
 }
-interface CardProps { view: CardView; session: CardHolder; now: { nodeId: string; link: string; busy: unknown }; desktop: string; count: number; folded: boolean; words: Words; tall?: boolean; /** Only Allow once: the wider ones belong where the turn is on screen. */ once?: boolean }
+interface CardProps { view: CardView; session: CardHolder; now: { nodeId: string; link: string; busy: unknown }; desktop: string; count: number; folded: boolean; words: Words; /** What was picked before on this very question, and where it is kept from now on. */ kept?: { picks: Pick[]; keep: (picks: Pick[]) => void }; tall?: boolean; /** Only Allow once: the wider ones belong where the turn is on screen. */ once?: boolean }
 
 /** Whether the keyboard is up for a field of this card. The composer's folds the card, its own must not. */
 function useTyping(folded: boolean): [boolean, () => void] {
@@ -149,12 +149,14 @@ function Permission({ view, session, now, desktop, count, folded, words, tall, o
   );
 }
 
-interface Pick { labels: string[]; notes: string }
+export interface Pick { labels: string[]; notes: string }
 
-function Questions({ view, session, now, desktop, count, folded, tall }: CardProps) {
+function Questions({ view, session, now, desktop, count, folded, kept, tall }: CardProps) {
   const { c, theme, face } = useLook(), [typing, type] = useTyping(folded);
   const armed = useArmed(), wait = busyWord(view, desktop), questions = view.ref.card.questions ?? [];
-  const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ labels: [], notes: "" })));
+  const [picks, setPicks] = useState<Pick[]>(() => questions.map((_, i) => kept?.picks[i] ?? { labels: [], notes: "" }));
+  const keep = kept?.keep;
+  useEffect(() => { keep?.(picks); }, [keep, picks]);
   const set = (i: number, p: Partial<Pick>) => setPicks((all) => all.map((x, k) => (k === i ? { ...x, ...p } : x)));
   const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim()) && !picks.some((p) => p.notes.trim() && refuseText(p.notes));
   const send = () => void session.answerQuestion(view.key, questions.map((q, i) => ({ header: q.header, labels: picks[i]?.labels ?? [], ...(picks[i]?.notes.trim() ? { notes: picks[i].notes.trim() } : {}) })));
@@ -213,7 +215,10 @@ function One({ view, ...p }: CardProps) {
   return <Kind key={view.key} {...p} view={view} />;
 }
 /** The same card with its buttons and rules, for one that isn't in its chat. */
-export const LiveCard = (p: Omit<CardProps, "words">) => <One {...p} words={useWords(p.now.nodeId, p.view.ref)} />;
+export function LiveCard({ words, ...p }: Omit<CardProps, "words"> & { /** Kept by whoever holds the card. Left out, they go with it. */ words?: Words }) {
+  const own = useWords(p.now.nodeId, p.view.ref);
+  return <One {...p} words={words ?? own} />;
+}
 
 /**
  * What the agent asked at the end of its answer, with the replies it seems to wait for. It isn't a card: a reply is an

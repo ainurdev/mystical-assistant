@@ -6,4 +6,5 @@ export * from "./board.ts";
 export * from "./words.ts";
 export * from "./pins.ts";
 export * from "./desk.ts";
+export * from "./links.ts";
 export * from "./butlers.ts";

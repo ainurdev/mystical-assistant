@@ -2,7 +2,7 @@
    is read when it is opened, and again when the connection comes back. */
 import { useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { dueLine, historyOf, limitLine, morning, newsOf, originOf, slotLine, startedWord, unenforcedLine, UNSUPPORTED, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
+import { dueLine, historyOf, limitLine, morning, newsOf, originOf, placeOf, slotLine, startedWord, unenforcedLine, UNSUPPORTED, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Choice, dayOf, Field, Hint, modeWord, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
 
@@ -43,7 +43,7 @@ export function UpdatesView() {
 }
 
 function UpdateBox({ u }: { u: Update }) {
-  const { c } = useLook(), { desk, now, openChat } = usePanel(), dead = useDead();
+  const { c } = useLook(), { desk, now, openChat, chatOf } = usePanel(), dead = useDead();
   const [whole, setWhole] = useState(false), [keep, setKeep] = useState(false), [title, setTitle] = useState(u.heading), [owes, setOwes] = useState<"you" | "agent">("agent");
   const long = u.body.length > 400;
   return (
@@ -55,7 +55,7 @@ function UpdateBox({ u }: { u: Update }) {
       <Prose text={long && !whole ? `${u.body.slice(0, 400)}…` : u.body} />
       <Buttons>
         {long && <Button label={whole ? "Show less" : "Read it all"} grow onPress={() => setWhole(!whole)} />}
-        {openChat && <Button label="Open in its chat" grow onPress={() => openChat({ id: u.session, title: u.title, seq: u.task, target: { turn: u.turn, seq: u.seq, q: "" } })} />}
+        {openChat && chatOf(u.session) && <Button label={chatOf(u.session) === "copy" ? "Read the copy of its chat" : "Open in its chat"} grow onPress={() => openChat({ id: u.session, title: u.title, seq: u.task, target: { turn: u.turn, seq: u.seq, q: "" } })} />}
         {now.access.act && now.access.private && !keep && <Button label="Save as follow-up" grow disabled={dead} onPress={() => setKeep(true)} />}
       </Buttons>
       {keep && (
@@ -104,7 +104,7 @@ export function FollowUpsView() {
 }
 
 function FollowBox({ f }: { f: FollowUp }) {
-  const { c } = useLook(), { desk, now, openChat } = usePanel(), dead = useDead();
+  const { c } = useLook(), { desk, now, openChat, chatOf } = usePanel(), dead = useDead();
   const [act, setAct] = useState<"" | "resolve" | "later">(""), [text, setText] = useState(""), [more, setMore] = useState(false);
   const history = historyOf(f, dayOf), detail = history.length > 0 || f.asks.length > 1;
   const from = [originOf(f), when(f.at)].filter(Boolean).join(", "), news = newsOf(f), last = f.asks.at(-1);
@@ -129,7 +129,7 @@ function FollowBox({ f }: { f: FollowUp }) {
       )}
       <Buttons>
         {detail && <Button label={more ? "Hide the history" : "Show the history"} grow onPress={() => setMore(!more)} />}
-        {!!(openChat && last?.session && f.task) && <Button label={`Open #${f.task.seq}'s chat`} grow onPress={() => openChat({ id: last.session!, title: f.task!.title, seq: f.task!.seq, ...(last.turn ? { target: { turn: last.turn, seq: last.seq, q: "" } } : {}) })} />}
+        {!!(openChat && last?.session && f.task && chatOf(last.session)) && <Button label={chatOf(last.session) === "copy" ? `Read the copy of #${f.task.seq}'s chat` : `Open #${f.task.seq}'s chat`} grow onPress={() => openChat({ id: last.session!, title: f.task!.title, seq: f.task!.seq, ...(last.turn ? { target: { turn: last.turn, seq: last.seq, q: "" } } : {}) })} />}
         {now.access.act && !act && f.state !== "resolved" && <Button label="Resolve" grow disabled={dead} onPress={() => setAct("resolve")} />}
         {now.access.act && !act && f.state !== "resolved" && <Button label="Later" grow disabled={dead} onPress={() => setAct("later")} />}
         {now.access.act && f.state !== "open" && <Button label="Open again" grow disabled={dead} onPress={() => void desk.reopenFollowUp(f)} />}
@@ -184,7 +184,7 @@ function RecBox({ r }: { r: Rec }) {
           <Buttons>
             <Button label="Dismiss" grow disabled={dead || dirty} onPress={() => void desk.dismissRec(r, true)} />
             <Sure label={dirty ? "Save the note first" : "Start it"} primary disabled={dirty || now.recs.value?.can_start === false} yes="Start the task"
-              ask={[`Start “${r.title}” as a new task on ${r.node_name || name}?`, modeWord(now.mode, r.node_name || name)].filter(Boolean).join(" ")} onYes={() => void desk.startRecs([r])} />
+              ask={[`Start “${r.title}” as a new task on ${placeOf(now, r.node_name, name)}?`, modeWord(now.mode, placeOf(now, r.node_name, name))].filter(Boolean).join(" ")} onYes={() => void desk.startRecs([r])} />
           </Buttons>
         </>
       )}
@@ -227,7 +227,7 @@ export function RetroPart() {
         <View style={{ gap: 8 }}>
           <Label>Look back on</Label>
           <Group radio label="Look back on">{SCOPES.map(([s, label], i) => <PickRow key={s} first={!i} label={label} on={scope === s} onPress={() => setScope(s)} />)}</Group>
-          <Buttons><Sure key={scope} label="Start a Retro" primary ask={`Have the Butler look back now? It works on ${name} and uses that account's limits.`} yes="Start the Retro" onYes={() => void desk.startRetro(scope)} /></Buttons>
+          <Buttons><Sure key={scope} label="Start a Retro" primary ask={`Have the Butler look back now? It works on ${placeOf(now, "", name)} and uses that account's limits.`} yes="Start the Retro" onYes={() => void desk.startRetro(scope)} /></Buttons>
         </View>
       )}
       {!r && !now.access.act && <Hint>There is no Retro.</Hint>}

@@ -50,6 +50,9 @@ What follows is how it was planned, for a branch that has these folders and not 
      onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} />
    ```
 
+   `rowOf={(id) => placed.row(at.ref.machine, id) as Chat | null}`, the desktop's own list row, is for a Butler that runs on
+   another machine: only that row can say that its task's chat has a copy here. Without it no copy is offered. Not in the app yet.
+
    `markdown` is optional: without it an agent's text shows as it was written. Import `Markdown`
    from `../sessions/Markdown` (its index doesn't export it).
 7. **Pins.** Where a desktop's lists are read: `const f = await butlers.find(id)`, then
@@ -120,6 +123,14 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 18. **Not begun elsewhere.** `studio.far = "new"`: an empty board, and Pin or Unpin works. `studio.far = "a1".repeat(16)`: the
     tasks are there, and it still works. On a fresh mock, `studio.far = "new"; studio.steppedDown = true`, then Unpin within
     four seconds: nothing is sent, and the board goes. The same with only `steppedDown`: nothing is sent, the board is read only.
+19. **Typed words.** #1's card, "Say why, with a Deny", type a reason. `world.lose("request", (r) => r.path.endsWith("/respond"))`, then
+    Deny. The line says it isn't known and that the first answer may yet arrive. Read and answer again: the reason is there, the card says
+    an earlier answer may still arrive, and "Writes that left this phone" shows one. The same on #2 with an option and own words.
+    Then Back and open it again: empty. Again with Home in between, and with Studio set to `work` and back: empty.
+20. **A task's chat elsewhere.** `studio.far = "a1".repeat(16)`, task #3: no "Open its chat", but that it is on another machine, and "Runs on: The Butler's own machine", not Studio.
+    "Run it again" on #6 and "Start a Retro" say the same place. With `rowOf`
+    giving `{ id, origin: "mirror:" + ELSEWHERE, mirror: { node: ELSEWHERE, origin: "dashboard" }, device: null, team: null }` for that chat: "Read the copy of its chat". On a fresh mock: "Open its chat", as in 7.
+21. **Lower access.** Studio at `work`, task #1: its request "can't be answered from here", with nothing about access. The board's top still says how to raise it.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -162,6 +173,15 @@ what was on screen. A request id alone proves nothing, since they repeat between
 differs, nothing is sent and the screen says which. An Allow also needs the whole request on screen.
 A write whose answer got lost is looked up, never sent again.
 
+**What was typed on a card** that didn't get through is kept by the desk, in memory, and put back into the fields when the same
+request is read again: the same task and attempt, chat, turn, request id, kind and whole content. It goes with an answer that was
+taken, with Back, when the board no longer lists the request, when the same id asks something else, when the app or the panel is left, when the
+access goes, and when another machine answers. It never sends, and a reason in the field keeps Allow off. The card then also
+says that an earlier answer may still arrive, if one left and its fate isn't known.
+
+**"No such pending request" (409)** isn't a certain no: for a turn on another machine the desktop says it also when only its
+connection to there broke, and the answer may have arrived. So the phone calls it unconfirmed, and looks.
+
 | | Route | The desktop lets | The app asks for |
 |---|---|---|---|
 | Pinned list | `GET butlers` | admin | admin |
@@ -194,7 +214,7 @@ empty or full, has buttons or sends anything, Pin included. A row that comes in 
 and one that can't be read stops the write. From its first turn on, its board carries the id it has over there. The
 desktop passes its parts and board writes on, so those work, but not its overlaps (409). Its tasks' chats and turns aren't on
 this desktop, so their requests can't be answered from the phone: the board shows them as waiting, and says to answer on
-the desktop. Its chats here can only be copies, so none is asked whether a request still waits: the board is.
+the desktop. The way to such a chat is only offered as a copy, and only where the desktop's list has one of that very machine. Its chats here can only be copies, so none is asked whether a request still waits: the board is.
 
 ## What the routes can't do yet
 

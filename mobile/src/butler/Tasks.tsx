@@ -1,6 +1,6 @@
 /* The task board and one task. */
 import { Linking, View } from "react-native";
-import { answerThere, cardLine, checksWord, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, overlapsOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
+import { answerThere, cardLine, checksWord, COPY_HERE, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, NO_CHAT_HERE, overlapsOf, placeOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
 import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
 import { TaskDesigns } from "../designBoards";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
@@ -30,12 +30,13 @@ export function TaskList({ onTask }: { onTask: (id: string) => void }) {
 }
 
 export function TaskView({ id }: { id: string }) {
-  const { c } = useLook(), { desk, now, name, openChat } = usePanel(), dead = useDead();
+  const { c } = useLook(), { desk, now, name, openChat, chatOf } = usePanel(), dead = useDead();
   const t = now.board?.tasks.find((x) => x.id === id);
   if (!t) return <Hint>This task isn't on the board any more.</Hint>;
+  const chat = chatOf(t.session ?? "");
   const look = lookOf(t), wait = waitOf(t), after = t.after ? now.board?.tasks.find((x) => x.id === t.after) : undefined, clash = overlapsOf(now.overlap.value, t.id);
   const facts: [string, string][] = [
-    ["Project", t.project_name || t.project], ["Runs on", t.node_name || name], ["Branch", t.branch], ["Waits for", after ? `#${after.seq} ${after.title}` : ""], ["Changed", t.updated ? when(t.updated) : ""],
+    ["Project", t.project_name || t.project], ["Runs on", placeOf(now, t.node_name, name).replace(/^the /, "The ")], ["Branch", t.branch], ["Waits for", after ? `#${after.seq} ${after.title}` : ""], ["Changed", t.updated ? when(t.updated) : ""],
   ];
   return (
     <View style={{ gap: 12, paddingTop: 12 }}>
@@ -46,7 +47,7 @@ export function TaskView({ id }: { id: string }) {
       {t.cards.map((k) => (
         <Box key={`${k.job_id}/${k.request_id}`} hot>
           <Txt lead={1.4} color={c.txb}>{cardLine(k)}</Txt>
-          {now.access.answer && now.elsewhere ? <Hint icon="monitor">{answerThere(t.seq, name)}</Hint> : now.access.answer ? <Buttons><Button label="Read and answer" primary grow disabled={dead} onPress={() => void desk.openCard(t, k)} /></Buttons> : <Hint icon="lock">{UNSUPPORTED.answerTask}</Hint>}
+          {now.access.answer && now.elsewhere ? <Hint icon="monitor">{answerThere(t.seq, name)}</Hint> : now.access.answer ? <Buttons><Button label="Read and answer" primary grow disabled={dead} onPress={() => void desk.openCard(t, k)} /></Buttons> : <Hint icon="monitor">{UNSUPPORTED.answerTask}</Hint>}
         </Box>
       ))}
       {wait && (
@@ -56,7 +57,9 @@ export function TaskView({ id }: { id: string }) {
           {!!wait.then && <Txt selectable lead={1.45} style={{ paddingTop: 6 }}>{`Then: ${wait.then}`}</Txt>}
         </View>
       )}
-      {!!t.session && openChat && <Buttons><Button label="Open its chat" grow onPress={() => openChat({ id: t.session!, title: t.session_title || t.title, seq: t.seq, project: t.project })} /></Buttons>}
+      {!!t.session && openChat && !chat && <Hint icon="monitor">{NO_CHAT_HERE}</Hint>}
+      {!!t.session && openChat && !!chat && <Buttons><Button label={chat === "copy" ? "Read the copy of its chat" : "Open its chat"} grow onPress={() => openChat({ id: t.session!, title: t.session_title || t.title, seq: t.seq, project: t.project })} /></Buttons>}
+      {!!t.session && openChat && chat === "copy" && <Hint>{COPY_HERE}</Hint>}
       {!!t.session && !openChat && <Hint icon="lock">{`This phone's access on ${name} doesn't include reading its chat.`}</Hint>}
       {!!t.brief && <View><Label>What was asked</Label><Txt selectable lead={1.45}>{t.brief}</Txt></View>}
       {!!(t.note || t.line) && <View><Label>Last word</Label><Prose text={[t.note, t.line].filter(Boolean).join("\n\n")} /></View>}
@@ -80,7 +83,7 @@ export function TaskView({ id }: { id: string }) {
         <Label>Details</Label>
         <Group>{facts.filter(([, v]) => v).map(([k, v], i) => <View key={k} accessible style={{ gap: 2, paddingHorizontal: 12, paddingVertical: 9, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}><Txt size={13} color={c.txd}>{k}</Txt><Txt color={c.txh}>{v}</Txt></View>)}</Group>
       </View>
-      {!!t.designs?.length && (openChat && readTaskDesigns(t.designs).length
+      {!!t.designs?.length && (openChat && chat && readTaskDesigns(t.designs).length
         // Feedback goes to the chat that made the design, never to the Butler.
         ? <View><Label>Designs</Label><TaskDesigns designs={t.designs} chatTitle={(chat) => (chat === t.session ? t.session_title || t.title : null)} /></View>
         : <Hint icon="monitor">{UNSUPPORTED.designs}</Hint>)}
@@ -116,13 +119,13 @@ function PlanStep({ s, first }: { s: Step; first: boolean }) {
 
 function Actions({ t }: { t: Task }) {
   const { desk, now, name } = usePanel();
-  const again = t.state === "failed" || t.state === "cancelled";
+  const where = placeOf(now, t.node_name, name), again = t.state === "failed" || t.state === "cancelled";
   return (
     <View style={{ gap: 8 }}>
       <Buttons>
         {!finished(t) && <Sure label="Mark done" ask={`Mark #${t.seq} done? Tasks that wait for it can start. Its chat isn't stopped.`} yes="Mark it done" onYes={() => void desk.setTask(t, "done")} />}
         {!finished(t) && <Sure label="Cancel task" ask={`Cancel #${t.seq}? Its running turn stops, and tasks that wait for it don't start.`} yes="Cancel the task" onYes={() => void desk.setTask(t, "cancelled")} />}
-        {again && <Sure label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat, in ${t.project_name || t.project} on ${t.node_name || name}.`, modeWord(now.mode, t.node_name || name)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
+        {again && <Sure label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat, in ${t.project_name || t.project} on ${where}.`, modeWord(now.mode, where)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
       </Buttons>
       {!finished(t) && <Hint>{UNSUPPORTED.tell}</Hint>}
     </View>
