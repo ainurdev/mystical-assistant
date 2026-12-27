@@ -146,7 +146,7 @@ const FITS: Record<string, readonly PinKind[]> = { prompt: ["prompt"], added: ["
 /** The row says what the event says. A filter that changed the words, or a list that moved, makes this false. */
 function says(row: ShownRow, e: RunEvent | null, turn: Pick<Turn, "prompt" | "sent_by" | "sent_why">): boolean {
   if (typeof row.text !== "string") return false;
-  if (!e) return row.text === promptText(turn);
+  if (!e) return row.text === promptText(turn) && (!!row.text || !turn.prompt.trim()); // a check-in's row has no words, and stands for no message
   if (e.type !== "question") return row.text === field(e, "text");
   // The fold writes "Asked: <question>", and "<question>" with a line about the answer once there is one.
   const qs = field(e, "questions"), what = Array.isArray(qs) ? qs.map((q) => text(field(q, "question"))).join(" ") : "";

@@ -15,7 +15,7 @@ A brief can quote the orders, so the last block counts. With no block the brief'
 
 ## Search
 
-The desktop's hit has no sender and no place in the prompt. In an open chat the turn's row decides. Elsewhere `sift` goes by the chat's own row and the 80 letters round the words. What that can't settle:
+The desktop's hit has no sender and no place in the prompt. In an open chat the turn's row decides, and for a turn that isn't read its sender: `Snapshot.senders` has turn ids and senders, never a prompt. Elsewhere `sift` goes by the chat's own row and the 80 letters round the words. What that can't settle:
 
 - Words in the middle of a check-in, such as a task's brief, still list the Butler's chat, with the words held back.
 - The desktop sends one hit for a chat, the newest. When that one is hidden, an older one that could be shown never comes.

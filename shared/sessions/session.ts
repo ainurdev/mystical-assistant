@@ -15,7 +15,7 @@
  * `gen` numbers the current picture. Whatever comes back for an older one is thrown away.
  * A desktop's refusal always wins over the rights worked out here.
  */
-import { automatic } from "../automaticPrompts/index.ts";
+import { automatic, senderOf, type Sender } from "../automaticPrompts/index.ts";
 import {
   checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
@@ -115,8 +115,8 @@ export interface Snapshot {
   /** When the chat was last read, epoch seconds by this phone's clock. */
   readAt: number | null;
   older: "none" | "more" | "loading";
-  /** All of the chat's turns that were read, those without rows too: who sent a prompt that a search found. Their words are for shared/automaticPrompts and not to be drawn. */
-  turns: readonly Turn[];
+  /** Who sent the prompts that no row here tells of, for a search in this chat: of turns that aren't read yet, and quiet check-ins. By the turn's id, and never a word of them. */
+  senders: readonly Sender[];
   turn: TurnView;
   /** A usage limit is, or was, in the newest turn's way, so its desktop is worth asking (shared/limitRecovery). row: by the turn's row.
    *  words: by what this phone's own turn ended with, where it gets no row. Never the words themselves. */
@@ -288,6 +288,7 @@ export function createSession(o: SessionDeps): HeldSession {
   let turn: TurnView = IDLE, cards: CardView[] = [], shown = 0;
   let busy: Snapshot["busy"] = null, held: Snapshot["held"] = null, notice: Notice | null = null;
   let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
+  let senders: readonly Sender[] = [];
   let rows: Row[] = [], pictures: readonly Picture[] = [];
   const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null; pictures: readonly Picture[] }>();
   let asked: Asked | null = null;
@@ -346,6 +347,8 @@ export function createSession(o: SessionDeps): HeldSession {
     }
     rows = out; runs = sent;
     asked = askedNow(lists);
+    const told = new Set(out.flatMap((r) => (r.k === "prompt" ? [r.turn] : [])));
+    senders = turns.filter((t) => t.prompt.trim() && !told.has(t.id)).map((t) => ({ turn: t.id, by: senderOf(t) }));
     const had = new Map<string, readonly RunEvent[]>();
     drawn = { rows, turns, stored: first ? stored.filter((e) => lists.has(e.turn_id)) : stored, list(id) { let l = had.get(id); if (!l) had.set(id, l = lists.get(id)?.() ?? []); return l; } };
     // The same list while it says the same, or each event would draw every picture again.
@@ -373,6 +376,7 @@ export function createSession(o: SessionDeps): HeldSession {
     chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = []; asked = null; elsewhere = null;
     folded.clear();
     past.clear();
+    senders = [];
     rows = []; runs = []; pictures = []; readAt = null; drawn = { ...NOTHING, rows };
   }
 
@@ -1046,7 +1050,7 @@ export function createSession(o: SessionDeps): HeldSession {
   return {
     nodeId: client.nodeId, chatId,
     getSnapshot: () => (snap ??= {
-      nodeId: client.nodeId, chatId, turns, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
+      nodeId: client.nodeId, chatId, senders, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? (access === "none" ? null : shelf.own(chatId)?.title) ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
       rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, asked: cards.length ? null : asked, draft, busy, held, notice,

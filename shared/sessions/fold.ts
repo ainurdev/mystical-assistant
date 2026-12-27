@@ -8,7 +8,7 @@
  *
  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
  */
-import { FOLLOW, noteOf, promptText, type AutoNote } from "../automaticPrompts/index.ts";
+import { FOLLOW, noteOf, promptText, senderOf, type AutoNote } from "../automaticPrompts/index.ts";
 import type { Said } from "../chatAside/said.ts";
 import { withActivity } from "../butlerActivity/index.ts";
 import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
@@ -96,7 +96,7 @@ const BROKE = "An error came up here. Its details are on the desktop.";
 export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome" | "attachments" | "sent_why">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
   const events = withoutRunCommands(given, turn.runtime);      // a Run's command can hold a password
   const rows: Row[] = [];
-  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.sent_by === FOLLOW ? turn.prompt : promptText(turn), at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by), ...sentBy(turn.sent_by), ...noted(noteOf(turn)) });
+  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: promptText(turn), at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by), ...sentBy(senderOf(turn)), ...noted(noteOf(turn)) });
   else if (turn.attachments?.length) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: "", at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by), files: turn.attachments.length });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();

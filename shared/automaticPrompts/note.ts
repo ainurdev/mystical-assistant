@@ -41,11 +41,15 @@ function split(prompt: string): { title: string; brief?: string } {
   return { title, brief: (brief.endsWith(REMOTE) ? brief.slice(0, -REMOTE.length) : brief.replace(WORKTREE, "")).trimEnd() };
 }
 
-const LOOKED = "Mystical had this chat look at the ones it started.", SPINS = "mystical:spinoff-follow";
+export const SPINS = "mystical:spinoff-follow", RESUME = "mystical:resume";
+const LOOKED = "Mystical had this chat look at the ones it started.";
 /** For a turn that only goes on with the one before. */
-const carried = (t: Sent): string | undefined => (!t.sent_by || t.sent_by === "mystical:resume" || t.sent_by === "mystical:auto" ? CARRIED.get(t.prompt.trim()) : undefined);
+const carried = (t: Sent): string | undefined => (!t.sent_by || t.sent_by === RESUME || t.sent_by === "mystical:auto" ? CARRIED.get(t.prompt.trim()) : undefined);
 /** Whether a person didn't write it. */
 export const automatic = (t: Sent): boolean => !!t.sent_by?.startsWith("mystical:") || !!carried(t);
+
+/** The desktop's name for who sent it. A turn that goes on by itself has none on record, and gets a resume's. Null: not known. */
+export const senderOf = (t: Sent): string | null => t.sent_by || (carried(t) ? RESUME : null);
 
 /** What a person may read of a prompt: all of a person's own, a task's title and brief, and nothing of a check-in. */
 export function promptText(t: Sent): string {

@@ -8,16 +8,18 @@
  * keeps its words back. Nothing is read for a hit.
  */
 import type { SearchHit } from "../node/index.ts";
-import { BUTLER, FOLLOW, promptText, type Sent } from "./note.ts";
+import { BUTLER, FOLLOW, promptText, RESUME, senderOf, SPINS, type Sent } from "./note.ts";
 import { CHECK_IN, CHECK_IN_TAIL, LIMITS, NOTE, NOTE_HEAD, REMOTE, WORKTREE } from "./standing.ts";
 
-/** The prompt a hit is in. `text`: what of it is shown. */
-export interface Known { by: string | null; text: string }
-export const knownTurn = (t: Sent): Known => ({ by: t.sent_by ?? null, text: promptText(t) });
-/** The same from an open chat's rows, which have the shown text already. */
-export function knownRow(rows: readonly { k: string; turn: string }[] | null | undefined, turn: string | undefined): Known | undefined {
+/** The prompt a hit is in. `text`: what of it is shown, or left out where only its sender is known. */
+export interface Known { by: string | null; text?: string }
+/** Who sent a turn's prompt, and nothing of what it says. */
+export interface Sender { turn: string; by: string | null }
+export const knownTurn = (t: Sent): Known => ({ by: senderOf(t), text: promptText(t) });
+/** From what an open chat shows. `senders`: those of the turns that no row tells of. */
+export function knownRow(rows: readonly { k: string; turn: string }[] | null | undefined, turn: string | undefined, senders: readonly Sender[] = []): Known | undefined {
   const r = rows?.find((x) => x.k === "prompt" && x.turn === turn) as { text?: string; by?: string; person?: true } | undefined;
-  return r && typeof r.text === "string" ? { by: r.by ?? (r.person ? "dashboard" : null), text: r.text } : undefined;
+  return r && typeof r.text === "string" ? { by: r.by ?? (r.person ? "dashboard" : null), text: r.text } : senders.find((x) => x.turn === turn);
 }
 
 /** `from`: who sent it, for safeHit's own `from`, where that is certain. */
@@ -34,7 +36,14 @@ export function sift(hit: SearchHit, words: string, chat: unknown, known?: Known
   if (hit.kind !== "prompt" && hit.kind !== "steer") return { hit };
   if (hit.kind === "prompt" && known) {
     if (known.by === FOLLOW) return null;
-    const from = known.by ? { from: { sent_by: known.by } } : {}, text = flat(known.text), at = find(text, words), q = flat(words).length;
+    const from = known.by ? { from: { sent_by: known.by } } : {};
+    if (known.text === undefined) {
+      // Of a turn that isn't read. Those of these two are orders to the model and nothing else.
+      if (known.by === SPINS || known.by === RESUME) return null;
+      const s = hit.snippet;
+      return known.by === BUTLER ? inTask(hit, words, s.replace(/^…|…$/g, "").trim(), s.startsWith("…")) : { hit, ...from };
+    }
+    const text = flat(known.text), at = find(text, words), q = flat(words).length;
     if (known.by === "mystical:device") return { hit, ...from };
     if (at < 0) return null;
     if (known.by !== BUTLER) return { hit, ...from };
