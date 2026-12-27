@@ -5,6 +5,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { plainTitle } from "../../../shared/node/index.ts";
 import { boardLine, openRecs, sayTrouble } from "../../../shared/butler/index.ts";
 import { Button, CoveredCtx, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
 import { Buttons, Hint, Notice, Panel, Row, Sure, TAP, Trouble, usePanel, when, type PanelCtx } from "./bits";
@@ -100,7 +101,7 @@ function Home({ go }: { go: (v: View_) => void }) {
   return (
     <>
       <View accessible style={{ gap: 3, paddingTop: 14 }}>
-        <Txt size={18} w="700" color={c.txb}>{b.butler.name || b.butler.title}</Txt>
+        <Txt size={18} w="700" color={c.txb}>{b.butler.name || plainTitle(b.butler)}</Txt>
         <Txt size={13.5} color={c.txm}>{boardLine(b)}</Txt>
       </View>
       {!now.access.act && <Hint icon="lock">{b.butler.former ? "Read only. This chat isn't a Butler any more. These are its old tasks." : now.access.why === "received" ? "Read only. This is a teammate's chat." : now.access.why === "other_machine" ? "Read only. This Butler belongs to another machine." : `Read only. To act from this phone, raise its access on ${name}, under Settings, Nodes.`}</Hint>}
