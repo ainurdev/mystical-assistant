@@ -3060,7 +3060,9 @@ _STDERR_LOG_MAX = 40
 def _hook_log(job: Job, d: dict):
     """A hook that said something or failed. Hooks fire on nearly every tool, so
     one that ran clean and silent is noise — what's worth a row is the context it
-    injected, the reason it blocked, or the way it broke."""
+    injected, the reason it blocked, or the way it broke. Not a SessionStart
+    preamble that ran clean (store.session_start_preamble): the same text in every
+    chat, it opened each one on a row per plugin that has one."""
     out = (d.get("stdout") or d.get("output") or "").strip()
     err = (d.get("stderr") or "").strip()
     code = d.get("exit_code") or 0
@@ -3068,9 +3070,11 @@ def _hook_log(job: Job, d: dict):
     if not (out or err or bad):
         return
     body = "\n".join(x for x in (out, err) if x) or f"exit {code}"
-    job.add({"type": "log", "src": "hook",
-             "label": d.get("hook_name") or d.get("hook_event") or "hook",
-             "text": body[:_HOOK_MAX], "error": bad})
+    ev = {"type": "log", "src": "hook",
+          "label": d.get("hook_name") or d.get("hook_event") or "hook",
+          "text": body[:_HOOK_MAX], "error": bad}
+    if not store.session_start_preamble(ev):
+        job.add(ev)
 
 
 def _trees_before(job: "Job", command: str) -> "set[str] | None":
