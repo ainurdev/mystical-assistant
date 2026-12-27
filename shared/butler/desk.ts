@@ -21,7 +21,7 @@
  * `gen` numbers the current picture. Whatever comes back for an older one is thrown away.
  */
 import { explanationOf, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
-import { checkCard, sameCard, type Card, type CardRef, type Desktop, type DesktopClient, type QuestionAnswer, type Result } from "../node/index.ts";
+import { checkCard, placeOfTurn, sameCard, type Card, type CardRef, type Desktop, type DesktopClient, type Place, type QuestionAnswer, type Result } from "../node/index.ts";
 import { butlerAccess, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
 import type { ButlerClient, ButlerProblem, ButlerResult } from "./client.ts";
@@ -38,6 +38,8 @@ export interface OpenCard {
   task: { id: string; seq: number; title: string; session: string };
   /** What its chat was set to when this was read. An Allow under another mode or profile is another decision. */
   under: string;
+  /** Where the turn that asks runs, by its own row. Its name is the board's, and only for that very machine. */
+  place: Place;
   ref: CardRef;
   state: "open" | "sending" | "checking";
 }
@@ -365,7 +367,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
    * newest one of the very chat the task runs in, and still running: request ids come back
    * in later turns, and a task that was started again has another chat.
    */
-  async function whole(session: string, jobId: string, like: Card): Promise<{ ok: true; card: Card; under: string } | { ok: false; why: "over" | "changed" | "closed"; problem?: ButlerProblem }> {
+  async function whole(session: string, jobId: string, like: Card): Promise<{ ok: true; card: Card; under: string; ran: unknown } | { ok: false; why: "over" | "changed" | "closed"; problem?: ButlerProblem }> {
     const page = await d.chat(session, { tail: 1, cursor: NO_EVENTS });
     if (!page.ok) return { ok: false, why: "closed", problem: page.problem };
     const { session: row, turns } = page.value, turn = turns.at(-1);
@@ -374,10 +376,10 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     if (!run.ok) return { ok: false, why: "closed", problem: run.problem };
     const now_ = run.value.pending.filter((c) => isCard(c) && c.request_id === like.request_id);
     const card = now_.length === 1 && same(shows(now_[0]!), shows(like)) ? now_[0]! : null;
-    return card ? { ok: true, card, under: JSON.stringify([row.permission_mode ?? null, row.profile_id ?? null]) } : { ok: false, why: run.value.pending.length ? "changed" : "over" };
+    return card ? { ok: true, card, under: JSON.stringify([row.permission_mode ?? null, row.profile_id ?? null]), ran: turn.runtime } : { ok: false, why: run.value.pending.length ? "changed" : "over" };
   }
 
-  const show = (task: OpenCard["task"], ref: CardRef, under: string) => set({ card: { key: `card-${++shown}`, task, ref, under, state: "open" } });
+  const show = (task: OpenCard["task"], ref: CardRef, under: string, place: Place) => set({ card: { key: `card-${++shown}`, task, ref, under, place, state: "open" } });
 
   async function answer<T>(key: string, what: string, send: (ref: CardRef) => Promise<Result<T>>, wrong: (c: Card) => string | null, more: (v: T) => string | null = () => null): Promise<boolean> {
     const at = now.card;
@@ -477,7 +479,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       if (g !== gen) return;
       set({ busy: null });
       if (!got) return;
-      if (got.ok) show({ id: task.id, seq: task.seq, title: task.title, session }, { chatId: session, jobId: card.job_id, card: got.card }, got.under);
+      if (got.ok) show({ id: task.id, seq: task.seq, title: task.title, session }, { chatId: session, jobId: card.job_id, card: got.card }, got.under, placeOfTurn(got.ran, d.nodeId, (id) => (id === task.node ? task.node_name : null)));
       // A 404: its turn runs through another machine, or it is over.
       else if (got.problem) say(got.problem.kind === "not_found" ? `This request can't be answered from here. Open the task's chat, or answer it on ${name()}.` : sayTrouble(got.problem, name()), "warn");
       else { say(got.why === "over" ? `#${task.seq}'s request is no longer open.` : `#${task.seq} asks something else now.`); await readBoard(); }

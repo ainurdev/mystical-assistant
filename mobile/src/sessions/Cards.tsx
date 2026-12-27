@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ScrollView, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { asksForSecret, denyComputer, guidanceOf, refuseText } from "../../../shared/cardDetails/index.ts";
-import { helperCard, type HelperCard } from "../../../shared/node/index.ts";
+import { helperCard, placeName, placeNote, UNKNOWN_PLACE, type HelperCard, type Place } from "../../../shared/node/index.ts";
 import { asking, firstReview, NOTHING, type Asked, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
 import { fade, mix } from "../../../shared/themes";
 import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words } from "../cardDetails";
@@ -101,7 +101,7 @@ const busyWord = (v: CardView, desktop: string): string | null => (v.state === "
 
 const HOW = { explicit: "The agent named this folder.", mapped: "It is set for this project there.", same: "It is the same place there." } as const;
 /** What would start, as far as the card tells, and why it can only be denied here. */
-function Helpers({ card, desktop }: { card: HelperCard; desktop: string }) {
+function Helpers({ card, desktop, place }: { card: HelperCard; desktop: string; place: Place }) {
   const { c } = useLook(), { start } = card;
   const line = (name: string, value: string, mono = false) => (
     <View accessible accessibilityLabel={`${name}: ${value}`}><Txt size={13} color={c.txd}>{name}</Txt><Txt selectable mono={mono} size={mono ? 13 : 15} lead={1.45} color={c.txb}>{value}</Txt></View>
@@ -109,7 +109,7 @@ function Helpers({ card, desktop }: { card: HelperCard; desktop: string }) {
   return (
     <View testID="helper-card" style={{ gap: 8 }}>
       <Txt size={13.5} lead={1.4} w="600" color={c.warn}>{`This starts helpers, and can only be denied on this phone: ${card.message}.`}</Txt>
-      {start ? <>{line("Machine, as it is called", start.machine)}{line("Folder there", start.folder, true)}{line(start.label, `${HOW[start.how]} ${start.why}`)}{line("What is done with it", start.use)}</> : line("Would start on", card.bar === "local" ? `${desktop}, in a folder the card doesn't name` : "Not certain from this card")}
+      {start ? <>{line("Machine, as it is called", start.machine)}{line("Folder there", start.folder, true)}{line(start.label, `${HOW[start.how]} ${start.why}`)}{line("What is done with it", start.use)}</> : line("Would start on", card.bar === "local" ? `${placeName(place, desktop)}, in a folder the card doesn't name` : "Not certain from this card")}
       {card.tasks.map((t, i) => <View key={i}>{line(`${t.name}, ${t.writes ? "writes in a copy of its own" : "told to change nothing"}`, `${t.preview}${t.cut ? "… (there may be more)" : ""}`)}</View>)}
     </View>
   );
@@ -117,10 +117,10 @@ function Helpers({ card, desktop }: { card: HelperCard; desktop: string }) {
 
 function Permission({ view, session, now, desktop, count, folded, words, tall, once }: CardProps) {
   const { c } = useLook(), [typing, type] = useTyping(folded), [seen, setSeen] = useState(false), onSeen = useCallback(() => setSeen(true), []);
-  const armed = useArmed(), a = asking(view.ref.card, desktop), wait = busyWord(view, desktop);
+  const armed = useArmed(), place = view.place ?? UNKNOWN_PLACE, a = asking(view.ref.card, desktop, place), wait = busyWord(view, desktop);
   const dead = !armed || now.link !== "online" || !!now.busy;
   // Helpers: what would start isn't all on the card, so no Allow is offered, in no scope. Deny is.
-  const d = useCardDetails(view.ref.card, desktop, a, words), helpers = helperCard(view.ref.card), never = !!helpers || !!d.refuse || !!d.guidance;
+  const d = useCardDetails(view.ref.card, desktop, a, words, place), helpers = helperCard(view.ref.card), never = !!helpers || !!d.refuse || !!d.guidance;
   // With large text, a notice and a queue, little of the card is in view: a yes waits until all of it was.
   const unseen = never || seen ? null : "Scroll through what is asked before you allow it.";
   const scopes = never || once ? [] : view.ref.card.scopes ?? [], shut = dead || !!d.noAllow || !!unseen;
@@ -142,9 +142,11 @@ function Permission({ view, session, now, desktop, count, folded, words, tall, o
         </View>
       )}>
       <Txt size={16} w="700" color={c.txb} lead={1.35}>{helpers ? "Start helpers?" : d.title}</Txt>
-      {helpers ? <Helpers card={helpers} desktop={desktop} /> : <DetailsBody parts={d} card={view.ref.card} asked={a} prose={(text) => <Markdown text={text} />} />}
+      {/* A card for helpers names their machine itself, as far as that is known. */}
+      {!helpers && !!a.where && <Txt testID="card-place" size={14} lead={1.4} w="600" color={c.warn}>{a.where}</Txt>}
+      {helpers ? <Helpers card={helpers} desktop={desktop} place={place} /> : <DetailsBody parts={d} card={view.ref.card} asked={a} prose={(text) => <Markdown text={text} />} />}
       {/* In the part that has to be scrolled through before a yes. */}
-      <SendRunNote card={view.ref.card} desktop={desktop} />
+      <SendRunNote card={view.ref.card} desktop={placeName(place, desktop)} />
     </Shell>
   );
 }
@@ -197,13 +199,15 @@ function Questions({ view, session, now, desktop, count, folded, tall }: CardPro
 
 /** A key request, computer use, or a kind newer than this app. It says where it can be answered; computer use can be denied here too. */
 function Elsewhere({ view, session, now, desktop, count, folded, tall }: CardProps) {
-  const armed = useArmed(), wait = busyWord(view, desktop), about = guidanceOf(view.ref.card, desktop), no = denyComputer(view.ref.card);
+  const { c } = useLook(), place = view.place ?? UNKNOWN_PLACE, armed = useArmed(), wait = busyWord(view, desktop), about = guidanceOf(view.ref.card, desktop, place), no = denyComputer(view.ref.card);
+  const where = about?.kind === "computer" ? placeNote(place, desktop) : null;
   if (!about) return null;
   return (
     <Shell kind="Needs you" view={view} count={count} folded={folded} tall={tall} title={about.title} foot={no && (
       <Button label={wait ?? "Deny"} grow disabled={!!wait || !armed || now.link !== "online" || !!now.busy} onPress={() => void session.answerQuestion(view.key, no)} />
     )}>
       <Special about={about} />
+      {!!where && <Txt testID="card-place" size={14} lead={1.4} w="600" color={c.warn}>{where}</Txt>}
     </Shell>
   );
 }

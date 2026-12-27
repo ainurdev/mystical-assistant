@@ -16,8 +16,8 @@
  * A desktop's refusal always wins over the rights worked out here.
  */
 import {
-  checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
-  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
+  checkCard, checkSend, follow, madeHere, mergeEvents, placeOfTurn, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
+  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Place, type Problem, type QuestionAnswer, type Received,
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
@@ -50,6 +50,8 @@ export interface CardView {
   /** New whenever the card is shown anew: a button must start over with it. */
   key: string;
   ref: CardRef;
+  /** Where the turn that asks runs. Left out, it isn't known: never the desktop then. */
+  place?: Place;
   state: "open" | "sending" | "checking";
   /** Why it is here again after an answer. */
   note?: string;
@@ -234,6 +236,8 @@ export interface SessionDeps {
   mayRead?(): boolean;
   /** A plugin's job: its answer is drawn as what it made, so the desktop docks no question from it. Without it none is one. */
   isJob?(chat: Chat): boolean;
+  /** What this phone is paired with: a machine a turn runs on may be one of them. Only for its name. */
+  machines?(): Promise<readonly { id: string; name: string }[]>;
   /** What a read or a write said about the connection, for the list of machines. */
   onLink?(state: LinkState, problem: Problem | null): void;
   /** Milliseconds between reads of a live turn on a desktop without waiting reads. */
@@ -241,6 +245,8 @@ export interface SessionDeps {
 }
 
 const FIRST_TURNS = 12, OLDER_TURNS = 20;
+/** Past every event: a turn's row without its transcript. */
+const NO_EVENTS = 1_000_000_000;
 /** Two quiet tries and no more: over Cloudflare a fourth refusal locks the address. */
 const RETRIES_MS = [1500, 5000];
 const UNCLEAR_MS = [700, 1500, 3000, 6000];
@@ -279,6 +285,8 @@ export function createSession(o: SessionDeps): HeldSession {
   let rows: Row[] = [], pictures: readonly Picture[] = [];
   const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null; pictures: readonly Picture[] }>();
   let asked: Asked | null = null;
+  /** The one turn whose machine was looked for last, and the names this phone has for machines. */
+  let sought = "", names: ReadonlyMap<string, string> = new Map();
   /** Turns whose question was dropped here. */
   const dropped = new Set<string>();
   let runs: readonly TurnRead[] = [], readAt: number | null = null;
@@ -368,6 +376,22 @@ export function createSession(o: SessionDeps): HeldSession {
       const had = cards.find((c) => sameCard(c.ref, ref));
       return had ? { ...had, ref } : { key: `${jobId}/${card.request_id}/${++shown}`, ref, state: "open" };
     });
+    if (cards.length) void seek(jobId);
+  }
+
+  const placeOf = (jobId: string): Place => placeOfTurn(turns.find((t) => t.id === jobId)?.runtime, client.nodeId, (id) => names.get(id));
+  /** For a turn that asks: a turn begun here has no row from the desktop yet, and only that says where it runs. Reads once for a turn,
+   *  and holds nothing up. At "run" the desktop refuses the chat, so there it stays not known. */
+  async function seek(jobId: string): Promise<void> {
+    if (sought === jobId) return;
+    sought = jobId;
+    if (placeOf(jobId).at === "unknown" && readsChats()) {
+      const page = await client.chat(chatId, { tail: 1, cursor: NO_EVENTS });
+      const row = page.ok && page.value.session.id === chatId ? page.value.turns.find((t) => t.id === jobId) : undefined;
+      if (row?.runtime !== undefined) turns = turns.map((t) => (t.id === jobId ? { ...t, runtime: row.runtime } : t));
+    }
+    if (placeOf(jobId).at === "elsewhere") names = new Map((await o.machines?.().catch(() => []) ?? []).map((m) => [m.id, m.name]));
+    if (!closed && cards.some((c) => c.ref.jobId === jobId)) changed();
   }
 
   /** Whether a row says it is a teammate's. Then all but its name goes, a draft too, and stays gone. One that can't be
@@ -1030,7 +1054,7 @@ export function createSession(o: SessionDeps): HeldSession {
       nodeId: client.nodeId, chatId, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? (access === "none" ? null : shelf.own(chatId)?.title) ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
-      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, asked: cards.length ? null : asked, draft, busy, held, notice,
+      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards: cards.map((c) => ({ ...c, place: placeOf(c.ref.jobId) })), asked: cards.length ? null : asked, draft, busy, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, elsewhere, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },

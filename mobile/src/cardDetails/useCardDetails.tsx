@@ -3,7 +3,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { besidePlan, detailsOf, explanationOf, MOST_WORDS, refuseText, type CardDetails } from "../../../shared/cardDetails/index.ts";
-import type { Card } from "../../../shared/node/index.ts";
+import { onPlace, type Card, type Place } from "../../../shared/node/index.ts";
 import { Txt, useLook } from "../sidebar";
 import { Command, isLong } from "./Command";
 import { Explanation, useWaited } from "./Explanation";
@@ -11,7 +11,7 @@ import { ReasonField, type Words } from "./Reason";
 import { Special } from "./Special";
 
 /** What `asking()` in shared/sessions says of the card. */
-export interface Asking { title: string; body: string; mono: boolean; cwd?: string; why?: string; warn?: string }
+export interface Asking { title: string; body: string; mono: boolean; cwd?: string; where?: string; why?: string; warn?: string }
 
 export interface CardParts extends CardDetails {
   title: string;
@@ -27,14 +27,14 @@ export interface CardParts extends CardDetails {
   onRead: () => void;
 }
 
-export function useCardDetails(card: Card, desktop: string, asked: Asking, words: Words): CardParts {
+export function useCardDetails(card: Card, desktop: string, asked: Asking, words: Words, place: Place): CardParts {
   const loading = explanationOf(card)?.state === "loading", waited = useWaited(card.cmd?.digest, loading);
-  const d = detailsOf(card, desktop, waited), long = !!d.command && isLong(d.command);
+  const d = detailsOf(card, desktop, waited, place), long = !!d.command && isLong(d.command);
   const [read, setRead] = useState(false), onRead = useCallback(() => setRead(true), []);
   const say = d.noWords ? "" : words.text.trim(), wrong = say ? refuseText(say) : null, plan = card.tool_name === "ExitPlanMode";
   return {
     ...d, words, onRead, wrong, noDeny: !!wrong,
-    title: d.guidance?.title ?? (d.command?.ask ? `On ${desktop}: ${d.command.ask}` : asked.title),
+    title: d.guidance?.title ?? (d.command?.ask ? `${place.at === "unknown" ? "" : `${onPlace(place, desktop).trim().replace("on", "On")}: `}${d.command.ask}` : asked.title),
     noAllow: d.guidance ? null : d.refuse ?? (long && !read ? "Read the command to its end before you allow it." : say ? "Your words only go with a Deny. Clear them to allow it." : null),
     deny: plan ? (say ? "Keep planning, with these words" : "Keep planning") : say ? "Deny with these words" : "Deny",
     say: say ? say.slice(0, MOST_WORDS) : undefined,

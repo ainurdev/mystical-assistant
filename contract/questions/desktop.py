@@ -54,7 +54,7 @@ socket.create_connection = socket.getaddrinfo = _nowhere
 subprocess.run = subprocess.Popen = subprocess.check_output = _no_process
 sys.path.insert(0, root)
 
-from bridge import butler, config, gateway, models, node_peer, node_trust, queue_manager, relevance, runner, store  # noqa: E402
+from bridge import butler, config, experimental, gateway, models, node_peer, node_trust, queue_manager, relevance, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -83,6 +83,9 @@ class Child:
     kill = terminate
 
 
+ran = {"on": None}    # what the row of the next turn says ran it
+
+
 def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=None, **_k):
     if runner.live_job(session_id):
         return None
@@ -90,7 +93,7 @@ def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=No
     job.proc, job.cwd = Child(), os.path.join(base, "shop")
     with runner._jobs_lock:
         runner._jobs[job.id] = job
-    store.start_turn(session_id, job.id, prompt, image_paths)
+    store.start_turn(session_id, job.id, prompt, image_paths, runtime=ran["on"])
     return job
 
 
@@ -152,7 +155,7 @@ def butler_chat(c):
         butler.pump = pump
     s = store.create_session(b["chat_id"], "/shop", origin="butler", cwd=b["cwd"])
     store.rename(s["id"], t["title"])
-    butler._set(t["id"], session=s["id"], state="running", started=1.0)
+    butler._set(t["id"], session=s["id"], state="running", started=1.0, node=c.get("node") or "")
     return {"butler": b["id"], "task": s["id"]}
 
 
@@ -177,6 +180,23 @@ def ask_user(c):
     threading.Thread(target=lambda: asked.append(gateway._ask_user(store.get_session(job.store_session_id), job, {"questions": c["questions"]})), daemon=True).start()
 
 
+def runs_on(c):
+    """The turns from here on run there, as node_run.start writes it on their rows. None: on this desktop."""
+    ran["on"] = c["runtime"]
+
+
+def moves(c):
+    """The chat's own pick of a machine, for its next turn."""
+    store.set_node(c["chat"], {"id": c["node"]})
+
+
+def knows(c):
+    """The desktop shows Butlers' boards, and is paired with these machines. Nothing asks them anything."""
+    experimental.set_enabled(True)
+    read = node_trust.read
+    node_trust.read = lambda *a, **k: {**read(*a, **k), "remotes": c["machines"]}
+
+
 def over(c):
     """The process ended, after its result."""
     job = _job(c)
@@ -189,7 +209,7 @@ def level(c): peer["level"] = c["level"]
 def heard(c): return {"claude": _job(c).proc.got, "ask_user": asked, "pending": len(_job(c).pending), "turns": store.count_turns(_job(c).store_session_id)}
 
 
-DO = {f.__name__: f for f in (request, there, butler_chat, turn, agent, ask_user, over, level, heard)}
+DO = {f.__name__: f for f in (request, there, butler_chat, turn, agent, ask_user, runs_on, moves, knows, over, level, heard)}
 for line in sys.stdin:
     cmd = json.loads(line)
     try:
