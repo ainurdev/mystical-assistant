@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Check, Maximize2 } from "lucide-react";
+import { QuestionShort } from "./QuestionShort";
 import { Button, Card, Spinner } from "./ui";
 import { api, type AnswerSelection, type Question } from "../api";
 import { ImageLightbox } from "./ImageLightbox";
@@ -316,6 +317,7 @@ export function QuestionCard({
         const texts = previewTexts(q);
         return (
         <div key={qi} className="space-y-1.5">
+          <QuestionShort q={q} />
           {task ? <TaskQuestion text={q.question} /> : <div className="text-sm font-medium">{q.question}</div>}
           <div className="flex flex-col gap-1.5">
             {staged(q) && <Stage q={q} chosen={sel[qi] ?? []} onPick={(l) => toggle(q, qi, l)} sending={sending} />}

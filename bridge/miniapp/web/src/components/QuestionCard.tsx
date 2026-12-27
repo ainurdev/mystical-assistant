@@ -5,6 +5,7 @@ import { Button, Card, Spinner } from "./ui";
 import type { AnswerSelection, Question } from "../lib/api";
 import { frameOf, optionKey, parsePreview, previewTexts, sharedShot, staged } from "../lib/qpreview";
 import { clearDraft, readDraft, saveDraft } from "../lib/questionDraft";
+import { QuestionShort } from "./QuestionShort";
 import { ImageLightbox } from "./ImageLightbox";
 import { ToolImage } from "./RunStream";
 
@@ -179,6 +180,7 @@ export function QuestionCard({
           const chosen = given?.labels ?? [];
           return (
             <div key={qi} className="space-y-1.5">
+              <QuestionShort q={q} />
               <div className="text-sm font-medium">{q.question}</div>
               {staged(q) && <StageView q={q} shown={Math.max(0, q.options.findIndex((o) => chosen.includes(o.label)))} />}
               <div className="flex flex-col gap-1.5">
@@ -268,6 +270,7 @@ export function QuestionCard({
         const lettered = stage || !!texts;      // the stage and the text panel name options by their key
         return (
         <div key={qi} className="space-y-1.5">
+          <QuestionShort q={q} />
           <div className="text-sm font-medium text-foreground-bright">{q.question}</div>
           {stage && (
             <StageView q={q} shown={shownAt[qi] ?? Math.max(0, q.options.findIndex((o) => (sel[qi] ?? []).includes(o.label)))} />

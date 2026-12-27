@@ -4,6 +4,7 @@ import {
   KeyRound, Minimize2, MonitorCog, Plug, SquareTerminal, X,
 } from "lucide-react";
 import { api, scopeAnswer, scopeWord, type AllowScope, type AnswerSelection, type CardAnswer, type Question } from "../api";
+import { QuestionShort } from "./QuestionShort";
 import { descBlocks, descInline, recordedAnswer, splitAsk, waited, type Docked } from "../lib/askdock";
 import { commandOf, type CommandMeta } from "../lib/shellview";
 import { frameOf, optionKey, parsePreview, previewTexts, sharedShot, staged } from "../lib/qpreview";
@@ -322,6 +323,7 @@ function QuestionDock({ d, draft, setDraft, files, onRespond, bind }: {
       </Head>
       <div className="ad-b" key={page}>
         <span ref={mark} data-ask-keys hidden />
+        <QuestionShort q={q} />
         {task ? <TaskQuestion text={q.question} /> : <AskText text={q.question} />}
         {pics
           ? <Pictures q={q} chosen={picked} onPick={toggle} sending={sending} />
@@ -848,6 +850,7 @@ function RecordQuestion({ q, given, task }: { q: Question; given?: AnswerSelecti
   const texts = previewTexts(q);
   return (
     <div className="ad-b">
+      <QuestionShort q={q} />
       {task ? <TaskQuestion text={q.question} /> : <AskText text={q.question} />}
       {staged(q)
         ? <Pictures q={q} chosen={chosen} onPick={() => {}} sending={false} readOnly />

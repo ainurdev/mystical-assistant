@@ -9916,3 +9916,20 @@ html[data-itemdrag], html[data-itemdrag] * { cursor: grabbing !important; user-s
 .pu-w .pm-bar { flex: 1; width: auto; }
 .pu-why { font: 400 var(--t10)/1.35 var(--f); color: var(--err); }
 .pu-x { font: 400 var(--t10)/1.35 var(--f); color: var(--txl); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The bar above a question (QuestionShort.tsx): the question in simple words, folding out to how it came up and what the picks change */
+.qshort { margin: 0 0 12px; background: var(--panel2); border: 1px solid color-mix(in srgb, var(--info) 28%, transparent); border-radius: max(3px, var(--f-rad-s, 0px)); font-size: var(--t135); line-height: 1.5; color: var(--txb); overflow-wrap: anywhere; }
+.qshort-bar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 14px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.qshort-bar:hover { background: color-mix(in srgb, var(--info) 7%, transparent); }
+.qshort-bar:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.qshort-bar b, .qshort dt { font-weight: 700; color: var(--info); }
+.qshort-bar b, .qshort-bar svg { flex: none; }
+.qshort-bar span { flex: 1; min-width: 0; text-wrap: pretty; }
+.qshort-bar svg { transition: transform .15s; }
+.qshort-bar[aria-expanded="true"] svg { transform: rotate(180deg); }
+.qshort dl { margin: 0; padding: 6px 14px 12px; }
+.qshort dl > div + div { margin-top: 8px; }
+.qshort dd { margin: 0; max-width: 66ch; }
+@media (min-width: 700px) { .qshort dl > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 14px; } }
+@media (pointer: coarse), (max-width: 560px) { .qshort-bar { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .qshort-bar svg { transition: none; } }

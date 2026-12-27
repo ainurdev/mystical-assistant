@@ -32,7 +32,7 @@ import uuid
 
 from bridge import (accounts, acp, acp_agents, agents, aifeatures, askcmd, chat_images, check_waits, cmdexplain, config, devserver,
                     experimental, git, inspector, integrations, ladder, limits, machine,
-                    native_activity, notices, outputstyles, paths, profiles, pubsub, relevance, reports, savers, sender, state,
+                    native_activity, notices, outputstyles, paths, profiles, pubsub, qshort, relevance, reports, savers, sender, state,
                     store, team, tgask, tgtopics, transcript_jsonl, transcript_page, ux_mcp, waits)
 from bridge.browser import rel, within_base
 from bridge.telegram import panel_kb, send
@@ -316,7 +316,7 @@ def _compose_system_prompt(graph: str = "", rivendell: str = "", paths_pack: str
     if butler:   # its own project's found work is a recommendation, never a spin-off (bridge/butler_recs.py)
         from bridge import prompt_pack
         extra = extra.replace(_SPIN_NOTE, prompt_pack.BUTLER_FOUND)
-    parts = [p for p in (config.ASK_SYSTEM_PROMPT.strip(), _LOG_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, _UX_NOTE, extra,
+    parts = [p for p in (config.ASK_SYSTEM_PROMPT.strip(), qshort.NOTE, _LOG_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, _UX_NOTE, extra,
                          _HIDDEN_BROWSER_NOTE if config.AI_BROWSER_HEADLESS else "",
                          _CHROME_NOTE if chrome else "",
                          _GRILL_NOTE if aifeatures.enabled("grillcards") else "",
@@ -2951,7 +2951,7 @@ def _handle_control_request(job: Job, obj: dict):
             "response": {"behavior": "allow", "updatedInput": req.get("input", {})}}})
         return
     if tool == "AskUserQuestion":
-        questions = _adopt_preview_images(job.id, rid, (req.get("input") or {}).get("questions", []))
+        questions = _adopt_preview_images(job.id, rid, qshort.lift((req.get("input") or {}).get("questions", [])))
         job.add_pending({"request_id": rid, "kind": "question",
                          "tool_name": tool, "questions": questions,
                          "at": time.time()})    # since when: the card's "ASKS · 3m ago"
@@ -2983,7 +2983,7 @@ def _handle_control_request(job: Job, obj: dict):
         elif (full := transcript_jsonl.tool_detail(tool, inp)):
             ev["detail"] = full
         job.add(ev)
-    ask = (((req.get("input") or {}).get("questions") or [{}])[0].get("question") or ""
+    ask = ((questions or [{}])[0].get("question") or ""
            if tool == "AskUserQuestion" else f"{tool}: {summary}")
     notify_awaiting(job.chat_id, job.store_session_id,
                     "question" if tool == "AskUserQuestion" else "permission",

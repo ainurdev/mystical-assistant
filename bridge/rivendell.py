@@ -326,7 +326,7 @@ from urllib.parse import quote, urlsplit
 
 from bridge import rivendell_evidence, rivendell_fixes
 from bridge import (config, device_ask, device_share, device_side, device_view, git, integrations,
-                    notices, reports, rivendell_jobs, team, transcript_page, wsutil)
+                    notices, qshort, reports, rivendell_jobs, team, transcript_page, wsutil)
 
 _BACKOFF_MIN = 1.0        # first reconnect delay (doubles per failure)
 _BACKOFF_MAX = 60.0
@@ -4275,7 +4275,7 @@ def _question_message(sess: dict, age_s: float, q: dict, token: str, opts: list)
     from bridge.telegram import panel_kb         # local import: telegram pulls state
     text = (f"◆ Rivendell job needs you\n{sess.get('title') or 'Rivendell job'}\n"
             f"{(sess.get('origin') or 'rivendell').replace(':', ' · ')} · "
-            f"running {int(age_s // 60)}m · paused for you\n\n{q.get('question') or ''}")
+            f"running {int(age_s // 60)}m · paused for you\n\n{qshort.plain(q)}")
     rows = [[{"text": o[:60], "callback_data": f"rq:{token}:{i}"}
              for i, o in enumerate(opts) if k <= i < k + 2] for k in range(0, len(opts), 2)]
     rows += (panel_kb(config.DASH_CHAT_ID, sess["id"], sess.get("project"),

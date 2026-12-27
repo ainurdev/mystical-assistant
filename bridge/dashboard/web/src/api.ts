@@ -282,6 +282,8 @@ export interface Question {
   header: string;
   options: QuestionOption[];
   multiSelect?: boolean;
+  /** The bar above it, in simple words (bridge/qshort.py); absent when the session wrote none. */
+  short?: { question: string; happened?: string; changes?: string };
   /** Computer use's access ask (bridge/computer.py): drawn as its own dock. */
   computer?: { apps: { name: string; tier: "full" | "look" }[]; why: string };
 }
