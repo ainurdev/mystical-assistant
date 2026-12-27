@@ -17,7 +17,7 @@ import { asOrder, orderKey, pageOf, projectTree, sortTasks, TASK_PAGE, taskMatch
 import type { LucideIcon } from "lucide-react";
 import type { NewProjectBody, NewProjectNote, SessionBrief, SessionStatus } from "../../api";
 import { NewProjectForm } from "./NewProjectForm";
-import { ago, projectName, projectTint } from "../../lib/surfaces";
+import { ago, hhmm, projectName, projectTint } from "../../lib/surfaces";
 import type { ProjectTint } from "../../lib/surfaces";
 import { dayLabel, isJob, JOB_LABEL, jobGroup, jobLabel, JOBS_REL, jobTarget } from "../../lib/jobs";
 import { JOB_ICON, JobsTile } from "./JobTag";
@@ -371,7 +371,7 @@ function SessionRow({
     : v.lane === "done" ? edgeChip("var(--acc)", "New")
     : v.lane === "wait" ? (
       <span style={{ display: "inline-flex", alignItems: "center", gap: 3, color: wait?.needs ? "var(--warn)" : "var(--purple)" }}>
-        <Hourglass size={10} strokeWidth={2.2} aria-hidden />{since ? lasted(now - since) : ago(s.updated)}
+        <Hourglass size={10} strokeWidth={2.2} aria-hidden />{st?.kind === "time" && st.at ? hhmm(st.at) : since ? lasted(now - since) : ago(s.updated)}
       </span>
     )
     // the server's label says when it comes back ("usage limit — resuming ~14:00")
@@ -1141,7 +1141,7 @@ export function SessionsPanel(props: Props) {
     const here = open ? undefined : kids.find((s) => s.id === selectedSessionId);
     return (
       <ButlerTasks
-        total={kids.length} found={hit?.length} working={(n.work ?? 0) + (n.watch ?? 0)} asks={n.ask ?? 0} fresh={n.done ?? 0}
+        total={kids.length} found={hit?.length} working={(n.work ?? 0) + (n.watch ?? 0)} waiting={n.wait ?? 0} asks={n.ask ?? 0} fresh={n.done ?? 0}
         q={q} onQ={(v) => setTasks(b.id, { q: v, page: 0 })}
         order={taskOrder} onOrder={(o) => { setTaskOrderKey(orderKey(o)); setTasks(b.id, { page: 0 }); }}
         page={page} onPage={(p) => setTasks(b.id, { page: p, at: sq })}

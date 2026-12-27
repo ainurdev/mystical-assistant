@@ -14,6 +14,8 @@ let seq = 0;
 const ev = (turn_id, type, extra) => ({ type, turn_id, seq: ++seq, ts: now - 300 + seq, at: now - 300 + seq, ...extra });
 const opt = (label, description) => ({ label, description });
 const SHIP = { header: "Ship", multiSelect: false, question: "It's built and tested on local master. When should it go live?",
+  short: { happened: "The new version is ready. Two other sessions are still working, and going live restarts them.",
+    question: "Should the new version wait until the other sessions finish?", changes: "Waiting takes a few minutes. Going live now makes them pause and carry on by themselves." },
   options: [opt("When they finish (Recommended)", "Restart once the other running turns end."),
     opt("Ship now", "Restart right away; the running turns resume by themselves."), opt("Leave it", "It goes live at your next restart.")] };
 const EXTRAS = { header: "Extras", multiSelect: true, question: "Which extras should come with it? Pick any, or none.",

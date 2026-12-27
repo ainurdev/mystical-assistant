@@ -282,6 +282,8 @@ export interface Question {
   header: string;
   options: QuestionOption[];
   multiSelect?: boolean;
+  /** The bar above it, in simple words (bridge/qshort.py); absent when the session wrote none. */
+  short?: { question: string; happened?: string; changes?: string };
   /** Computer use's access ask (bridge/computer.py): drawn as its own dock. */
   computer?: { apps: { name: string; tier: "full" | "look" }[]; why: string };
 }
@@ -415,7 +417,9 @@ export type RunEvent =
   // run_checks. A count the runner's output didn't show is null. `new`: failures not on
   // the project's known list; `known`: the ones that are. `log` is relative to the project.
   | { type: "checks"; command: string; ok: boolean; code: number; ms: number; passed: number | null;
-      failed: number | null; skipped: number | null; new: string[]; known: string[]; log: string; tail: string }
+      failed: number | null; skipped: number | null; new: string[]; known: string[]; log: string; tail: string;
+      /** Files that changed while it ran: ten names at most, and how many in all. Absent on an older check. */
+      changed?: string[]; changed_n?: number }
   // show_report: `path` is relative to the project, read with api.chatReport.
   | { type: "report"; path: string; title: string; summary: string; bytes: number }
   // request_secret, and whether it was given. Never the value, in either.
@@ -1187,8 +1191,9 @@ export interface BgTask {
 // be any state; native (VS Code/terminal) sessions are working/idle only.
 export interface SessionStatus {
   state: SessionState;
-  // question/permission on `awaiting`; limit/server on `parked`; checks on `waiting`.
-  kind: "question" | "permission" | "limit" | "server" | "checks" | null;
+  // question/permission on `awaiting`; limit/server on `parked`; the rest on `waiting`: its own
+  // checks, a time (`at`), a PR's checks, a CI run, a port (bridge/timed_waits.py), a Butler's lock.
+  kind: "question" | "permission" | "limit" | "server" | "checks" | "time" | "pr" | "run" | "port" | "lock" | null;
   source: "bridge" | "native";
   label: string | null;
   // `waiting` only: the session it waits on, what it will do then, since when (epoch s).
@@ -1200,6 +1205,7 @@ export interface SessionStatus {
   needs?: number;
   then?: string;
   since?: number;
+  // `at` on `waiting` is when its timer wakes it. The rest is
   // `parked` only (bridge/limits.py), with `since` = when it stopped: when it
   // resumes (epoch s), the login it waits on (null = the default one), and the
   // logins an ASK offered (null once answered). A bridge older than these sends

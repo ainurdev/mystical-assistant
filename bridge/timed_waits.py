@@ -144,6 +144,23 @@ def pending(sid: str) -> "dict | None":
         return dict(w) if w else None
 
 
+def label(w: "dict | None") -> str:
+    """What a waiting chat reads, on its Butler's board and in the sidebar alike."""
+    w = w or {}
+    if w.get("kind") == "time":
+        return "waiting on a timer until " + time.strftime("%H:%M", time.localtime(w.get("at") or 0))
+    return "waiting on " + {"pr": f"PR {w.get('pr')}'s checks", "run": f"CI run {w.get('run')}",
+                            "port": f"port {w.get('port')}"}.get(w.get("kind") or "", "something outside")
+
+
+def active() -> dict:
+    """Every live wait, as the status map tells it (runner._build_status)."""
+    with _lock:
+        _load()
+        return {sid: {"kind": w["kind"], "label": label(w), "then": w["then"], "since": w["since"],
+                      **({"at": w["at"]} if "at" in w else {})} for sid, w in _waits.items()}
+
+
 def _pr_state(w: dict) -> "str | None":
     """pass, fail or None while running."""
     try:

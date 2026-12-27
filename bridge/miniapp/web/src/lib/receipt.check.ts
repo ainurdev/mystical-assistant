@@ -1,5 +1,5 @@
 // Run: node --experimental-strip-types --no-warnings src/lib/receipt.check.ts
-import { checksWord, receiptEmpty, receiptLine, receiptOf, shortTime, shortTokens } from "./receipt.ts";
+import { changedLine, checksWord, receiptEmpty, receiptLine, receiptOf, shortTime, shortTokens } from "./receipt.ts";
 
 const ok = (cond: boolean, what: string) => {
   if (!cond) throw new Error(`FAIL: ${what}`);
@@ -13,6 +13,11 @@ const tool = (name: string, summary: string, done: D, detail?: string) => {
 };
 const bash = (command: string, done: D) => tool("Bash", command, done, command);
 
+const twelve = { changed: ["src/a.py", "b.py", "c.py"], changed_n: 12 };
+ok(changedLine(twelve) === "12 files changed while it ran: a.py, b.py and 10 more", "what changed under a check, the rest counted");
+ok(changedLine(twelve, true) === "12 files changed while it ran: src/a.py, b.py, c.py and 9 more. The result may not describe the current files.", "and every path once it's open");
+ok(changedLine({ changed: ["src/a.py"], changed_n: 1 }) === "1 file changed while it ran: a.py", "one file");
+ok(changedLine({}) === null && changedLine({ changed: [], changed_n: 0 }) === null, "nothing changed, or an older check, says nothing");
 {
   const r = receiptOf([]);
   ok(receiptEmpty(r), "an empty turn is empty");

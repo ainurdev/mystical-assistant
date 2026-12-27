@@ -40,6 +40,7 @@
 .ma-tr-fold:hover { color: var(--txm); }
 .ma-tr-car { flex: none; font-size: var(--t8); color: var(--txl); }
 .ma-tr-live { color: var(--ok); }
+.ma-tr-wait { color: var(--purple); }
 .ma-tr-needs { color: var(--warn); }
 .ma-sort { appearance: none; flex: none; max-width: 74px; padding: 0 3px; border: 0; background: transparent; cursor: pointer;
   font-family: inherit; font-size: var(--t95); color: var(--txl); }
@@ -292,6 +293,7 @@ button.zrow.ma-checks { appearance: none; width: 100%; border: 0; background: no
 [data-style="dossier"] .dwork-body .ma-checks > .zo { font-family: var(--mono); font-size: var(--t11); color: var(--txm); }
 [data-style="dossier"] .dwork-body .ma-checks[data-err] > .zo { color: var(--err); }
 .ma-new { margin: 0 0 4px calc(var(--zt, 74px)); padding: 0 0 0 10px; list-style: none; border-left: 1px solid color-mix(in srgb, var(--err) 45%, transparent); font-family: var(--mono); font-size: var(--t11); line-height: 1.5; color: var(--err); overflow-wrap: anywhere; }
+.ma-changed { margin: 0 0 4px calc(var(--zt, 74px)); padding-left: 11px; font-size: var(--t11); line-height: 1.5; color: var(--txm); overflow-wrap: anywhere; }
 .ma-new .more { color: var(--txl); }
 .ma-out { margin: 2px 0 6px calc(var(--zt, 74px)); padding-left: 10px; border-left: 1px solid var(--ac-08, var(--line2)); font-family: var(--mono); font-size: var(--t11); line-height: 1.55; color: var(--txd); overflow-wrap: anywhere; }
 .ma-out pre { margin: 4px 0; max-height: 280px; overflow: auto; white-space: pre-wrap; color: var(--txm); }

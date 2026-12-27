@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,7 @@ import threading
 import time
 import uuid
 
-from bridge import chat_images, config, devserver, handoff, profiles, sender, store
+from bridge import chat_images, config, devserver, git, handoff, profiles, sender, store
 
 _MCP_S = 45
 _CHECK_MAX_S = 1800
@@ -763,8 +764,47 @@ def _keep_log(cwd: str, cid: str, out: str) -> str:
     return log
 
 
+def _files_now(cwd: str) -> "dict | None":
+    """Size and modified time of every file git doesn't ignore in the checkout around `cwd`. None without git, or
+    when they can't be read: a check never fails for this. Times, not contents: cheap on a big repo, and an edit
+    that was undone still counts, since the run may have read it half done.
+    shortcut: an edit inside a submodule isn't seen, nor anything when git needs over 5 s to list the files, and
+    neither is said. List each submodule too, or say that the look failed, once a project here needs it."""
+    try:
+        rc, top, _ = git._run(cwd, "rev-parse", "--show-toplevel", timeout=5, errors="surrogateescape")  # noqa: SLF001
+        if rc:
+            return None
+        top = top.rstrip("\n")
+        rc, out, _ = git._run(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard",  # noqa: SLF001
+                              timeout=5, errors="surrogateescape")
+        if rc:
+            return None
+        files = {}
+        for name in git._ztokens(out):  # noqa: SLF001
+            try:
+                st = os.lstat(os.path.join(top, name))
+            except OSError:
+                continue                # tracked, and deleted
+            if not stat.S_ISDIR(st.st_mode):        # a repo inside this one
+                files[name] = (st.st_size, st.st_mtime_ns)
+        return files
+    except Exception as e:  # noqa: BLE001
+        print(f"[checks] files: {e!r}", file=sys.stderr)
+        return None
+
+
+def _changed(before: "dict | None", after: "dict | None") -> list:
+    """Names that were edited, added or deleted between two _files_now, by an agent, by you or by the check itself."""
+    if before is None or after is None:
+        return []
+    return sorted(os.fsencode(f).decode("utf-8", "replace") for f in before.keys() | after.keys()
+                  if before.get(f) != after.get(f))
+
+
 def _run_checks_now(s: dict, job, cmd: str, root: str, baseline: bool, cwd: str, cid: str = "", launch=None) -> dict:
     """Run it and read what came out. `launch(start)` calls start() when the process may exist, or raises."""
+    # Its wait for a slot is over here. Not inside launch(): that holds the lock every slot goes through.
+    before = _files_now(cwd)
     t0 = time.time()
 
     def start():
@@ -791,6 +831,8 @@ def _run_checks_now(s: dict, job, cmd: str, root: str, baseline: bool, cwd: str,
     finally:
         with _procs_lock:
             _procs.discard(p)
+    ms = int((time.time() - t0) * 1000)
+    changed = _changed(before, _files_now(cwd) if before is not None else None)
     got = parse_output(out)
     with _checks_file:
         data = _read_checks(root)
@@ -803,13 +845,19 @@ def _run_checks_now(s: dict, job, cmd: str, root: str, baseline: bool, cwd: str,
         _write_checks(root, data)
     log = _keep_log(cwd, cid or "chk-" + uuid.uuid4().hex[:8], out)
     ok = code == 0 or (bool(got["failures"]) and not fresh)
-    return {"type": "checks", "id": cid, "command": cmd, "ok": ok, "code": code, "ms": int((time.time() - t0) * 1000),
+    return {"type": "checks", "id": cid, "command": cmd, "ok": ok, "code": code, "ms": ms,
             "passed": got["passed"], "failed": got["failed"], "skipped": got["skipped"], "new": fresh[:40],
             "known": sorted(known & set(got["failures"]))[:40], "log": log,
+            "changed": changed[:_CHANGED_SHOWN], "changed_n": len(changed),
             "tail": out[-1500:]}
 
 
+_CHANGED_SHOWN = 10
+
+
 def _describe_checks(ev: dict) -> str:
+    """What the agent reads, in the tool's answer and in a verdict that comes later. bridge/sender.py rebuilds it
+    from the event, so everything in it has to come from there."""
     bits = [f"{ev[k]} {k}" for k in ("passed", "failed", "skipped") if ev.get(k) is not None]
     head = ", ".join(bits) or f"exit code {ev['code']}"
     if ev["new"]:
@@ -818,6 +866,11 @@ def _describe_checks(ev: dict) -> str:
         say = f"{head}. All {len(ev['known'])} failures were already known, none are new."
     else:
         say = head + "."
+    if names := ev.get("changed"):
+        n = ev["changed_n"]
+        more = f" and {n - len(names)} more" if n > len(names) else ""
+        say += (f"\n{n} file{'' if n == 1 else 's'} changed while it ran: {', '.join(names)}{more}. "
+                "This result may not describe the current files.")
     return f"`{ev['command']}`: {say}\nFull output: {ev['log']}\n\n{ev['tail'] if not ev['ok'] else ''}".strip()
 
 

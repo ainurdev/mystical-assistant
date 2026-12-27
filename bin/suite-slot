@@ -22,9 +22,9 @@ import time
 DB = os.path.expanduser(os.environ.get("BRIDGE_DB", "~/.bridge_state/bridge.db"))
 
 
-def main(argv: list) -> None:
-    if not argv:
-        sys.exit(__doc__.rsplit("\n\n", 1)[-1])
+def take(argv: list) -> int:
+    """Wait for the slot, name `argv` as its holder, and return the lock's file: closing it, or
+    ending the process, frees the slot. The bridge-tests skill's loadtest.py takes it this way."""
     os.makedirs(os.path.dirname(DB), exist_ok=True)
     fd = os.open(os.path.join(os.path.dirname(DB), "suite.lock"), os.O_RDWR | os.O_CREAT, 0o644)
     try:
@@ -36,6 +36,13 @@ def main(argv: list) -> None:
         fcntl.flock(fd, fcntl.LOCK_EX)
     os.ftruncate(fd, 0)
     os.pwrite(fd, f"`{' '.join(argv)[:160]}` in {os.getcwd()}, since {time.strftime('%H:%M')}".encode(), 0)
+    return fd
+
+
+def main(argv: list) -> None:
+    if not argv:
+        sys.exit(__doc__.rsplit("\n\n", 1)[-1])
+    take(argv)
     try:
         rc = subprocess.call(argv)
     except OSError as e:

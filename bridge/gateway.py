@@ -35,7 +35,7 @@ import time
 import uuid
 
 from bridge import (acp, agent_caps, askcmd, channel, config, experimental, gateway_tools, goals, mcp_client, mcp_share,
-                    profiles, providers, store, tool_policy, worklist)
+                    profiles, providers, qshort, store, tool_policy, worklist)
 
 _tokens: dict = {}        # token -> {session_id}
 _lock = threading.Lock()
@@ -849,7 +849,7 @@ def _started(s: dict, plan: list) -> str:
 
 def _ask_user(s: dict, job, a: dict) -> dict:
     from bridge import runner
-    questions = a.get("questions")
+    questions = qshort.lift(a.get("questions"))
     if not isinstance(questions, list) or not questions:
         return _text("Give at least one question with options.", error=True)
     if job is None:

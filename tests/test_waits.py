@@ -3,6 +3,7 @@ a target's quiet end wakes its waiters through their own queue, and any new
 turn on the waiter ends it."""
 
 import json
+import time
 import types
 
 import pytest
@@ -137,6 +138,27 @@ def test_resume_now_wakes_early_and_cancel_or_archiving_the_target_just_drops(fr
     waits.add(CHAT, a, "target", "merge")
     store.archive(b)
     assert a not in waits.active() and waits.get(a) is None
+
+
+def test_a_chat_on_a_timer_ci_or_a_lock_reads_waiting_everywhere(fresh, monkeypatch, tmp_path):
+    """The board said "waiting on a timer" while the sidebar, which reads this map, drew the same
+    chat as idle: only waits on a session and on checks were in it (2026-12-27)."""
+    from bridge import butler_locks, timed_waits
+    monkeypatch.setattr(timed_waits, "_path", lambda: str(tmp_path / "timed_waits.json"))
+    monkeypatch.setattr(timed_waits, "_waits", {})
+    monkeypatch.setattr(timed_waits, "_loaded", True)
+    monkeypatch.setattr(timed_waits, "_ensure_thread", lambda: None)
+    timer, ci, lock = _session("Timer"), _session("CI"), _session("Lock")
+    timed_waits.add(store.get_session(timer), {"kind": "time", "seconds": 600, "then": "read the pipeline"})
+    timed_waits.add(store.get_session(ci), {"kind": "pr", "pr": "58", "then": "merge"})
+    monkeypatch.setattr(butler_locks, "waiting", lambda: {lock: "tests"})
+    st = runner._build_status([], [], [], [], {})                     # noqa: SLF001
+    assert (st[timer]["state"], st[timer]["kind"], st[timer]["then"]) == ("waiting", "time", "read the pipeline")
+    assert st[timer]["at"] > st[timer]["since"] and "on" not in st[timer]
+    assert st[timer]["label"] == "waiting on a timer until " + time.strftime("%H:%M", time.localtime(st[timer]["at"]))
+    assert (st[ci]["state"], st[ci]["label"]) == ("waiting", "waiting on PR 58's checks")
+    assert (st[lock]["state"], st[lock]["label"]) == ("waiting", "waiting for the lock tests")
+    assert runner._build_status([timer], [], [], [], {})[timer]["state"] == "working"   # noqa: SLF001
 
 
 def test_status_map_and_end_ping_read_waiting(fresh):

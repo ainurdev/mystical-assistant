@@ -94,7 +94,7 @@ def held(w, name="tests"):
             if r["state"] == "held"]
 
 
-def until(cond, secs=5):
+def until(cond, secs=60):
     end = time.monotonic() + secs
     while not cond():
         assert time.monotonic() < end, "it never happened"

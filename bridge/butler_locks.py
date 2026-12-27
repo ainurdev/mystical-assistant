@@ -989,6 +989,14 @@ def waiting_for(sid: str) -> "str | None":
     return r[0]["name"] if r else None
 
 
+def waiting() -> dict:
+    """{chat id: lock} for every chat that waits for one: the same rule as waiting_for, for the status map."""
+    try:
+        return {r["session"]: r["name"] for r in reversed(_rows("kind='manual' AND state!='held' AND asleep=0"))}
+    except Exception:  # noqa: BLE001 — a DB from before locks
+        return {}
+
+
 def _mine(s: dict) -> str:
     t = owner(s)
     if t is None:
