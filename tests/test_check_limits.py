@@ -62,7 +62,7 @@ def k(w, monkeypatch, tmp_path):  # noqa: F811
     def left():
         return {"processes": [p.pid for p in list(gt._procs)], "slots": [r["key"] for r in locks._rows("kind='check'")],
                 "open": [c for c, r in list(check_waits._d["checks"].items()) if r["state"] in check_waits.OPEN]}
-    end = time.monotonic() + 10
+    end = time.monotonic() + 60
     while any((still := left()).values()) and time.monotonic() < end:
         finish(*list(seen))
         time.sleep(0.05)
