@@ -10,7 +10,7 @@ import * as named from "../../shared/fileReferences/index.ts";
 import * as sessionsModule from "../../shared/sessions/index.ts";
 import { createSessions, type ChatSession } from "../../shared/sessions/index.ts";
 import { MockNamedFiles, treeAt } from "../fileReferences/mock.ts";
-import { provenHit, UNPROVEN, WITHHELD } from "../../shared/turnOutcomes/index.ts";
+import { endingOf, provenHit, UNPROVEN, WITHHELD } from "../../shared/turnOutcomes/index.ts";
 import { createTranscriptSearch, readMessage } from "../../mobile/src/controls/search.ts";
 import { buildList, DEFAULT_PREFS } from "../../mobile/src/sidebar/model.ts";
 import type { SidebarData } from "../../mobile/src/sidebar/types.ts";
@@ -261,4 +261,12 @@ test("files: a press opens one from a proven answer only, and a page opened befo
     await other.open();
     assert.equal((await phone(other, await other.sessions.session(IDS.studio, ENDING_CHATS.signIn)).show()).taps.length, 0, name);
   }
+});
+
+test("what wasn't carried on says so by the desktop's two sentences alone; words that only sound like them stay a failure", () => {
+  const RELAYED = "The message came through another machine, and only that one knows if its device may still ask.", over = { state: "over", row: "desktop", next: null } as unknown as Parameters<typeof endingOf>[2];
+  const cause = (message: string, more: object[] = []) => endingOf({ id: "t1", prompt: "x", ...failed("crashed") } as never, [{ type: "error", message }, ...more] as never, over)?.cause;
+  assert.deepEqual([cause("Not carried on by itself: a paired device's message set this going. Its folder changed."), cause(RELAYED)], ["held", "held"]);
+  assert.deepEqual([cause(`${RELAYED} PRIVATE`), cause(`I read: ${RELAYED}`), cause("The message came through another machine.")], ["crashed", "crashed", "crashed"]);
+  assert.notEqual(cause(RELAYED, [result("The basket rounds down.", false)]), "held", "it did answer");
 });

@@ -33,7 +33,7 @@
  * What came of it stays with the desktop here, so a reply that comes after the screen closed isn't lost.
  */
 import { ASKS_NOTHING, continuedName, resume, type CardRef, type Chat, type Condition, type DesktopClient, type Level, type NodeLink, type Question, type SendTarget, type UnsentWhy } from "../node/index.ts";
-import { sayUnsent } from "../sessions/place.ts";
+import { sayRefused, sayUnsent } from "../sessions/place.ts";
 import { WORK } from "../sessions/session.ts";
 import { createBoardsClient, endsAccess, no, stop, type BoardProblem, type BoardResult, type BoardsClient } from "./client.ts";
 import { kindFor, noCritique, type Critique, type CritiqueReview } from "./critique.ts";
@@ -508,7 +508,7 @@ export function createBoards(o: BoardsOptions): Boards {
     async function dispatch(then: Desk, still: () => boolean, x: Doubt, slip: Slip, got: Gathered, ids: readonly string[], r: Review, force: boolean): Promise<BoardResult<Outcome>> {
       const app = o.desktop(nodeId), { way, text, ref } = r;
       base = null;                                // whatever comes now, this review sends nothing more
-      const refused = (problem: BoardProblem, why?: UnsentWhy) => { settled(x); if (here(then)) put({ review: null }); return slip.off ? stop(slip.off.why as "guard", slip.off.message) : why && why !== "denied" ? stop("place", `Nothing was sent. ${sayUnsent(why, r.target.desktop)}`) : no(problem); };
+      const refused = (problem: BoardProblem, why?: UnsentWhy) => { settled(x); if (here(then)) put({ review: null }); return slip.off ? stop(slip.off.why as "guard", slip.off.message) : why && why !== "denied" ? stop("place", `${sayRefused(why)} ${sayUnsent(why, r.target.desktop)}`) : no(problem); };
       if (way.k === "turn") {
         const a = await app.send({ chatId, project: r.target.project, prompt: text, key: ref, ...got.to!, permissionMode: r.target.mode, confirmed: r.target.free, ...(force ? { force: true } : {}) });
         if (a.ok && a.value.state === "held") {

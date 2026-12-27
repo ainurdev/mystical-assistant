@@ -8,6 +8,12 @@ export type Place =
   /** Nothing can be sent. Another tap on Send only asks again. */
   | { state: "refused"; words: string };
 
+/** The desktop may have written the message down before it looked once more, and its no doesn't say which. */
+export const NOT_STARTED = "The agent didn't start, but the message can show in the chat with an error.";
+/** This phone's own no, or one to the message's form: nothing of it was written down there. */
+const BEFORE: ReadonlySet<UnsentWhy> = new Set<UnsentWhy>(["outdated", "unchecked", "moved", "branch", "not_plain", "bad_target", "bad_condition"]);
+/** How a refused send begins, in place of "Nothing was sent.". `early`: what to say when that is sure. */
+export const sayRefused = (why: UnsentWhy, early = "Nothing was sent."): string => (BEFORE.has(why) ? early : NOT_STARTED);
 /** `desktop`: the paired one. */
 export function sayUnsent(why: UnsentWhy | undefined, desktop: string): string {
   switch (why) {

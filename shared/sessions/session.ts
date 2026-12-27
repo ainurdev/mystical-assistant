@@ -35,7 +35,7 @@ import { activityIn, type EditorActivity, type Elsewhere } from "./elsewhere.ts"
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
 import { sayMode } from "./mode.ts";
-import { sayUnsent, type Place } from "./place.ts";
+import { sayRefused, sayUnsent, type Place } from "./place.ts";
 import { sayProblem } from "./words.ts";
 
 export interface Clock { now(): number; sleep(ms: number): Promise<void> }
@@ -982,7 +982,7 @@ export function createSession(o: SessionDeps): HeldSession {
     const p = got.problem;
     if (p.kind !== "uncertain") {
       unmark(was);
-      say("warn", got.why && got.why !== "busy" ? `Not sent. ${sayUnsent(got.why, name())} Your text is kept.`
+      say("warn", got.why && got.why !== "busy" ? `${sayRefused(got.why, "Not sent.")} ${sayUnsent(got.why, name())} Your text is kept.`
         : p.kind === "conflict" ? `Not sent: ${name()} is still busy in this chat. Your text is kept.` : `Not sent. ${sayProblem(p, name())}`);
       after(p);
       return false;

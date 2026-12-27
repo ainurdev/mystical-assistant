@@ -64,8 +64,8 @@ type Fields = Record<string, unknown>;
 const fields = (x: unknown): Fields => (typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Fields) : {});
 const str = (x: unknown): string => (typeof x === "string" ? x : "");
 
-/** The desktop's own sentence, in front of why. */
-const HELD = /^Not carried on by itself:/;
+/** The desktop's own sentence, in front of why. The machine a message was passed on to leaves that out, and gives this one why alone (bridge/run_target.py, Kept.check). */
+const HELD = /^(?:Not carried on by itself:|The message came through another machine, and only that one knows if its device may still ask\.$)/;
 const AGENT = /^(?:codex|kimi)(?![a-z])/;
 /** How a program's error begins when it takes the place of an answer (outcomes._ERROR_HEAD). Of any length: past 300 characters the desktop takes it for an answer. */
 const HEAD = /^(?:API Error\b|Failed to authenticate|❌|⏱)/;

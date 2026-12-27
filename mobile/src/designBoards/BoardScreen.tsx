@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type R
 import { AppState, Modal, ScrollView, View } from "react-native";
 import { useHold } from "../chatLinks/holds";
 import {
-  aboutOf, changedLine, checkedLine, desktopSteps, draw, LIKENESS, line, MARKED, MARKED_MEANS, MAX_WORDS, modeName, modeWarning, NOTES, outcomeLine, pathOf, sayBoardProblem, sendLabel, wayLine,
+  aboutOf, changedLine, checkedLine, desktopSteps, draw, DRAWINGS_HERE, LIKENESS, line, MARKED, MARKED_MEANS, MAX_WORDS, modeName, modeWarning, NOTES, outcomeLine, pathOf, sayBoardProblem, sendLabel, wayLine,
   type BoardDesk, type BoardProblem, type Boards, type BoardView, type Comment, type El, type PictureHead, type Review,
 } from "../../../shared/designBoards/index.ts";
 import { Button, Icon, Tap, Txt, useLook } from "../sidebar";
@@ -272,7 +272,7 @@ function CommentsStep({ v, desk, desktop, busy, problem, onProblem, onBack, onEd
             </View>
           </CommentRow>
         ))}
-        <Note>Drawing on a page and changing its values is done at the desktop. Those show up here, and can be sent from here. A drawing can go into a turn that runs, or answer its question, but it can't start a new turn.</Note>
+        <Note>{DRAWINGS_HERE}</Note>
       </ScrollView>
     </Page>
   );

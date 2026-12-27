@@ -46,6 +46,8 @@ export function sayBoardProblem(p: BoardProblem, desktop: string): string {
   }
 }
 
+/** Under a board's comments. */
+export const DRAWINGS_HERE = "Drawing on a page and changing its values is done at the desktop. Those show up here, and can be sent from here. A drawing can go into a turn that runs, or answer its question, but it can't start a new turn.";
 export const NOTES: Record<NoteKind, string> = {
   scripts: "This page has scripts. They don't run here, so what they build or move is missing.",
   cut: "This page is larger than the phone draws. The rest is on the desktop.",

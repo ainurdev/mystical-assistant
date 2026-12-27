@@ -11,19 +11,22 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { createPhoneControls } from "../../mobile/src/controls/phone.ts";
 import { queueTargetFrom } from "../../mobile/src/controls/queue.ts";
 import { quietLink, ruleless } from "../../mobile/src/data/quiet.ts";
 import { createFlows } from "../../mobile/src/shell/flowHub.ts";
-import { checkedLine, createBoards, feedbackGate, sayBoardProblem } from "../../shared/designBoards/index.ts";
+import { checkedLine, createBoards, DRAWINGS_HERE, feedbackGate, outcomeLine, sayBoardProblem } from "../../shared/designBoards/index.ts";
 import type { Contact } from "../../shared/deviceRuns/index.ts";
-import { lastLook, REVIEWS_NOW, toldOf } from "../../shared/flows/index.ts";
+import { actWords, lastLook, REVIEWS_NOW, toldOf } from "../../shared/flows/index.ts";
 import { createMystical, withholdReceived, type NodeLink } from "../../shared/node/index.ts";
 import { pinWorktrees } from "../../shared/projects/index.ts";
-import { createSessions, sayPlace, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
+import { createSessions, NOT_STARTED, sayPlace, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
 
 type Said = Record<string, any>;
+/** What the invented desktops would have started besides, and didn't. */
+const HELD = new Set<string>();
+after(() => { console.log(`# held back: ${[...HELD].sort().join(", ") || "nothing"}`); });
 const HUB = "a1".repeat(16), FAR = "b2".repeat(16), PHONE = "f0".repeat(16), HERE = fileURLToPath(new URL("../..", import.meta.url));
 const NEW = process.env["MYSTICAL_DESKTOP"] ?? HERE, able = existsSync(`${NEW}/bridge/run_target.py`), OLD = existsSync(`${HERE}/bridge/run_target.py`) ? null : HERE;
 /** One that holds a message to its place and to nothing else that was reviewed. */
@@ -38,7 +41,8 @@ async function until(what: string, f: () => unknown, ms = 12000): Promise<void> 
 async function desk(t: TestContext, root = NEW) {
   const p = spawn("python3", ["-B", `${HERE}/contract/projects/real_send.py`, root], { stdio: ["pipe", "pipe", process.env["SEND_LOUD"] ? "inherit" : "ignore"] });
   const wait = new Map<number, (m: Said) => void>();
-  createInterface({ input: p.stdout }).on("line", (l) => { const m = JSON.parse(l) as Said; wait.get(m["n"])?.(m); });
+  let end: Said | null = null;
+  createInterface({ input: p.stdout }).on("line", (l) => { const m = JSON.parse(l) as Said; if (m["end"]) end = m["end"]; else wait.get(m["n"])?.(m); });
   let n = 0;
   const tell = (what: string, x: Said = {}): Promise<any> => new Promise((ok, no) => {
     if (p.stdin.writableEnded) return; // a chat still looks around when its test is over
@@ -63,7 +67,13 @@ async function desk(t: TestContext, root = NEW) {
   let key = 0;
   // Every wait is a tenth of the app's.
   const sessions = createSessions({ app: controls.app, storage, everyMs: 1000, newKey: () => `draft-${String(++key).padStart(6, "0")}`, clock: { now: Date.now, sleep: (ms) => nap(ms / 10) } });
-  t.after(async () => { await sessions.suspend(); p.stdin.end(); setTimeout(() => p.kill(), 1500).unref(); });
+  t.after(async () => {
+    await sessions.suspend();
+    const gone = new Promise<number | null>((ok) => { if (p.exitCode !== null) ok(p.exitCode); else p.once("close", ok); }), late = setTimeout(() => p.kill(), 60_000);
+    p.stdin.end(); const code = await gone; clearTimeout(late);
+    assert.ok(code === 0 && end, `the invented desktop didn't end cleanly, ${code}: ${JSON.stringify(end)}`);
+    for (const k of Object.keys({ ...end["held"], ...end["refused"] })) HELD.add(k);
+  });
   const open = async (chat: string) => { const s = await sessions.session(HUB, chat); await until("the chat", () => s.getSnapshot().link === "online"); return s; };
   const known = async (s: ChatSession) => { await until("where it runs", () => s.getSnapshot().place?.state === "known"); return s.getSnapshot().place as Extract<NonNullable<ReturnType<ChatSession["getSnapshot"]>["place"]>, { state: "known" }>; };
   /** Flows, offered reviews and design feedback, put together as App.tsx does. */
@@ -226,9 +236,8 @@ test("P11 this phone's access goes: place and target go with it, and the words c
 });
 
 test("P12 a reply typed to a question in an answer's prose is a message like any other: held to the place on screen", held, async (t) => {
-  // Only the tree with #163 (2eb2980e) has `reply`. This is what it has to hold to there. README.md, "A reply to prose".
   const d = await desk(t), chat = await d.tell("chat"), s = await d.open(chat) as ChatSession & { reply?(key: string, text: string, how: object): Promise<boolean> };
-  if (!s.reply) return t.skip("no `reply` in this tree");
+  assert.ok(s.reply, "it has to run here");
   const asked = () => (s.getSnapshot() as unknown as { asked: { key: string } | null }).asked;
   await d.known(s); s.setDraft("ASK me"); assert.equal(await d.tap(s), true); await d.ran(); await until("the question", asked);
   const { key } = asked()!, how = async () => ({ shown: s.getSnapshot().mode.key, place: (await d.known(s)).key }), first = await how();
@@ -239,6 +248,49 @@ test("P12 a reply typed to a question in an answer's prose is a message like any
   const { path, body } = d.sent.at(-1)!; assert.deepEqual([path, body.prompt, "request_id" in body, "behavior" in body, "answers" in body], ["send", "Yes", false, false, false]);
   await d.ran(); const n = d.ways().length;
   assert.equal(await s.reply(key, "Yes", await how()), false, "that question is answered"); assert.deepEqual([d.ways().length, text(s)], [n, ""]);
+});
+
+type Replies = ChatSession & { getSnapshot(): { asked: { key: string } | null } };
+/** A chat whose last answer ends in a question, asked by a message from the phone. */
+async function prose(d: Awaited<ReturnType<typeof desk>>, chat: string): Promise<{ s: Replies; key: string; how(): Promise<{ shown: string | null; place: string }> }> {
+  const s = await d.open(chat) as Replies; await d.known(s); s.setDraft("ASK me"); assert.equal(await d.tap(s), true, notice(s)); await d.ran(); await until("the question", () => s.getSnapshot().asked);
+  return { s, key: s.getSnapshot().asked!.key, how: async () => ({ shown: s.getSnapshot().mode.key, place: (await d.known(s)).key }) };
+}
+
+test("P12a a reply reaches its own chat once, also after two taps, and no other chat", held, async (t) => {
+  const d = await desk(t), other = await d.tell("chat", { title: "Beside it" }), chat = await d.tell("chat"), { s, key, how } = await prose(d, chat), at = await how();
+  assert.deepEqual(await Promise.all([s.reply(key, "Yes", at), s.reply(key, "Yes", at)]), [true, false]); await d.ran();
+  assert.deepEqual([await d.tell("turns", { chat }), await d.tell("turns", { chat: other }), d.ways(), text(s)], [["ASK me", "Yes"], [], ["send", "send"], ""]);
+  assert.equal(d.sent.at(-1)!.body.session_id, chat);
+});
+
+test("P12b another question by then, or words in the box: nothing is sent, and the box stays as it was", held, async (t) => {
+  let d = await desk(t), chat = await d.tell("chat"), { s, key, how } = await prose(d, chat), at = await how();
+  await d.tell("types", { chat, text: "ASK another" }); await d.ran();
+  assert.equal(await s.reply(key, "Yes", at), false); assert.deepEqual([d.ways(), text(s), await d.tell("turns", { chat })], [["send"], "", ["ASK me", "ASK another"]]); assert.match(notice(s), /Nothing was sent|Not sent/);
+  d = await desk(t); chat = await d.tell("chat"); ({ s, key, how } = await prose(d, chat)); at = await how(); s.setDraft("My own words");
+  assert.equal(await s.reply(key, "Yes", at), false); assert.deepEqual([d.ways(), text(s), await d.tell("turns", { chat })], [["send"], "My own words", ["ASK me"]]);
+});
+
+test("P12c its machine's pairing changed, or it runs elsewhere by then: nothing is sent, and the box stays empty", held, async (t) => {
+  let d = await desk(t), chat = await d.tell("chat"); await d.tell("away", { chat });
+  let { s, key, how } = await prose(d, chat), at = await how(), asks = d.asks.filter((x) => x.includes("send-target")).length; const gone = d.sessions.forget(FAR);
+  assert.equal(await s.reply(key, "Yes", at), false, "the pairing it was shown under"); await gone; assert.deepEqual([d.ways(), text(s)], [["send"], ""]);
+  await d.known(s); assert.ok(d.asks.filter((x) => x.includes("send-target")).length > asks, "asked again");
+  assert.equal(await s.reply(key, "Yes", await how()), true, notice(s)); assert.deepEqual(d.ways(), ["send", "send"]);
+  // This phone's pairing with a machine that has nothing to do with the chat changes nothing.
+  d = await desk(t); chat = await d.tell("chat"); ({ s, key, how } = await prose(d, chat)); at = await how(); void d.sessions.forget(FAR); assert.equal(place(s)?.state, "known");
+  // Between the look at the question and the message itself.
+  d.net.before = () => d.change("sent out", { chat }); assert.equal(await s.reply(key, "Yes", at), false); assert.equal((await d.ran()).length, 1, "it ran nowhere"); assert.equal(d.ways().filter((w) => w === "send").length, 2, "and isn't tried again");
+});
+
+test("P12d on a desktop from before the routes a question's card is still answered, by its own route, and a reply to prose isn't sent", { skip: OLD ? false : "this checkout's bridge has run_target" }, async (t) => {
+  const d = await desk(t, OLD!), chat = await d.tell("chat"); await d.tell("types", { chat, text: "ASK me" }); await d.ran();
+  const s = await d.open(chat) as Replies; await until("the question", () => s.getSnapshot().asked); await until("why not", () => refused(s));
+  assert.equal(await s.reply(s.getSnapshot().asked!.key, "Yes", { shown: s.getSnapshot().mode.key, place: null }), false); assert.match(notice(s), /^Not sent\. Update Mystical on Hub/); assert.doesNotMatch(notice(s), /Your text is kept/); assert.deepEqual([d.ways(), text(s)], [[], ""]);
+  const job = await d.tell("works", { chat, asks: true }); await until("its card", () => s.getSnapshot().cards.length === 1); assert.equal(s.getSnapshot().asked, null, "never both");
+  await s.answerQuestion(s.getSnapshot().cards[0]!.key, [{ header: "Size", labels: ["Large"] }]); await until("the answer there", () => !s.getSnapshot().cards.length);
+  assert.deepEqual([d.ways(), text(s)], [[`run/${job}/respond`], ""]);
 });
 
 test("P13 a phone at run: machine, project and branch, no folder and no guess at one, and it goes there. Its first message by run, the next ones held", held, async (t) => {
@@ -264,7 +316,7 @@ test("P13 a phone at run: machine, project and branch, no folder and no guess at
 
 test("P14 the profile or Git level isn't in force on the other machine: refused, with the desktop to go to, and the words stay", held, async (t) => {
   const d = await desk(t), chat = await d.tell("chat"); await d.tell("away", { chat }); const s = await d.open(chat); await d.known(s); s.setDraft("Go on"); await d.change("git level", { chat });
-  assert.equal(await d.tap(s), false); assert.match(notice(s), /^Not sent\. This chat's profile or Git level was changed on Hub, .* Send its next message from Hub\. Your text is kept\.$/);
+  assert.equal(await d.tap(s), false); assert.match(notice(s), /^The agent didn't start, but the message can show in the chat with an error\. This chat's profile or Git level was changed on Hub, .* Send its next message from Hub\. Your text is kept\.$/);
   await nap(400); assert.deepEqual([await d.ran(), text(s), d.ways(), s.getSnapshot().draft.unsure], [[], "Go on", ["send"], undefined]);
 });
 
@@ -291,7 +343,12 @@ test("P17 a Butler on another machine: that it may wait is said before, and once
   const d = await desk(t), chat = await d.tell("chat", { butler: true }), there = await d.tell("away", { chat }), s = await d.open(chat), at = await d.known(s); assert.match(sayPlace(at, "Hub"), /\. When a check it waits for ends, it may need a message from you to go on\.$/);
   const e = await d.tell("chat"); await d.tell("away", { chat: e }); assert.doesNotMatch(sayPlace(await d.known(await d.open(e)), "Hub"), /check/, "not for every chat");
   s.setDraft("Run the checks"); assert.equal(await d.tap(s), true, notice(s)); await d.ran(); assert.equal(await d.tell("verdict", { chat, there }), true);
-  assert.equal((await d.ran()).length, 1, "nothing goes on by itself"); await until("the row", () => s.getSnapshot().rows.some((r) => r.k === "end" && r.ending.cause === "held"));
+  assert.equal((await d.ran()).length, 1, "nothing goes on by itself"); await until("the row", () => s.getSnapshot().rows.some((r) => r.k === "end" && r.ending.cause === "held")).catch(async (e: Error) => {
+    const n = s.getSnapshot(), page = await d.tell("request", { method: "GET", path: `/node/api/sessions/${chat}?tail=5` });
+    const seen = (r: any) => ({ k: r.k, turn: r.turn?.slice?.(0, 6), ...(r.ending ? { cause: r.ending.cause } : {}) }), body = page.body;
+    const last = body.turns?.at(-1);
+    assert.fail(`${e.message}. On the desktop it ended ${last?.status} ${JSON.stringify(last?.outcome)}, with ${JSON.stringify((body.events ?? []).filter((x: any) => x.turn_id === last?.id).map((x: any) => [x.type, x.message ?? x.text ?? x.result ?? x.error ?? Object.keys(x)])).slice(0, 700)}. The phone: ${n.link}, ${n.turn.state}, ${JSON.stringify(n.rows.map(seen))}`);
+  });
   await d.known(s); s.setDraft("Go on then"); assert.equal(await d.tap(s), true, notice(s)); assert.equal((await d.ran()).length, 2);
 });
 
@@ -448,7 +505,7 @@ test("P26 on a desktop that checks, both run once in the chat's own mode, any of
 });
 
 test("P27 anything reviewed that is different by then: nothing runs, nothing is tried again, and what was changed stays as somebody set it", reviewed, async (t) => {
-  const wrong: string[] = [];
+  const wrong: string[] = [], said_ = new Map<string, string>();
   for (const what of PROMPTS) for (const [change, more] of [["another turn", {}], ["background", {}], ["mode", { mode: "plan" }], ["mode", { mode: "bypassPermissions" }], ["model", {}], ["login", {}], ["profile", {}], ["role", {}], ["git level", {}], ...(what === "feedback" ? [["page", {}] as const] : [])] as const) for (const when of ["looked at", "waiting", "last"]) {
     if (when === "last" && ["another turn", "background"].includes(change)) continue; // its slot is taken by then
     const name = `${what}, ${change} ${JSON.stringify(more)}, ${when}`, d = await desk(t), chat = await d.tell("chat", { mode: "acceptEdits" }), a = await asked(d, what, chat), s = await d.open(chat); s.setDraft("My own words");
@@ -456,10 +513,16 @@ test("P27 anything reviewed that is different by then: nothing runs, nothing is 
     const got = await a.yes(shown), ran = (await d.ran()).filter((r) => !JSON.stringify(r.told).includes("Something else")), row = await d.tell("row", { chat });
     // Taken and refused at the last moment, the phone may not know yet. It never says that it ran.
     const sure = got.ok ? got.value?.k === "unsure" : true;
+    // What the person is told, against whether the chat there has a turn of it. Only one from before the message left may say that nothing went.
+    const asked_ = d.sent.at(-1)?.body.prompt, there = asked_ ? ((await d.tell("turns", { chat })) as string[]).filter((p) => p === asked_).length : 0;
+    const unsure = got.ok || got.problem.kind === "uncertain", words = got.ok ? outcomeLine(got.value, "Hub") : what === "feedback" ? sayBoardProblem(got.problem, "Hub") : actWords(unsure ? { phase: "unsure", plan: shown, looking: false, fate: null } : { phase: "failed", plan: shown, problem: got.problem }).text;
+    said_.set(`${what}, ${when}: ${unsure ? "not known" : "refused"}, ${there} turn there: ${words}`, name);
+    if (unsure ? /nothing (was|is) (sent|started|changed)|not sent|: done/i.test(words) : when === "looked at" ? there || !/nothing (was|is) (sent|started|changed)|not sent/i.test(words) : !words.includes(NOT_STARTED) || /nothing (was|is) (sent|started|changed)|not sent/i.test(words)) wrong.push(`${name}: it says “${words}”, with ${there} turn there`);
     if (!sure || ran.length || d.ways().length !== (when === "looked at" ? 0 : 1) || d.ways().some((w) => w !== "send")) wrong.push(`${name}: ${JSON.stringify(got).slice(0, 200)}, ran ${ran.map((r) => r.mode)}, ${d.ways()}`);
     if (change === "mode" && row.permission_mode !== (more as Said)["mode"] || change === "model" && row.model !== "opus") wrong.push(`${name}: the chat lost its new setting`);
     if (text(s) !== "My own words" || (a.book && (await d.tell("marked"))[0] !== "open")) wrong.push(`${name}: the draft or a comment`);
   }
+  for (const x of said_.keys()) t.diagnostic(x);
   assert.equal(wrong.join("\n"), "");
 });
 
@@ -545,8 +608,35 @@ test("P32 a chosen drawing starts no turn, with words or without. All of it stay
 test("P33 before the yes both say what is checked and what isn't, and an offered review shows every word the agent gets", reviewed, async (t) => {
   let d = await desk(t), chat = await d.tell("chat", { at: "tidy", mode: "acceptEdits" }), a = await asked(d, "review", chat), shown = value(await a.look());
   assert.equal(toldOf(shown), a.words); assert.match(toldOf(shown), /the till[^]*fix the ones that are real/); assert.ok(shown.cares.includes(REVIEWS_NOW)); assert.match(a.where(shown), /Runs on Hub, in \/shop on wt\/tidy/); assert.equal(shown.runs.mode, "acceptEdits");
-  assert.equal(lastLook(shown, "Hub"), "Hub is read once more when you press. Nothing is sent if the offer, the chat's last turn or its settings have changed. Changed files don't stop it.");
+  assert.equal(lastLook(shown, "Hub"), "Hub is read once more when you press. If the offer, the chat's last turn or its settings changed since you looked, nothing is sent. If Hub finds such a change only once it has the message, the agent doesn't start, but the message can show in the chat with an error. Changed files alone don't stop a review.");
+  assert.equal(DRAWINGS_HERE, "Drawing on a page and changing its values is done at the desktop. Those show up here, and can be sent from here. A drawing can go into a turn that runs, or answer its question, but it can't start a new turn.");
   value(await a.yes(shown)); assert.deepEqual([d.sent[0]!.body.prompt, (await d.ran()).map((r) => [r.mode, r.branch])], [toldOf(shown), [["acceptEdits", "wt/tidy"]]]);
   d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat); shown = value(await a.look());
   assert.equal(checkedLine(shown), "The agent works with the files as they are when it starts. Hub checks then that the HTML of the page is still what you reviewed. Pictures, styles and other files it uses aren't checked, and can have changed.");
+});
+
+test("P34 a typed message refused before anything was written, at the last moment, and with no answer: what is there, and what the person is told", held, async (t) => {
+  const prompts = (s: ChatSession) => s.getSnapshot().rows.filter((r) => r.k === "prompt").map((r) => (r as { text?: string }).text), claims = /not sent|nothing was sent/i;
+  // This phone saw it before the message left.
+  {
+    const d = await desk(t), chat = await d.tell("chat", { at: "tidy" }), s = await d.open(chat); await d.known(s); s.setDraft("Go on");
+    assert.equal(await s.send({ shown: s.getSnapshot().mode.key, place: "from another look" }), false);
+    assert.deepEqual([d.ways(), await d.tell("turns", { chat }), await d.ran(), text(s)], [[], [], [], "Go on"]); assert.match(notice(s), /^Not sent: /);
+  }
+  for (const when of ["first", "last"] as const) {
+    const d = await desk(t), chat = await d.tell("chat", { at: "tidy" }), s = await d.open(chat); await d.known(s); s.setDraft("Go on");
+    // "first": the desktop's own first look refuses it, and nothing of it is written. "last": it is written, and refused before its agent.
+    if (when === "first") d.net.before = () => d.change("sent out", { chat }); else await d.change("branch", { chat, when });
+    assert.equal(await d.tap(s), false); const said = notice(s), there = await d.tell("turns", { chat });
+    t.diagnostic(`typed, ${when}: ${JSON.stringify(there)} there, “${said}”`);
+    assert.deepEqual([there, await d.ran(), d.ways(), text(s)], [when === "last" ? ["Go on"] : [], [], ["send"], "Go on"], when);
+    assert.ok(said.startsWith(NOT_STARTED) && !claims.test(said) && said.endsWith("Your text is kept."), `${when}: ${said}`);
+    if (when === "last") await until("the message in the chat", () => prompts(s).includes("Go on"));
+    await nap(1500); assert.deepEqual([d.ways(), text(s)], [["send"], "Go on"], "never again by itself, and the words wait for a person");
+  }
+  const d = await desk(t), chat = await d.tell("chat", { at: "tidy" }), s = await d.open(chat); await d.known(s); s.setDraft("Go on");
+  d.net.lose = "send"; d.net.edit = (path, got) => { if (d.ways().length && path.includes(`sessions/${chat}`)) { got.status = 500; got.body = { error: "x" }; } };
+  assert.equal(await d.tap(s), false); const said = notice(s); t.diagnostic(`typed, no answer: ${JSON.stringify(await d.tell("turns", { chat }))} there, “${said}”`);
+  assert.match(said, /No answer came back/); assert.ok(!claims.test(said) && !said.includes("didn't start"), said); assert.ok(s.getSnapshot().draft.unsure && text(s) === "Go on");
+  assert.deepEqual([d.ways(), (await d.ran()).length], [["send"], 1], "it did run, which the phone doesn't know");
 });

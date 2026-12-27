@@ -1,6 +1,7 @@
 /** The ends inside the chat engine, over the mock desktops. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { addSendTargets, placeOn } from "../../contract/projects/sendMock.ts";
 import { createMockWorld, demoDesktops, IDS } from "../mock/index.ts";
 import { createMystical, type NodeLink } from "../../shared/node/index.ts";
 import { createSessions, type ChatSession, type KeyValue, type Row } from "../../shared/sessions/index.ts";
@@ -22,6 +23,7 @@ function setup(grant: "run" | "work" | "admin" = "admin", spoil?: (path: string,
   twin.events = [];
   specs.find((d) => d.id === IDS.laptop)!.chats.push(twin);         // the same chat and turn ids on another desktop
   const world = createMockWorld(specs, { clock, latencyMs: 0 });
+  addSendTargets(world);
   world.pairNow(IDS.studio, { kind: "mine", level: grant, network: "both" } as never);
   world.pairNow(IDS.laptop, { kind: "mine", level: "work", network: "both" } as never);
   const ask = world.link.request.bind(world.link);
@@ -76,7 +78,7 @@ test("live: a failure is told when it is over, a late reason takes its place, an
   const s = await k.open(ENDING_CHATS.signIn), old = ends(s)[0];
   assert.equal(old?.cause, "auth");
   s.setDraft("broken build");
-  void s.send();
+  void s.send({ place: placeOn(s) });
   await k.pass(2000);
   assert.equal(s.getSnapshot().turn.state, "live");
   assert.deepEqual(ends(s).map((e) => [e.cause, e.after]), [["auth", "turn"]]);
@@ -101,7 +103,7 @@ test("a stop is no failure", async () => {
   const k = setup(), s = await k.open(ENDING_CHATS.phone);
   assert.doesNotMatch(says(s)?.next ?? "", /by itself/);
   s.setDraft("long read");
-  void s.send();
+  void s.send({ place: placeOn(s) });
   await k.pass(3000);
   void s.stop();
   await k.pass(4000);
@@ -119,7 +121,7 @@ test("the same ids on another desktop, and access that is taken away", async () 
 });
 
 test("at \"run\" only the events tell", async () => {
-  const k = setup("run"), got = k.sessions.start({ nodeId: IDS.studio, project: "/shop", text: "broken build", confirm: async (s) => s.send() });
+  const k = setup("run"), got = k.sessions.start({ nodeId: IDS.studio, project: "/shop", text: "broken build", confirm: async (s) => s.send({ place: placeOn(s) }) });
   await k.pass(9000);
   const made = await got;
   assert.ok(made.ok && made.sent);

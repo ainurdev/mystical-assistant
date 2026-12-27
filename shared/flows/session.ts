@@ -8,6 +8,7 @@
  * would drop them and let the words go as an ordinary prompt.
  */
 import { ASKS_NOTHING, type DesktopClient, type Condition, type SendResult, type SendTarget } from "../node/index.ts";
+import { NOT_STARTED, sayRefused } from "../sessions/place.ts";
 import type { Ask } from "./ask.ts";
 
 export interface PromptSend {
@@ -95,7 +96,9 @@ export function promptThrough(desktop: Pick<DesktopClient, "nodeId" | "send">, b
     const to = place(s.chatId);
     if (!to) return { state: "not_sent", message: "It isn't known where this chat runs, so nothing was sent." };
     const key = newKey();
-    return outcome(await desktop.send({ chatId: s.chatId, project: s.project, prompt: s.prompt, key, target: to.target, onlyIf: to.onlyIf, permissionMode: s.mode, confirmed: s.free === true }), key);
+    const got = await desktop.send({ chatId: s.chatId, project: s.project, prompt: s.prompt, key, target: to.target, onlyIf: to.onlyIf, permissionMode: s.mode, confirmed: s.free === true }), end = outcome(got, key);
+    // The desktop's "Nothing was sent." is also what it says of a message it had already written down.
+    return end.state === "not_sent" && !got.ok && got.why && sayRefused(got.why) === NOT_STARTED ? { ...end, message: `${NOT_STARTED} ${end.message.replace(/ ?Nothing was sent(?: or put in line)?\.(?= |$)/, "").trim()}` } : end;
   };
 }
 

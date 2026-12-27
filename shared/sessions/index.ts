@@ -28,7 +28,7 @@ export { NOTHING, type Asked } from "./asked.ts";
 export { asking, type Asking } from "./card.ts";
 export { firstReview, sayElsewhere, type EditorActivity, type Elsewhere } from "./elsewhere.ts";
 export { sayMode, type ModeWords } from "./mode.ts";
-export { sayPlace, sayUnsent, type Place } from "./place.ts";
+export { NOT_STARTED, sayPlace, sayUnsent, type Place } from "./place.ts";
 export { emptyWords, placeWords, receivedWords, sayProblem } from "./words.ts";
 
 export type Lane = "ask" | "work" | "wait" | "watch" | "parked" | "idle";
