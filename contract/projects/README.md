@@ -177,6 +177,10 @@ A typed message to a chat that is there already goes by `GET send-target` and `P
 
 Queue is a button only where that desktop's queue can keep the folder. Elsewhere a line says why before any tap (`no-queue`), and Add and Stop stay.
 
+**An offered review and feedback on a design** (P18, P19, P21) are messages to an existing chat too, and went by `run`: moved, sent out, on another branch or shut out while on its way, each ran somewhere else and answered 200. Both go by `send` now, with the target of the place their own page shows, asked again at the yes. Feedback keeps its reviewed mode and its reference: no desktop here keeps a `key`, so a lost one is looked up by that reference, and a turn counts only once it has worked. **What `send` can't hold:** that the offer is still the chat's newest word. A turn that begins and ends between the phone's last look and the start isn't noticed.
+
+**A flow's start still goes by `run`** (P20 shows the gap): `send` refuses `flow`, `by` and `bold` with `not_plain`. It would need a start held to a target that also says which flow it replaces, for its first turn and for each step it starts later.
+
 **For the shared mock:** `addSendTargets(world)` in `sendMock.ts`, once per world and after `addProjects` and every other `add…(world)` that stands in front of `handle`: it reads the chat's folder and starts the turn through them. In `createDemoWorld`, `twinWorld` and `mobile/src/dev/mock.tsx`. Until a mock has it, a check that writes in an existing chat finds "It isn't known where this chat runs" and nothing sent, as the mock answers 501. A check that counts `run` for such a message counts `send` then. `older = "paired"` and `"behind"` are the older ones.
 
 **A reply to prose** (`session.reply`, not in this tree): it is an ordinary message, so it takes the same way. `AskedInAnswer` passes `place` from `now.place` as the composer does, and has its replies off until that is known. In `reply`, between `stillAsked` and `putDraft`:

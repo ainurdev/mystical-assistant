@@ -23,7 +23,7 @@ export interface SendDesk {
 }
 type Body = Record<string, unknown>;
 const no = (status: number, error: string, why?: string): Reply => ({ status, body: { error, ...(why ? { why } : {}) } });
-const PLAIN = new Set(["session_id", "target", "prompt", "images", "pick_once", "force"]);
+const PLAIN = new Set(["session_id", "target", "prompt", "images", "pick_once", "force", "permission_mode"]);
 
 export function addSendTargets(world: MockWorld): Map<string, SendDesk> {
   const all = new Map<string, SendDesk>();

@@ -239,7 +239,8 @@ const FIRST_TURNS = 12, OLDER_TURNS = 20;
 const RETRIES_MS = [1500, 5000];
 const UNCLEAR_MS = [700, 1500, 3000, 6000];
 const WATCH_MS = 15_000, WATCH_LIVE_MS = 3000;
-const WORK = new Set(["text", "thinking", "tool", "tool_done", "result", "permission", "question", "background"]);
+/** What only an agent that works leaves. */
+export const WORK: ReadonlySet<string> = new Set(["text", "thinking", "tool", "tool_done", "result", "permission", "question", "background"]);
 const ALIKE = "A message with these words is in the chat, but it can't be told whether it is yours. If it is, clear the text here. Sending again would be a second one.";
 const EDITORS = new Set(["vscode", "terminal"]);
 interface Choice { mode: string | null; model: string | null; editor: boolean; who: Who | null }

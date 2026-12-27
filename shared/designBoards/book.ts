@@ -15,7 +15,10 @@
  * known by the reference the message carries, never by its words (`arrived`). Arrived means that the chat
  * holds it. That the agent read it is nothing any route says.
  *
- * Nothing goes through the desktop's queue: `run` starts a turn or answers "busy", and a queued prompt
+ * A new turn is held to the place the review shows, as a typed message is (shared/node/target.ts): the desktop starts it there or
+ * refuses. A desktop that can't hold one gets none.
+ *
+ * Nothing goes through the desktop's queue: `send` starts a turn or answers "busy", and a queued prompt
  * would leave later, in whatever mode and folder the chat has then.
  *
  * "sent" on a comment is a mark. The desktop's own window sets it whether or not its message got
@@ -29,7 +32,9 @@
  * A critique is reviewed and confirmed in the same way, for every request: each can start a run (critique.ts).
  * What came of it stays with the desktop here, so a reply that comes after the screen closed isn't lost.
  */
-import { ASKS_NOTHING, continuedName, resume, type CardRef, type Chat, type DesktopClient, type Level, type NodeLink, type Question } from "../node/index.ts";
+import { ASKS_NOTHING, continuedName, resume, type CardRef, type Chat, type DesktopClient, type Level, type NodeLink, type Question, type SendTarget, type UnsentWhy } from "../node/index.ts";
+import { sayUnsent } from "../sessions/place.ts";
+import { WORK } from "../sessions/session.ts";
 import { createBoardsClient, endsAccess, no, stop, type BoardProblem, type BoardResult, type BoardsClient } from "./client.ts";
 import { kindFor, noCritique, type Critique, type CritiqueReview } from "./critique.ts";
 import { askGuard, type FeedbackGate, type SendGuard, type Slip } from "./gate.ts";
@@ -188,7 +193,7 @@ export interface BoardsOptions {
   now?(): number;
 }
 
-type Sent = { way: Way; text: string; known: readonly string[]; keyed: boolean; ids: { id: string; is: string }[]; board: string; title: string; mode: string | null };
+type Sent = { way: Way; text: string; known: readonly string[]; ids: { id: string; is: string }[]; board: string; title: string; mode: string | null; /** Taken as this turn, which hadn't begun yet. */ job?: string };
 /** A message that left, or is about to, and isn't known to have arrived. */
 type Doubt = UnsureNote & { flying: boolean; sent: Sent | null };
 interface Desk { client: BoardsClient; lists: Map<string, ListView>; open: Set<{ gone(p: BoardProblem | null, level: Level | null): void; leave(): void; late(): void; critique(): void }>; busy: boolean; asked: Map<string, number>; /** By chat, board and page. */ critiques: Map<string, Critique> }
@@ -381,7 +386,7 @@ export function createBoards(o: BoardsOptions): Boards {
 
     // ── Feedback ───────────────────────────────────────────────────────────────
 
-    type Gathered = { review: Review; known: string[]; parts: Record<string, string> };
+    type Gathered = { review: Review; /** For a new turn: where it may run. */ to: SendTarget | null; known: string[]; parts: Record<string, string> };
     async function gather(then: Desk, ids: readonly string[], note: string, ref: string): Promise<BoardResult<Gathered>> {
       await ready;
       if (broken) return stop("store");
@@ -425,15 +430,18 @@ export function createBoards(o: BoardsOptions): Boards {
       const mode = way.k === "turn" ? next : modeOf(seen.value.turn) === next && next !== "plan" ? next : null, place = (k: "cwd" | "branch") => textOf((row as Record<string, unknown> | undefined)?.[k]) ?? textOf((p.session as unknown as Record<string, unknown>)[k]);
       if (way.k === "turn" && chat.missing) return stop("folder");
       if (mode === null) return stop("mode");
-      const target: Target = { nodeId, desktop: at.value, chatId, title: nameOf(chat), project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: place("cwd"), branch: place("branch"), free: ASKS_NOTHING.has(mode) };
+      const to = way.k === "turn" ? await app.sendTarget(chatId) : null, where = to?.ok ? to.value.where : null;
+      if (to && !to.ok) return to.why && to.why !== "denied" ? stop("place", `Nothing was sent. ${sayUnsent(to.why, at.value)}`) : no(to.problem);
+      if (where && (!where.machine.here || where.folder === null)) return stop("place", `Nothing was sent. ${sayUnsent("unverified", at.value)}`);
+      const target: Target = { nodeId, desktop: at.value, chatId, title: nameOf(chat), project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: where ? where.folder : place("cwd"), branch: where ? textOf(where.branch) : place("branch"), free: ASKS_NOTHING.has(mode) };
       const last = askGuard(o.guard, nodeId, chatId);
       if (last) return stop(last.why, last.message);
       return { ok: true, value: {
-        known: p.turns.map((t) => t.id),
+        known: p.turns.map((t) => t.id), to: to?.ok ? to.value.target : null,
         review: { target, board, otherMaker: !!board.maker && board.maker !== chatId, way, comments: chosen, pages, note, text, ref, changed: [], held: null, again: open_().length > 0 },
         parts: {
           "the chat": JSON.stringify([target.desktop, target.title, chat.title, target.project, target.archived]),
-          "the folder or branch it works in": JSON.stringify([target.folder, target.branch]),
+          "the folder or branch it works in": JSON.stringify([place("cwd"), place("branch"), target.folder, target.branch, to?.ok ? to.value.target : null]), // the list's word too
           "the agent, account, profile, model or permission mode": JSON.stringify([target.agent, target.account, target.profile, p.session.profile_id ?? null, set.value.model, target.mode]),
           "what the chat is doing": way.k === "answer" ? JSON.stringify([way.k, way.ref.jobId, way.ref.card.request_id, way.ref.card.questions]) : way.k === "steer" ? JSON.stringify([way.k, way.jobId, way.cards]) : way.k,
           "the board": JSON.stringify([board.id, board.title, board.maker]),
@@ -470,32 +478,32 @@ export function createBoards(o: BoardsOptions): Boards {
         return stop("changed");
       }
       const { way, text, ref } = r;
-      const x: Doubt = { nodeId, chatId, at: now(), ref, flying: true, sent: { way, text, known: got.value.known, keyed: false, ids: r.comments.map((c) => ({ id: c.id, is: same(c) })), board: boardId, title: r.target.title, mode: r.target.mode } };
+      const x: Doubt = { nodeId, chatId, at: now(), ref, flying: true, sent: { way, text, known: got.value.known, ids: r.comments.map((c) => ({ id: c.id, is: same(c) })), board: boardId, title: r.target.title, mode: r.target.mode } };
       // Noted before it leaves: a phone that dies on the way still knows that something may have gone.
       doubts.push(x);
       const noted = await save_(), may = () => (!still() ? { why: "left", message: "" } as const : askGuard(o.guard, nodeId, chatId));
       const off = may() ?? (noted ? null : { why: "store", message: "" } as const);
       if (off) { settled(x); return stop(off.why, off.message); }
       const slip: Slip = { nodeId, chatId, ref, text, used: false, off: null, may,
-        way: way.k === "turn" ? { k: "turn", mode: r.target.mode, folder: r.target.folder } : way.k === "steer" ? { k: "steer", jobId: way.jobId } : { k: "answer", jobId: way.ref.jobId, requestId: way.ref.card.request_id } };
+        way: way.k === "turn" ? { k: "turn", mode: r.target.mode, target: got.value.to! } : way.k === "steer" ? { k: "steer", jobId: way.jobId } : { k: "answer", jobId: way.ref.jobId, requestId: way.ref.card.request_id } };
       const back = o.gate.hand(slip);
       try { return await dispatch(then, still, x, slip, got.value, from.ids, r, !!how.force); } finally { back(); }
     });
     async function dispatch(then: Desk, still: () => boolean, x: Doubt, slip: Slip, got: Gathered, ids: readonly string[], r: Review, force: boolean): Promise<BoardResult<Outcome>> {
       const app = o.desktop(nodeId), { way, text, ref } = r;
       base = null;                                // whatever comes now, this review sends nothing more
-      const refused = (problem: BoardProblem) => { settled(x); if (here(then)) put({ review: null }); return slip.off ? stop(slip.off.why as "guard", slip.off.message) : no(problem); };
+      const refused = (problem: BoardProblem, why?: UnsentWhy) => { settled(x); if (here(then)) put({ review: null }); return slip.off ? stop(slip.off.why as "guard", slip.off.message) : why && why !== "denied" ? stop("place", `Nothing was sent. ${sayUnsent(why, r.target.desktop)}`) : no(problem); };
       if (way.k === "turn") {
-        const a = await app.send({ chatId, project: r.target.project, prompt: text, key: ref, ...(force ? { force: true } : {}) });
+        const a = await app.send({ chatId, project: r.target.project, prompt: text, key: ref, target: got.to!, ...(force ? { force: true } : {}) });
         if (a.ok && a.value.state === "held") {
           settled(x);
           if (still()) show(got, ids, [], a.value.reason || "It looks like another subject.");
           return stop("changed");
         }
+        if (a.ok && a.value.state === "started" && a.value.unconfirmed) { x.sent!.job = a.value.jobId; return lost(then, x); }
         if (a.ok && a.value.state === "started") return a.value.chatId === chatId ? done(then, x, x.sent!, "started", a.value.jobId) : astray(then, x);
         if (a.ok) return lost(then, x);
-        if (a.problem.kind !== "uncertain" || slip.off) return refused(a.problem);
-        if (x.sent) x.sent.keyed = a.problem.keyed === true;
+        if (a.problem.kind !== "uncertain" || slip.off) return refused(a.problem, a.why);
         return lost(then, x);
       }
       const a = way.k === "steer" ? await app.steer(way.jobId, text)
@@ -554,7 +562,7 @@ export function createBoards(o: BoardsOptions): Boards {
       return { ok: true, value: outcome };
     }
     /**
-     * Reads only. True: this very message is in the chat. The same words aren't enough: what ties it is the
+     * Reads only. True: this very message is in the chat, and a turn it began has worked: one the desktop refused at the last moment is on record too. The same words aren't enough: what ties it is the
      * reference in its last line, made for this one send, in a place that came after it left, with nobody
      * else named as its sender (a prompt typed at the desktop says "dashboard", a phone's names nobody).
      */
@@ -562,11 +570,11 @@ export function createBoards(o: BoardsOptions): Boards {
       const app = o.desktop(nodeId), s = x.sent, end = refLine(x.ref);
       const is = (text: unknown, by?: unknown) => !by && typeof text === "string" && (s ? text.trim() === s.text : text.trim().endsWith(end));
       const steered = (e: { type: string }) => e.type === "steer" && is((e as { text?: unknown }).text, (e as { sent_by?: unknown }).sent_by);
-      if (s?.way.k === "turn" && s.keyed) { const key = await app.findKey(x.ref); return key.ok && key.value.found; }
+      if (s?.job) { const run = await app.run(s.job, 0); return run.ok && (run.value.status === "done" || run.value.events.some((e) => WORK.has(e.type))); }
       if (s?.way.k === "steer") { const run = await app.run(s.way.jobId, 0); if (run.ok && run.value.events.some(steered)) return true; }
       const page = await app.chat(chatId, { tail: 5 });
       if (!page.ok) return false;
-      if ((!s || s.way.k === "turn") && page.value.turns.some((t) => !s?.known.includes(t.id) && is(t.prompt, t.sent_by))) return true;
+      if ((!s || s.way.k === "turn") && page.value.turns.some((t) => !s?.known.includes(t.id) && is(t.prompt, t.sent_by) && (t.status === "done" || page.value.events.some((e) => e.turn_id === t.id && WORK.has(e.type))))) return true;
       return page.value.events.some((e) => {
         if (steered(e)) return !s || (s.way.k === "steer" && e.turn_id === s.way.jobId);
         const a = e as { type: string; request_id?: unknown; answers?: unknown };

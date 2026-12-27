@@ -15,6 +15,9 @@ import { test, type TestContext } from "node:test";
 import { createPhoneControls } from "../../mobile/src/controls/phone.ts";
 import { queueTargetFrom } from "../../mobile/src/controls/queue.ts";
 import { quietLink, ruleless } from "../../mobile/src/data/quiet.ts";
+import { createFlows } from "../../mobile/src/shell/flowHub.ts";
+import { createBoards, feedbackGate } from "../../shared/designBoards/index.ts";
+import type { Contact } from "../../shared/deviceRuns/index.ts";
 import { createMystical, withholdReceived, type NodeLink } from "../../shared/node/index.ts";
 import { pinWorktrees } from "../../shared/projects/index.ts";
 import { createSessions, sayPlace, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
@@ -39,9 +42,10 @@ async function desk(t: TestContext, root = NEW) {
     wait.set(k, (m) => (m["error"] ? no(new Error(`${what}: ${m["error"]}`)) : ok(m["ok"])));
     p.stdin.write(`${JSON.stringify({ n: k, do: what, ...x })}\n`);
   });
-  const sent: { path: string; body: any }[] = [], net: { lose: string; edit?: (path: string, got: { status: number; body: any }) => void } = { lose: "" };
+  const sent: { path: string; body: any }[] = [], net: { lose: string; /** Right before a prompt gets there. */ before?: (() => Promise<unknown>) | undefined; edit?: (path: string, got: { status: number; body: any }) => void } = { lose: "" };
   const wire = { async request(r: { method: string; path: string; body?: unknown }) {
-    if (r.method === "POST" && !/session\/(settings|choices)$/.test(r.path)) sent.push({ path: r.path.replace("/node/api/", ""), body: r.body });
+    if (r.method === "POST" && !/session\/(settings|choices)$|\/chat\/design/.test(r.path)) sent.push({ path: r.path.replace("/node/api/", ""), body: r.body });
+    if (net.before && r.method === "POST" && /\/(run|send)$/.test(r.path)) { const go = net.before; net.before = undefined; await go(); }
     const got = await tell("request", { method: r.method, path: r.path, body: r.body });
     if (net.lose && r.method === "POST" && r.path.endsWith(net.lose)) { net.lose = ""; throw Object.assign(new Error("no_reply"), { code: "no_reply" }); }
     net.edit?.(r.path, got);
@@ -49,7 +53,7 @@ async function desk(t: TestContext, root = NEW) {
   } } as unknown as NodeLink;
   const kept = new Map<string, string>(), storage: KeyValue = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
   const pairing = { self: async () => ({ deviceId: PHONE, name: "Phone" }), list: async () => [{ id: HUB, name: "Hub", endpoint: { transport: "lan", host: "x", port: 1 } }] } as unknown as Parameters<typeof createMystical>[0]["pairing"];
-  const placed = withholdReceived(quietLink(wire)), pins = pinWorktrees(placed, storage), base = createMystical({ link: ruleless(pins.link), pairing });
+  const gate = feedbackGate(quietLink(wire)), placed = withholdReceived(gate.link), pins = pinWorktrees(placed, storage), base = createMystical({ link: ruleless(pins.link), pairing });
   const controls = createPhoneControls({ app: base, queueTarget: queueTargetFrom(pins), lists: placed.rows });
   let key = 0;
   // Every wait is a tenth of the app's.
@@ -57,9 +61,16 @@ async function desk(t: TestContext, root = NEW) {
   t.after(async () => { await sessions.suspend(); p.stdin.end(); setTimeout(() => p.kill(), 1500).unref(); });
   const open = async (chat: string) => { const s = await sessions.session(HUB, chat); await until("the chat", () => s.getSnapshot().link === "online"); return s; };
   const known = async (s: ChatSession) => { await until("where it runs", () => s.getSnapshot().place?.state === "known"); return s.getSnapshot().place as Extract<NonNullable<ReturnType<ChatSession["getSnapshot"]>["place"]>, { state: "known" }>; };
+  /** Flows, offered reviews and design feedback, put together as App.tsx does. */
+  const work = async () => {
+    const got = await controls.app.desktop(HUB).connect(); assert.ok(got.ok);
+    const contact: Contact = { desktop: got.value, problem: null, readAt: 1 }, link = ruleless(pins.link);
+    const hub = createFlows({ link, over: (l) => createMystical({ link: l, pairing }).desktop(HUB), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(HUB);
+    return { flows: hub.on(HUB), hub, boards: createBoards({ link, gate, desktop: (id) => controls.app.desktop(id), keep: storage as never, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } }) };
+  };
   /** The tap on Send, with what is on screen. */
   const tap = (s: ChatSession, o: { force?: boolean } = {}) => { const now = s.getSnapshot(); return s.send({ ...o, shown: now.mode.key, place: now.place?.state === "known" ? now.place.key : null }); };
-  return { tell, sent, net, sessions, controls, pins, open, known, tap, kept, change: (what: string, x: Said = {}) => tell("change", { what, ...x }), ran: () => tell("ran") as Promise<{ cwd: string; branch: string; told: unknown }[]>, ways: () => sent.map((x) => x.path) };
+  return { tell, sent, net, sessions, controls, pins, open, known, tap, work, kept, change: (what: string, x: Said = {}) => tell("change", { what, ...x }), ran: () => tell("ran") as Promise<{ cwd: string; branch: string; told: unknown }[]>, ways: () => sent.map((x) => x.path) };
 }
 const text = (s: ChatSession) => s.getSnapshot().draft.text, notice = (s: ChatSession) => s.getSnapshot().notice?.text ?? "", place = (s: ChatSession) => s.getSnapshot().place;
 const refused = (s: ChatSession) => { const p = place(s); return p?.state === "refused" ? p.words : ""; };
@@ -74,7 +85,7 @@ test("P01 it runs once in the place on screen: the checkout, a worktree, a folde
     if (m["away"] || m["back"]) await d.tell("away", { chat });
     if (m["back"]) await d.change("back", { chat });
     const before = await d.tell("row", { chat }), s = await d.open(chat), at = await d.known(s);
-    assert.deepEqual([at.where.machine.here, at.where.machine.id, at.where.branch, at.where.butler, at.where.folder.endsWith(`/work/${cwd}`)], [!there, there ? FAR : HUB, branch, !!m["butler"], true], what);
+    assert.deepEqual([at.where.machine.here, at.where.machine.id, at.where.branch, at.where.butler, at.where.folder?.endsWith(`/work/${cwd}`)], [!there, there ? FAR : HUB, branch, !!m["butler"], true], what);
     s.setDraft("Go on");
     assert.equal(await d.tap(s), true, `${what}: ${notice(s)}`);
     const ran = await d.ran();
@@ -277,4 +288,84 @@ test("P17 a Butler on another machine: that it may wait is said before, and once
   s.setDraft("Run the checks"); assert.equal(await d.tap(s), true, notice(s)); await d.ran(); assert.equal(await d.tell("verdict", { chat, there }), true);
   assert.equal((await d.ran()).length, 1, "nothing goes on by itself"); await until("the row", () => s.getSnapshot().rows.some((r) => r.k === "end" && r.ending.cause === "held"));
   await d.known(s); s.setDraft("Go on then"); assert.equal(await d.tap(s), true, notice(s)); assert.equal((await d.ran()).length, 2);
+});
+
+/** The two prompts that aren't typed: what an agent offered, and comments on a design. `shown`: where, by the page that asks for the yes. */
+const PROMPTS = ["review", "feedback"] as const;
+type Got = { ok: boolean; value?: any; problem?: any };
+const value = (r: Got) => { assert.ok(r.ok, JSON.stringify(r.problem)); return r.value; };
+async function asked(d: Awaited<ReturnType<typeof desk>>, what: (typeof PROMPTS)[number], chat: string) {
+  if (what === "review") {
+    const words: string = await d.tell("offer", { chat }), { flows } = await d.work(), seen = value(value(await flows.open({ chatId: chat })).offer);
+    const look = () => flows.prepare({ chatId: chat }, { do: "offer", seen }) as Promise<Got>, yes = (p: any): Promise<Got> => flows.commit(p, { confirmed: true });
+    return { words, look, yes, flows, book: null, where: (p: any): string => p.cares.join(" ") };
+  }
+  const id = await d.tell("board", { chat }), { boards } = await d.work(), book = boards.open(HUB, chat, id); await book.refresh();
+  return { words: "Make it bigger", look: () => book.review(["c1"], "") as Promise<Got>, yes: (r: any, how = {}): Promise<Got> => book.confirm(r, how), flows: null, book, where: (r: any): string => `Runs on ${r.target.desktop}, in ${r.target.project} on ${r.target.branch}. Folder: ${r.target.folder}` };
+}
+
+test("P18 an offered review and design feedback go where their page says, once, with exactly those words", held, async (t) => {
+  for (const what of PROMPTS) for (const [at, cwd, branch] of [["shop", "shop", "main"], ["tidy", ".worktrees/shop/tidy", "wt/tidy"], ["till", "shop/packages/till", "main"]] as const) {
+    const d = await desk(t), chat = await d.tell("chat", { at }), a = await asked(d, what, chat), shown = value(await a.look()), name = `${what}, ${at}`;
+    assert.match(a.where(shown), new RegExp(`Runs on Hub, in /shop on ${branch}\\. Folder: .*/work/${cwd}$`), name);
+    if (a.book) await d.change("mode", { chat, when: "waiting" });
+    value(await a.yes(shown)); const ran = await d.ran();
+    assert.deepEqual([ran.map((r) => [r.cwd, r.branch]), d.ways()], [[[cwd, branch]], ["send"]], name); assert.ok(JSON.stringify(ran[0]!.told).includes(JSON.stringify(a.words).slice(1, -1)), name);
+    const { body } = d.sent[0]!; assert.deepEqual(Object.keys(body).sort(), [...(a.book ? ["permission_mode"] : []), "pick_once", "prompt", "session_id", "target"], name);
+    if (a.book) assert.deepEqual([body.prompt, await d.tell("marked"), (await d.tell("modes", { chat })).at(-1), (await d.tell("row", { chat })).permission_mode], [shown.text, ["sent"], "default", "acceptEdits"], "the mode that was on the page, and the chat keeps its own");
+    assert.equal((await a.yes(shown)).ok, false); assert.deepEqual([d.ways().length, (await d.ran()).length], [1, 1], `${name}: one yes is one message`);
+  }
+});
+
+test("P19 changed while an offered review or design feedback is on its way: it runs nowhere, isn't tried again, and is still there to send", held, async (t) => {
+  const wrong: string[] = [];
+  for (const what of PROMPTS) for (const change of ["sent out", "moved", "branch", "worktree gone", "deleted", "phone lowered", "phone removed"]) for (const when of ["looked at", "underway", "waiting"]) {
+    const d = await desk(t), chat = await d.tell("chat", { at: "tidy" }), a = await asked(d, what, chat), shown = value(await a.look());
+    if (when === "looked at") await d.change(change, { chat }); else if (when === "waiting") await d.change(change, { chat, when }); else d.net.before = () => d.change(change, { chat });
+    const got = await a.yes(shown), ran = await d.ran(), ways = d.ways(), marked = a.book ? await d.tell("marked") : [];
+    if (got.ok || ran.length || ways.length > 1 || ways.some((w) => w !== "send") || marked.includes("sent")) wrong.push(`${what}, ${change}, ${when}: ${got.ok ? "ok" : got.problem.kind}, ${ways}, ran ${ran.map((r) => `${r.cwd}@${r.branch}`)} ${marked}`);
+  }
+  assert.equal(wrong.join("\n"), "");
+});
+
+test("P20 a flow's start still goes by run, which no place holds: this is that gap, as it is", held, async (t) => {
+  const seen: string[] = [];
+  for (const change of ["sent out", "moved", "branch", "worktree gone", "phone removed"]) {
+    const d = await desk(t), chat = await d.tell("chat", { at: "tidy" }); await d.tell("offer", { chat }); const { flows } = await d.work();
+    const plan = value(await flows.prepare({ chatId: chat }, { do: "flow", flow: "fix", prompt: "The till is slow", bold: false, preset: false, replaces: null }));
+    await d.change(change, { chat, when: "waiting" }); const got = await flows.commit(plan, { confirmed: true }) as Got, ran = await d.ran();
+    seen.push(`${change}: ${got.ok ? "ok" : got.problem.kind}, ${d.ways()[0]}, ${ran[0]?.cwd}@${ran[0]?.branch}`);
+  }
+  assert.equal(seen.join("\n"), ["sent out: ok, run, far@main", "moved: ok, run, other@main", "branch: ok, run, .worktrees/shop/tidy@another", "worktree gone: ok, run, shop@main", "phone removed: ok, run, .worktrees/shop/tidy@wt/tidy"].join("\n"));
+});
+
+test("P21 no answer, no place, no start yet, or another turn there: said, never sent twice, and never called done when it wasn't", held, async (t) => {
+  for (const what of PROMPTS) {
+    const make = async (at = "tidy", root = NEW) => { const d = await desk(t, root), chat = await d.tell("chat", { at }); return { d, chat, a: await asked(d, what, chat) }; };
+    const again = async ({ a }: Awaited<ReturnType<typeof make>>, shown: any) => { if (a.book) { await a.book.check(); return a.book.get().outcome?.k; } const f = await a.flows!.find(shown); return f.state; };
+    // The phone never hears: looked up, not repeated.
+    let k = await make(), shown = value(await k.a.look()); k.d.net.lose = "/send";
+    let got = await k.a.yes(shown); await k.d.ran();
+    if (k.a.book) assert.ok(["found", "unsure"].includes(got.value.k)); else assert.equal(got.problem.kind, "uncertain");
+    assert.equal(await again(k, shown), k.a.book ? "found" : "unknown", what); assert.deepEqual([k.d.ways(), (await k.d.ran()).length], [["send"], 1], what);
+    // Taken and not begun, once it begins and once it is refused after all.
+    for (const [change, end] of [["slow", k.a.book ? "found" : "looks_done"], ["slow, then branch", k.a.book ? "unsure" : "unknown"]] as const) {
+      const s = await make(), p = value(await s.a.look()); await s.d.change(change, { chat: s.chat, when: "last" }); got = await s.a.yes(p);
+      assert.equal(s.a.book ? got.value.k : got.problem.kind, s.a.book ? "unsure" : "uncertain", `${what}, ${change}`);
+      const ran = (await s.d.ran()).length; assert.deepEqual([ran, await again(s, p), s.d.ways()], [change === "slow" ? 1 : 0, end, ["send"]], `${what}, ${change}`);
+      if (s.a.book) assert.deepEqual(await s.d.tell("marked"), [ran ? "sent" : "open"]);
+    }
+    // The desktop thinks it belongs elsewhere.
+    k = await make(); shown = value(await k.a.look()); await k.d.change("suggests"); got = await k.a.yes(shown); assert.equal(got.ok, false); assert.deepEqual(await k.d.ran(), []);
+    if (k.a.book) { const held = k.a.book.get().review!; assert.equal(held.held, "Another subject"); value(await k.a.yes(held, { force: true })); assert.deepEqual([(await k.d.ran()).map((r) => r.cwd), k.d.sent.map((x) => !!x.body.target)], [[".worktrees/shop/tidy"], [true, true]]); }
+    // A chat on another machine takes neither, as before.
+    k = await make(); shown = value(await k.a.look()); await k.d.change("sent out", { chat: k.chat }); assert.equal((await k.a.look()).ok, false); assert.equal((await k.a.yes(shown)).ok, false); assert.deepEqual([k.d.ways(), await k.d.ran()], [[], []]);
+    // Another turn began: a review waits, and comments go to that very turn or card, by the routes they had.
+    k = await make(); shown = value(await k.a.look()); let job = await k.d.tell("works", { chat: k.chat }); assert.equal((await k.a.yes(shown)).ok, false); assert.deepEqual([k.d.ways(), await k.d.tell("waits", { chat: k.chat })], [[], 0]);
+    if (k.a.book) {
+      shown = value(await k.a.look()); value(await k.a.yes(shown)); assert.deepEqual(k.d.ways(), [`run/${job}/steer`]);
+      k = await make(); job = await k.d.tell("works", { chat: k.chat, asks: true }); shown = value(await k.a.look()); value(await k.a.yes(shown)); assert.deepEqual([k.d.ways(), (await k.d.tell("said_to", { chat: k.chat })).pending], [[`run/${job}/respond`], 0]);
+    }
+    if (OLD) { k = await make("shop", OLD); const no = await k.a.look(); assert.equal(no.ok, false); assert.match(no.problem.message, /Update Mystical on Hub/, what); assert.deepEqual([k.d.ways(), await k.d.ran()], [[], []]); }
+  }
 });

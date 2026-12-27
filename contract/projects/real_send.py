@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 root = os.path.abspath(sys.argv[1])
 tmp = tempfile.TemporaryDirectory(prefix="mystical-send-")
 home = os.path.realpath(tmp.name)
+assert os.listdir(home) == []
 base, bin_, STATE, LOG = (os.path.join(home, n) for n in ("work", "bin", "state", "ran"))
 for d in (base, bin_, STATE):
     os.makedirs(d)
@@ -37,6 +38,7 @@ os.environ.update(
     GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="none", GIT_CEILING_DIRECTORIES=os.path.dirname(home),
     GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="main",
     GIT_AUTHOR_NAME="Sample", GIT_AUTHOR_EMAIL="sample@example.com", GIT_COMMITTER_NAME="Sample", GIT_COMMITTER_EMAIL="sample@example.com")
+assert os.path.realpath(os.path.expanduser("~")) == home     # before anything of the bridge is imported
 out, sys.stdout = sys.stdout, sys.stderr
 
 
@@ -67,7 +69,7 @@ def repo(path):
 from bridge import config  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
-from bridge import check_waits, cmdexplain, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, queue_manager, relevance, roots, runner, state, store, titler  # noqa: E402
+from bridge import aifeatures, check_waits, cmdexplain, design_board, experimental, gateway_tools, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, queue_manager, relevance, roots, runner, state, store, titler  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 try:
@@ -75,13 +77,7 @@ try:
 except ImportError:
     run_target = None
 
-store.init()
 CHAT, PHONE, HUB, FAR = config.DASH_CHAT_ID, "f0" * 16, "a1" * 16, "b2" * 16
-shop, other, far = (repo(os.path.join(base, n)) for n in ("shop", "other", "far"))
-notes = repo(os.path.join(home, "elsewhere", "notes"))
-tidy = os.path.join(base, ".worktrees", "shop", "tidy")
-git(shop, "worktree", "add", "-q", "-b", "wt/tidy", tidy)
-PLACES = {"shop": shop, "till": f"{shop}/packages/till", "tidy": tidy, "tidy till": f"{tidy}/packages/till", "other": other, "far": far, "notes": notes}
 
 AGENT = """
 import json, os, subprocess, sys
@@ -181,6 +177,13 @@ def call(node, method, path, body=None, timeout=0, query="", at=None):
 
 
 node_client.call = call
+# Everything that would start an agent, ask a model or leave this process is replaced by now.
+store.init()
+shop, other, far = (repo(os.path.join(base, n)) for n in ("shop", "other", "far"))
+notes = repo(os.path.join(home, "elsewhere", "notes"))
+tidy = os.path.join(base, ".worktrees", "shop", "tidy")
+git(shop, "worktree", "add", "-q", "-b", "wt/tidy", tidy)
+PLACES = {"shop": shop, "till": f"{shop}/packages/till", "tidy": tidy, "tidy till": f"{tidy}/packages/till", "other": other, "far": far, "notes": notes}
 
 
 class Child:
@@ -251,6 +254,7 @@ def change(c):
         "phone at admin": lambda: phone.update(level="admin"),
         "far tells no folder": lambda: hub.update(level="run"),
         "git level": lambda: gitlevel.put("chat", sid, "off"),
+        "mode": lambda: store.set_session_field(sid, "permission_mode", "acceptEdits"),
         "slow": lambda: time.sleep(2.5),
         "slow, then branch": lambda: (time.sleep(2.5), git(tidy, "checkout", "-qb", "another")),
         "far away": lambda: net.update(up=False),
@@ -271,7 +275,7 @@ def works(c):
     job.proc, job.cwd = Child(), store.get_session(sid)["cwd"]
     assert state.acquire_run(sid, CHAT)
     runner._register(job)
-    store.start_turn(sid, job.id, "Earlier words", [])
+    store.start_turn(sid, job.id, "Earlier words", [], permission_mode="default")
     busy_jobs[sid] = job
     if c.get("asks"):
         runner._handle_control_request(job, {"type": "control_request", "request_id": "q-1", "request": {
@@ -279,6 +283,31 @@ def works(c):
             "input": {"questions": [{"question": "Which size?", "header": "Size", "multiSelect": False,
                                       "options": [{"label": "Large", "description": ""}, {"label": "Small", "description": ""}]}]}}})
     return job.id
+
+
+def offer(c):
+    """An ended turn whose agent offered a review, by its own tool."""
+    experimental.set_enabled(True)
+    aifeatures.set_enabled("router", True)
+    job = runner.Job(os.urandom(16).hex(), CHAT, None)
+    store.start_turn(c["chat"], job.id, "Build the till", [])
+    gateway_tools._offer_review(store.get_session(c["chat"]), job, {"title": "Review the till?", "focus": "the till"})
+    store.append_event(c["chat"], job.id, job.events[-1])
+    store.finish_turn(job.id, "done", 0.0, 3)
+    return job.events[-1]["prompt"]
+
+
+def board(c):
+    """A design board of this chat's project with one comment on it."""
+    experimental.set_enabled(True)
+    s = store.get_session(c["chat"])
+    at = design_board.root_for(s)
+    made = design_board.put(at, s["cwd"], {"title": "Till", "pages": [{"name": "Start", "html": "<p>Till</p>"}]}, c["chat"])
+    design_board.edit_comments(at, {"board": made["id"], "put": {"id": "c1", "page": "Start", "text": "Make it bigger"}})
+    return made["id"]
+
+
+def marked(_c): return [x["status"] for x in design_board.comments(shop, "till")]
 
 
 def said_to(c):
@@ -331,8 +360,10 @@ def go_on(c):
         time.sleep(0.02)
     waiting = len(queue_manager.snapshot(c["chat"])["items"])
     queue_manager.resume(c["chat"])
-    until = time.time() + 10
-    while time.time() < until and any(i["status"] in ("queued", "running") for i in queue_manager.snapshot(c["chat"])["items"]):
+    until, quiet = time.time() + 15, time.time()
+    while time.time() < until and time.time() - quiet < 1:      # a turn is over a moment before the next nudge is queued
+        if state.is_running(c["chat"]) or any(i["status"] in ("queued", "running") for i in queue_manager.snapshot(c["chat"])["items"]):
+            quiet = time.time()
         time.sleep(0.05)
     return {"waited": waiting, "goal": goals.get(c["chat"])["state"]}
 
@@ -351,6 +382,7 @@ def verdict(c):
     return node_run.take_checks_turn(c["chat"], FAR)
 
 
+def modes(c): return [t["permission_mode"] for t in store.turns_of(c["chat"])]
 def turns(c): return [t["prompt"] for t in store.turns_of(c["chat"])]
 def waits(c): return len(queue_manager.get().snapshot(c["chat"]).get("items") or [])
 def went(_c): return [x["path"] for x in between if x["method"] == "POST"]
@@ -361,7 +393,7 @@ def copy(_c):
     return sid
 
 
-DO = {f.__name__: f for f in (request, chat, away, change, works, said_to, over, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
+DO = {f.__name__: f for f in (request, chat, away, change, offer, board, marked, modes, works, said_to, over, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
 for line in sys.stdin:
     cmd = json.loads(line)
     try:

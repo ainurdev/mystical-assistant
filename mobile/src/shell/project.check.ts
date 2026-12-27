@@ -17,6 +17,7 @@ import { withDocs } from "../../../contract/projectDocs/mock.ts";
 import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
 import { addDesignSystems } from "../../../contract/designSystems/mock.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
+import { addSendTargets } from "../../../contract/projects/sendMock.ts";
 import { createBoards, feedbackGate, readDesignEvent } from "../../../shared/designBoards/index.ts";
 import { createDesignSystemsClient } from "../../../shared/designSystems/index.ts";
 import { createNextSteps } from "../../../shared/nextSteps/index.ts";
@@ -38,7 +39,7 @@ function setup(specs = withBoards(demoDesktops())) {
   const world = createMockWorld(specs, { latencyMs: 0 });
   for (const name of ["studio", "laptop"] as const) { const { grant, code } = DEMO_PAIRING[name]; world.desktop(IDS[name]).openCode(grant, code, true); world.pairNow(IDS[name], grant); }
   world.desktop(L).setLevel("admin");
-  addProjects(world, demoProjects()); addAppearance(world); addDesignSystems(world); const drawn = addBoards(world); addNextSteps(world);
+  addProjects(world, demoProjects()); addAppearance(world); addDesignSystems(world); const drawn = addBoards(world); addNextSteps(world); addSendTargets(world);
   const storage = memory(), gate = feedbackGate(quietLink(world.link)), placed = withholdReceived(gate.link), pins = pinWorktrees(placed, storage), marks = createAppearanceBook(pins.link), editor = createAppearanceEditor(marks), link = ruleless(marks.link);
   const base = createMystical({ link, pairing: world.pairing }), controls = createPhoneControls({ app: base, queueTarget: () => ({ state: "exact" }), lists: placed.rows }), { app } = controls;
   const boards = createBoards({ link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
@@ -93,7 +94,7 @@ test("a design system is read for the open chat's own folder, and only a folder'
 });
 
 test("feedback on a design leaves once through the app's own link, and not past a file, a hold or a lost access", async () => {
-  const k = setup(), C = BOARD_CHATS.maker, runs = () => k.posts().filter((p) => p.endsWith("/api/run")).length, was = <T,>(r: { ok: true; value: T } | { ok: false; problem: object }): T => { assert.ok(r.ok, JSON.stringify(r)); return r.value; };
+  const k = setup(), C = BOARD_CHATS.maker, runs = () => k.posts().filter((p) => /\/api\/(run|send)$/.test(p)).length, was = <T,>(r: { ok: true; value: T } | { ok: false; problem: object }): T => { assert.ok(r.ok, JSON.stringify(r)); return r.value; };
   k.world.desktop(S).experimental = true;
   const desk = k.boards.open(S, C, BOARDS.shop);
   await desk.refresh();
@@ -110,7 +111,7 @@ test("feedback on a design leaves once through the app's own link, and not past 
   assert.equal((await desk.confirm(held)).ok, false);
   assert.equal(runs(), 0);
 
-  const j = setup(), again = j.boards.open(S, C, BOARDS.shop), sent = () => j.posts().filter((p) => p.endsWith("/api/run")).length;
+  const j = setup(), again = j.boards.open(S, C, BOARDS.shop), sent = () => j.posts().filter((p) => /\/api\/(run|send)$/.test(p)).length;
   j.world.desktop(S).experimental = true;
   await again.refresh();
   const review = was(await again.review([], "Calmer, please")), both = await Promise.all([again.confirm(review), again.confirm(review)]);

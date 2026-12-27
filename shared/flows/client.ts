@@ -28,6 +28,7 @@
  * the project's Claude profile, and without one a mode no route tells, so `mode` is null and takes
  * the yes that Bypass takes.
  */
+import { WORK } from "../sessions/session.ts";
 import { CLAUDE_MODES, problemOf, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Profile, type RefusalWhy } from "../node/index.ts";
 import type { As, Ask, At, Board, Done, Fallback, Fate, FlowProblem, FlowResult, Plan, Runs, SettingChange, Wake, Yes } from "./ask.ts";
 import { held, limited, type SendOutcome, type SessionPort, type StartGuard } from "./session.ts";
@@ -253,7 +254,7 @@ export function createFlowsClient({ link, desktop, session = {}, guard }: { link
         const last = await lastTurn(id);
         if (!last.ok) return last;
         if (busy !== false) return clash(busy ? "A turn is running in this chat. Start it when that has ended." : "Nobody can say whether a turn runs in this chat, so nothing is started.");
-        let mode = chat.permission_mode, seal: unknown, send: (yes: Yes) => Promise<SendOutcome>, fallback: Fallback | null = null, cares: string[] = [], runs = await here("now"), key: string | undefined;
+        let mode = chat.permission_mode, seal: unknown, send: (yes: Yes) => Promise<SendOutcome>, fallback: Fallback | null = null, cares: string[] = [], runs = await here("now"), key: string | undefined, turnId: string | undefined;
         // Why the flow can't be called begun, or null when it shows. An offered review has none.
         let began = async (): Promise<string | null> => null;
         if (ask.do === "offer") {
@@ -323,11 +324,17 @@ export function createFlowsClient({ link, desktop, session = {}, guard }: { link
               const why = await began();
               return done(id, why === null ? [] : [why]);
             }
-            if (o.state === "unsure") key = o.key;
+            if (o.state === "unsure") ({ key, turnId } = o);
             if (o.state === "held") return clash(`Nothing was started: ${b.name} thinks this belongs in another chat. ${o.reason}`);
             return no({ kind: o.state === "unsure" ? "uncertain" : "invalid", message: o.message });
           },
           async landed() {
+            if (turnId !== undefined) {
+              const run = await desktop.run(turnId, 0);
+              if (!run.ok) return run;
+              if (run.value.status === "done" || run.value.events.some((e) => WORK.has(e.type))) return ok({ yes: true });
+              return ok({ yes: false, unknown: run.value.status === "error" ? `${b.name} took it, and then didn't start it. Look in the chat for why.` : `${b.name} took it, but doesn't show yet that the work began.` });
+            }
             const kept = key === undefined ? null : await desktop.findKey(key), page = await desktop.chat(id, { tail: 10 });
             if (!page.ok) return page;
             const why = await began(), notes = why === null ? [] : [why];
