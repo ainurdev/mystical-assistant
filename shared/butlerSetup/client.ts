@@ -189,7 +189,6 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
     const board = asRoleBoard(got.value);
     return board && (board.state === "none" || board.id === chatId) ? { ok: true, value: board } : no({ kind: "desktop", message: "an answer this app can't read" });
   }
-  const roleOf = (b: SetupResult<RoleBoard>): Role | null => (b.ok && b.value.state !== "unstarted" ? (b.value.state === "butler" ? "butler" : "chat") : null);
 
   /**
    * What this very chat is there after a change. For a chat whose turns were sent elsewhere since the look, the desktop
