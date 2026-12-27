@@ -2271,7 +2271,7 @@ export interface ButlerCard {
 }
 export interface ButlerPr { number: number; url: string; state: string; draft: boolean; checks: { passed: number; failed: number; pending: number } }
 /** The checks a task said it only waits for (bridge/check_waits.py). `since`: epoch s. */
-export interface ButlerWait { kind: "checks"; checks: { id: string; command: string; since?: number; held_up?: "waiting" | "unreachable" }[]; then: string; since: number | null }
+export interface ButlerWait { kind: "checks"; checks: { id: string; command: string; since?: number; held_up?: "waiting" | "unreachable" | "room" }[]; then: string; since: number | null }
 /** A board a task published with show_design (bridge/butler_designs.py), in the chat that holds it.
  *  `away`: the machine it is on, when not this one; `node` and `there` (its chat's id on it) when it can be
  *  opened from here. `live`: every page is an address. */

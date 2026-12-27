@@ -71,7 +71,7 @@ _NODE = textwrap.dedent("""
             elif op == "cancel": r = butler_locks.cancel_check(q["key"])
             elif op == "run_checks":
                 tok = toks.setdefault(sid, gateway.issue(sid))
-                r = gateway.handle(tok, "tools/call", {"name": "run_checks", "arguments": {"command": q["cmd"]}})[0]["content"][0]["text"]
+                r = gateway.handle(tok, "tools/call", {"name": "run_checks", "arguments": {"command": q["cmd"], **q.get("more", {})}})[0]["content"][0]["text"]
             elif op == "checks": r = {k: [v["state"], v.get("held_up")] for k, v in check_waits._d["checks"].items()}
             elif op == "left":
                 r = {"processes": [p.pid for p in list(gateway_tools._procs)],
@@ -86,6 +86,7 @@ _NODE = textwrap.dedent("""
                 with store._connect() as c: c.execute("UPDATE sessions SET cwd=? WHERE id=?", (q["cwd"], sid))
                 r = True
             elif op == "fast": butler_locks_node.FETCH_S, butler_locks_node.UNREACHABLE_S = 1, 2; r = True
+            elif op == "look_often": butler_locks.ROOM_S = 0.2; r = True
         except Exception as e:
             r = {"raised": type(e).__name__, "said": str(e)}
         say({"id": q["id"], "r": r})
@@ -317,7 +318,7 @@ def far(w, n, tmp_path):  # noqa: F811
         assert n.ask("cwd", a.there, cwd=str(d))
         return a
     n.ready, n.dir = ready, str(d)
-    n.run = lambda sid, name: later(n.ask, "run_checks", sid, cmd=n.cmd(name))
+    n.run = lambda sid, name, **more: later(n.ask, "run_checks", sid, cmd=n.cmd(name), more=more)
     yield n
     # Every check there may end now. Then nothing of one is left there, nor its slot here, before the node is
     # killed and the rows are wiped. (`n` alone doesn't ask: its tests hold slots, or lose the node, on purpose.)
@@ -359,6 +360,24 @@ def test_run_checks_there_waits_for_the_limit_here_in_its_place(w, far):  # noqa
     until(lambda: behind.out, 10)
     behind.out.release()
     assert ["passed", None] in far.ask("checks").values()
+
+
+def test_a_check_there_that_waits_for_room_leaves_the_slot_to_others(w, far):  # noqa: F811
+    here, there = w.agent(), far.ready(far.task())
+    locks.set_limit(w.b["id"], "tests", 1)
+    assert far.ask("look_often")
+    one = far.run(there.there, "one", wait_until=f"[ -e {far.dir}/room ]")
+    until(lambda: ["queued", "room"] in far.ask("checks").values(), 10)
+    slot = later(locks.check_slot, here.sid, "local")
+    until(lambda: slot.out, 10)                     # the only slot is free for a task here
+    slot.out.release()
+    assert far.log() == []
+    far.finish("room")
+    until(lambda: far.log() == ["one"], 10)
+    assert _keys("state='held'") == [there.sid]
+    far.finish("one")
+    until(lambda: ["passed", None] in far.ask("checks").values(), 10)
+    until(lambda: one.out, 10)
 
 
 def test_nobody_passes_a_check_there_between_two_of_its_asks(w, n, monkeypatch):  # noqa: F811

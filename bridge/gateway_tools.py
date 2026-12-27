@@ -144,8 +144,12 @@ CHECKS = _t("run_checks", "Run this project's tests or checks and record the res
             "once for a project and it's remembered. It runs in the chat's folder (its worktree): for a subfolder "
             "use `cd sub && …`, and join several checks with `&&`. The full log is kept and its path comes with the "
             "result, so don't pipe into `tail` or `grep`: that hides the exit code. Under a Butler that limits "
-            "`tests` it waits for its turn by itself, so take no lock for it.",
+            "`tests` it waits for its turn by itself, so take no lock for it. If it may only start when something else is "
+            "true, like a quiet machine, give that as `wait_until`: a wait inside `command` holds the slot.",
             {"command": {"type": "string", "description": "Leave out to use the project's own or a detected one."},
+             "wait_until": {"type": "string", "description": "A quick shell command that exits 0 when the checks may "
+                            "start, like scripts/laptop_free.sh. It is asked again until it does, for up to an hour, with no "
+                            "slot held. No loop or sleep in it."},
              "baseline": {"type": "boolean", "description": "True: record these failures as the known ones. Only "
                           "on a clean base branch, or when the user says so."}})
 DRIVE = _t("drive_page", "Open a page in a headless browser, go through steps with real clicks and keys, and get "
@@ -833,15 +837,52 @@ def _checks_label(cmd: str) -> str:
 _QUEUED = {"": "hasn't started yet",
            "waiting": "is waiting for a free `tests` slot: its Butler limits how many checks run at once. Nothing runs yet, "
                       "and it starts by itself when its turn comes",
+           "room": "is waiting until its wait_until says yes. Nothing runs yet, it holds no `tests` slot meanwhile, and it "
+                   "starts by itself",
            "unreachable": "can't start yet: its Butler's machine, which keeps the `tests` limit, doesn't answer. It is asked "
                           "again for two minutes"}
+_ROOM_MAX_S = 3600       # a check waits this long for its wait_until, its time in line not counted
+_ROOM_TRY_S = 30
 _QUEUED_S = 3.0          # a check in line is said so after this, not after the whole call
+
+
+def _room(cmd: str, cwd: str):
+    """run_checks' wait_until as check_slot's `ready`. Raises when the command can't run at all, or has said no
+    for _ROOM_MAX_S."""
+    noes = 0
+
+    def ready() -> bool:
+        nonlocal noes
+        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
+        with _procs_lock:
+            _procs.add(p)
+        try:
+            out, code = p.communicate(timeout=_ROOM_TRY_S)[0], p.returncode
+        except subprocess.TimeoutExpired:
+            out, code = f"no answer in {_ROOM_TRY_S} s", 124
+        finally:
+            _end_group(p)
+            with _procs_lock:
+                _procs.discard(p)
+        if code == 0:
+            return True
+        noes += 1
+        last = (out.strip().splitlines() or [f"exit code {code}"])[-1][:200]
+        if code in (126, 127):
+            raise RuntimeError(f"its wait_until can't run: {last}")
+        if noes * butler_locks.ROOM_S >= _ROOM_MAX_S:
+            raise RuntimeError(f"its wait_until said no for {_ROOM_MAX_S / 60:.0f} minutes, last: {last}")
+        return False
+    from bridge import butler_locks
+    return ready
 
 
 def _run_checks(s: dict, job, a: dict) -> dict:
     """One check, on a thread of its own, for as long as it takes: this call answers when it is over, or after a
     while with its id. Order, for a Butler's task (bridge/butler_locks.py), here or on a paired machine:
-      on record (check_waits.start) -> a place in the Butler's `tests` line -> its slot -> began() and the
+      on record (check_waits.start) -> a place in the Butler's `tests` line -> its slot -> wait_until says yes, or
+      the slot goes to the next and it waits at its place without one -> began() and the
       process, as one step no cancel can split -> the verdict, once -> the slot, only when nothing of the
       process group is left.
     Without a Butler, or with no limit, the line is empty and nothing waits. Only what runs through this tool is
@@ -854,6 +895,7 @@ def _run_checks(s: dict, job, a: dict) -> dict:
     cmd = str(a.get("command") or data.get("command") or detect_command(cwd) or "").strip()
     if not cmd:
         return _text("I can't tell how to test this project. Call again with `command`.", error=True)
+    room = str(a.get("wait_until") or "").strip()
     agent = profiles.effective(s)["agent"]
     result: dict = {}
     broke: list = []
@@ -912,7 +954,8 @@ def _run_checks(s: dict, job, a: dict) -> dict:
             if not check_waits.wanted(cid):
                 raise butler_locks.Cancelled("cancelled before it started")
             with butler_locks.check_slot(s["id"], cid, label=_checks_label(cmd), on_state=in_line,
-                                         alive=lambda: check_waits.wanted(cid)) as slot:
+                                         alive=lambda: check_waits.wanted(cid),
+                                         ready=_room(room, cwd) if room else None) as slot:
                 run(slot)
         except butler_locks.Cancelled:
             check_waits.unstarted(cid)          # its task was cancelled or closed: nothing ran, nobody is woken
