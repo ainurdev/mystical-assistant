@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, mayStart, mayTask, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
+import { briefOf, createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, mayStart, mayTask, nameOf, outcomeOf, pictureWords, planWord, receiptWords, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -41,7 +41,7 @@ function phone() {
   const app = createMystical({ link, pairing: { self: async () => ({ deviceId: PHONE }) } as unknown as NodePairing });
   const clock = { now: () => Date.now(), sleep: () => new Promise<void>(() => {}) };
   const desk = (chatId: string, madeHere = false) => createButlerDesk({ desktop: app.desktop(HERE), butler: createButlerClient(link, HERE), deviceId: PHONE, chatId, madeHere: () => madeHere, clock });
-  return { app, link, clock, desk, writes: () => sent.filter((r) => r.method === "POST").map((r) => r.path.replace("/node/api/", "")), losing: (f: (r: LinkRequest) => boolean) => { lose = f; },
+  return { app, link, clock, desk, forget: () => { sent.length = 0; }, writes: () => sent.filter((r) => r.method === "POST").map((r) => r.path.replace("/node/api/", "")), losing: (f: (r: LinkRequest) => boolean) => { lose = f; },
     /** What the desktop says when its connection to the machine that runs the turn broke (node_run respond): the request stays listed, and the answer may be there. */
     refusing: (f: (r: LinkRequest) => boolean) => { refuse = f; }, after: (f: NonNullable<typeof then>) => { then = f; },
     setup: () => createButlerSetup({ link, desktop: app.desktop(HERE), deviceId: async () => PHONE, local: () => ({ sending: false, unsure: false }) }),
@@ -65,7 +65,7 @@ test("made at the desktop: its requests, tasks and pin are the phone's to handle
   await at("card", { butler_id: id, seq: 1, rid: "req-1" });
   await at("card", { butler_id: id, seq: 2, rid: "req-2", tool: "AskUserQuestion", input: PICK });
   await d.open();
-  assert.deepEqual(d.getSnapshot().access, { read: true, private: true, act: true, answer: true, openTasks: true, why: null });
+  assert.deepEqual(d.getSnapshot().access, { read: true, private: true, act: true, pin: true, answer: true, openTasks: true, why: null });
   await d.openCard(row(d, 1), row(d, 1).cards[0]!);
   const { key } = d.getSnapshot().card!;
   assert.deepEqual(await Promise.all([d.answerPermission(key, "allow"), d.answerPermission(key, "allow")]), [true, false], "a double tap is one answer");
@@ -514,7 +514,9 @@ test("Retro, exact: it is sent once as it was read, what was left stays open, an
     assert.match(msg!.text, far ? /LEFT OPEN \(2/ : /LEFT OPEN \(3/);
     // The very same request once more, as a tap from an older screen would: the desktop gives the first one's receipt.
     const again = await createButlerClient(s.p.link, HERE).sendRetro(s.id, name);
-    assert.deepEqual(again, { ok: true, value: { again: true, told: true, missed: [], ...(counts ? { outcome: "sent", pictures: { saved: 0, sent: 0, items: {} } } : { outcome: null }) } });
+    // From 866076cb on it also lists the requests whose answer isn't sure: none here.
+    assert.ok(again.ok); const { unsure = [], ...first } = again.value; assert.deepEqual(unsure, []);
+    assert.deepEqual({ ok: true, value: first }, { ok: true, value: { again: true, told: true, missed: [], ...(counts ? { outcome: "sent", pictures: { saved: 0, sent: 0, items: {} } } : { outcome: null }) } });
     assert.equal((await s.told()).length, 1);
     if (!far) assert.deepEqual(await at("taken", { butler_id: s.id, seq: 1 }), [], "the task's request still waits");
   }
@@ -531,6 +533,29 @@ test("Retro, exact: one that would answer a task's request isn't sent from here,
   assert.equal(await s.d.dropRetro(s.seen()), true, said(s.d));
   assert.match(said(s.d), /is dropped. Nothing in it was sent/);
   assert.deepEqual([s.ends(), await s.told(), await s.decided(), await at("taken", { butler_id: s.id, seq: 1 })], [["butler/retro/drop"], [], [], []]);
+});
+
+test("Retro, receipt: an answer to a request that may have arrived is said so, and the same Retro again answers nothing twice", async () => {
+  for (const how of ["after", "before", "raised", "refused", "taken"]) {
+    const s = await retro({ task: true }), ask = s.seen().items[0]!, was = (await at<string[]>("tries")).length;
+    await at("losing", { butler_id: s.id, seq: 1, how });
+    await at("draft", { butler_id: s.id, item: ask.id, picks: [0], state: "answered" });
+    await s.d.load("retro");
+    const v = s.seen(), name = nameOf(v)!, raw = createButlerClient(s.p.link, HERE);
+    // This phone doesn't send such a Retro. By its client alone, for what the desktop then answers.
+    assert.equal(await s.d.sendRetro(v), false); assert.deepEqual(s.ends(), [], how);
+    const got = await raw.sendRetro(s.id, name);
+    assert.ok(got.ok, JSON.stringify(got));
+    const lost = ["after", "before", "raised"].includes(how), r = got.value, tells = r.unsure !== undefined, words = receiptWords(v, r, "Studio");
+    assert.deepEqual([r.told, r.missed, tells ? r.unsure : [], outcomeOf(v, r)], [true, how === "taken" ? [] : [ask.id], tells && lost ? [ask.id] : [], how === "taken" ? "sent" : "incomplete"], how);
+    if (tells && lost) { assert.match(words, /may have arrived, or not: “/); assert.doesNotMatch(words, /got no answer/); }
+    else if (how === "taken") assert.doesNotMatch(words, /request/);
+    else assert.match(words, /1 request got no answer: “/);
+    const reached = await at<unknown[]>("taken", { butler_id: s.id, seq: 1 });
+    assert.equal(reached.length, ["after", "raised", "taken"].includes(how) ? 1 : 0, how);
+    assert.deepEqual(await raw.sendRetro(s.id, name), { ok: true, value: { ...r, again: true } }, how);
+    assert.deepEqual([(await at<string[]>("tries")).length - was, (await at<unknown[]>("taken", { butler_id: s.id, seq: 1 })).length, (await s.told()).length, await s.decided()], [1, reached.length, 1, ["v2"]], `${how}: once`);
+  }
 });
 
 test("Retro, exact: a draft or a newer Retro from the desktop, before the tap or as it leaves, is never sent for", async () => {
@@ -751,9 +776,10 @@ test("Board, access: a phone that made the Butler does on it what the desktop le
     assert.equal(await d.startRecs([recsOf(d).find((r) => r.id === a!.id)!]), true, said(d));
     assert.equal(await d.startRetro("open"), true, said(d));
     await at("reviewed");
-    const n = p.writes().length;
-    assert.equal(await d.setPinned(true), false, "the pins are the desktop's sidebar");
-    assert.equal(p.writes().length, n);
+    assert.equal(await d.setPinned(true), true, said(d));
+    assert.deepEqual([d.getSnapshot().board!.butler.pinned, said(d)], [true, "Pinned, on Studio."]);
+    assert.equal(await d.setPinned(false), true, said(d));
+    assert.equal((await p.find()).state, "not_granted", "the list of pins stays the desktop's");
   }
   await at("level", { to: "admin" });
 });
@@ -783,12 +809,17 @@ test("Board, access: work beyond the desktop takes full access, also on a Butler
   await at("add", { butler_id: own, tasks: TASKS });
   await e.open();
   assert.equal(e.getSnapshot().access.act, true);
+  const first = row(e, 1);
   for (const level of ["work", "run"]) {
     await at("level", { to: level });
     await e.open();
-    assert.deepEqual([e.getSnapshot().board!.tasks.length, e.getSnapshot().access.act, e.getSnapshot().access.why], [2, false, "level"], level);
-    assert.deepEqual([await e.setTask(row(e, 1), "cancelled"), await e.startRetro("open")], [false, false]);
-    const got = await createButlerClient(q.link, HERE).setTask(away, row(e, 1).id, "cancelled");
+    const { board, access } = e.getSnapshot();
+    // At "run" a desktop from f36f1f9c on doesn't even read on for it.
+    if (level === "work" || board) assert.deepEqual([board!.tasks.length, access.why], [2, "level"], level);
+    assert.deepEqual([access.act, access.pin], [false, false], level);
+    assert.deepEqual([await e.setTask(first, "cancelled"), await e.startRetro("open"), await e.setPinned(true), q.writes()], [false, false, false, []]);
+    const got = await createButlerClient(q.link, HERE).setTask(away, first.id, "cancelled");
+    q.forget();
     assert.equal(!got.ok && got.problem.kind, "not_found", "the desktop says the same");
   }
   await at("level", { to: "admin" });
@@ -863,11 +894,11 @@ test("Board, access: a role change that broke off halfway isn't called undone", 
   const seen = await s.reviewRole(id, "butler");
   assert.ok(seen.ok, JSON.stringify(seen));
   // Its turns go to another machine as the change leaves. The desktop changes its own row, and that machine then says no.
-  between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id }); await at("attic", { refusing: true }); });
+  between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id }); await at("attic", { refusing: 400 }); });
   const got = await s.change(seen.value, { confirmed: true });
-  await at("attic", { refusing: false });
+  await at("attic", { refusing: null });
   assert.equal(await at("is_butler", { butler_id: id }), true, "its row here did change");
-  assert.deepEqual(got, { ok: true, value: { state: "unsure", now: null } });
+  assert.deepEqual(got, { ok: true, value: { state: "unsure", now: null, answer: "error" } });
   assert.deepEqual(p.writes(), ["butler/elevate"]);
 
   // The change was made and the answer to it is an error.
@@ -877,6 +908,171 @@ test("Board, access: a role change that broke off halfway isn't called undone", 
   for (let i = 0; i < 100 && !look.ok; i++) { await new Promise((ok) => setTimeout(ok, 100)); look = await t.reviewRole(two, "chat"); }
   assert.ok(look.ok, JSON.stringify(look));
   q.after(async (r) => (r.path.endsWith("butler/step-down") ? { status: 400, body: { error: "broke off" } } : undefined));
-  assert.deepEqual(await t.change(look.value, { confirmed: true }), { ok: true, value: { state: "done", heard: false, now: "chat", open: 0 } });
+  assert.deepEqual(await t.change(look.value, { confirmed: true }), { ok: true, value: { state: "done", heard: false, now: "chat", open: 0, answer: "error" } });
   assert.deepEqual(q.writes(), ["butler/step-down"]);
+});
+
+/** A look at that chat's role, once the desktop's list, which it keeps for two seconds, has come round. */
+async function looked(s: ReturnType<ReturnType<typeof phone>["setup"]>, id: string, to: "butler" | "chat") {
+  let look = await s.reviewRole(id, to);
+  for (let i = 0; i < 100 && !look.ok; i++) { await new Promise((ok) => setTimeout(ok, 100)); look = await s.reviewRole(id, to); }
+  assert.ok(look.ok, JSON.stringify(look));
+  return look.value;
+}
+const YES = { confirmed: true } as const;
+
+test("Role: moved to an ordinary chat elsewhere before it lands, nothing is called unchanged or done, either way", async () => {
+  for (const to of ["butler", "chat"] as const) for (const how of ["refused", "offline", "lost", "taken"] as const) {
+    const id = await harbor({ plain: to === "butler" }, []), p = phone(), s = p.setup(), look = await looked(s, id, to), what = `${to} ${how}`;
+    between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id, plain: true }); await at("attic", { refusing: how === "offline" ? 0 : how === "taken" ? null : 400 }); });
+    if (how === "lost") p.losing((r) => r.method === "POST");
+    const got = await s.change(look, YES);
+    await at("attic", { refusing: null });
+    assert.equal(await at("is_butler", { butler_id: id }), to === "butler", `${what}: its row here did change`);
+    if (how !== "taken") assert.equal(await p.role(id), "none", `${what}: and the board, that machine's, is empty and names no chat`);
+    assert.ok(got.ok, what);
+    assert.deepEqual([got.value.state, got.value.now, got.value.answer], ["unsure", null, how === "lost" ? undefined : how === "taken" ? "unclear" : "error"], what);
+    assert.equal(p.writes().length, 1, what);
+  }
+});
+
+test("Role: a Butler elsewhere, another chat's board or row, and a row that can't be read prove nothing", async () => {
+  const id = await harbor({}, []), p = phone(), s = p.setup(), look = await looked(s, id, "chat");
+  between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id }); await at("attic", { refusing: 409 }); });
+  const got = await s.change(look, YES);
+  await at("attic", { refusing: null });
+  assert.deepEqual(got, { ok: true, value: { state: "unsure", now: null, answer: "error" } });
+
+  type B = { session: object };
+  for (const [what, path, body] of [
+    ["another chat's row", "sessions/", (b: unknown) => ({ ...(b as B), session: { ...(b as B).session, id: "other" } })], ["a row that is elsewhere now", "sessions/", (b: unknown) => ({ ...(b as B), session: { ...(b as B).session, node: `{"id": "${OTHER}"}` } })],
+    ["a row that doesn't say", "sessions/", (b: unknown) => ({ ...(b as B), session: { ...(b as B).session, butler: undefined } })], ["a row that says it is one", "sessions/", (b: unknown) => ({ ...(b as B), session: { ...(b as B).session, butler: '{"since": 1}' } })],
+    ["another chat's board", "butler?", () => ({ butler: { id: "other", since: null }, tasks: [] })],
+  ] as const) {
+    const x = await harbor({ plain: true }, []), q = phone(), t = q.setup(), seen = await looked(t, x, "butler");
+    let sent = false;
+    // Turned down before anything changed, which a proven row would let the phone say.
+    q.after(async (r, b) => {
+      if (r.method === "POST") { sent = true; await at("step_down", { butler_id: x }); return { status: 400, body: { error: "no" } }; }
+      return sent && r.path.startsWith(`/node/api/${path}`) ? { body: body(b) } : undefined;
+    });
+    assert.deepEqual(await t.change(seen, YES), { ok: true, value: { state: "unsure", now: null, answer: "error" } }, what);
+    assert.deepEqual(q.writes(), ["butler/elevate"], what);
+  }
+});
+
+test("Role: a real change, a real refusal, an error after the change and a lost reply each say what they are", async () => {
+  for (const to of ["butler", "chat"] as const) for (const how of ["done", "refused", "error", "lost", "late"] as const) {
+    const id = await harbor({ plain: to === "butler" }, []), p = phone(), s = p.setup(), look = await looked(s, id, to), what = `${to} ${how}`, was = to === "butler" ? "chat" : "butler";
+    if (how === "lost") p.losing((r) => r.method === "POST");
+    if (how === "error" || how === "refused") p.after(async (r) => {
+      if (r.method !== "POST") return;
+      if (how === "refused") await at("role", { butler_id: id, to: was });
+      return { status: how === "error" ? 500 : 400, body: { error: "no" } };
+    });
+    if (how === "late") between(p, "automations", () => at("level", { to: "work" }));
+    const got = await s.change(look, YES);
+    await at("level", { to: "admin" });
+    if (how === "refused") assert.deepEqual([!got.ok && got.problem.kind, !got.ok && got.problem.kind === "invalid" && got.problem.message], ["invalid", "That desktop doesn't take this change for this chat. Nothing was changed."], what);
+    else if (how === "late") assert.ok(!got.ok && ["access", "not_found"].includes(got.problem.kind), JSON.stringify(got));
+    else assert.deepEqual(got, { ok: true, value: { state: "done", heard: how === "done", now: to, open: 0, ...(how === "error" ? { answer: "error" } : {}) } }, what);
+    assert.equal(p.writes().length, 1, what);
+    assert.equal(await at("is_butler", { butler_id: id }), (how === "refused" || how === "late") === (to === "chat"), what);
+  }
+});
+
+test("Brief: the board has the words a task was filed with, cut, and none of what Mystical tells the agent", async () => {
+  const id = await harbor({}, []), p = phone(), d = p.desk(id), brief = "## Paint\n\nUse **two** coats, says `KEEPER`.", long = `${brief} ${"word ".repeat(100)}NEVER-SENT`;
+  await at("lock", { butler_id: id, name: "shop-paint", note: "LOCK-WORD" });
+  await at("add", { butler_id: id, tasks: [{ title: "Quay", brief }, { title: "Pier", brief: long }] });
+  const whole = await at<string>("prompt", { butler_id: id, seq: 1 });
+  assert.ok(whole.includes(brief) && /\[mystical\] A Butler chat started/.test(whole) && /LOCK-WORD/.test(whole));
+  await d.open();
+  assert.deepEqual([briefOf(row(d, 1)), briefOf(row(d, 2))], [{ text: brief }, { text: long.slice(0, 400).trimEnd(), cut: true }]);
+  assert.doesNotMatch(JSON.stringify(d.getSnapshot().board!.tasks), /\[mystical\]|LOCK-WORD|NEVER-SENT/);
+  assert.deepEqual(p.writes(), []);
+});
+
+test("Pin, copy: at full access a confirmed one is pinned on this desktop only, and nothing else of it can be done", async () => {
+  await at("level", { to: "admin" });
+  const id = await at<string>("copy", { machine: OTHER, butler: true }), far = await at<string>("over_there", { sid: id }), p = phone(), d = p.desk(id), before = (await at<unknown[]>("passed_on")).length;
+  await at("add", { butler_id: far, tasks: TASKS });
+  await d.open();
+  const { access, board } = d.getSnapshot();
+  assert.deepEqual([board!.butler.id, board!.tasks.length, access.act, access.answer, access.pin, access.why], [id, 2, false, false, true, "other_machine"], said(d));
+  assert.equal(await d.setPinned(true), true, said(d));
+  const pins = await p.find();
+  assert.ok(pins.state === "listed" && pins.pins.some((x) => x.id === id));
+  assert.equal(await d.setPinned(false), true, said(d));
+  assert.equal(d.getSnapshot().board!.butler.pinned, false);
+  assert.deepEqual([await d.setTask(row(d, 1), "cancelled"), await d.startRetro("open")], [false, false]);
+  assert.deepEqual(p.writes(), ["butler/pin", "butler/pin"]);
+  const over = (await at<[string, string][]>("passed_on")).slice(before);
+  assert.ok(over.length && over.every(([m]) => m === "GET"), "nothing but reads went to its machine");
+  // Lower access: read at most, no pin.
+  for (const level of ["work", "run"]) {
+    await at("level", { to: level });
+    assert.equal(await d.setPinned(true), false, level);
+    await d.open();
+    assert.deepEqual([d.getSnapshot().access.pin, await d.setPinned(true), p.writes().length], [false, false, 2], level);
+  }
+  await at("level", { to: "admin" });
+});
+
+test("Pin, copy: unmarked, stepped down over there, offline or not vouched for, nothing leaves", async () => {
+  const opened = async (butler = true) => { await at("level", { to: "admin" }); const id = await at<string>("copy", { machine: OTHER, butler }), p = phone(), d = p.desk(id); await d.open(); return { id, p, d }; };
+  const none = async ({ p, d }: Awaited<ReturnType<typeof opened>>, what: string) => { assert.equal(await d.setPinned(true), false, what); assert.deepEqual([d.getSnapshot().link === "online" && d.getSnapshot().access.pin, p.writes()], [false, []], what); };
+  await none(await opened(false), "an ordinary chat's copy");
+  const old = await opened();
+  assert.equal(old.d.getSnapshot().access.pin, true);
+  await at("step_down", { butler_id: await at("over_there", { sid: old.id }) });
+  await none(old, "its row here is behind");
+  for (const [what, path, body] of [
+    ["no mark", "sessions/", (b: { session: object }) => ({ body: { ...b, session: { ...b.session, butler: null } } })], ["another mark", "sessions/", (b: { session: object }) => ({ body: { ...b, session: { ...b.session, butler: '{"since": null}' } } })],
+    ["another Butler's board", "butler?", (b: { butler: object }) => ({ body: { ...b, butler: { ...b.butler, id: "other" } } })], ["its machine offline", "butler?", () => ({ status: 503, body: { error: "gone", offline: true } })],
+  ] as const) {
+    const x = await opened();
+    x.p.after(async (r, b) => (r.path.startsWith(`/node/api/${path}`) ? (body as (b: unknown) => object)(b) : undefined));
+    await none(x, what);
+  }
+  // The mark and the access go right after the last look: refused, said so, and not sent again.
+  for (const how of ["mark", "level"] as const) {
+    const x = await opened();
+    between(x.p, "butler?", () => (how === "mark" ? at("role", { butler_id: x.id, to: "chat" }) : at("level", { to: "work" })));
+    assert.equal(await x.d.setPinned(true), false, how);
+    assert.match(said(x.d), /^Not done/, how);
+    assert.deepEqual([x.p.writes(), x.d.getSnapshot().access.pin], [["butler/pin"], false], how);
+  }
+  await at("level", { to: "admin" });
+});
+
+test("Pin, made here: below full access only for the phone that made it, and said only when it shows", async () => {
+  for (const level of ["work", "run"]) {
+    const id = await harbor({ origin: `node:${PHONE}` }), theirs = await harbor({ origin: `node:${OTHER}` }), own = await harbor(), old = await harbor({ origin: `node:${PHONE}` });
+    await at("level", { to: level });
+    for (const x of [theirs, own]) {
+      const p = phone(), d = p.desk(x, true);
+      await d.open();
+      assert.deepEqual([d.getSnapshot().access.pin, await d.setPinned(true), p.writes()], [false, false, []], level);
+    }
+    const p = phone(), d = p.desk(id, true);
+    await d.open();
+    p.losing((r) => r.method === "POST");
+    assert.equal(await d.setPinned(true), false);
+    assert.match(said(d), /isn't known.*is pinned now/);
+    p.after(async (r) => { if (r.method === "POST") await at("step_down", { butler_id: id }); });
+    assert.equal(await d.setPinned(false), false, "taken, and gone with the role");
+    assert.match(said(d), /took it, but it shows this chat as no Butler any more/);
+    assert.deepEqual([d.getSnapshot().access.pin, p.writes().length], [false, 2]);
+    // Read as a Butler, and none by the tap.
+    const q = phone(), e = q.desk(old, true);
+    await e.open();
+    assert.equal(e.getSnapshot().access.pin, true);
+    await at("step_down", { butler_id: old });
+    assert.deepEqual([await e.setPinned(true), q.writes(), e.getSnapshot().access.pin], [false, [], false], level);
+  }
+  // Not begun elsewhere: no board of its own, so no proof.
+  const far = await harbor({ origin: `node:${PHONE}`, far: true }, []), p = phone(), d = p.desk(far, true);
+  for (const level of ["work", "run"]) { await at("level", { to: level }); await d.open(); assert.deepEqual([d.getSnapshot().access.pin, await d.setPinned(true), p.writes()], [false, false, []], level); }
+  await at("level", { to: "admin" });
 });

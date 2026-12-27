@@ -1,6 +1,6 @@
 /* A chat that is there: made a Butler, or an ordinary chat again. */
 import { View } from "react-native";
-import type { Role, RoleOutcome, RoleReview } from "../../../shared/butlerSetup/index.ts";
+import { IS, unheardWord, unsureMore, unsureWord, type Role, type RoleOutcome, type RoleReview } from "../../../shared/butlerSetup/index.ts";
 import { Note } from "../projects/parts";
 import { LinkRow } from "../profiles";
 import { Button } from "../sidebar";
@@ -35,13 +35,13 @@ export function ButlerRole({ open, setups, nodeId, chatId, desktop, to, onClose,
   );
 }
 
-const IS: Record<Role, string> = { butler: "a Butler", chat: "an ordinary chat" };
+
 
 function After({ review: { desktop, title, to }, outcome, onAgain, onClose }: { review: RoleReview; outcome: RoleOutcome; onAgain: () => void; onClose: () => void }) {
   if (outcome.state === "unsure") return (
     <View>
-      <Note say tone="care">{`${desktop}'s answer was lost, so it isn't known whether this was done. It was not sent again.`}</Note>
-      <Note>{outcome.now ? `When this phone looked just now, the chat was still ${IS[outcome.now]}. The change may still arrive.` : "The chat couldn't be read either."}</Note>
+      <Note say tone="care">{unsureWord(desktop, outcome)}</Note>
+      <Note>{unsureMore(desktop, outcome)}</Note>
       <Buttons><Button label="Look again" onPress={onAgain} /><Button primary label="Close" onPress={onClose} /></Buttons>
     </View>
   );
@@ -49,7 +49,7 @@ function After({ review: { desktop, title, to }, outcome, onAgain, onClose }: { 
   return (
     <View>
       <Said>{now === null || now === to ? `“${title}” is ${IS[to]} on ${desktop} now.` : `${desktop} did this, and somebody changed it back right after.`}</Said>
-      {!heard && <Note>The answer was lost, but the chat shows the change.</Note>}
+      {!heard && <Note>{unheardWord(desktop, outcome)}</Note>}
       {now === null && <Note tone="care">{`${desktop} said so, but the chat couldn't be read after it.`}</Note>}
       {to === "chat" && open > 0 && <Note say tone="care">{`${open === 1 ? "A task was" : `${open} tasks were`} opened on its board just before. Nobody hears from ${open === 1 ? "it" : "them"} now. Look at the board on the desktop.`}</Note>}
       {to === "butler" && now === to && <Note>It does nothing new until you write to it.</Note>}

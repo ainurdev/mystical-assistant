@@ -1,6 +1,6 @@
 /** What the screens say. Pure, so the checks read it too. */
 import type { Level } from "../node/index.ts";
-import type { NewReview, RoleReview, RunsOn, SetupProblem } from "./client.ts";
+import type { NewReview, Role, RoleOutcome, RoleReview, RunsOn, SetupProblem } from "./client.ts";
 
 const sentence = (s: string): string => { const t = s.trim(); return t ? `${t[0]!.toUpperCase()}${t.slice(1)}${/[.!?…]$/.test(t) ? "" : "."}` : ""; };
 
@@ -84,3 +84,14 @@ export function saySetupProblem(p: Exclude<SetupProblem, { kind: "blocked" }>, d
     default: return sentence(p.message);
   }
 }
+
+export const IS: Record<Role, string> = { butler: "a Butler", chat: "an ordinary chat" };
+/** After a role change that nothing proves. */
+export const unsureWord = (desktop: string, { answer }: Pick<RoleOutcome, "answer">): string =>
+  `${answer === "error" ? `${desktop} answered with an error` : answer ? `${desktop}'s answer doesn't clearly fit this chat` : `${desktop}'s answer was lost`}, so it isn't known whether this was done. It was not sent again.`;
+export const unsureMore = (desktop: string, { answer, now }: Pick<RoleOutcome, "answer" | "now">): string =>
+  now ? `When this phone looked just now, the chat was still ${IS[now]}.${answer ? "" : " The change may still arrive."}`
+    : `What the chat is now couldn't be read for certain. ${answer ? "Part of the change may have been made. " : ""}Look at the chat on ${desktop}.`;
+/** Under a change that shows there, though its answer didn't say so. */
+export const unheardWord = (desktop: string, { answer }: Pick<RoleOutcome, "answer">): string =>
+  `${answer === "error" ? `${desktop} answered with an error` : answer ? `${desktop}'s answer couldn't be made out` : "The answer was lost"}, but the chat shows the change.`;

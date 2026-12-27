@@ -54,6 +54,10 @@ What follows is how it was planned, for a branch that has these folders and not 
    another machine: only that row can say that its task's chat has a copy here. Without it no copy is offered. The app gives none while the phone
    may not see everything there.
 
+   `drawSent={(part) => <SentText part={part} />}`, with `SentText` from `../butlerActivity`, draws "What was asked" on a task's page as a
+   task's own chat has it: Markdown to read, **Original** for the same text, nothing in it to press. `ButlerTab` passes it on. Without it the
+   brief is shown as it was written. The board has its first 400 characters, and the page says when that isn't all.
+
    `markdown` is optional: without it an agent's text shows as it was written. Import `Markdown`
    from `../sessions/Markdown` (its index doesn't export it).
 7. **Pins.** Where a desktop's lists are read: `const f = await butlers.find(id)`, then
@@ -149,6 +153,13 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 28. **Turned down.** With "Cancel the task" open, lower the phone to work and confirm: not done, the board stays and its buttons go. To run: the
     whole Butler goes. Step down instead and confirm "Pin it": not pinned, read only.
 29. **Layout.** 320 dp and the largest text: the send question whole above its buttons, TalkBack through both taps, Back out of it.
+30. **Pin a copy.** With real desktops, at admin, a copy of another machine's Butler: "Read only" on top and a Pin button at the end, whose question
+    says that nothing changes on the Butler's own machine. Pin, look at both desktops, unpin. No other button works. At work there is none.
+31. **Pin at run.** A Butler this phone made: Pin names the desktop's sidebar, and the note says "Pinned, on Studio." Another's: no button.
+32. **A role change that breaks off.** Send the chat to another machine as the change leaves, and let that machine refuse: the page says that Studio
+    answered with an error, that it isn't known, and that part may have been made. Never "Nothing was changed". One write.
+33. **What was asked.** `studio.seed.tasks[0].brief = "## Paint\n\nUse **two** coats, says `KEEPER`. [Notes](https://example.com)"`, open #1: no `**`,
+    `##` or backticks, the link is words. Original and back. Then 500 characters: the last line says the rest isn't here. Largest text at 320 dp, and TalkBack.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -170,21 +181,25 @@ own taps and is no protection for the desktop.
 |---|---|---|
 | admin | everything below, and the pinned list | everything below |
 | work | the board, updates, recommendations, Retro, limits, tasks' chats, and Butlers in the chat list. Follow-ups and overlaps only of a Butler it made | nothing, but for a Butler it made the same as the next row |
-| run (a guest always is), a Butler this phone made | that board and all its parts, but not its tasks' chats | done, cancel, run again, recommendations, follow-ups, Retro drafts. Not answer a task's request, nor pin. Not what goes on to another machine (below) |
+| run (a guest always is), a Butler this phone made | that board and all its parts, but not its tasks' chats | done, cancel, run again, recommendations, follow-ups, Retro drafts. Pinning it, on the desktop only: the list of pins stays the desktop's. Not answer a task's request. Not what goes on to another machine (below) |
 | run or guest, any other Butler | nothing. It isn't asked about | nothing |
 | not paired | nothing | nothing |
 
-A copy of another machine's Butler (`origin: mirror:…`) is read only at every level. One that another device made *on this
+A copy of another machine's Butler (`origin: mirror:…`) is read only at every level, but for one thing: at admin it can be pinned, which this desktop keeps in its own row and asks
+nobody else for (from #180 on). That takes the desktop's mark on the copy's row (`butler: {since: null, by: "mirror"}`) and a board of a Butler under the copy's own id,
+read again right before. Without either there is no button. One that another device made *on this
 desktop* (`node:…`) is this desktop's own, and goes by the table. Experimental off: nothing is read, and the tab says where to turn it on.
 
 **What goes on to another machine** goes with the desktop's own access there, so it takes admin, also on a Butler this phone made. When the
 Butler's own turns run there, this phone only reads it, and its follow-ups too. When one task's do, or a recommendation is for one, that one
-can't be run, ended or started; ending a task that has no chat yet, and dismissing or noting a recommendation, still can.
+can't be run, ended or started, nor pinned below admin when it is the whole Butler; ending a task that has no chat yet, and dismissing or noting a recommendation, still can.
 
 **Turned down after all that** (404, 403, or 400 "This chat isn't a Butler"): nothing was done and nothing is sent again. The phone reads anew who
 it is there, what the chat is and the board, and the buttons follow. When it can't, or may not read the chat any more, all of the Butler goes
 from the screen. A pin is said only when the board shows it, since a desktop from before #180 also says yes for a chat that just stopped
 being a Butler. A role change that is turned down is looked up too: for a chat sent to another machine meanwhile, half of it can be done.
+What proves a role is a board under this chat's own id, or an empty board together with the chat's own row, read after it, that says it is an ordinary chat of this desktop.
+Anything else is said to be unknown, and an error that did come is not called a lost answer.
 
 **Before anything is fetched or shown**, and again before each write: the desktop is asked who it is
 and what this phone's level is, then for the chat's own row. At `run` there is no row to
@@ -212,7 +227,7 @@ connection to there broke, and the answer may have arrived. So the phone calls i
 | | Route | The desktop lets | The app asks for |
 |---|---|---|---|
 | Pinned list | `GET butlers` | admin | admin |
-| Pin, unpin | `POST butler/pin` | admin, or made here | admin: it changes the desktop's sidebar |
+| Pin, unpin | `POST butler/pin` | admin, or made here | admin, a marked copy too, or made here and running there |
 | Board, updates, recommendations, Retro, limits | `GET butler`, `/updates`, `/recs`, `/retro` | run | work, or made here |
 | Follow-ups, overlaps | `GET butler/followups`, `/overlap` | admin, or made here | the same |
 | Done, cancel, run again | `POST butler/task` | admin, or made here | admin, or made here |
@@ -250,7 +265,9 @@ it goes: whether the Butler has read it isn't known. One that says less, or cont
 requests on their own card only, so it doesn't send such a Retro and says to do it on the desktop. It can drop it. A request that is
 only listed stays open.
 
-**What isn't known is said so.** The desktop's receipt tells whether the Butler got the message and which requests got no answer. A
+**What isn't known is said so.** The desktop's receipt tells whether the Butler got the message and which requests got no answer. From
+866076cb on it also names those of them (`unsure`) whose answer left and may have arrived: the phone says to look at the task first. A list
+that names anything but a request of that Retro, or an unsure one that isn't among the missed, makes the whole receipt prove nothing. A
 Retro that merely shows as sent tells neither. A refusal passed on by another machine comes without its reason, so the phone reads
 the Retro again and doesn't claim that nothing went.
 

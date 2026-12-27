@@ -30,7 +30,9 @@ export type ButlerResult<T> = { ok: true; value: T } | { ok: false; problem: But
 
 /** What the phone leaves to the desktop, in words for the person. */
 export const UNSUPPORTED = {
+  wholeBrief: "The rest isn't on this phone. The desktop has all of it.",
   tell: "To message a task, open its chat. Sent from the board, your words could answer a question you haven't seen.",
+  tellLater: "This task has no chat to message yet. It gets one once it starts.",
   clear: "Clear finished tasks on the desktop. From here it could also hide one that has just finished.",
   submitRetro: "Your answers are kept on the desktop as a draft, and nothing is sent. Send or drop the Retro there.",
   limits: "Ask the Butler to change a limit, in its chat.",
@@ -174,7 +176,7 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     stopRetro: (b, retro) => post<RetroView>(b, "retro/stop", as("items"), { retro }, retro),
     draftRetro: (b, item, d) => post<RetroItem>(b, "retro/item", (r) => (typeof r.id === "string" ? (r as unknown as RetroItem) : null),
       "later" in d ? { item, later_until: d.later } : { item, ...d }, item),
-    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String), outcome: "outcome" in r ? String(r.outcome) : null, ...("pictures" in r ? { pictures: sentPictures(r.pictures) } : {}) } : null)),
+    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String), ...("unsure" in r ? { unsure: Array.isArray(r.unsure) && r.unsure.every((x) => typeof x === "string") ? r.unsure : null } : {}), outcome: "outcome" in r ? String(r.outcome) : null, ...("pictures" in r ? { pictures: sentPictures(r.pictures) } : {}) } : null)),
     dropRetro: (b, n, still) => end(b, "retro/drop", n, still, (r) => ({ again: r.again === true })),
     setPinned: (b, on) => post(b, "pin", (r) => r, { on }),
   };

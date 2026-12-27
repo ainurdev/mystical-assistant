@@ -8,7 +8,9 @@
  */
 import { chatKind } from "../deviceRuns/guard.ts";
 import { receivedChat, type Chat } from "../node/index.ts";
+import { UNSUPPORTED } from "./client.ts";
 import type { DeskSnapshot } from "./desk.ts";
+import type { Task } from "./wire.ts";
 
 /** own: the task's chat. copy: another machine's, only read here, and maybe behind. null: this phone doesn't know of one. */
 export type TaskChat = "own" | "copy" | null;
@@ -30,6 +32,8 @@ export function taskChat(s: Pick<DeskSnapshot, "elsewhere" | "access" | "runsOn"
  */
 export const placeOf = (s: Pick<DeskSnapshot, "elsewhere" | "access">, named: string, desktop: string): string => named || (tasksAway(s) ? "the Butler's own machine" : desktop);
 export const NO_CHAT_HERE = "Its chat is on another machine, and this phone knows of no copy here. Open it there.";
+/** Why the board has no box to write to a task, for one that isn't over. */
+export const tellWord = (t: Pick<Task, "session">): string => (t.session ? UNSUPPORTED.tell : UNSUPPORTED.tellLater);
 export const COPY_HERE = "This is a copy of another machine's chat. It is read only here and can be behind.";
 
 /** For work on a machine beyond the desktop, which a phone with less than full access can't start or stop. */

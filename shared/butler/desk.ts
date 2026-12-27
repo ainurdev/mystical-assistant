@@ -26,7 +26,7 @@ import { explanationOf, isCard, refuseAllow, refuseAnswer, refuseText, refuseWor
 import { checkCard, placeOfTurn, sameCard, type Card, type CardRef, type Desktop, type DesktopClient, type Place, type QuestionAnswer, type Ran, type Result } from "../node/index.ts";
 import { actElsewhere, butlerAccess, mayStart, mayTask, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
-import { storedButler } from "./pins.ts";
+import { copiedButler, storedButler } from "./pins.ts";
 import { answerThere, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
 import { fateWords, isOpen, isRequest, isUnsure, itemLook, looksOf, nameOf, noWords, outcomeOf, receiptWords, reviewOf, whyNotSend, type RetroReceipt } from "./retro.ts";
 import type { Board, BoardCard, FollowUp, FollowUps, Overlap, Rec, Recs, RetroDraft, RetroItem, RetroScope, RetroView, Task, Update, UpdateMode, Updates } from "./wire.ts";
@@ -193,6 +193,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   let elsewhere: boolean | null = null, boardId: string | null = null;
   /** Whether the chat's own row says it is a Butler. Null: this phone may not read that row ("run"), so only a board of its own says it. */
   let isButler: boolean | null = null;
+  /** Whether that row is a copy the desktop marked as a Butler's. */
+  let copied = false;
   /** Rows asked for, and the newest that was taken: one that comes in late says nothing about now. */
   let rowsAsked = 0, rowTaken = 0;
   /** A write that may be out. What to say if the app leaves before its answer. */
@@ -211,9 +213,13 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
 
   /** A board to read only: of a chat that is no Butler any more, by its board or by its row, or one of another machine that hasn't begun and that no row vouches for. */
   const idle = (b: Board | null): boolean => !!b && (b.butler.former || isButler === false || (b.butler.unstarted && isButler !== true));
+  /** Whether that board and the row agree that this chat is a Butler now. A copy has the id of the chat it copies. */
+  const stays = (a: ButlerAccess, b: Board): boolean => (a.why === "other_machine" ? copied && b.butler.id === chatId && !b.butler.former && !b.butler.unstarted : !idle(b));
   /** `a`, cut to what that board leaves of it. */
-  const leaves = (a: ButlerAccess, b: Board | null, on: Desktop | null): ButlerAccess => (idle(b) ? { ...a, act: false, answer: false }
-    : on && (elsewhere || (b && b.butler.id !== chatId)) ? actElsewhere(a, on.rights) : a);
+  function leaves(a: ButlerAccess, b: Board | null, on: Desktop | null): ButlerAccess {
+    const cut = { ...a, pin: a.pin && (!b || stays(a, b)), ...(idle(b) ? { act: false, answer: false } : {}) };
+    return on && (elsewhere || (b && b.butler.id !== chatId)) ? { ...actElsewhere(cut, on.rights), ...(idle(b) ? { why: a.why } : {}) } : cut;
+  }
   /** Whether the board lists that very request, on the same attempt of its task. */
   const lists = (board: Board, { task, ref }: Pick<OpenCard, "task" | "ref">): boolean => board.tasks.some((t) => t.id === task.id && t.session === task.session
     && t.cards.some((c) => c.job_id === ref.jobId && same(shows(c), shows(ref.card))));
@@ -267,7 +273,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const g = gen, who = await d.connect();
     if (!who.ok) return who;
     const { rights } = who.value;
-    if (rights.level !== level) { level = rights.level; origin = null; isButler = null; }
+    if (rights.level !== level) { level = rights.level; origin = null; isButler = null; copied = false; }
     if (rights.readChats) {
       // Until it has begun over there the row is all that says what it is, so it is read each time.
       if (!origin || whole || now.board?.butler.unstarted) {
@@ -275,7 +281,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         if (!page.ok) return page;
         const row = page.value.session;
         if (row.id !== chatId) return { ok: false, problem: { kind: "not_found", message: "another chat came back" } };
-        if (g === gen && n > rowTaken) { rowTaken = n; origin = row; elsewhere = !!row.node; isButler = storedButler(row); now = { ...now, mode: row.permission_mode || null, runsOn: machineOf(row.node) }; }
+        if (g === gen && n > rowTaken) { rowTaken = n; origin = row; elsewhere = !!row.node; isButler = storedButler(row); copied = copiedButler(row); now = { ...now, mode: row.permission_mode || null, runsOn: machineOf(row.node) }; }
       }
     } else if (!origin && madeHere?.()) {
       const own = await butler.followups(chatId);
@@ -312,7 +318,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   async function open(): Promise<void> {
     const g = ++gen, said = doubt ?? unsent?.("left") ?? null;
     doubt = unsent = null;
-    origin = null; boardId = null; level = null; isButler = null;
+    origin = null; boardId = null; level = null; isButler = null; copied = false;
     set({ ...nothing(), access: NO_ACCESS, link: "opening", problem: null, busy: null, ...(said ? { notice: { tone: "warn" as const, text: said } } : {}) });
     if (await prove() && g === gen) await readBoard();
   }
@@ -352,6 +358,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   interface Act<T> {
     /** What it does, for "it isn't known whether …". */
     what: string;
+    /** What it takes. Left out: `act`. */
+    right?: "pin";
     /** Reads the thing again. Null: it is still what the person saw. Else why nothing is sent. */
     still(): Promise<string | null>;
     send(): Promise<ButlerResult<T>>;
@@ -364,7 +372,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     tone?(v: T): Notice["tone"];
   }
   async function act<T>(key: string, a: Act<T>): Promise<boolean> {
-    if (now.busy || now.link !== "online" || !now.access.act) return false;
+    const may = () => now.access[a.right ?? "act"];
+    if (now.busy || now.link !== "online" || !may()) return false;
     const g = gen, gone = () => g !== gen;
     set({ busy: key, notice: null });
     doubt = null;
@@ -373,7 +382,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const who = await identify(true);
     if (gone()) return false;
     if (!who.ok) { failed(who.problem); return stop(`Nothing was sent. ${sayTrouble(who.problem, name())}`); }
-    if (!take(who.value) || !now.access.act) { return stop(`Nothing was sent. This phone's access on ${name()} has changed.`); }
+    if (!take(who.value) || !may()) { return stop(`Nothing was sent. This phone's access on ${name()} has changed.`); }
     const why = await a.still();
     if (gone()) return false;
     if (why) return stop(why);
@@ -778,17 +787,24 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     },
     sendRetro: (seen) => endRetro(seen, "sent"),
     dropRetro: (seen) => endRetro(seen, "dropped"),
-    // The pins are the desktop's sidebar, so they take "admin" there.
+    // The pins are the desktop's own row and sidebar: for full access, and for the phone that made a Butler that runs there.
     async setPinned(on) {
-      if (now.desktop?.rights.level !== "admin") return false;
+      if (!now.board) return false;
       let kept_ = false;
       const ok = await act("pin", {
-        what: on ? "pinning this Butler" : "unpinning this Butler", still: async () => null, send: () => butler.setPinned(chatId, on),
+        what: on ? "pinning this Butler" : "unpinning this Butler", right: "pin",
+        // Of a chat here the row was just read. A copy's row can be behind, and at "run" there is none: their board says what it is now.
+        async still() {
+          if (isButler) return null;
+          const got = await readBoard();
+          return !got.ok ? `Nothing was sent. ${sayTrouble(got.problem, name())}` : now.access.pin ? null : `Nothing was sent. ${name()} doesn't show this chat as a Butler any more.`;
+        },
+        send: () => butler.setPinned(chatId, on),
         // An older desktop also says yes for a chat that stopped being a Butler meanwhile, and keeps nothing.
         async done() {
           const got = await readBoard();
-          kept_ = got.ok && got.value.butler.pinned === on && !idle(got.value);
-          return kept_ ? (on ? "Pinned, on the desktop too." : "Unpinned, on the desktop too. The Butler goes on.") : `${name()} took it, but ${got.ok ? `it shows this chat as ${idle(got.value) ? "no Butler any more" : got.value.butler.pinned ? "pinned" : "not pinned"}` : "how it stands couldn't be read now"}.`;
+          kept_ = got.ok && got.value.butler.pinned === on && now.access.pin;
+          return kept_ ? `${on ? "Pinned" : "Unpinned"}, on ${now.desktop?.rights.level === "admin" ? "the desktop too" : name()}.${on ? "" : " The Butler goes on."}` : `${name()} took it, but ${got.ok ? `it shows this chat as ${!now.access.pin ? "no Butler any more" : got.value.butler.pinned ? "pinned" : "not pinned"}` : "how it stands couldn't be read now"}.`;
         },
         tone: () => (kept_ ? "plain" : "warn"),
         async after() { const got = await readBoard(); return got.ok ? `It ${got.value.butler.pinned ? "is" : "isn't"} pinned now.` : ""; },

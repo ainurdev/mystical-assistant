@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createMystical, withholdReceived, type Level, type LinkRequest, type NodeLink } from "../../shared/node/index.ts";
-import { asRoleBoard, createButlerSetup, modeOf, saySetupProblem, type BlockWhy, type LocalChat, type SetupResult } from "../../shared/butlerSetup/index.ts";
+import { asRoleBoard, createButlerSetup, modeOf, saySetupProblem, unheardWord, unsureMore, unsureWord, type BlockWhy, type LocalChat, type SetupResult } from "../../shared/butlerSetup/index.ts";
 import { createButlerSetups, localOf } from "../../mobile/src/butlerSetup/setup.ts";
 import { createDemoWorld, IDS, manualClock, type DemoName, type MockWorld } from "../mock/index.ts";
 import { addButlerSetup } from "./mock.ts";
@@ -286,6 +286,17 @@ test("what changed since the look stops the yes: role, title, login, access, pai
   assert.equal(kind(await b.s.reviewRole(CHAT, "butler")), "stale", "it is one already");
 });
 
+test("after a role change: a lost answer, an error and an answer that isn't clearly about the chat are different words", () => {
+  const now = null;
+  assert.match(unsureWord("Studio", {}), /^Studio's answer was lost, .* not sent again\.$/);
+  assert.match(unsureWord("Studio", { answer: "error" }), /^Studio answered with an error, so it isn't known/);
+  assert.match(unsureWord("Studio", { answer: "unclear" }), /doesn't clearly fit this chat, so it isn't known/);
+  assert.match(unsureMore("Studio", { now: "chat" }), /still an ordinary chat\. The change may still arrive/);
+  assert.doesNotMatch(unsureMore("Studio", { now, answer: "error" }), /still|unchanged/);
+  assert.match(unsureMore("Studio", { now, answer: "error" }), /Part of the change may have been made/);
+  assert.deepEqual([unheardWord("Studio", {}), unheardWord("Studio", { answer: "error" })], ["The answer was lost, but the chat shows the change.", "Studio answered with an error, but the chat shows the change."]);
+});
+
 test("a role change whose answer is lost is read, never sent again", async () => {
   for (const [loss, want] of [["reply", { state: "done", heard: false, now: "butler", open: 0 }], ["request", { state: "unsure", now: "chat" }]] as const) {
     const x = setup(); x.world.lose(loss, isRole);
@@ -293,7 +304,7 @@ test("a role change whose answer is lost is read, never sent again", async () =>
     assert.equal(x.posts().length, 1);
   }
   const mute = setup({ wrap: bend(isRole, () => "?") });
-  assert.deepEqual(good(await mute.s.change(good(await mute.s.reviewRole(CHAT)), YES)), { state: "done", heard: false, now: "butler", open: 0 });
+  assert.deepEqual(good(await mute.s.change(good(await mute.s.reviewRole(CHAT)), YES)), { state: "done", heard: false, now: "butler", open: 0, answer: "unclear" });
   // The unpairing arrives while the answer is out.
   const cut = setup({ wrap: (l) => ({ ...l, async request(r) { const got = await l.request(r); if (isRole(r)) cut.s.close(); return got; } }) });
   assert.equal(kind(await cut.s.change(good(await cut.s.reviewRole(CHAT)), YES)), "stale");

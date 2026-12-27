@@ -15,7 +15,7 @@ the Retro's reviewer, which finds nothing. Which folder either is given is the b
 A Butler whose turns run on another machine lives here too, behind the same store: what is `away`
 can only be found while that other machine is the one asked (`there`), as over the real wire.
 
-It opens no port, and a connection to anywhere raises. HOME, the state and the projects are an
+It opens no port, and a connection to anywhere, or a process, raises. HOME, the state and the projects are an
 empty temp folder and PATH is empty, so nothing of this machine's Mystical is read or found.
 """
 
@@ -23,6 +23,7 @@ import contextlib
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 
@@ -49,6 +50,21 @@ def _no_network(*_a, **_k):
 
 socket.socket.connect = socket.socket.connect_ex = _no_network
 socket.create_connection = socket.getaddrinfo = _no_network
+
+
+class _NoProcess(subprocess.Popen):
+    """PATH is empty already. A program named by its whole path isn't started either."""
+
+    def __init__(self, *_a, **_k):
+        raise FileNotFoundError("this check starts nothing")
+
+
+def _no_process(*_a, **_k):
+    raise FileNotFoundError("this check starts nothing")
+
+
+subprocess.Popen = _NoProcess
+os.system = os.fork = os.posix_spawn = os.posix_spawnp = _no_process
 out, sys.stdout = sys.stdout, sys.stderr     # what the bridge prints isn't an answer
 sys.path.insert(0, root)
 
@@ -135,7 +151,8 @@ def _forward(method, local, body, box):
         h._post_api(u.path, json.loads(body or b"{}"))
 
 
-away, there, refuses = set(), [], [False]
+away, there, refuses = set(), [], [None]
+copies, crossed = {}, []        # a copy's id here to the row that stands for the chat over there, which has the same id in truth
 _get_session = store.get_session
 store.get_session = lambda sid, *a, **k: None if sid in away and not there else _get_session(sid, *a, **k)
 
@@ -143,8 +160,11 @@ store.get_session = lambda sid, *a, **k: None if sid in away and not there else 
 def _attic(node, method, path, body=None, timeout=0, query=""):
     """node_client.api: the other machine's own routes, which know its own chats."""
     from urllib.parse import parse_qs
-    if refuses[0] and method == "POST":
-        raise node_client.NodeError("not while its update runs", 400)
+    crossed.append([method, path])
+    for sid, far in copies.items():
+        query, body = query.replace(sid, far), json.loads(json.dumps(body).replace(sid, far))
+    if refuses[0] is not None and method == "POST":
+        raise node_client.NodeError("not while its update runs", refuses[0])
     box = {}
     h = _handler(dash.Handler, path, {}, box)
     there.append(1)
@@ -157,7 +177,10 @@ def _attic(node, method, path, body=None, timeout=0, query=""):
         there.pop()
     if box["status"] != 200:
         raise node_client.NodeError((box["body"] or {}).get("error") or "no", box["status"])
-    return box["body"]
+    said = json.dumps(box["body"])
+    for sid, far in copies.items():
+        said = said.replace(far, sid)
+    return json.loads(said)
 
 
 node_client.api = _attic
@@ -197,15 +220,30 @@ def make(origin="dashboard", far=False, title="Harbor release", worktree=False, 
     return s["id"]
 
 
-def copy(machine, origin="dashboard"):
-    """Another machine's chat as this desktop lists it, stored the way node_mirror stores one. `origin`: what it is over there."""
+def copy(machine, origin="dashboard", butler=False):
+    """Another machine's chat as this desktop lists it, stored the way node_mirror stores one. `origin`: what it is over there.
+    `butler`: that chat is a Butler, and the row here says so as node_mirror has it."""
     import time
     import uuid
     sid, now = uuid.uuid4().hex, time.time()
     store.upsert_mirror(CHAT, sid, "/shop", "Over there", now, now, {
         "id": machine, "project": {machine: "/shop"}, "remote": {machine: sid},
         "mirror": {"node": machine, "cursor": 0, "linked": [], "origin": origin}})
+    if butler:
+        copies[sid] = far = make(title="Over there")
+        away.add(far)
+        store.set_session_field(sid, "butler", json.dumps({"since": None, "by": "mirror"}))
     return sid
+
+
+def over_there(sid):
+    """The row of a copy's chat on its own machine."""
+    return copies[sid]
+
+
+def passed_on():
+    """What was asked of the other machine so far."""
+    return crossed
 
 
 def send_away(butler_id):
@@ -213,9 +251,9 @@ def send_away(butler_id):
     node_run.set_node(store.get_session(butler_id), OTHER, "/shop")
 
 
-def begin(butler_id):
-    """Its first turn on the other machine, which makes the Butler that runs there. Returns that one's id."""
-    rid = make(title="Harbor release")
+def begin(butler_id, plain=False):
+    """Its first turn on the other machine, which makes the Butler, or `plain` the chat, that runs there. Returns that one's id."""
+    rid = make(title="Harbor release", plain=plain)
     away.add(rid)
     node_run.remember_remote(butler_id, OTHER, rid)
     return rid
@@ -397,13 +435,55 @@ def further(butler_id, seq=0, state="", rec=""):
 
 
 def attic(refusing):
-    """Whether the other machine turns down every change."""
+    """The status the other machine turns down every change with, 0 when it isn't reached, None: it takes them."""
     refuses[0] = refusing
 
 
 def is_butler(butler_id):
     """What the chat's own row here says."""
     return butler.is_butler(store.get_session(butler_id))
+
+
+def lock(butler_id, name, note):
+    """A limit somebody sets."""
+    from bridge import butler_locks
+    butler_locks.set_limit(butler_id, name, 1, note, by="you")
+
+
+def prompt(butler_id, seq):
+    """All that its agent was started with."""
+    with contextlib.closing(store._connect()) as c:
+        return c.execute("SELECT prompt FROM turns WHERE session_id=? ORDER BY started LIMIT 1", (_task(butler_id, seq)["session"],)).fetchone()[0]
+
+
+def losing(butler_id, seq, how):
+    """What becomes of the next answer to that task's request. taken: as it is. refused: it was answered elsewhere. after and
+    before: whether it arrived when its machine's answer got lost, which its job tells by neither True nor False. raised: it
+    arrived and the call broke."""
+    job = _job(butler_id, seq)
+    real = job.respond
+
+    def respond(*a, **k):
+        tried.append(how)
+        if how in ("taken", "after", "raised"):
+            real(*a, **k)
+        if how == "raised":
+            raise TimeoutError("no answer")
+        return True if how == "taken" else False if how == "refused" else None
+    job.respond = respond
+
+
+tried = []
+
+
+def tries():
+    """Every answer that was given to such a job."""
+    return tried
+
+
+def role(butler_id, to):
+    """What the chat's own row here says, without a word to anybody else."""
+    store.set_session_field(butler_id, "butler", json.dumps({"since": 1.0, "by": "you"}) if to == "butler" else None)
 
 
 def step_down(butler_id):
@@ -422,7 +502,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, losing, tries, lock, prompt, over_there, passed_on)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

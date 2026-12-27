@@ -21,10 +21,11 @@ import type { RetroItem, RetroView } from "./wire.ts";
 export interface RetroName { butler: string; retro: string; exact: string }
 /**
  * What came of a send. `again`: it had gone before, and this is what came of it then. `told`: the message was put before the
- * Butler, read or not. `missed`: items whose request got no answer. `outcome` and `pictures` are the desktop's own summary:
+ * Butler, read or not. `missed`: items whose request got no answer. `unsure`: those of them whose answer left and may have
+ * arrived, as the other machine didn't say; undefined from a desktop that doesn't tell them apart, null when it can't be read. `outcome` and `pictures` are the desktop's own summary:
  * null and undefined from one that gives none, `pictures` null when it can't be read.
  */
-export interface RetroReceipt { again: boolean; told: boolean; missed: string[]; outcome: string | null; pictures?: { saved: number; sent: number | null; items: Record<string, number> } | null }
+export interface RetroReceipt { again: boolean; told: boolean; missed: string[]; unsure?: string[] | null; outcome: string | null; pictures?: { saved: number; sent: number | null; items: Record<string, number> } | null }
 /** Why a desktop refused one. unknown: it was passed on by another machine without a reason that can be told apart. */
 export const RETRO_NO = ["changed", "cards", "undecided", "nothing", "dismissed", "submitted", "sending", "unfinished", "far", "pictures", "picture_limit", "unknown"] as const;
 export type RetroNo = (typeof RETRO_NO)[number];
@@ -115,6 +116,20 @@ export function sendWords(v: RetroView, where: string, mode: string | null): str
 }
 export const dropWords = (v: RetroView): string => `Drop Retro ${v.retro?.seq ?? ""}? Nothing in it is sent, and the Butler isn't told. ${v.retro?.state === "building" ? "It also stops being made. " : ""}What is still open can come up in the next one.`;
 
+/** Whether the receipt's lists of requests can be believed: each names a request that was in what was read, once, and what is unsure is among the missed. */
+function asksAdd(v: RetroView, { missed, unsure }: RetroReceipt): boolean {
+  const once = (ids: readonly string[]) => new Set(ids).size === ids.length;
+  return once(missed) && missed.every((id) => v.items.some((i) => i.id === id && isRequest(i))) && (unsure === undefined || (unsure !== null && once(unsure) && unsure.every((id) => missed.includes(id))));
+}
+/** The requests that a send left without a known answer. One that may have been answered is never told as unanswered, nor as answered. */
+function asksWords(v: RetroView, { missed, unsure }: RetroReceipt): string[] {
+  const maybe = unsure ?? [], none = missed.filter((id) => !maybe.includes(id)), named = (ids: readonly string[]) => titles(v.items.filter((i) => ids.includes(i.id))), one = maybe.length === 1;
+  return [
+    none.length ? `${things(none.length, "request")} got no answer: ${named(none)}. Look at the task.` : "",
+    maybe.length ? `Your ${one ? "answer" : "answers"} to ${things(maybe.length, "request")} may have arrived, or not: ${named(maybe)}. Look at the ${one ? "task" : "tasks"} before you answer again. Nothing is sent again by itself.` : "",
+  ];
+}
+
 /**
  * What came of it, held against what was read. sent: the Butler was given all of it, which doesn't say that it has read it.
  * incomplete: given to it, but something in it didn't go. uncertain: saved, and the Butler may not have it.
@@ -122,6 +137,7 @@ export const dropWords = (v: RetroView): string => `Drop Retro ${v.retro?.seq ??
  */
 export function outcomeOf(v: RetroView, r: RetroReceipt): "sent" | "incomplete" | "uncertain" | "mismatch" {
   const all = allPictures(v), p = r.pictures, missed = r.missed.length > 0;
+  if (!asksAdd(v, r)) return "mismatch";
   // A desktop from before these two: only a Retro without pictures goes there.
   if (r.outcome === null && p === undefined) return all ? "mismatch" : !r.told ? "uncertain" : missed ? "incomplete" : "sent";
   if (!p || p.saved !== all || Object.keys(p.items).some((id) => !v.items.some((i) => i.id === id))) return "mismatch";
@@ -134,12 +150,12 @@ export function outcomeOf(v: RetroView, r: RetroReceipt): "sent" | "incomplete" 
 /** What the desktop's receipt says, without a word more. */
 export function receiptWords(v: RetroView, r: RetroReceipt, desktop: string): string {
   const all = allPictures(v), of = `Retro ${v.retro?.seq ?? ""}`, out = outcomeOf(v, r), again = r.again ? "It had been taken in before, and nothing went twice." : "";
-  if (out === "mismatch") return [`What ${desktop} says it sent of ${of} doesn't match what you read, so it isn't known what the Butler got. Look in its chat. Nothing is sent again by itself.`, again].filter(Boolean).join(" ");
-  if (out === "uncertain") return [`Your answers in ${of} are saved on ${desktop}, but it isn't known whether the message${all ? " and its pictures" : ""} reached the Butler. Look in its chat first. If it isn't there, write that it should read the result of this Retro.`, again].filter(Boolean).join(" ");
-  const names = titles(v.items.filter((i) => r.missed.includes(i.id))), short = v.items.filter((i) => (picturesOf(i) ?? 0) > (r.pictures?.items[i.id] ?? 0));
+  if (out === "mismatch") return [`What ${desktop} says it sent of ${of} doesn't match what you read, so it isn't known what the Butler got${r.missed.length || r.unsure === null || r.unsure?.length ? ", or whether a task got your answer. Look in its chat and at the tasks" : ". Look in its chat"}. Nothing is sent again by itself.`, again].filter(Boolean).join(" ");
+  if (out === "uncertain") return [`Your answers in ${of} are saved on ${desktop}, but it isn't known whether the message${all ? " and its pictures" : ""} reached the Butler. Look in its chat first. If it isn't there, write that it should read the result of this Retro.`, ...asksWords(v, r), again].filter(Boolean).join(" ");
+  const short = v.items.filter((i) => (picturesOf(i) ?? 0) > (r.pictures?.items[i.id] ?? 0));
   return [
     out === "sent" ? `${of} was passed to the Butler${all ? `, with ${things(all, "picture")}` : ""}. It may not have read it yet.` : `${of} was passed to the Butler, but not all of it.`,
-    r.missed.length ? `${things(r.missed.length, "request")} got no answer${names ? `: ${names}` : ""}. Look at the task.` : "",
+    ...asksWords(v, r),
     out === "incomplete" && short.length ? `${r.pictures!.sent} of ${things(all, "picture")} went. Missing from: ${titles(short)}.` : "",
     again,
   ].filter(Boolean).join(" ");

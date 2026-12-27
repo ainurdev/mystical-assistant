@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, taskChat, tellWord, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { BUTLER_IDS, createButlerDemo, ELSEWHERE, type ButlerDemoOptions } from "./index.ts";
 
@@ -37,7 +37,7 @@ test("read only at work: the board, but no list, no private parts and no write",
   const s = await setup({ on: "laptop" });
   assert.equal((await findButlers(s.desktop, s.butler)).state, "not_granted");
   await s.desk.open();
-  assert.deepEqual(s.now().access, { read: true, private: false, act: false, answer: false, openTasks: true, why: "level" });
+  assert.deepEqual(s.now().access, { read: true, private: false, act: false, pin: false, answer: false, openTasks: true, why: "level" });
   await s.desk.load("followups"); await s.desk.load("overlap");
   await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
   assert.equal(await s.desk.setTask(s.task(1), "cancelled"), false);
@@ -51,7 +51,7 @@ test("run: a Butler this phone made can be driven, another's id isn't even asked
   const own = await setup({ on: "laptop", ownLaptopButler: true, madeHere: true });
   own.world.desktop(IDS.laptop).setLevel("run");
   await own.desk.open();
-  assert.deepEqual(own.now().access, { read: true, private: true, act: true, answer: false, openTasks: false, why: null });
+  assert.deepEqual(own.now().access, { read: true, private: true, act: true, pin: true, answer: false, openTasks: false, why: null });
   assert.equal(await own.desk.setTask(own.task(1), "done"), true);
   // Its task's chat is the desktop's own, so their requests aren't this phone's to answer.
   const more = await setup({ on: "laptop", ownLaptopButler: true, madeHere: true });
@@ -668,4 +668,44 @@ test("Retro: every refusal and receipt says no more than is known", async () => 
   assert.match(no("unfinished"), /may have gone out.*isn't sent again/);
   assert.match(no("unknown", "dropped"), /isn't known whether the Retro was dropped/);
   assert.match(receiptWords(v, { again: true, told: true, missed: [id], outcome: null }, "Studio"), /not all of it.*1 request got no answer: “Task #1 waits for your OK”.*nothing went twice/);
+});
+
+test("Retro: an answer that may have arrived is told apart from one that didn't, and a list that doesn't add up proves nothing", async () => {
+  const s = await reviewed(), v0 = s.seen(), ask = v0.items[2]!, other = { ...ask, id: "ask-2", title: "May it publish?" }, v = { ...v0, items: [...v0.items, other] }, plain = v0.items[0]!.id;
+  const r = { again: false, told: true, missed: [ask.id], unsure: [ask.id], outcome: null }, say = (x: object) => receiptWords(v, { ...r, ...x }, "Studio");
+  assert.equal(outcomeOf(v, r), "incomplete");
+  assert.match(say({}), /not all of it. Your answer to 1 request may have arrived, or not: “Task #1 waits for your OK”. Look at the task before you answer again. Nothing is sent again by itself/);
+  assert.doesNotMatch(say({}), /got no answer|May it publish/);
+  // One of each, by its own name, in any order.
+  assert.match(say({ missed: [other.id, ask.id] }), /1 request got no answer: “May it publish\?”\. Look at the task. Your answer to 1 request may have arrived, or not: “Task #1 waits for your OK”/);
+  assert.match(say({ missed: [ask.id, other.id], unsure: [other.id, ask.id] }), /Your answers to 2 requests may have arrived/);
+  assert.match(say({ again: true }), /may have arrived.*nothing went twice/);
+  // Nothing unsure, or a desktop that doesn't say: as before.
+  for (const unsure of [[], undefined]) { assert.equal(outcomeOf(v, { ...r, unsure }), "incomplete"); assert.match(say({ unsure }), /1 request got no answer: “Task #1/); assert.doesNotMatch(say({ unsure }), /may have arrived/); }
+  assert.equal(outcomeOf(v, { ...r, missed: [], unsure: [] }), "sent");
+  // The message isn't sure either: both are said.
+  assert.equal(outcomeOf(v, { ...r, told: false }), "uncertain"); assert.match(say({ told: false }), /isn't known whether the message reached the Butler.*may have arrived, or not: “Task #1/);
+  for (const odd of [{ unsure: null }, { missed: [] }, { unsure: [other.id] }, { unsure: [ask.id, ask.id] }, { missed: [ask.id, ask.id] }, { missed: ["gone"], unsure: [] }, { missed: [plain], unsure: [] }]) {
+    assert.equal(outcomeOf(v, { ...r, ...odd }), "mismatch", JSON.stringify(odd));
+    assert.match(say(odd), /isn't known what the Butler got, or whether a task got your answer. Look in its chat and at the tasks. Nothing is sent again/); assert.doesNotMatch(say(odd), /gone|“/);
+  }
+});
+
+test("Retro: the receipt's unsure list as it comes, one that can't be read, and one send whatever it says", async () => {
+  for (const [list, words] of [[undefined, null], [[], null], ["x", /isn't known what the Butler got/], [[1], /isn't known what the Butler got/], [["elsewhere"], /isn't known what the Butler got/]] as const) {
+    const s = await reviewed(), real = s.world.link.request.bind(s.world.link);
+    s.world.link.request = async (q) => { const got = await real(q); return q.path.endsWith("retro/send") && list !== undefined ? { ...got, body: { ...(got.body as object), unsure: list } } : got; };
+    const seen = s.seen(), ok = await s.desk.sendRetro(seen);
+    assert.equal(ok, words === null, JSON.stringify(list));
+    if (words) { assert.match(said(s.desk), words); assert.equal(s.now().notice!.tone, "warn"); }
+    assert.equal(await s.desk.sendRetro(seen), false);
+    assert.equal(s.ends().length, 1);
+  }
+});
+
+test("a task without a chat isn't said to have one to open", async () => {
+  const s = await setup(); await s.desk.open();
+  const waits = s.now().board!.tasks.find((t) => !t.session)!;
+  assert.equal(tellWord(waits), "This task has no chat to message yet. It gets one once it starts.");
+  assert.equal(tellWord(s.task(1)), UNSUPPORTED.tell);
 });

@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { TextInput, View } from "react-native";
 import type { ButlerDesk, ButlerProblem, DeskSnapshot, Look as TaskLook, TaskChat } from "../../../shared/butler/index.ts";
 import { sayTrouble } from "../../../shared/butler/index.ts";
+import type { Part } from "../../../shared/eventRows/index.ts";
 import { mix } from "../../../shared/themes";
 import { Button, Icon, IconButton, Tap, Txt, useLook, type IconName } from "../sidebar";
 
@@ -19,6 +20,7 @@ export interface PanelCtx {
   /** What such a chat is on this desktop. Null: nothing this phone can open, so no button leads there. */
   chatOf: (id: string) => TaskChat;
   markdown?: (text: string) => ReactNode;
+  drawSent?: (part: Part) => ReactNode;
 }
 export const Panel = createContext<PanelCtx | null>(null);
 export function usePanel(): PanelCtx {
@@ -27,7 +29,7 @@ export function usePanel(): PanelCtx {
   return p;
 }
 /** Nothing can be done now: no connection, no access, or another action is under way. */
-export const useDead = (): boolean => { const { now } = usePanel(); return now.link !== "online" || !now.access.act || !!now.busy; };
+export const useDead = (right: "act" | "pin" = "act"): boolean => { const { now } = usePanel(); return now.link !== "online" || !now.access[right] || !!now.busy; };
 
 export function useArmed(): boolean {
   const [on, set] = useState(false);
@@ -52,8 +54,8 @@ export const Buttons = ({ children }: { children: ReactNode }) => <View style={{
  * A button that says first what it will do, then does it on a second, new tap. Give it a `key`
  * made of what it acts on: when that changes, or the connection drops, the question goes.
  */
-export function Sure({ label, ask, yes, primary, disabled, onYes }: { label: string; ask: string; yes: string; primary?: boolean; disabled?: boolean; onYes: () => void }) {
-  const [open, setOpen] = useState(false), dead = useDead() || !!disabled;
+export function Sure({ label, ask, yes, primary, disabled, right, onYes }: { label: string; ask: string; yes: string; primary?: boolean; disabled?: boolean; right?: "pin"; onYes: () => void }) {
+  const [open, setOpen] = useState(false), dead = useDead(right) || !!disabled;
   useEffect(() => { if (dead) setOpen(false); }, [dead]);
   return open ? <Confirm ask={ask} yes={yes} onNo={() => setOpen(false)} onYes={() => { setOpen(false); onYes(); }} /> : <Button label={label} primary={primary} grow disabled={dead} onPress={() => setOpen(true)} />;
 }
