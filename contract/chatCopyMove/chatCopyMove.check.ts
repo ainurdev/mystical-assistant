@@ -10,7 +10,7 @@ import { afterEach, test } from "node:test";
 import { addSendTargets, isPrompt, placeOn } from "../projects/sendMock.ts";
 import { copyTitle, createChatMover, WORKTREE_MOVE, type CopyMoveAction, type CopyMoveOutcome, type CopyMoveResult } from "../../shared/chatCopyMove/index.ts";
 import type { ChatManager } from "../../shared/chatManagement/index.ts";
-import { createDesktopClient, createMystical, type LinkRequest, type NodeLink } from "../../shared/node/index.ts";
+import { createDesktopClient, createMystical, type LinkRequest, type LinkResponse, type NodeLink } from "../../shared/node/index.ts";
 import { createProjectsClient, pinWorktrees } from "../../shared/projects/index.ts";
 import { createSessions, type KeyValue } from "../../shared/sessions/index.ts";
 import { createCopyMove } from "../../mobile/src/chatCopyMove/copyMove.ts";
@@ -263,6 +263,21 @@ test("M07 a lost answer is looked up and never sent again", async () => {
   o = await once(d, GONE_CHAT, MOVE);
   assert.ok(o.state === "unsure" && o.seen?.project === GONE_PROJECT);
   assert.equal(d.posts().length, 1);
+});
+
+test("M07b a copy whose answer is lost while the desktop withholds both names: not known, never sent again, and no other chat is taken for it", async () => {
+  for (const at of ["reply", "request"] as const) {
+    const d = demo(), raw = "[mystical] A task of yours moved:\n\n#1 “Count the stock” [sto", real = d.world.link.request.bind(d.world.link); d.there.chat(CHAT).title = raw;
+    // The real one says so of every such chat (bridge/paired_titles.py): "untitled", and that this is no name.
+    const hide = (x: unknown): void => { if (Array.isArray(x)) x.forEach(hide); else if (x && typeof x === "object") { const c = x as Record<string, unknown>; if (typeof c["title"] === "string" && c["title"].includes("[mystical]")) Object.assign(c, { title: "untitled", title_visible: false }); Object.values(c).forEach(hide); } };
+    d.world.link.request = async (r) => { const got: LinkResponse = structuredClone(await real(r)); hide(got.body); return got; };
+    const r: Parameters<typeof d.studio.confirm>[0] = val(await d.studio.review(CHAT, COPY)); d.world.lose(at, (x) => x.path.endsWith("/duplicate"));
+    const o: CopyMoveOutcome = val(await d.studio.confirm(r, YES)); assert.equal(o.state, "unsure", at);
+    const copies: string[] = [...(d.desk["chats"] as Map<string, { chat: { id: string; title: string } }>).values()].filter((c) => c.chat.id !== CHAT && c.chat.title.includes("[mystical]")).map((c) => c.chat.id); assert.equal(copies.length, at === "reply" ? 1 : 0);
+    if (o.state === "unsure" && o.seen) assert.deepEqual([at, o.seen.chatId], ["reply", copies[0]], "a guess is the copy itself, or nothing");
+    assert.equal(kind(await d.studio.confirm(r, YES)), "stale"); val(await d.studio.review(CHAT, COPY)); await d.app.desktop(IDS.studio).chats();
+    assert.equal(d.posts().length, 1, `${at}: once`); assert.doesNotMatch(JSON.stringify([r, o, [...d.kept]]), /\[mystical\]|Count the/);
+  }
 });
 
 test("M08 this phone's own sends, access, a wrong machine, offline, a removed phone", async () => {
