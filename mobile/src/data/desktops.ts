@@ -11,8 +11,14 @@
    that chat's draft. Where the chat works is settled before it exists (projects/places.ts).
 
    `clear` ends an old pairing: its record goes at once, and nothing of that desktop is read or
-   started until its drafts are erased. An answer to a question from before is dropped (`era`). */
-import type { Level, Mystical, NodeLink, PairedNode, Problem } from "../../../shared/node/index.ts";
+   started until its drafts are erased. An answer to a question from before is dropped (`era`).
+
+   Native holds a read on a dead connection for up to 45 seconds, and what reads a desktop joins the look under way. So Try again and
+   another network put a new look in its place (`fresh`). It isn't cancelled: that would also cut a message on its way. It is left to
+   end unheard, and no more than two are ever under way for one desktop. A look that a tap asked for is never replaced by a tap, so on
+   a slow desktop one always gets to its end. Neither the timer nor an open chat does this: a chat says that it is online at each of
+   its reloads, which tells nothing of a look that is only slow. */
+import { removedThere, type Level, type Mystical, type NodeLink, type PairedNode, type Problem } from "../../../shared/node/index.ts";
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { tellApart } from "../../../shared/profiles/index.ts";
 import { createProjectsClient, type PlacedChat, type ProjectsClient } from "../../../shared/projects/index.ts";
@@ -26,6 +32,12 @@ import { aboutLink, chatsOf, troubleOf } from "./rows";
 
 interface Read { machine: Machine; projects: Project[]; chats: Chat[]; /** Beside `chats`, and never in it. */ oldTasks?: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level; contact: Contact; /** What runs there now, by chat. Null: not read. */ busy: ReadonlySet<string> | null; /** Which wait for a usage limit there, as last said: silence leaves it. */ limited: ReadonlySet<string> | null }
 const UNKNOWN: Contact = { desktop: null, problem: null, readAt: null };
+/** What may put a new look in the place of one that hangs. */
+type Signal = "tap" | "network";
+interface Look { n: number; asked: boolean; done: Promise<void> }
+/** One pairing's looks. `now`: the one that counts. `open`: how many have not ended, it included. `said`: the last that was taken in. */
+interface Looks { now: Look | null; open: number; n: number; said: number }
+const MOST = 2;
 
 /** What a person is asked before a new chat's first message goes out. */
 export interface Question {
@@ -54,8 +66,8 @@ export interface Desktops {
   /** Whether this phone remembers making that chat, in this pairing. */
   own(at: ChatRef): boolean;
   subscribe(changed: () => void): () => void;
-  /** Read every desktop again. Resolves when each has answered or failed. */
-  refresh(): Promise<void>;
+  /** Read every desktop again. Resolves when each has answered or failed. `moved`: the phone is on another network, so a look from before it isn't waited for. */
+  refresh(o?: { moved?: boolean }): Promise<void>;
   retry(machine: string): void;
   /** Makes the chat, asks, and sends once on a yes. Resolves with the chat, also when the message
    *  is still its draft; throws an Error to show when there is no chat. */
@@ -77,7 +89,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
 }): Desktops {
   const now = () => (o.clock?.now() ?? Date.now()) / 1000;
   let order: string[] = [], listed = false, seen: SidebarData, clearing: Promise<void> = Promise.resolve();
-  const reads = new Map<string, Read>(), busy = new Map<string, Promise<void>>(), eras = new Map<string, number>();
+  const reads = new Map<string, Read>(), looks = new Map<string, Looks>(), eras = new Map<string, number>();
   const listeners = new Set<() => void>();
   const clients = new Map<string, ProjectsClient>(), places = createPlaces();
   let nodes: PairedNode[] = [];
@@ -122,14 +134,19 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     },
   });
 
-  async function readOne(id: string): Promise<void> {
-    const d = app.desktop(id), p = projectsAt(id), of = era(id), here = () => reads.has(id) && era(id) === of;
+  async function readOne(id: string, at: Looks, me: Look): Promise<void> {
+    const d = app.desktop(id), p = projectsAt(id), of = era(id), paired = () => reads.has(id) && era(id) === of, here = () => paired() && at.now === me;
+    /** Nothing of a look whose place was taken counts, but that this phone is off the list: in one pairing that is never taken back. It voids the newer look too, which can have been let in just before. */
+    const late = (...got: { ok: boolean; problem?: unknown }[]) => {
+      const p = got.find((x) => !x.ok && removedThere(x.problem as Problem))?.problem as Problem | undefined;
+      if (p && paired() && me.n > at.said) { at.now = null; failed(id, p); }
+    };
     const recovered = sessions.recovery(id), hello = await d.connect();
-    if (!here()) return;
+    if (!here()) return late(hello);
     if (!hello.ok) { recovered(false); return failed(id, hello.problem); }
     const { level } = hello.value.rights;
-    const [list, spaces, chats] = await Promise.all([p.projects(), level === "admin" ? p.workspaces() : null, sessions.chats(id).catch(() => FAILED)]);
-    if (!here()) return;
+    const [list, spaces, chats] = await Promise.all([p.projects(), level === "admin" ? p.workspaces() : null, sessions.chats(id, here).catch(() => FAILED)]);
+    if (!here()) return late(list, chats);
     for (const got of [list, chats]) if (!got.ok && aboutLink(got.problem as Problem)) { recovered(false); return failed(id, got.problem as Problem); }
     const before = reads.get(id)!, spaced = spaces?.ok ? spaces.value : null;
     // Workspaces that couldn't be read this once leave the lists as they were, not all in Default.
@@ -158,22 +175,30 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     });
     // Last: what the lists just learned of this phone's access is told by now, and a chat that it reopens isn't read twice.
     recovered(chats.ok);
+    at.said = me.n;
   }
-  const read = (id: string): Promise<void> => {
-    let p = busy.get(id);
-    if (!p) {
-      const mine: Promise<void> = readOne(id).finally(() => { if (busy.get(id) === mine) busy.delete(id); });
-      busy.set(id, p = mine);
-    }
-    return p;
+  /** Whether a look starts now, or the one under way is joined. */
+  function fresh(id: string, why?: Signal): boolean {
+    const at = looks.get(id), now = at?.now;
+    if (at && at.open >= MOST) return false;
+    if (!now) return true;
+    return why === "network" || (why === "tap" && !now.asked);
+  }
+  const read = (id: string, why?: Signal): Promise<void> => {
+    if (!fresh(id, why)) return looks.get(id)?.now?.done ?? Promise.resolve();
+    let at = looks.get(id);
+    if (!at) looks.set(id, at = { now: null, open: 0, n: 0, said: 0 });
+    const mine = at, me: Look = { n: ++at.n, asked: !!why, done: Promise.resolve() };
+    at.now = me; at.open++;
+    return (me.done = readOne(id, at, me).finally(() => { mine.open--; if (mine.now === me) mine.now = null; }));
   };
 
-  async function refresh(): Promise<void> {
+  async function refresh(o: { moved?: boolean } = {}): Promise<void> {
     await clearing;
     const at = clearing;
     let paired;
     try { paired = await app.machines(); } catch { return; }     // the phone's own list; try again on the next read
-    if (at !== clearing) return refresh();                       // forgotten or paired meanwhile: ask again
+    if (at !== clearing) return refresh(o);                      // forgotten or paired meanwhile: ask again
     nodes = paired;
     order = paired.map((n) => n.id);
     for (const id of [...reads.keys()]) if (!order.includes(id)) reads.delete(id);
@@ -184,7 +209,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     }
     listed = true;
     publish();
-    await Promise.all(order.map(read));
+    await Promise.all(order.map((id) => read(id, o.moved ? "network" : undefined)));
   }
 
   return {
@@ -199,9 +224,11 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     refresh,
     retry(id) {
       if (!reads.has(id)) return;
-      set(id, { machine: { state: "connecting", trouble: undefined } });
+      const again = fresh(id, "tap");
+      if (again || looks.get(id)?.now) set(id, { machine: { state: "connecting", trouble: undefined } });
+      if (!again) return; // the last tap's look and chats are still under way
       sessions.retry(id);
-      void read(id);
+      void read(id, "tap");
     },
     async start(r, confirm) {
       await clearing;
@@ -235,7 +262,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
       return { machine: r.machine, id: got.chatId };
     },
     clear(id) {
-      for (const x of id === null ? [...reads.keys()] : [id]) { eras.set(x, era(x) + 1); reads.delete(x); busy.delete(x); clients.delete(x); places.clear(x); }
+      for (const x of id === null ? [...reads.keys()] : [id]) { eras.set(x, era(x) + 1); reads.delete(x); looks.delete(x); clients.delete(x); places.clear(x); }
       publish();
       return (clearing = clearing.then(() => (id === null ? sessions.forgetAll() : sessions.forget(id))).catch(() => {}));
     },
