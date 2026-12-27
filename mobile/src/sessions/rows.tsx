@@ -135,7 +135,7 @@ export const RowView = memo(function RowView(p: RowProps) {
 function Body({ row, open, onOpen, slots, onOpenChat, detail, under, activity, context, pictures }: RowProps) {
   const { c } = useLook();
   switch (row.k) {
-    case "prompt": return row.note ? <Auto row={row} note={row.note} foot={`${clockOf(row.at)}, sent by Mystical`} open={open} onOpen={onOpen} /> : <Said text={row.text} foot={`${row.files ? `${row.files === 1 ? "1 file" : `${row.files} files`}, ` : ""}${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+    case "prompt": return row.note ? <Auto row={row} note={row.note} foot={`${clockOf(row.at)}, sent by Mystical`} open={open} onOpen={onOpen} /> : <Said text={row.text} foot={`${row.files ? `${row.files === 1 ? "1 file" : `${row.files} files`}, ` : ""}${clockOf(row.at)}${row.auto ? ", sent by Mystical" : row.held ? ", not all of it is shown" : ""}`} wash={row.auto ? 0 : 0.09} />;
     case "added": return row.note ? <Auto row={row} note={row.note} foot="Added by Mystical" open={open} onOpen={onOpen} /> : <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
     case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /><AskAside text={row.text} said={row.said} /></View>;
     case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;

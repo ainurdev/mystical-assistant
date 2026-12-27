@@ -15,7 +15,7 @@
  * `gen` numbers the current picture. Whatever comes back for an older one is thrown away.
  * A desktop's refusal always wins over the rights worked out here.
  */
-import { automatic, senderOf, type Sender } from "../automaticPrompts/index.ts";
+import { automatic, named, namedStep, placeOf as writtenOn, promptText, withoutNotes, senderOf, type Sent, type Sender } from "../automaticPrompts/index.ts";
 import {
   checkCard, checkSend, follow, madeHere, mergeEvents, placeOfTurn, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Place as CardPlace, type SendTarget, type Problem, type QuestionAnswer, type Ran, type Received,
@@ -337,7 +337,7 @@ export function createSession(o: SessionDeps): HeldSession {
 
   // ── What is drawn ──────────────────────────────────────────────────────────
 
-  let drawn: Drawn = NOTHING;
+  let drawn: Drawn = NOTHING, written = writtenOn();
   function draw(): void {
     const by = new Map<string, StoredEvent[]>();
     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
@@ -350,11 +350,11 @@ export function createSession(o: SessionDeps): HeldSession {
       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
       const state = !going ? "over" : turn.state === "live" && turn.lingering ? "lingering" : "live", row = readsChats() ? "desktop" : "phone", next = turns[i + 1];
       // A status or a reason can change without a new event, and with it what is an answer.
-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${t.runtime}/${JSON.stringify(t.outcome)}/${row}/${next?.id}/${t.attachments?.length ?? 0}`;
+      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.sent_by}/${(t as Sent).held}/${t.status}/${t.runtime}/${JSON.stringify(t.outcome)}/${row}/${next?.id}/${t.attachments?.length ?? 0}`;
       let have = folded.get(t.id);
       if (have?.of !== of) {
         // Joined first, since that tells two events apart by words the next step takes out.
-        const all = joinActivity(own, now, joinLive), run = { turn: t, events: all, live: going }, { turn: shown, events: clean } = withoutRunDetails(t, all);
+        const all = joinActivity(own, now, joinLive).map((e) => namedStep(e, written)), run = { turn: t, events: all, live: going }, { turn: shown, events: clean } = withoutRunDetails(t, all);
         // Judged by the row and the events as they came. Only then are the errors' own words taken out.
         const ending = endingOf(t, clean, { state, row, next }), told = withoutFailures(t, clean);
         const { quiet, events } = auto.has(t.id) ? hush(shown, told) : { quiet: false, events: told };
@@ -372,7 +372,7 @@ export function createSession(o: SessionDeps): HeldSession {
     rows = out; runs = sent;
     asked = askedNow(lists);
     const told = new Set(out.flatMap((r) => (r.k === "prompt" ? [r.turn] : [])));
-    senders = turns.filter((t) => t.prompt.trim() && !told.has(t.id)).map((t) => ({ turn: t.id, by: senderOf(t) }));
+    senders = turns.filter((t) => t.prompt.trim() && !told.has(t.id)).map((t: Turn & Sent) => ({ turn: t.id, by: senderOf(t), ...(t.held ? { held: t.held } : {}) }));
     const had = new Map<string, readonly RunEvent[]>();
     drawn = { rows, turns, stored: first ? stored.filter((e) => lists.has(e.turn_id)) : stored, list(id) { let l = had.get(id); if (!l) had.set(id, l = lists.get(id)?.() ?? []); return l; } };
     // The same list while it says the same, or each event would draw every picture again.
@@ -696,14 +696,15 @@ export function createSession(o: SessionDeps): HeldSession {
   const rowOf = ({ session: x }: ChatPage) => JSON.stringify([x.permission_mode ?? null, x.profile_id ?? null, x.model ?? null, x.origin ?? null, x.node ?? null, x.project, (x as { cwd?: unknown }).cwd ?? null]);
   /** `mode`: as asked for apart. Without it a page that names none leaves the one we had. */
   function take(page: ChatPage, mode = page.session.permission_mode ?? chat?.permission_mode ?? null): void {
-    chat = { ...page.session, permission_mode: mode };
-    turns = page.turns;
+    written = writtenOn(page.session, summary);
+    chat = { ...withoutNotes(page.session), permission_mode: mode };
+    turns = page.turns.map((t) => named(t, written));
     if (cursor === undefined) { older = page.has_older ? "more" : "none"; oldest = page.oldest_seq ?? null; }
     stored = mergeEvents(stored, page);
     cursor = page.next_cursor;
     const newest = turns.at(-1);
     if (madeHere(page.session, deviceId)) {
-      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title_visible === false ? null : page.session.title, turn: newest?.id ?? null, prompt: newest && !automatic(newest) ? newest.prompt.slice(0, 4000) : "", updated: page.session.updated, mode });
+      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title_visible === false ? null : page.session.title, turn: newest?.id ?? null, prompt: newest && !automatic(newest) ? promptText(newest).slice(0, 4000) : "", updated: page.session.updated, mode });
     } else shelf.dropOwn(chatId);
   }
 

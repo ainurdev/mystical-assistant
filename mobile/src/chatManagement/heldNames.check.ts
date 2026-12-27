@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BOARD_CHATS, BOARDS, createBoardsDemo } from "../../../contract/designBoards/mock.ts";
+import { addSendTargets } from "../../../contract/projects/sendMock.ts";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../../../contract/mock/index.ts";
 import * as chats from "../../../shared/chatManagement/index.ts";
 import { copyTitle } from "../../../shared/chatCopyMove/index.ts";
@@ -123,13 +124,14 @@ test("a title that the desktop withheld is no name to begin a rename with, and a
 test("a branch not to be drawn in lists is whole in a board's review, and another one since stops the yes", async () => {
   const { world } = createBoardsDemo({ latencyMs: 0 }), gate = feedbackGate(world.link), chat = world.desktop(S)["chats"].get(BOARD_CHATS.other)!.chat as object as Record<string, unknown>, slug = "feat/mystical-a-task-of-yours-moved-1-count";
   Object.assign(chat, { title: "Counting Stock", title_visible: true, branch: slug, branch_visible: false });
+  const there = addSendTargets(world).get(S)!; there.at.set(BOARD_CHATS.other, { branch: slug });      // the desktop's word on where it runs
   const book = createBoards({ link: gate.link, gate, guard: { blocked: () => null, tray: () => ({ files: [], busy: null, doubt: null }) }, desktop: (n) => createDesktopClient(gate.link, n), newId: () => "phone-key-1", keep: { getItem: async () => null, setItem: async () => {} } });
   const desk = book.open(S, BOARD_CHATS.other, BOARDS.shop);
   await desk.refresh();
   const r = val(await desk.review([], "Two things"));
   assert.deepEqual([r.target.title, r.target.branch], ["Counting Stock", slug]);
-  chat.branch = "feat/another";
-  const sent = () => world.traffic.filter((x) => x.method === "POST" && /\/(run|steer|respond)$/.test(x.path)).length, before = sent();
+  chat.branch = "feat/another"; there.at.set(BOARD_CHATS.other, { branch: "feat/another" });
+  const sent = () => world.traffic.filter((x) => x.method === "POST" && /\/(run|send|steer|respond)$/.test(x.path)).length, before = sent();
   assert.equal((await desk.confirm(r)).ok, false);
   assert.equal(sent(), before);
 });

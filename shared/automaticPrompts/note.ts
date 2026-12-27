@@ -10,10 +10,12 @@ import type { Part } from "../eventRows/index.ts";
 import { firstWords } from "../butlerActivity/tease.ts";
 import { CARRIED, FLOW_HEAD, NO_PATH, NOTE_HEAD, REMOTE, WORKTREE } from "./standing.ts";
 
-export const BUTLER = "mystical:butler", FOLLOW = "mystical:butler-follow";
+/** `PAIRED`: a paired device sent it for somebody. Neither Mystical's own nor proof of who that was. */
+export const BUTLER = "mystical:butler", FOLLOW = "mystical:butler-follow", PAIRED = "mystical:paired";
 /** `why`: the desktop's reason for sending it. `parts`: what opens, already safe to draw. */
 export interface AutoNote { title: string; tease?: string; why?: string; parts?: Part[] }
-export interface Sent { prompt: string; sent_by?: string | null; sent_why?: string | null }
+/** `held`: nobody is on record for it, and its words, or those behind its own, are Mystical's by their wording: unnamed.ts. */
+export interface Sent { prompt: string; sent_by?: string | null; sent_why?: string | null; held?: "orders" | "all" }
 
 const TITLES: Readonly<Record<string, string>> = {
   mcp: "MCP loaded", nudge: "Nudge", wait: "Wait over", resume: "Resumed", automation: "Automation", chat: "From a chat", step: "Next step", ticket: "Ticket", work: "Work list", job: "Rivendell",
@@ -42,11 +44,12 @@ function split(prompt: string): { title: string; brief?: string } {
 }
 
 export const SPINS = "mystical:spinoff-follow", RESUME = "mystical:resume";
-const LOOKED = "Mystical had this chat look at the ones it started.";
+const LOOKED = "Mystical had this chat look at the ones it started.", WENT_ON = "Mystical had the work go on.";
+const HELD = "Nobody is on record for this message. It is worded like Mystical's own instructions, so its words aren't shown.";
 /** For a turn that only goes on with the one before. */
 const carried = (t: Sent): string | undefined => (!t.sent_by || t.sent_by === RESUME || t.sent_by === "mystical:auto" ? CARRIED.get(t.prompt.trim()) : undefined);
 /** Whether a person didn't write it. */
-export const automatic = (t: Sent): boolean => !!t.sent_by?.startsWith("mystical:") || !!carried(t);
+export const automatic = (t: Sent): boolean => (!!t.sent_by?.startsWith("mystical:") && t.sent_by !== PAIRED) || !!carried(t);
 
 /** The desktop's name for who sent it. A turn that goes on by itself has none on record, and gets a resume's. Null: not known. */
 export const senderOf = (t: Sent): string | null => t.sent_by || (carried(t) ? RESUME : null);
@@ -55,9 +58,11 @@ export const senderOf = (t: Sent): string | null => t.sent_by || (carried(t) ? R
 export function promptText(t: Sent): string {
   if (t.sent_by === FOLLOW) return "";
   if (t.sent_by === SPINS) return LOOKED;
+  if (t.held === "all") return HELD;
   const went = carried(t);
   if (went) return `${went}.`;
-  if (t.sent_by !== BUTLER || !started(t)) return t.prompt;
+  if (t.sent_by === RESUME) return WENT_ON;
+  if (!t.held && (t.sent_by !== BUTLER || !started(t))) return t.prompt;
   const { title, brief } = split(t.prompt);
   return body([title, brief].filter(Boolean).join("\n\n")).text;
 }
@@ -67,7 +72,7 @@ const partOf = (text: string, label?: string): Part[] | undefined => { const { t
 export function noteOf(t: Sent): AutoNote | null {
   const went = carried(t), why = line(t.sent_why, 200);
   if (went) return { title: `Resumed: ${went}`, ...(why ? { why } : {}) };
-  if (!t.sent_by?.startsWith("mystical:")) return null;
+  if (!t.sent_by?.startsWith("mystical:") || t.sent_by === PAIRED) return null;
   const kind = t.sent_by.slice(9);
   if (OTHERS.has(kind)) return null;
   const said = (title: string, words: string, label?: string): AutoNote => {
@@ -80,7 +85,7 @@ export function noteOf(t: Sent): AutoNote | null {
     return brief === undefined ? { title: name, tease: "This phone can't tell the brief from Mystical's own instructions here. The desktop has it.", ...(why ? { why } : {}) } : said(name, brief, "Brief");
   }
   // A look at the chats this one started: its prompt is an order to the model, and the dashboard never draws it.
-  if (t.sent_by === SPINS) return { title: LOOKED, ...(why ? { why } : {}) };
+  if (t.sent_by === SPINS || t.sent_by === RESUME) return { title: t.sent_by === SPINS ? LOOKED : WENT_ON, ...(why ? { why } : {}) };
   const words = t.prompt.replace(NO_PATH, "").replace(/^(?:\[mystical\]|⧖|⏮)\s+/, "");
   return said(TITLES[kind] ?? "Mystical", kind === "work" || kind === "spinoff" ? words.replace(FLOW_HEAD, "") : words);
 }

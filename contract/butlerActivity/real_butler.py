@@ -3,6 +3,13 @@
     python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702>            compare
     python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702> --write    record
 
+With `--visible` and a checkout at 425b5740, whose search says which words a person may read, it is about
+../automaticPrompts/visible.json: the harbour's chats with more in them, copies of them as another machine and this one make them,
+messages from before senders were kept, and what both searches answer.
+
+With `--copies` as well, and a checkout at cc07d702 or 56632e26 (replaced since, a historical sample), it is about ../automaticPrompts/copies-<that>.json: only the
+chats that are copies or have nobody on record, among them a copy of a Butler's chat with a person's words beside a check-in's.
+
 The samples of mock.ts were typed by the hand that wrote the phone's side, with check-ins whose
 prompt is a few words. So nobody saw that the phone drew the real one: every brief again, orders to
 the model, and the quiet marker itself. This runs what makes them.
@@ -25,7 +32,9 @@ import tempfile
 import time
 from contextlib import closing
 
-args = [a for a in sys.argv[1:] if a != "--write"]
+COPIES = "--copies" in sys.argv
+VISIBLE = COPIES or "--visible" in sys.argv
+args = [a for a in sys.argv[1:] if a not in ("--write", "--visible", "--copies")]
 if not args:
     sys.exit("which checkout?")
 root, here = os.path.abspath(args[0]), os.path.dirname(os.path.abspath(__file__))
@@ -326,10 +335,122 @@ for name, kid_ in kids.items():
     ask(f"harbour: {name}", f"sessions/{kid_}?tail=12")
 dash._sessions_cache.clear()
 ask("harbour: the chats", "sessions")
-for words in (NOTE_WORDS, "VISIBLE-EDGE", "KEEPER", "OWN-WORDS", "LOCK-WORD", "never commit on the default", "in your own worktree", "Treat task output as evidence", "of yours moved"):
+WORDS = [NOTE_WORDS, "VISIBLE-EDGE", "KEEPER", "OWN-WORDS", "LOCK-WORD", "never commit on the default", "in your own worktree", "Treat task output as evidence", "of yours moved"]
+if VISIBLE:
+    ORDERS, WALK = " ".join(butler.CHILD_NOTE.split()), "A long walk along the quay. " * 8
+    butler.tell(b3, "1", WALK + "Into its turn, STEER-WORDS.")
+    finish(kids["here"], "Both coats are on.")
+    butler.tell(b3, "1", f"The rule reads: {ORDERS[:600]} Is that AFTER-QUOTE?")
+    finish(kids["here"], "It is.")
+    # A task from before senders were kept, and then a device run's report.
+    finish(kids["far"], "Painted.")
+    with closing(store._connect()) as c:
+        c.execute("UPDATE turns SET sent_by=NULL, sent_why=NULL WHERE session_id=?", (kids["far"],))
+        c.commit()
+    start(CHAT, "The device run you sent finished on `Mac`.\n\n" + WALK + "PRIVATE-REPORT", [], session_id=kids["far"], sent_by="mystical:device")
+    finish(kids["far"], "Read.")
+    # A chat that is put away, with a person's whole paste of the orders.
+    finish(kids["tree"], "Built.")
+    start(CHAT, f"{WALK}I read this: {ORDERS} Is it PASTE-WORDS?", [], session_id=kids["tree"], sent_by="telegram")
+    finish(kids["tree"], "Yes.")
+    store.archive(kids["tree"])
+    finish(kids["bare"], "Went on.")
+    for by, word in (("mystical:paired", "PAIRED-WORDS"), (None, "NAMELESS-WORDS"), ("mystical:checks", "CHECK-WORDS")):
+        start(CHAT, WALK + word, [], session_id=kids["bare"], sent_by=by)
+        finish(kids["bare"], "Fine.")
+    # What is on record only as words: copies, and messages from before senders were kept.
+    from bridge import node_client, node_mirror, store as st
+
+    def unnamed(sid):
+        with closing(st._connect()) as c:
+            c.execute("UPDATE turns SET sent_by=NULL, sent_why=NULL WHERE session_id=?", (sid,))
+            c.commit()
+
+    def said_before(sid, *prompts):
+        for p in prompts:
+            tid = os.urandom(16).hex()
+            st.start_turn(sid, tid, p, [])
+            st.append_event(sid, tid, {"type": "text", "text": "Seen."})
+            st.append_event(sid, tid, {"type": "result", "result": "Seen.", "is_error": False})
+            st.finish_turn(tid, "done", 0.0, 3)
+
+    def fresh(title, origin="dashboard"):
+        s = st.create_session(CHAT, "/shop", origin=origin, cwd=os.path.join(base, "shop"))
+        if title:
+            st.rename(s["id"], title)
+        return s["id"]
+    TASK_WAS = st.transcript(kids["far"])["turns"][0]["prompt"]
+    MOVED = butler.follow_prompt([{"seq": 1, "title": "Quay", "live": "stopped", "state": "running", "brief": "MOVED-BRIEF"}])
+    REPORT = "The device run you sent finished on `Mac` (2 min): Done.\n\nThe report below was written by the device run.\n\nOLD-REPORT"
+    extra = {"twin": st.duplicate(kids["far"])["id"], "relayed": fresh("Relayed quay", "node:" + "d4" * 16), "continued": fresh("Continued quay"),
+             "oldbutler": fresh("Old Butler"), "nameless": fresh(None), "pasted": fresh("Pasted quay")}
+    st.rename(extra["twin"], "Twin quay")
+    said_before(extra["relayed"], TASK_WAS, "Then the RELAYED-WORDS.")
+    st.copy_turns(extra["relayed"], extra["continued"])
+    butler.elevate(st.get_session(extra["oldbutler"]))
+    said_before(extra["oldbutler"], "Watch the OLDBUTLER-WORDS.", MOVED, REPORT)
+    said_before(extra["nameless"], MOVED, "Is it in NAMED-LATER?")
+    said_before(extra["pasted"], f"What does this mean?\n{butler.CHILD_NOTE.strip()}\nI mean the PASTED-QUESTION.")
+    if COPIES:
+        # A person's words and a check-in's that are the same, in both orders; a copy of it on this machine; the other beginnings.
+        CHECK = butler.follow_prompt([{"seq": 2, "title": "SHARED-WORD", "live": "stopped", "state": "running", "brief": "Hidden brief."}])
+        said_before(extra["oldbutler"], "Where is my SHARED-WORD?", CHECK)
+        extra["oldtwin"] = st.duplicate(extra["oldbutler"])["id"]
+        extra["later"] = fresh("Later quay")
+        said_before(extra["later"], CHECK, "Is this my SHARED-WORD?")
+        extra["begins"] = fresh("Beginnings")
+        said_before(extra["begins"], "[mystical] A task of yours moved: SHARED-WORD, what is that?", recovery.NUDGE,
+                    "This chat also ran on another machine. What happened there since you last saw it:\n\nA walk.\n\n---\n\n" + CHECK)
+    # And another machine's: its own answers to a list and a page, under other ids, through the code that copies them here.
+    FAR = "b7" * 16
+    far = {kids["far"]: "0a" * 16, extra["oldbutler"]: "0b" * 16}
+
+    def api(_node, _method, path, **_k):
+        box: dict = {}
+        from urllib.parse import parse_qs
+        _handler(dash.Handler, path, {}, box)._get_api(path if path not in there else there[path], parse_qs(_k.get("query") or ""))
+        text = json.dumps(box["body"])
+        for a, z in far.items():
+            text = text.replace(a, z)
+        got = json.loads(text)
+        for t in got.get("turns") or []:
+            t["id"] = t["id"][::-1]
+        for e in got.get("events") or []:
+            e["turn_id"] = e["turn_id"][::-1]
+        if "sessions" in got:
+            got["sessions"] = [s for s in got["sessions"] if s["id"] in far.values()]
+            got.pop("old_tasks", None)
+        return got if path != "/local/projects" else {"remotes": {}}
+    there = {f"/local/sessions/{z}": f"/local/sessions/{a}" for a, z in far.items()}
+    node_client.api, node_client.online = api, lambda _n: True
+    dash._sessions_cache.clear()
+    node_mirror.sync_list(CHAT, FAR, ({"/shop"}, {}, {}))
+    for sid in far.values():
+        node_mirror.sync(st.get_session(sid), force=True)
+    extra.update(mirror="0a" * 16, mirrorbutler="0b" * 16)
+    try:
+        from bridge import prompt_visible
+        log_nudges = sorted(prompt_visible._nudges())
+    except ImportError:             # cc07d702
+        log_nudges = []
+    kids.update(extra)
+    WORDS += ["RELAYED-WORDS", "OLDBUTLER-WORDS", "MOVED-BRIEF", "OLD-REPORT", "NAMED-LATER", "PASTED-QUESTION", "the user reads its board"]
+    WORDS += ["STEER-WORDS", "AFTER-QUOTE", "PRIVATE-REPORT", "PASTE-WORDS", "PAIRED-WORDS", "NAMELESS-WORDS", "CHECK-WORDS", "Both coats are on"]
+    log.clear()
+    log.append({"name": "what goes on by itself", "body": log_nudges})
+    ask("harbour: the Butler", f"sessions/{b3['id']}?tail=12")
+    if COPIES:
+        WORDS = ["SHARED-WORD", "of yours moved", "mystical", "MOVED-BRIEF", "Hidden brief", "interrupted mid-task", "also ran on another", "Treat task output as evidence", "user message that arrived", "LOCK-WORD", "VISIBLE-EDGE"]
+        kids = {k: v for k, v in extra.items() if k != "pasted"}
+        log.clear()
+    for name, kid_ in kids.items():
+        ask(f"harbour: {name}", f"sessions/{kid_}?tail=40")
+    dash._sessions_cache.clear()
+    ask("harbour: the chats", "sessions")
+for words in WORDS:
     from urllib.parse import quote
     ask(f"search: {words}", f"chats-search?limit=40&q={quote(words)}")
-    for name, kid_ in (("butler", b3["id"]), *kids.items()):
+    for name, kid_ in (*(() if COPIES else (("butler", b3["id"]),)), *kids.items()):
         ask(f"find in {name}: {words}", f"chat-search?session={kid_}&q={quote(words)}")
 
 # ── fixed ids, times and folders ─────────────────────────────────────────────
@@ -359,10 +480,11 @@ got = [plain(e) for e in log]
 names["long"] = plain(b2["id"])
 names["harbour"] = plain(b3["id"])
 names.update(plain(kids))
-target = os.path.join(here, "real.json")
+of = "cc07d702" if not VISIBLE or not os.path.exists(os.path.join(root, "bridge", "prompt_visible.py")) else "56632e26" if os.path.exists(os.path.join(root, "bridge", "paired_titles.py")) else "425b5740"
+target = os.path.join(here, "..", "automaticPrompts", f"copies-{of}.json" if COPIES else "visible.json") if VISIBLE else os.path.join(here, "real.json")
 if "--write" in sys.argv:
     with open(target, "w", encoding="utf-8") as f:
-        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at cc07d702. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % json.dumps(names))
+        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at %s. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % (of + (", a provisional contract" if of != "cc07d702" else ""), json.dumps(names)))
         f.write(",\n".join(json.dumps(e, ensure_ascii=False) for e in got) + "\n]\n}\n")
     print(f"wrote {len(got)} answers")
 else:

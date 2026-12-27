@@ -5,8 +5,8 @@
  * access for this phone leaves search out, is named in `missed`, so a short list never passes
  * for all there is.
  */
-import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
-import { FOLLOW, knownRow, sift } from "../../../shared/automaticPrompts/index.ts";
+import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit, type Turn } from "../../../shared/node/index.ts";
+import { echoes, FOLLOW, knownRow, named, namedStep, PAIRED, sift, type Sent } from "../../../shared/automaticPrompts/index.ts";
 import { checkIns, hush } from "../../../shared/butlerActivity/index.ts";
 import { safeHit, safePrompt, withoutRunDetails, type Lists } from "../../../shared/deviceRuns/index.ts";
 import { frameOf } from "../../../shared/eventRows/index.ts";
@@ -17,7 +17,7 @@ import { createStore, type Store } from "./store.ts";
 export interface TranscriptSearch extends Store<TranscriptResult | undefined> {
   /** Every call makes the ones before it stale. Empty words clear it. */
   search(query: string, scope: Scope, data: Pick<SidebarData, "machines" | "chats" | "projects">): Promise<void>;
-  /** Looks at the list once more: takes out answers' words that no open chat proves any longer, and names each chat by what is known of it now. Never puts any words in, and reads nothing. */
+  /** Looks at the list once more: takes out answers' words that no open chat proves any longer and a message's that an open chat doesn't show, and names each chat by what is known of it now. Never puts any words in, and reads nothing. */
   check(): void;
   /** This phone's access to that desktop ended, no longer has search, or its pairing is over: what it found goes, also what is still on its way, and it is named in `missed`. */
   leave(nodeId: string): void;
@@ -34,12 +34,17 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
       again = () => {}; gone = () => {};
       if ([...words].length < SEARCH_MIN) return store.set(words ? { query, loading: false, hits: [] } : undefined);
       const machines = data.machines.filter((m) => scope.machine === null || m.id === scope.machine);
-      const found = new Map<string, TranscriptHit>(), missed: string[] = [], left = new Set<string>();
+      const found = new Map<string, TranscriptHit>(), sent = new Map<string, SearchHit>(), missed: string[] = [], left = new Set<string>();
       let open = machines.length;
       const show = () => { if (mine === latest) store.set({ query, loading: open > 0, hits: [...found.values()].sort((a, b) => b.at - a.at), missed: [...missed] }); };
       /** A hit names no workspace: the chat's own, else its project's. */
       const spaceOf = (h: SearchHit) => data.chats.find((c) => c.machine === h.nodeId && c.id === h.chatId)?.workspace
         ?? data.projects.find((p) => p.machine === h.nodeId && p.id === h.project)?.workspace ?? "default";
+      /** Whose chat it is comes first; the other only takes more away. Of `h` itself only the ids are read after this. */
+      const judge = (h: SearchHit) => {
+        const own = sift(h, words, (o.lists(h.nodeId) ?? []).find((c) => (c as { id?: unknown }).id === h.chatId), knownRow(o.seen?.(h.nodeId, h.chatId), h.message?.turnId)), safe = own && safeHit(own.hit, o.lists, own.from);
+        return !safe || safe.withheld ? safe : provenHit(safe, o.seen);
+      };
       let naming = 0;
       /** Says whether anything changed. One that began later has all that this one would find. */
       const name = async (): Promise<boolean> => {
@@ -48,7 +53,7 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
         let other = false;
         for (const [key, title] of now) {
           const t = found.get(key);
-          if (!t || title === undefined || title === t.title) continue;
+          if (!t || title === undefined || title === t.title || echoes(title)) continue; // safeHit has said what such a chat is called
           if (title === null) found.delete(key); else found.set(key, { ...t, title });
           other = true;
         }
@@ -64,6 +69,14 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
       };
       again = () => {
         let less = false;
+        for (const [key, h] of sent) {
+          const t = found.get(key), s = t && judge(h);
+          if (t && s && !s.withheld) continue;
+          sent.delete(key);
+          if (!t) continue;
+          if (s) found.set(key, { ...t, snippet: s.snippet }); else found.delete(key);
+          less = true;
+        }
         for (const [key, { proven, ...t }] of found) {
           const m = { nodeId: t.machine, chatId: t.id, turnId: t.turn ?? "" };
           const s = proven && provenHit({ ...m, kind: "text", snippet: t.snippet, message: m }, o.seen);
@@ -83,12 +96,10 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
           for (const h of got.value) {
             const workspace = spaceOf(h);
             if (h.nodeId !== m.id || (scope.machine !== null && scope.workspace !== null && workspace !== scope.workspace)) continue;
-            // Whose chat it is comes first; the other only takes more away. Nothing below reads `h` again but for its ids.
-            const own = sift(h, words, (o.lists(h.nodeId) ?? []).find((c) => (c as { id?: unknown }).id === h.chatId), knownRow(o.seen?.(h.nodeId, h.chatId), h.message?.turnId));
-            if (!own) continue;
-            const safe = safeHit(own.hit, o.lists, own.from), s = !safe || safe.withheld ? safe : provenHit(safe, o.seen);
+            const s = judge(h), key = s?.message ? messageKey(s.message) : `${h.nodeId}/${h.chatId}`;
             if (!s) continue;
-            found.set(s.message ? messageKey(s.message) : `${h.nodeId}/${h.chatId}`, {
+            if (!s.withheld && (s.kind === "prompt" || s.kind === "steer")) sent.set(key, h);
+            found.set(key, {
               machine: h.nodeId, id: h.chatId, workspace, project: s.project ?? "", title: s.title ?? "Untitled chat", at: s.at ?? 0, snippet: s.snippet,
               ...(s.message ? { turn: s.message.turnId, seq: s.message.seq } : {}), ...(s.opens ? {} : { opens: false as const }), ...(!s.withheld && s.kind !== "prompt" && s.kind !== "steer" ? { proven: true as const } : {}),
             });
@@ -108,8 +119,10 @@ export interface Found {
   prompt: string;
   /** Mystical sent the prompt, as with a device run's report or a Butler's task. */
   byMystical: boolean;
-  /** What was said in that turn up to the message. `steps`: work between, counted. `other`: added by another agent or by Mystical. */
-  parts: { key: string; who: "you" | "agent" | "other"; text: string; hit: boolean; steps: number }[];
+  /** A paired device sent it, or nobody is on record for it and not all of it is shown: not said to be the reader's own. */
+  nobody?: true;
+  /** What was said in that turn up to the message. `steps`: work between, counted. `other`: added by another agent or by Mystical. `someone`: by a paired device. */
+  parts: { key: string; who: "you" | "someone" | "agent" | "other"; text: string; hit: boolean; steps: number }[];
   /** The prompt itself is the hit. */
   promptHit: boolean;
 }
@@ -121,12 +134,12 @@ export async function readMessage(client: DesktopClient, ref: MessageRef): Promi
   if (!got.ok) return got;
   const theirs = receivedChat(got.value.session);
   if (theirs) return { ok: false, problem: { kind: "invalid", message: theirs === "unplaced" ? "This phone can't tell what this chat is. Look at it on the desktop itself." : "This is a teammate's chat. It is read on the desktop itself." } };
-  const row = got.value.turns.find((t) => t.id === ref.turnId);
+  const turns: (Turn & Sent)[] = got.value.turns.map((t) => named(t, got.value.session)), row = turns.find((t) => t.id === ref.turnId);
   const gone = { ok: false as const, problem: { kind: "not_found" as const, message: "that message isn't there" } };
   if (!row) return gone;
-  const all = got.value.events.filter((e) => e.turn_id === ref.turnId && (ref.seq === null || e.seq <= ref.seq));
-  const told = withoutRunDetails(row, all), { text: prompt, byMystical } = safePrompt(row), events = checkIns(got.value.turns).has(row.id) ? hush(row, told.events).events : told.events;
-  if (ref.seq === null) return !prompt.trim() && row.prompt.trim() ? gone : { ok: true, value: { prompt, byMystical, promptHit: true, parts: [] } };
+  const all = got.value.events.filter((e) => e.turn_id === ref.turnId && (ref.seq === null || e.seq <= ref.seq)).map((e) => namedStep(e, got.value.session));
+  const told = withoutRunDetails(row, all), { text: prompt, byMystical } = safePrompt(row), by = row.sent_by === PAIRED || row.held ? { byMystical, nobody: true as const } : { byMystical }, events = checkIns(turns).has(row.id) ? hush(row, told.events).events : told.events;
+  if (ref.seq === null) return !prompt.trim() && row.prompt.trim() ? gone : { ok: true, value: { prompt, ...by, promptHit: true, parts: [] } };
   const parts: Found["parts"] = [];
   let steps = 0;
   // Without an error's words too, by the row as it came.
@@ -137,10 +150,10 @@ export async function readMessage(client: DesktopClient, ref: MessageRef): Promi
     if (typeof text !== "string" || !text.trim()) { if (e.type === "tool") steps++; continue; }
     // The last thing said comes a second time as the result.
     if (hit && parts.at(-1)?.text.trim() === text.trim()) { parts.at(-1)!.hit = true; continue; }
-    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type !== "steer" ? "agent" : (typeof x.sent_by === "string" && x.sent_by.startsWith("mystical:")) || frameOf(text) ? "other" : "you", text, hit, steps });
+    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type !== "steer" ? "agent" : x.sent_by === PAIRED ? "someone" : (typeof x.sent_by === "string" && x.sent_by.startsWith("mystical:")) || frameOf(text) ? "other" : "you", text, hit, steps });
     steps = 0;
   }
-  return parts.some((p) => p.hit) ? { ok: true, value: { prompt, byMystical, promptHit: false, parts } } : gone;
+  return parts.some((p) => p.hit) ? { ok: true, value: { prompt, ...by, promptHit: false, parts } } : gone;
 }
 
 /** `text` cut where the words are, for marking them. */
