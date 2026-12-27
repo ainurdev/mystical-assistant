@@ -6,6 +6,8 @@
  *  - butler/respond names a task and a request, not the turn. A request id comes back in
  *    later turns, so a late Allow could approve another command. The desk answers through
  *    run/<turn>/respond, which names both.
+ *  - butler/task names no attempt: a late one ends whatever runs by then. butler/attempt names it, on its own route
+ *    that an older desktop doesn't have, and is the only way here.
  *  - butler/tell turns into the answer of whatever question the task asks by then.
  *  - butler/clear hides whatever has finished by then, and names no task.
  *  - butler/retro/submit and dismiss act on the Retro that is open by then. butler/retro/send and
@@ -25,7 +27,9 @@ export type ButlerProblem =
    *  not_started: it has nothing there before its first message. */
   | { kind: "unavailable"; why: "desktop" | "experimental_off" | "not_butler" | "butler_offline" | "not_started"; message: string }
   /** A Retro that wasn't sent or dropped as asked. `items`: the ones it is about. */
-  | { kind: "retro"; code: RetroNo; items: string[]; message: string };
+  | { kind: "retro"; code: RetroNo; items: string[]; message: string }
+  /** That attempt isn't there any more, or isn't one this can be done to. Nothing was changed. */
+  | { kind: "stale"; message: string };
 export type ButlerResult<T> = { ok: true; value: T } | { ok: false; problem: ButlerProblem };
 
 /** What the phone leaves to the desktop, in words for the person. */
@@ -36,6 +40,7 @@ export const UNSUPPORTED = {
   clear: "Clear finished tasks on the desktop. From here it could also hide one that has just finished.",
   submitRetro: "Your answers are kept on the desktop as a draft, and nothing is sent. Send or drop the Retro there.",
   limits: "Ask the Butler to change a limit, in its chat.",
+  attempt: "To mark it done, cancel it or run it again, use the desktop. This board doesn't say which attempt it shows, so from here that could hit a newer one. It takes a newer Mystical where the Butler runs.",
   answerTask: "This request can't be answered from here. Answer it on the desktop.",
   designs: "Open designs on the desktop.",
   add: "To hand over new work, write to the Butler in its chat.",
@@ -60,7 +65,8 @@ export interface ButlerClient {
   /** The open Retro or else the last one; with `id` that very one, which may no longer be either. */
   retro(butler: string, id?: string): Promise<ButlerResult<RetroView>>;
 
-  setTask(butler: string, task: string, state: "done" | "cancelled" | "queued"): Promise<ButlerResult<Board>>;
+  /** That one attempt of that task, as the board gave both, or nothing. `still`: asked last thing before it leaves. */
+  setTask(butler: string, task: string, attempt: string, state: "done" | "cancelled" | "queued", still?: () => boolean): Promise<ButlerResult<Board>>;
   /** At most 24 at once. It only adds, so nothing is unread by it. */
   markRead(butler: string, ids: number[]): Promise<ButlerResult<unknown>>;
   /** Each becomes one task, however often it is sent. */
@@ -110,6 +116,18 @@ function retroNo(status: number, body: unknown): ButlerProblem | null {
   return status === 409 && b.old_node !== true && !/experimental/i.test(message) ? { kind: "retro", code: "unknown", items: [], message } : null;
 }
 
+/**
+ * What butler/attempt says when it refuses, where that differs from the rest. Any 409 of it changed nothing. With a `node`, the
+ * machine that the Butler lives on turned this desktop down, which says nothing of this phone's own pairing or access.
+ */
+function attemptNo(status: number, body: unknown): ButlerProblem | null {
+  const b = (isObject(body) ? body : {}) as { error?: unknown; node?: unknown; old_node?: unknown }, message = typeof b.error === "string" ? b.error : `HTTP ${status}`;
+  if (status === 409) return b.old_node === true || /experimental/i.test(message) ? null : { kind: "stale", message };
+  if (status < 400 || status >= 500 || status === 400 || typeof b.node !== "string" || !b.node) return null;
+  if (status === 404) return /^no such route/i.test(message) ? { kind: "invalid", message: "The Butler's own machine needs a newer Mystical for this" } : null;
+  return { kind: "invalid", message: "The Butler's own machine turned this desktop down. Look there, under Settings, Nodes" };
+}
+
 const whole = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
 /** What a receipt says of the pictures, or null when that can't be read. */
 function sentPictures(p: unknown): RetroReceipt["pictures"] {
@@ -118,7 +136,7 @@ function sentPictures(p: unknown): RetroReceipt["pictures"] {
 }
 
 export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient {
-  async function ask<T>(method: Method, sub: string, read: (b: Record<string, unknown>) => T | null, body?: unknown, denied404 = false, no?: typeof retroNo): Promise<ButlerResult<T>> {
+  async function ask<T>(method: Method, sub: string, read: (b: Record<string, unknown>) => T | null, body?: unknown, denied404 = false, no?: (status: number, body: unknown) => ButlerProblem | null): Promise<ButlerResult<T>> {
     const write = method === "POST";
     let got;
     try {
@@ -163,7 +181,11 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     overlap: (b) => get<Overlap>(b, "butler/overlap", as("pairs", "unchecked"), "", true),
     retro: async (b, id) => (id === undefined || isId(id) ? get<RetroView>(b, "butler/retro", as("items"), id === undefined ? "" : `&retro=${id}`) : bad("not a Retro this phone can name")),
 
-    setTask: (b, task, state) => post(b, "task", board, { task, state }, task),
+    async setTask(b, task, attempt, state, still) {
+      if (![b, task].every(isId) || typeof attempt !== "string" || !attempt) return bad("not an attempt this phone can name");
+      if (still?.() === false) return bad("This was left before it could go.");
+      return ask("POST", "butler/attempt", board, { session_id: b, task, attempt, state }, false, attemptNo);
+    },
     markRead: async (b, ids) => (ids.length && ids.length <= 24 && ids.every((i) => Number.isSafeInteger(i) && i > 0) ? post(b, "read", yes, { ids }) : bad("1 to 24 updates")),
     startRecs: async (b, ids) => (ids.length ? post<Recs>(b, "recs/start", as("cards"), { ids }, ...ids) : bad("nothing picked")),
     dismissRec: (b, id, on) => post<Recs>(b, "recs/dismiss", as("cards"), { id, on }, id),

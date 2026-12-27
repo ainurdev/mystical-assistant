@@ -164,6 +164,15 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 34. **How far a Retro's message got.** `studio.delivery = { state: "waiting", why: "" }`, send as in 22: "waiting to go to the Butler", on top and in the
     notice. Then `state` as `"starting"`, `"delivered"`, `"unsure"`, or `"failed"` with a `why`: both follow within 4 s, and at once on coming
     back to the app. Still one `butler/retro/send`. `studio.delivery = undefined`: "submitted", and that it isn't said. The words must wrap at large text.
+    After a lost answer, as in 25, both follow in the same way, under "No answer came back".
+35. **A task run again under an open question.** `const attempts = addAttempts(world, IDS.studio)` where the pretend desktops are made. Open #4, tap
+    Cancel task, then `attempts.again(studio.task(4).id)`: within about 4 seconds the question closes by itself and nothing was sent. Cancel it anew:
+    "#4 cancelled." Without `addAttempts`: none of the three buttons, and a note to use the desktop.
+36. **No room.** Largest text, with and without a connection (`world.down.add("lan")` and the same for `"tailscale"`, back with `world.down.clear()`), at 840×1800 and at 320 dp wide.
+    Send a Retro with `studio.delivery = { state: "failed", why: <400 characters, the most that is shown> }`, go back to the board, take the connection away. The list keeps
+    about two fifths of the panel. The offline line and the notice each scroll to their last word, "Try again" and the cross can be tapped, and
+    "Stop being a Butler" covers nothing. Scroll the list half way: it stays there while it is read again, and as either line comes, goes or
+    grows. The same with a request open, with the keyboard up in a Retro's answer, and with TalkBack. At ordinary text size it looks as before.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -282,6 +291,12 @@ that they were answered elsewhere: their task shows that. From
 that names anything but a request of that Retro, or an unsure one that isn't among the missed, makes the whole receipt prove nothing. A
 Retro that merely shows as submitted tells nothing of them. A refusal passed on by another machine comes without its reason, so the phone reads
 the Retro again and doesn't claim that nothing went.
+
+**One attempt of a task.** From a00f9003 on each row has `attempt`, another one each time the task is run again, and the same from queued to its end.
+Cancel, Mark done and Run again go by `butler/attempt`, which changes that attempt or nothing, and never by `butler/task`, which changes
+whatever there is. The question on a task's page is about the attempt it was opened on and goes with it. A row that names none, as from an older
+desktop or from an older owner through a new one, has none of the three. A 409 changed nothing. After a 5xx or no answer it isn't known, the
+board is read, and nothing goes again. `attempts.ts` puts this over a pretend desktop; without it, that is an older one.
 
 **The chat's prompts and queue** aren't touched here: the Butler's screens send no prompt, so there is no
 `pick_once` to pass on, and a Butler's automatic messages show only in the chat.

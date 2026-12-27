@@ -25,6 +25,7 @@ export function sayTrouble(p: ButlerProblem, desktop: string): string {
         case "clock": return `The clocks of ${desktop} and this phone are more than two minutes apart. Set the right time, then try again.`;
         default: return `${desktop} didn't accept this phone's signature.`;
       }
+    case "stale": return "It isn't what you saw any more, so nothing was changed.";
     default: return /[.!?]$/.test(p.message) ? p.message : `${p.message}.`;
   }
 }

@@ -27,8 +27,8 @@ import { checkCard, placeOfTurn, sameCard, type Card, type CardRef, type Desktop
 import { actElsewhere, butlerAccess, mayStart, mayTask, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
 import { copiedButler, storedButler } from "./pins.ts";
-import { answerThere, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
-import { fateWords, isOpen, isRequest, isUnsure, itemLook, lacks, laterOf, looksOf, nameOf, noWords, outcomeOf, receiptWords, reviewOf, unsettled, whyNotSend, type RetroOutcome, type RetroReceipt } from "./retro.ts";
+import { answerThere, UNSUPPORTED, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
+import { deliveryOf, fateWords, isOpen, isRequest, isUnsure, itemLook, lacks, laterOf, looksOf, nameOf, noWords, outcomeOf, picturesUnsaid, receiptWords, reviewOf, unsettled, whyNotSend, type RetroOutcome, type RetroReceipt } from "./retro.ts";
 import type { Board, BoardCard, FollowUp, FollowUps, Overlap, Rec, Recs, RetroDraft, RetroItem, RetroScope, RetroView, Task, Update, UpdateMode, Updates } from "./wire.ts";
 import { sayTrouble } from "./words.ts";
 
@@ -116,7 +116,7 @@ export interface ButlerDesk {
   /** One tap on the card shown under `key`. No "for this turn" or "in this chat" from the board. */
   answerPermission(key: string, choice: "allow" | "deny", say?: string): Promise<boolean>;
   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<boolean>;
-  /** `seen`: the row as the person had it before them. */
+  /** `seen`: the row as the person had it before them when they first tapped. It acts on that attempt of the task or on none. */
   setTask(seen: Task, to: TaskAct): Promise<boolean>;
   markRead(seen: Update[]): Promise<boolean>;
   startRecs(seen: Rec[]): Promise<boolean>;
@@ -153,8 +153,10 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 const cardId = (t: Pick<Task, "id" | "session">, c: Pick<BoardCard, "job_id" | "request_id">): string => [t.id, t.session, c.job_id, c.request_id].join("/");
 /** What the board shows of a card. Its `input` is cut there, so the whole one is compared on the turn. */
 const shows = (c: Card) => [c.request_id, c.kind, c.tool_name ?? null, c.summary ?? null, c.questions ?? null, c.cmd?.digest ?? null, c.at ?? null];
-/** What must not have changed under a tap on a task. A cancel stands whatever its chat does meanwhile. */
-const taskStamp = (t: Task, to: TaskAct) => [t.id, t.seq, t.title, t.session, t.state, ...(to === "cancelled" ? [] : [t.live, t.updated, t.cards.map((c) => cardId(t, c))])];
+/** What must not have changed under a tap on an attempt of a task. A cancel stands whatever that attempt does meanwhile, also when it begins, as long as it isn't over. */
+const taskStamp = (t: Task, to: TaskAct) => [t.id, t.seq, t.title, t.attempt, ...(to === "cancelled" ? [] : [t.session, t.state, t.live, t.updated, t.cards.map((c) => cardId(t, c))])];
+/** Whether that can be done to an attempt that stands so. */
+const fits = (t: Task, to: TaskAct): boolean => (to === "queued" ? t.state === "failed" || t.state === "cancelled" : !finished(t));
 const recStamp = (r: Rec) => [r.id, r.title, r.brief, r.why, r.flow, r.project, r.node_name, r.after, r.state, r.note, r.note_rev];
 const followStamp = (f: FollowUp) => [f.id, f.kind, f.owes, f.state, f.title, f.until, f.at, f.result, f.asks.length];
 const retroStamp = (i: RetroItem) => [itemLook(i), i.updated];
@@ -181,6 +183,9 @@ const stands = (got: { ok: boolean }): string => (got.ok ? "This is how it stand
 const MAY_ARRIVE = "An earlier answer to this left this phone and may still arrive. Nothing is sent again by itself.";
 /** One request that was on screen: whose words these are. `sent`: an answer to it left, and its fate isn't known. */
 interface Kept { task: OpenCard["task"]; ref: CardRef; draft: Draft | null; sent: boolean }
+const lostWords = (what: string): string => `No answer came back. It isn't known whether this arrived: ${what}.`;
+/** The notice of a Retro that was sent, or may have been: see `trail`. */
+interface Trail { id: string; text: string; n: number; more: boolean | "apart"; left: string | null; words(v: RetroView): Notice & { more: boolean | "apart" } }
 /** Waiting and under way are as they should be, and aren't success either. */
 const receiptTone = (seen: RetroView, r: RetroReceipt, at: RetroOutcome): Notice["tone"] => (at === "failed" || at === "unsure" || at === "mismatch" || lacks(seen, r) ? "warn" : "plain");
 const DID: Record<TaskAct, string> = { done: "marked done", cancelled: "cancelled", queued: "queued to run again" };
@@ -206,8 +211,12 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   let rowsAsked = 0, rowTaken = 0;
   /** The same for the Retro: how far its message got only means something as of the newest read. */
   let retrosAsked = 0, retroTaken = 0;
-  /** The receipt that the notice on screen tells of. */
-  let receipt: { id: string; seen: RetroView; r: RetroReceipt; text: string; at: RetroOutcome; n: number } | null = null;
+  /**
+   * The sent Retro that the notice on screen tells of, by its receipt or, when that was lost, by the reads since. `words`: what the
+   * notice says after a read of it, and whether to look again: "apart" only while it isn't the one on screen, whose drafts stay as they are.
+   * `n`: the read it is from. `left`: what may still be said once this phone can't read it any more.
+   */
+  let trail: Trail | null = null;
   /** A write that may be out. What to say if the app leaves before its answer. */
   /** What is said of the write now going on if it is cut off: it had not left, or it had. `doubt`: that, once it was. */
   let unsent: ((cut: Cut) => string) | null = null, out: ((cut: Cut) => string) | null = null, doubt: string | null = null;
@@ -250,38 +259,44 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   }
   /** The name is the board's as last read, and only while it has the task on that very machine. */
   const placeOf = (ran: Ran, taskId: string): Place => placeOfTurn(ran, d.nodeId, (id) => { const t = now.board?.tasks.find((x) => x.id === taskId); return t?.node === id ? t.node_name : null; });
-  const told = () => (receipt && now.notice?.text === receipt.text ? receipt : null);
+  const told = () => (trail && now.notice?.text === trail.text ? trail : null);
   /** What the `n`th read, by the sent Retro's own id, says of it: the notice on screen follows. */
   function follow(value: RetroView, n: number): void {
     const on = told();
     if (!on || n < on.n) return;
-    const later = laterOf(on.id, on.r, value), text = receiptWords(on.seen, on.r, name(), later);
-    receipt = { ...on, text, n, at: later.outcome };
-    if (text !== on.text) set({ notice: { text, tone: receiptTone(on.seen, on.r, later.outcome) } });
+    const { text, tone, more } = on.words(value);
+    trail = { ...on, text, n, more };
+    if (text !== on.text) set({ notice: { text, tone } });
   }
   /** It names what was in the Retro, so it goes with it. */
-  function forgetReceipt(): void {
-    if (told()) set({ notice: null });
-    receipt = null;
+  function forgetTrail(): void {
+    const on = told();
+    if (on) set({ notice: on.left ? { text: on.left, tone: "warn" } : null });
+    trail = null;
   }
   /**
    * Reads the open Retro or else the last one, or the one with that `id`, and shows it. Not once something newer was taken: it says
    * nothing about now then. An answer about another Retro than the one named, as from a desktop that doesn't know to look, isn't shown for it.
    */
-  async function readRetro(id?: string): Promise<{ got: ButlerResult<RetroView>; newest: boolean }> {
+  async function readRetro(id?: string): Promise<{ got: ButlerResult<RetroView>; newest: boolean; n: number }> {
     const g = gen, n = ++retrosAsked, got = await butler.retro(chatId, id), newest = g === gen && n > retroTaken;
-    if (g !== gen || !now.access.read) return { got, newest: false };
+    if (g !== gen || !now.access.read) return { got, newest: false, n };
     if (!got.ok) {
-      if (newest && shuts(got.problem)) { retroTaken = n; forgetReceipt(); set({ retro: { loading: false, problem: got.problem, value: undefined } }); }
-      return { got, newest };
+      if (newest && shuts(got.problem)) { retroTaken = n; forgetTrail(); set({ retro: { loading: false, problem: got.problem, value: undefined } }); }
+      return { got, newest, n };
     }
     if (newest && (id === undefined || got.value.retro?.id === id)) { retroTaken = n; set({ retro: { loading: false, problem: null, value: got.value } }); }
-    if (id !== undefined ? id === receipt?.id : got.value.retro?.id === receipt?.id) follow(got.value, n);
-    return { got, newest };
+    if (id !== undefined ? id === trail?.id : got.value.retro?.id === trail?.id) follow(got.value, n);
+    return { got, newest, n };
+  }
+  /** That Retro read after a try to send it, or what the screen has of it if that came in later: both say the same then. */
+  async function retroSince(id: string): Promise<{ got: ButlerResult<RetroView>; n: number }> {
+    const [{ got, n }] = await Promise.all([readRetro(id), readBoard()]), on = now.retro.value;
+    return on?.retro?.id === id && retroTaken >= n ? { got: { ok: true, value: on }, n: retroTaken } : { got, n };
   }
   /** Only reads: how far the message of a submitted Retro got, of the one on screen and of the one the notice tells of. By their ids, as a next one may be there already. */
   async function followRetros(): Promise<void> {
-    const g = gen, v = now.retro.value, on = told(), ids = new Set([...(unsettled(v) ? [v!.retro!.id] : []), ...(on && on.at !== "delivered" && on.r.delivery !== undefined ? [on.id] : [])]);
+    const g = gen, v = now.retro.value, on = told(), ids = new Set([...(unsettled(v) ? [v!.retro!.id] : []), ...(on && (on.more === "apart" ? v?.retro?.id !== on.id : on.more) ? [on.id] : [])]);
     for (const id of ids) {
       if (g !== gen || now.link !== "online" || !now.access.read || now.busy) return;
       if (now.retro.value?.retro?.id === id) await readRetro(id);
@@ -291,7 +306,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   function failed(problem: ButlerProblem): void {
     // What was read may stay on screen, with its age, only while it is still ours to see and merely can't be read again.
     const quiet = problem.kind === "unreachable" || problem.kind === "desktop" || (problem.kind === "unavailable" && problem.why === "butler_offline");
-    if (!quiet) { kept = []; forgetReceipt(); }
+    if (!quiet) { kept = []; forgetTrail(); }
     // A card can't be trusted without the board behind it. One on its way keeps its place until its fate is read.
     set({ link: "offline", problem, ...(quiet ? (now.card?.state === "open" ? { card: null } : {}) : { ...nothing(), access: NO_ACCESS }) });
   }
@@ -455,7 +470,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       return true;
     }
     const p = got.problem;
-    const told = a.told?.(p) ?? (p.kind === "uncertain" ? `No answer came back. It isn't known whether this arrived: ${a.what}.` : p.kind === "unreachable" ? `Nothing was sent. ${sayTrouble(p, name())}`
+    const told = a.told?.(p) ?? (p.kind === "uncertain" ? lostWords(a.what) : p.kind === "unreachable" ? `Nothing was sent. ${sayTrouble(p, name())}`
       : p.kind === "not_found" && !key.startsWith("card:") ? `Not done. ${name()} turned it down: it isn't there, or this phone may not do that.` : `Not done. ${sayTrouble(p, name())}`);
     // Said again if the app leaves while this reads.
     out = () => told;
@@ -527,40 +542,58 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     if (!was || !now.retro.value || look(now.retro.value) !== look(seen) || !same(nameOf(now.retro.value), was) || was.butler !== now.board?.butler.id) return false;
     const no = send ? whyNotSend(seen) : null;
     if (no) { say(`Nothing was sent. ${no}`, "warn"); return false; }
-    const live = () => g === gen;
-    let whole = false, tone: Notice["tone"] = "plain", mine: typeof receipt = null;
+    const live = () => g === gen, UNREAD = "How it stands couldn't be read now.";
+    const headOf = (p: ButlerProblem) => (p.kind === "retro" ? noWords(p.code, seen, p.items, did, name(), p.message) : p.kind === "uncertain" ? lostWords(what) : `Nothing was ${did}. ${sayTrouble(p, name())}`);
+    let whole = false, tone: Notice["tone"] = "plain", mine: Trail | null = null, tells = false;
+    /** The notice from here on, when no receipt says it: `head`, and how each later read finds that Retro. */
+    const track = (head: string, lost: boolean, late: boolean) => (v: RetroView): ReturnType<Trail["words"]> => {
+      const r = v.retro, d = r?.id === was.retro && r.state === "submitted" ? deliveryOf(r.delivery) : undefined, over = r?.state === "submitted";
+      tells ||= d !== undefined;
+      return { text: [head, fateWords(was, v, late), lost && send && over && r.id === was.retro ? picturesUnsaid(seen) : ""].filter(Boolean).join(" "), tone: "warn", more: r?.id === was.retro && (over ? tells && d?.state !== "delivered" : isOpen(v) && "apart") };
+    };
     const ok = await act<Pick<RetroReceipt, "again"> | RetroReceipt>("retro", {
       what,
       async still() {
         const got = await retroNow();
         if (!got.ok) return got.why;
-        if (!same(nameOf(got.value), was) || look(got.value) !== look(seen) || was.butler !== now.board?.butler.id) return `${noWords("changed", seen, [], did, name())} ${fateWords(was, got.value, false)}`;
+        if (!same(nameOf(got.value), was) || look(got.value) !== look(seen) || was.butler !== now.board?.butler.id) {
+          const words = track(noWords("changed", seen, [], did, name()), false, false), { text, more } = words(got.value);
+          mine = { id: was.retro, text, n: retroTaken, more, left: null, words };
+          return text;
+        }
         return send && now.mode !== mode ? "The Butler's permission mode changed since you read this, and it acts on your answers in it. Nothing was sent." : null;
       },
       async send() {
         return send ? butler.sendRetro(chatId, was, live) : butler.dropRetro(chatId, was, live);
       },
       async done(r) {
-        const [got] = await Promise.all([retroNow(was.retro), readBoard()]);
+        const { got, n } = await retroSince(was.retro);
+        // The board's own answer took the access away: nothing that was read, or that the receipt names, is said any more.
+        if (!now.access.read) { tone = "warn"; return `${name()} took it: ${what}. This phone can't read how it stands any more.`; }
         if ("told" in r) {
           // The read is the newer of the two. Neither mends a receipt that doesn't add up.
           const own = outcomeOf(seen, r), later = got.ok && own !== "mismatch" ? laterOf(was.retro, r, got.value) : null, at = later?.outcome ?? own, text = receiptWords(seen, r, name(), later);
+          const goesOn = (o: RetroOutcome) => o !== "delivered" && r.delivery !== undefined;
           whole = at === "delivered" && !lacks(seen, r);
           tone = receiptTone(seen, r, at);
-          if (own !== "mismatch") mine = { id: was.retro, seen, r, text, at, n: retrosAsked };
+          if (own !== "mismatch") mine = { id: was.retro, text, n, more: goesOn(at), left: null,
+            words(v) { const to = laterOf(was.retro, r, v); return { text: receiptWords(seen, r, name(), to), tone: receiptTone(seen, r, to.outcome), more: goesOn(to.outcome) }; } };
           return text;
         }
         whole = true;
         return `Retro ${seen.retro?.seq ?? ""} ${r.again ? "had been dropped already" : "is dropped"}. Nothing in it was sent.`;
       },
       tone: () => tone,
-      told: (p) => (p.kind === "retro" ? noWords(p.code, seen, p.items, did, name(), p.message) : p.kind === "uncertain" ? null : `Nothing was ${did}. ${sayTrouble(p, name())}`),
+      told: headOf,
       async after(p) {
-        const [got] = await Promise.all([retroNow(was.retro), readBoard()]);
-        return got.ok ? fateWords(was, got.value, p.kind === "uncertain" || (p.kind === "retro" && isUnsure(p.code))) : "How it stands couldn't be read now.";
+        const { got, n } = await retroSince(was.retro), head = headOf(p), lost = p.kind === "uncertain", words = track(head, lost, lost || (p.kind === "retro" && isUnsure(p.code)));
+        if (!now.access.read || (!got.ok && shuts(got.problem))) return UNREAD;
+        const { text, more } = got.ok ? words(got.value) : { text: `${head} ${UNREAD}`, more: true };
+        mine = { id: was.retro, text, n, more, left: lost ? head : null, words };
+        return text.slice(head.length + 1);
       },
     });
-    if (ok && live() && mine) receipt = mine;
+    if (live() && mine) trail = mine;
     // An answer that came back is no success by itself.
     return ok && whole;
   }
@@ -668,7 +701,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     suspend(cut = "left") {
       if (now.link === "away") return;
       gen++;
-      if (cut === "access") forgetReceipt();
+      if (cut === "access") forgetTrail();
       doubt = (out ?? unsent)?.(cut) ?? doubt;
       unsent = out = null;
       kept = [];
@@ -744,30 +777,39 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     answerQuestion: (key, answers) => ((g) => answer(key, answers.map((a) => [...a.labels, a.notes ?? ""].filter(Boolean).join(", ")).join("; ").slice(0, 120), (ref) => d.answerQuestion(ref, answers, undefined, () => g === gen), (c) => refuseAnswer(c, answers, name())))(gen),
 
     async setTask(seen, to) {
-      if (to === "queued" ? seen.state !== "failed" && seen.state !== "cancelled" : finished(seen)) return false;
-      const how = (t: Task | null, late = true) => (!t ? "It isn't on the board now." : t.state === to ? `The board shows #${seen.seq} as ${t.state} now.` : `The board still shows #${seen.seq} as ${t.state}.${late ? " The first try may yet arrive." : ""}`);
-      if (!mayTask(now.access, seen, to)) return false;
-      const { mode } = now;
+      if (!fits(seen, to) || !mayTask(now.access, seen, to) || now.busy || now.link !== "online") return false;
+      const { attempt } = seen, no = `#${seen.seq}`;
+      if (!attempt) { say(`Nothing was sent. ${UNSUPPORTED.attempt}`, "warn"); return false; }
+      /** How it stands after a try that wasn't confirmed. `late`: that one may still be on its way. It names its attempt, so a newer one is safe from it. */
+      const how = (t: Task | null, late: boolean) => (!t ? "It isn't on the board now."
+        : !t.attempt ? `The board shows ${no} as ${t.state} now, but not which attempt that is.`
+        : t.attempt !== attempt ? `${no} was started again since, and the board shows the new attempt, ${t.state}. ${to === "queued" ? "It doesn't say from where." : "Nothing was done to that one."}`
+        : t.state === to ? `The board shows ${no} as ${t.state} now. It doesn't say from where.` : `The board ${late ? "still shows" : "shows"} ${no} as ${t.state}.${late && fits(t, to) ? " The first try may yet arrive." : ""}`);
+      const { mode } = now, g = gen;
       return act<Board>(`task:${seen.id}`, {
         what: `#${seen.seq} ${DID[to]}`,
         async still() {
           const got = await taskNow(seen.id);
           if (!got.ok) return got.why;
-          if (!got.task) return `#${seen.seq} isn't on the board now, so nothing was sent.`;
-          if (got.task.session !== seen.session) return `#${seen.seq} was started again since, so nothing was sent. This is the new attempt.`;
-          if (!same(taskStamp(got.task, to), taskStamp(seen, to))) return CHANGED;
+          if (!got.task) return `${no} isn't on the board now, so nothing was sent.`;
+          if (!got.task.attempt) return `Nothing was sent. ${UNSUPPORTED.attempt}`;
+          if (got.task.attempt !== attempt) return `${no} was started again since, so nothing was sent. This is the new attempt.`;
+          if (!fits(got.task, to)) return `${no} is ${got.task.state} now, so nothing was sent.`;
+          if (!same(taskStamp(got.task, to), taskStamp(seen, to))) return got.task.title !== seen.title ? CHANGED : `${no} is still the same attempt, but it went on since you read it, so nothing was sent. This is how it stands now.`;
           if (!mayTask(now.access, got.task, to)) return `Nothing was sent. This phone's access on ${name()} has changed.`;
           return to === "queued" && now.mode !== mode ? OTHER_MODE : null;
         },
-        send: () => butler.setTask(chatId, seen.id, to),
+        send: () => butler.setTask(chatId, seen.id, attempt, to, () => g === gen && now.link === "online" && mayTask(now.access, seen, to)),
         async done(b) {
           adopted = ++reads;
           adopt(b);
           const t = b.tasks.find((x) => x.id === seen.id);
-          // A task that is queued can have started by the time the board is drawn.
-          return t && (t.state === to || (to === "queued" && !finished(t))) ? (t.cancel && t.cancel.state !== "confirmed" ? `#${seen.seq}: ${t.cancel.line}.` : `#${seen.seq} ${DID[to]}.`) : how(t ?? null);
+          // It was done to that attempt or refused. By the time the board is drawn, the task can have gone on from there.
+          if (to === "queued" ? t && t.attempt !== attempt && !finished(t) : t?.attempt === attempt && t.state === to) return t!.cancel && t!.cancel.state !== "confirmed" ? `${no}: ${t!.cancel.line}.` : `${no} ${DID[to]}.`;
+          return `${name()} took it: ${no} ${DID[to]}. ${!t ? "It isn't on the board now." : t.attempt && t.attempt !== attempt ? `The new attempt is ${t.state} now.` : `The board shows it as ${t.state} now.`}`;
         },
-        async after(p) { const got = await taskNow(seen.id); return got.ok ? how(got.task, unsure(p)) : ""; },
+        told: (p) => (p.kind === "stale" ? "Nothing was changed: it isn't what you saw any more, or this can't be done to it now." : null),
+        async after(p) { const got = await taskNow(seen.id); return got.ok ? how(got.task, unsure(p)) : "How it stands couldn't be read now."; },
       });
     },
 

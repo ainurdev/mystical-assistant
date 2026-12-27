@@ -18,6 +18,7 @@ import { sameFigures } from "../../../contract/autoCompact/withUsage.ts";
 import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
 import { addBackground, demoBackground } from "../../../contract/backgroundControls/mock.ts";
 import { addBrowsers, isStateRead } from "../../../contract/browserView/mock.ts";
+import { addAttempts } from "../../../contract/butler/attempts.ts";
 import { withButlers } from "../../../contract/butler/index.ts";
 import { addButlerSetup } from "../../../contract/butlerSetup/mock.ts";
 import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
@@ -135,6 +136,8 @@ const studioAutos = autos.get(IDS.studio)!;
 addReleaseNotes(world);
 /** After every part that has a board of its own, and before the chats of Git's: its Butler has a task, so it stays one. */
 const setup = addButlerSetup(world, { boards: { [IDS.studio]: [woke.studio], [IDS.laptop]: [woke.laptop] } }).get(IDS.studio)!;
+/** Studio names the attempt of each task, as a desktop from 8c6129dc on. Laptop is from before that. */
+addAttempts(world, IDS.studio);
 setup.elevateThere(GIT_CHATS.butler); setup.tasks.set(GIT_CHATS.butler, [{ id: "seeds", seq: 1, state: "running" }]);
 setup.rows.set(GIT_CHATS.kimi, { agent: "kimi" });
 /** After the automations, whose quiet hours it goes on from. A Butler made by another part is one here too, and Git's own mock answers every read of a level by itself. */

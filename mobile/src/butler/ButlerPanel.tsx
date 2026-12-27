@@ -1,7 +1,10 @@
 /* A Butler's board, for the right panel's Butler tab. The first screen is the tasks; the rest is
    one step in, and Back comes out again before it closes the panel.
 
-   Every rule about what may be sent, and when, is in shared/butler/desk.ts; this only shows it. */
+   Every rule about what may be sent, and when, is in shared/butler/desk.ts; this only shows it.
+
+   The offline line and the notice stay where they are, over and under the list, and take what they need while there is room. When there
+   isn't, as with the largest text, they scroll within less, and the list keeps its part. */
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,6 +33,8 @@ export interface ButlerPanelProps {
   /** How the app draws what was said to an agent, to read only: #168's SentText. Without it that is shown as it was written. */
   drawSent?: (part: Part) => ReactNode;
 }
+/** What the list, or an open request, keeps of the panel however long the lines around it are. A request has its own text and buttons to scroll. */
+const LIST_KEEPS = "40%", CARD_KEEPS = "60%";
 type View_ = { k: "home" } | { k: "task"; id: string } | { k: "updates" | "followups" | "recs" | "retro" | "limits" };
 const TITLES = { updates: "Updates", followups: "Follow-ups", recs: "Recommended", retro: "Retro", limits: "Limits and overlaps" } as const;
 
@@ -75,12 +80,14 @@ export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, rowOf, ma
           </Tap>
         )}
         {now.board && now.link === "offline" && now.problem && (
-          <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 6, backgroundColor: c.panel2, borderBottomWidth: 1, borderBottomColor: c.line }}>
-            <Txt size={13.5} lead={1.4} color={c.txm} style={{ flex: 1, minWidth: 180 }}>{`${sayTrouble(now.problem, name)}${now.readAt ? ` This was read ${when(now.readAt)}.` : ""}`}</Txt>
-            <Button label="Try again" onPress={() => void desk.open()} />
+          <View testID="butler-offline" accessibilityLiveRegion="polite" style={{ flexShrink: 1, overflow: "hidden", backgroundColor: c.panel2, borderBottomWidth: 1, borderBottomColor: c.line }}>
+            <ScrollView persistentScrollbar style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 6 }}>
+              <Txt size={13.5} lead={1.4} color={c.txm} style={{ flex: 1, minWidth: 180 }}>{`${sayTrouble(now.problem, name)}${now.readAt ? ` This was read ${when(now.readAt)}.` : ""}`}</Txt>
+              <Button label="Try again" onPress={() => void desk.open()} />
+            </ScrollView>
           </View>
         )}
-        {card ? <View style={{ flex: 1, paddingBottom: over ? 0 : bottom }}><Card key={card.key} card={card} /></View> : <ScrollView key={view.k === "task" ? view.id : view.k} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28 + (over ? 0 : bottom) }}>
+        {card ? <View style={{ flex: 1, minHeight: CARD_KEEPS, paddingBottom: over ? 0 : bottom }}><Card key={card.key} card={card} /></View> : <ScrollView key={view.k === "task" ? view.id : view.k} testID="butler-list" style={{ flex: 1, minHeight: LIST_KEEPS }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 28 + (over ? 0 : bottom) }}>
           {gone ? <Trouble problem={gone} onRetry={() => void desk.open()} />
               : !now.board ? <Wait />
                 : view.k === "task" ? <TaskView id={view.id} /> : view.k === "updates" ? <UpdatesView /> : view.k === "followups" ? <FollowUpsView /> : view.k === "recs" ? <RecsView />

@@ -121,11 +121,15 @@ class Child:
     kill = terminate
 
 
+begun = []         # the chats that got a turn
+
+
 def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=None, **k):
     if runner.live_job(session_id):
         return None
     job = runner.Job(job_id or os.urandom(16).hex(), chat_id, session_id)
     job.proc, job.cwd = Child(), project or shop
+    begun.append(session_id)
     if there:
         away.add(session_id)
     with runner._jobs_lock:
@@ -166,7 +170,7 @@ def _forward(method, local, body, box):
         h._post_api(u.path, json.loads(body or b"{}"))
 
 
-away, there, refuses = set(), [], [None]
+away, there, refuses, loses = set(), [], [None], [False]
 copies, crossed = {}, []        # a copy's id here to the row that stands for the chat over there, which has the same id in truth
 _get_session = store.get_session
 store.get_session = lambda sid, *a, **k: None if sid in away and not there else _get_session(sid, *a, **k)
@@ -190,6 +194,8 @@ def _attic(node, method, path, body=None, timeout=0, query=""):
             h._post_api(path, body or {})
     finally:
         there.pop()
+    if loses[0] and method == "POST":
+        raise node_client.NodeError("no answer came back")
     if box["status"] != 200:
         raise node_client.NodeError((box["body"] or {}).get("error") or "no", box["status"])
     said = json.dumps(box["body"])
@@ -532,9 +538,16 @@ def further(butler_id, seq=0, state="", rec=""):
         c.commit()
 
 
-def attic(refusing):
-    """The status the other machine turns down every change with, 0 when it isn't reached, None: it takes them."""
-    refuses[0] = refusing
+def attic(refusing, losing=False):
+    """The status the other machine turns down every change with, 0 when it isn't reached, None: it takes them. `losing`: does them, and
+    its answer is lost."""
+    refuses[0], loses[0] = refusing, losing
+
+
+def begins(butler_id, seq):
+    """How often a turn was started for that task, over all its attempts."""
+    t = _task(butler_id, seq)
+    return sum(begun.count(s) for s in {t["session"], *butler._attempts(t["id"])} if s)
 
 
 def is_butler(butler_id):
@@ -601,7 +614,7 @@ def switch(to):
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
                                begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, losing, tries, lock, prompt, over_there, passed_on,
-                               busy, started, handed, over, moved, resend)}
+                               busy, started, handed, over, moved, resend, begins)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:
