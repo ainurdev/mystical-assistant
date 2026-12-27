@@ -16,6 +16,15 @@ import pytest
 TESTS = os.path.dirname(os.path.abspath(__file__))
 
 
+def _test_modules():
+    """(file name, parsed source) of every test module."""
+    for name in sorted(os.listdir(TESTS)):
+        if name.startswith("test_") and name.endswith(".py"):
+            path = os.path.join(TESTS, name)
+            with open(path, encoding="utf-8") as f:
+                yield name, ast.parse(f.read(), path)
+
+
 def _runs_at_import(tree):
     """Nodes that execute when the module is imported: everything outside function bodies.
     Class bodies and module-level if/try/with blocks run at import, so they are included."""
@@ -77,12 +86,7 @@ ENV_AT_IMPORT_BASELINE = {
 
 def test_no_test_module_sets_env_at_import():
     found = {}
-    for name in sorted(os.listdir(TESTS)):
-        if not (name.startswith("test_") and name.endswith(".py")):
-            continue
-        path = os.path.join(TESTS, name)
-        with open(path, encoding="utf-8") as f:
-            tree = ast.parse(f.read(), path)
+    for name, tree in _test_modules():
         lines = [n.lineno for n in _runs_at_import(tree) if _writes_env(n)]
         if lines:
             found[name] = sorted(lines)
@@ -128,3 +132,144 @@ def test_our_python_is_clean_for_pyflakes():
     assert not out.getvalue(), (
         f"pyflakes:\n{out.getvalue()}Delete what is unused. An `e` it calls undefined is one a function made inside "
         "`except … as e` reads: bind its text to a name first, since Python drops `e` when the block ends.")
+
+
+# A limit of this many seconds or more, written as a plain number, is a hang guard: it passes.
+HANG_GUARD_S = 60
+CLOCKS = {"time", "monotonic", "perf_counter"}
+
+
+def _wall_clock_limits(tree):
+    """Lines of the asserts that fail when real time runs longer than a limit.
+
+    Counted: `clock() - t0 < 5`, the same through a variable (`took = clock() - t0`), `clock() < t0 + 5`,
+    `at > clock() - 5` and `abs(at - clock()) < 5`, each also written the other way round or under `not`.
+    Passing: a loop's `while clock() - t0 < timeout` (no assert), a wait's own `assert clock() < deadline`,
+    a lower limit, `t0 <= at <= clock()`, and a hang guard (HANG_GUARD_S). A limit that isn't a plain number
+    counts, since its size can't be read here.
+
+    shortcut: names are looked up per top-level function, by assignment alone. A time that comes back from
+    a helper, sits in a dict, is turned into ms or is asserted in a script inside a string isn't seen."""
+    modules, funcs = set(), set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            modules |= {a.asname or a.name for a in n.names if a.name == "time"}
+        elif isinstance(n, ast.ImportFrom) and n.module == "time":
+            funcs |= {a.asname or a.name for a in n.names if a.name in CLOCKS}
+
+    def clock(n):
+        f = n.func if isinstance(n, ast.Call) else None
+        return (isinstance(f, ast.Name) and f.id in funcs) or (
+            isinstance(f, ast.Attribute) and f.attr in CLOCKS
+            and isinstance(f.value, ast.Name) and f.value.id in modules)
+
+    def number(n):
+        return isinstance(n, ast.Constant) and isinstance(n.value, (int, float))
+
+    def scan(scope):
+        readings, spans = set(), set()        # names that hold a clock reading, and a time that passed
+
+        def reading(n):
+            return clock(n) or (isinstance(n, ast.Name) and n.id in readings)
+
+        def span(n):
+            if isinstance(n, ast.Name):
+                return n.id in spans
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in {"abs", "round"} and n.args:
+                return span(n.args[0]) or (n.func.id == "abs" and any(clock(c) for c in ast.walk(n.args[0])))
+            if not (isinstance(n, ast.BinOp) and isinstance(n.op, ast.Sub)):
+                return False
+            return reading(n.left) and not number(n.right)
+
+        assigned = [(n.targets[0].id, n.value) for n in ast.walk(scope) if isinstance(n, ast.Assign)
+                    and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)]
+        readings |= {name for name, value in assigned if clock(value)}
+        spans |= {name for name, value in assigned if span(value)}
+
+        def limit(small, big):
+            """What `small < big` lets real time run to, or None when it sets no such limit."""
+            if span(small):
+                return big
+            if isinstance(small, ast.BinOp) and isinstance(small.op, ast.Sub) and clock(small.left):
+                return small.right
+            if isinstance(big, ast.BinOp) and isinstance(big.op, ast.Add) and (
+                    clock(small) or (reading(small) and (reading(big.left) or reading(big.right)))):
+                return big.left if number(big.left) else big.right
+            return None
+
+        def compares(n, negated=False):
+            if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+                negated = not negated
+            if isinstance(n, ast.Compare):
+                yield n, negated
+            for child in ast.iter_child_nodes(n):
+                yield from compares(child, negated)
+
+        for a in ast.walk(scope):
+            if not isinstance(a, ast.Assert):
+                continue
+            for cmp, negated in compares(a.test):
+                sides = [cmp.left, *cmp.comparators]
+                for left, op, right in zip(sides, cmp.ops, sides[1:]):
+                    if not isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                        continue
+                    small_first = isinstance(op, (ast.Lt, ast.LtE)) != negated
+                    secs = limit(left, right) if small_first else limit(right, left)
+                    if secs is not None and not (number(secs) and secs.value >= HANG_GUARD_S):
+                        yield cmp.lineno
+
+    return sorted(line for scope in tree.body for line in scan(scope))
+
+
+# shortcut: a ratchet, like the one above. These were here first; rewriting each as a count or a
+# condition is its own work. A count may only go down: a new limit fails.
+WALL_CLOCK_BASELINE = {
+    "test_accounts.py": 1, "test_acp_runner.py": 1, "test_automations.py": 1, "test_bridge.py": 1,
+    "test_butler_activity_node.py": 1, "test_butler_followups.py": 2,
+    "test_butler_locks_node.py": 1, "test_check_limits.py": 1, "test_cmdexplain.py": 2,
+    "test_combined_butler.py": 2, "test_computer.py": 2, "test_device_ask.py": 1,
+    "test_job_registry.py": 1, "test_limits.py": 3, "test_nodes.py": 1, "test_prstatus.py": 2,
+    "test_restart_answers.py": 7, "test_rivendell.py": 2, "test_run_api.py": 3,
+    "test_run_api_endpoint.py": 1, "test_run_helper.py": 2, "test_said_order.py": 3,
+    "test_team.py": 2, "test_toolsets.py": 2,
+}
+
+
+def test_no_new_test_asserts_a_wall_clock_limit():
+    found = {name: lines for name, tree in _test_modules() if (lines := _wall_clock_limits(tree))}
+    new = [f"tests/{n}:{','.join(map(str, ls))} ({len(ls)}, baseline {WALL_CLOCK_BASELINE.get(n, 0)})"
+           for n, ls in found.items() if len(ls) > WALL_CLOCK_BASELINE.get(n, 0)]
+    assert not new, (
+        "These test modules assert more upper limits on real time than their baseline:\n  " + "\n  ".join(new) +
+        "\nOn a busy machine the same work takes many times longer, so such a test fails with nothing broken. "
+        "Fix, whichever fits:\n"
+        "  - wait on a condition (an Event, a poll with a 60 s timeout) and assert what happened;\n"
+        "  - count work, not seconds: spy on the calls, use sqlite3's set_progress_handler, or assert that no "
+        "fetch was made;\n"
+        "  - for a stamp, bracket it: t0 <= at <= time.time();\n"
+        "  - to catch a hang, make the hang far longer than the limit, and the limit a plain number of "
+        f"{HANG_GUARD_S} s or more: that passes.\n"
+        "Commit 194ab222 has examples. Don't raise the baseline.")
+    stale = {n: len(found.get(n, ())) for n, k in WALL_CLOCK_BASELINE.items() if len(found.get(n, ())) < k}
+    assert not stale, (f"Fewer wall-clock limits than the baseline allows: {stale}. "
+                       "Lower (or delete) those entries in WALL_CLOCK_BASELINE so they can't creep back.")
+
+
+def test_the_wall_clock_check_catches_what_it_should():
+    head = ("import time\nimport time as _time\nfrom time import monotonic as mono\n"
+            "def test_x():\n    t0 = time.time()\n    ")
+    bad = ["assert time.monotonic() - t0 < 0.5", "assert time.time() - t0 <= 5, 'slow'",
+           "assert _time.perf_counter() - t0 < 1", "assert mono() - t0 < 1", "assert 2 > time.time() - job.t0",
+           "assert ok and 0.15 < time.time() - t0 < 3", "assert not time.time() - t0 > 5",
+           "assert time.time() - t0 < mod.GRACE + 5", "took = time.time() - t0\n    assert took < 2, took",
+           "t1 = time.time()\n    assert t1 - t0 < 2", "assert round(time.time() - t0, 1) < 2",
+           "assert time.time() < t0 + 5", "assert row['at'] > time.time() - 5",
+           "assert abs(row['at'] - time.time()) < 5"]
+    ok = ["while time.time() - t0 < timeout:\n        pass", "assert time.time() - t0 < 200",
+          "assert time.time() - t0 >= 0.5", "assert not time.time() - t0 < 0.5",
+          "end = time.time() + 5\n    while not done():\n        assert time.time() < end, 'it never happened'",
+          "assert t0 <= row['at'] <= time.time()", "assert t0 <= row['at'] + 5",
+          "assert row['expires'] > time.time() + 3600", "assert row['at'] > time.time() - 86400",
+          "assert clock.time() - t0 < 5", "assert row['took'] < 5", "s = 'assert time.time() - t0 < 5'"]
+    assert [s for s in bad if len(_wall_clock_limits(ast.parse(head + s))) != 1] == []
+    assert [s for s in ok if _wall_clock_limits(ast.parse(head + s))] == []
