@@ -73,6 +73,12 @@ Example setup this was built for:
   (origin `node:<device id>`), never the node owner's own chats
   (`dashboard/server.py` `_via_owns`). The other way too: the owner's bot, or a run
   sent with no session, never lands in one of those chats (`store.latest_session`).
+- **Where a message runs**: `/local/run` starts a turn wherever the chat points by then. A device
+  that shows a chat's machine, folder and branch asks `GET /local/send-target?session_id=` and sends
+  the `target` back with `POST /local/send`: it runs there or is refused, on each machine by what that
+  machine knows, up to the moment its child starts (`bridge/run_target.py`). No path or machine a
+  device names counts. Same chats and levels as `run`. An older Mystical has neither route (403 or
+  404), and one between them says `unsupported`; `/node/info` lists `run_target` in `features`.
 - **Body before auth**: only a request naming a paired device with a fresh
   timestamp may send a large body; anything else is capped at 16 KB before the
   signature is checked.

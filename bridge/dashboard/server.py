@@ -1172,6 +1172,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "not found"}, 404)
                 return self._send(got[0], 200, got[1], cache="private, max-age=300")
             return self._attachment(p)
+        if path == "/local/send-target":
+            from bridge import run_target
+            via = _via(self)
+            try:
+                return self._json(run_target.offer(
+                    chat, (qs.get("session_id") or [""])[0], via, lambda s: _via_owns(via, s),
+                    relayed=(qs.get("relayed") or [""])[0] == "1"))
+            except run_target.Refused as e:
+                return self._json(e.body(), e.code)
         if path.startswith("/local/run/"):
             job = runner.get_job(path[len("/local/run/"):])
             if not job or not _via_owns(_via(self), job.store_session_id):
@@ -1762,6 +1771,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._nodes("POST", path, {}, body, chat)
         if path == "/local/run":
             return self._run(chat, body)
+        if path == "/local/send":
+            return self._send_held(chat, body)
         if path.startswith("/local/run/") and path.endswith("/respond"):
             return self._respond(path[len("/local/run/"):-len("/respond")], body)
         if path.startswith("/local/run/") and path.endswith("/interrupt"):
@@ -3283,7 +3294,24 @@ class Handler(BaseHTTPRequestHandler):
                            "session": _session_brief(store.get_session(s["id"])) if s else None,
                            "job_id": job_id, "notes": got.get("notes") or []})
 
-    def _run(self, chat, body):
+    def _send_held(self, chat, body):
+        """POST /local/send: a plain message to an existing chat, run where `target` says it was shown
+        to run, or refused (bridge/run_target.py). Never queued, steered in or taken as an answer."""
+        from bridge import run_target
+        via, sid = _via(self), body.get("session_id")
+        try:
+            if other := sorted(set(body) - run_target.FIELDS):
+                raise run_target.Refused("not_plain", f"A message sent this way can't bring: {', '.join(other)}.", 400)
+            target = run_target.Bound(chat, sid if isinstance(sid, str) else "", body.get("target"), via,
+                                      lambda s: _via_owns(via, s), body.get("relayed") is True)
+            target.check()
+            run_target.refuse_busy(target.sid)
+            target.check_there()
+        except run_target.Refused as e:
+            return self._json(e.body(), e.code)
+        return self._run(chat, body, target)
+
+    def _run(self, chat, body, target=None):
         if (via := _via(self)) and not _via_owns(via, (body.get("session_id") or "").strip()):
             # Through the node port a turn runs in a session that device made here
             # (POST /local/sessions first), never a fresh one with this machine's
@@ -3326,7 +3354,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "empty prompt"}, 400)
         if not isinstance(images, list) or len(images) > config.UPLOAD_MAX_COUNT:
             return self._json({"error": f"too many images (max {config.UPLOAD_MAX_COUNT})"}, 413)
-        project_path = _abs_project(body.get("project"))
+        project_path = _abs_project(body.get("project")) if target is None else None
         session_id = (body.get("session_id") or "").strip() or None
         profile_id = (body.get("profile_id") or "").strip() or None
         # Checked for the agent this run lands on: the session it would resume,
@@ -3379,18 +3407,35 @@ class Handler(BaseHTTPRequestHandler):
         # The hub's Butler checking in through its chat here (node_run._run). Only a paired
         # machine may say so: it hides the prompt and the quiet marker.
         follow = bool(via) and body.get("butler_follow") is True
-        job = runner.start_streaming_job(chat, prompt, paths, project_path, job_id=job_id,
-                                         sent_by="mystical:butler-follow" if follow else _said_by(self, body, prompt), **_said_at(self, body),
-                                         model=model, effort=effort,
-                                         permission_mode=permission_mode,
-                                         session_id=session_id, profile_id=profile_id,
-                                         origin="dashboard",
-                                         ponytail=ponytail, account_slot=account_slot,
-                                         runtime=runtime, flow=flow, bold=bold,
-                                         flow_by=body.get("by") if flow else None, style=style)
+        from bridge import run_target
+        said_by = (run_target.sender_of(body, prompt, via) if target and via
+                   else "mystical:butler-follow" if follow else _said_by(self, body, prompt))
+        started = None
+        try:
+            job = runner.start_streaming_job(chat, prompt, paths, project_path, job_id=job_id,
+                                             sent_by=said_by, **_said_at(self, body),
+                                             model=model, effort=effort,
+                                             permission_mode=permission_mode,
+                                             session_id=session_id, profile_id=profile_id,
+                                             origin="dashboard",
+                                             ponytail=ponytail, account_slot=account_slot,
+                                             runtime=runtime, flow=flow, bold=bold,
+                                             flow_by=body.get("by") if flow else None, style=style,
+                                             **({"target": target} if target else {}))
+            if job and target:
+                t = time.monotonic()
+                try:
+                    started = run_target.outcome(job, run_target.REMOTE_WAIT_S if getattr(job, "node", "")
+                                                 else run_target.STARTED_WAIT_S)
+                finally:
+                    if self._t0 is not None:     # waiting for the start is long by design, as the check above
+                        self._t0 += time.monotonic() - t
+        except run_target.Refused as e:
+            runner._cleanup_uploads(job_id)
+            return self._json(e.body(), e.code)
         if job is None:
             runner._cleanup_uploads(job_id)
-            return self._json({"error": "busy"}, 409)
+            return self._json({"error": "busy", **({"why": "busy"} if target else {})}, 409)
         from bridge import butler
         butler.user_spoke(job.store_session_id, prompt or "(pictures)", via, body.get("auto") is True)
         # The picks this prompt was sent with are the session's now, on every
@@ -3405,7 +3450,8 @@ class Handler(BaseHTTPRequestHandler):
                               ("effort", effort))):
             profiles.save_pick(s, field, value)
             s = store.get_session(job.store_session_id) or s
-        self._json({"job_id": job.id, "session_id": job.store_session_id})
+        self._json({"job_id": job.id, "session_id": job.store_session_id,
+                    **({"started": started} if target else {})})
 
     def _nodes(self, method, path, qs, body, chat):
         """Settings ▸ Nodes and the way through to another node (bridge/node_api.py)."""

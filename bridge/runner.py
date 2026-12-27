@@ -32,7 +32,7 @@ import uuid
 
 from bridge import (accounts, acp, acp_agents, agents, aifeatures, askcmd, chat_images, check_waits, cmdexplain, config, devserver,
                     experimental, git, inspector, integrations, ladder, limits, machine,
-                    native_activity, notices, outputstyles, paths, profiles, pubsub, relevance, reports, savers, sender, state,
+                    native_activity, notices, outputstyles, paths, profiles, pubsub, relevance, reports, run_target, savers, sender, state,
                     store, team, tgask, tgtopics, transcript_jsonl, transcript_page, ux_mcp, waits)
 from bridge.browser import rel, within_base
 from bridge.telegram import panel_kb, send
@@ -1132,6 +1132,12 @@ INTERRUPT_GRACE = 5.0   # seconds to wait for a graceful interrupt before SIGTER
 INTERRUPT_KILL = 2.0    # seconds after SIGTERM before SIGKILL
 
 
+def _went_elsewhere(job) -> bool:
+    """A device's message held to one place (bridge/run_target.py) whose chat points elsewhere now."""
+    target = getattr(job, "target", None)
+    return target is not None and target.moved()
+
+
 def _continue_after_turn(job, effort=None) -> bool:
     """The end of a council fix turn starts its next review round, and nothing
     else follows it. Then the flow's recorded next step; a goal re-prompts at
@@ -1144,6 +1150,8 @@ def _continue_after_turn(job, effort=None) -> bool:
     from bridge import wakes
     if wakes.over(job):
         return False        # its Butler's task was cancelled: nothing of its own carries it on
+    if _went_elsewhere(job):
+        return False        # its chat runs elsewhere now than the device that sent this was shown
     return (council.after_turn(job) or paths.continue_after_turn(job, effort)
             or goals.continue_after_turn(job, effort))
 
@@ -1164,7 +1172,7 @@ def _after_turn(job, cwd: "str | None", effort: "str | None" = None, restart_kil
         resumed = _continue_after_turn(job, effort) or resumed
     # Last, and at every turn end: a carry-on for an MCP the turn switched
     # on, unless something above already starts the next turn.
-    resumed = carry_on.after_turn(job, resumed or restart_killed or gone) or resumed
+    resumed = carry_on.after_turn(job, resumed or restart_killed or gone or _went_elsewhere(job)) or resumed
     if resumed and wakes.over(job):
         wakes.clear(job.store_session_id)
         return False
@@ -1256,6 +1264,11 @@ class Job:
         # A lit flow's Output style for this turn (start_streaming_job); None = the session's
         # own, which _run_streaming resolves as claude starts.
         self.style: str | None = None
+        # A device's message held to where it was shown to run (bridge/run_target.py Bound). `placed`:
+        # that was settled, right before the child started; `refused`: with a no.
+        self.target = None
+        self.placed = threading.Event()
+        self.refused: "Exception | None" = None
         self.work_cwd: str | None = None  # worktree the shell moved into, if any
         # tool_use id -> (name, start time), for output/diff + duration on tool_done
         self.open_tools: dict[str, tuple[str, float]] = {}
@@ -2497,7 +2510,7 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
     Never an agent turn's (acp:): no parking, no resume for those (spec non-goal),
     except the one a missing login ended, which waits for its sign-in."""
     if (job.runtime or "").startswith("acp:"):
-        if getattr(job, "needs_login", False) and not job.interrupted:
+        if getattr(job, "needs_login", False) and not job.interrupted and getattr(job, "target", None) is None:
             _agent_auth_stop(job, cwd, model, effort)
         return False
     sid = job.store_session_id
@@ -2533,6 +2546,11 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         return False
     if job.skip_pack or job.locked:
         return False                              # tools-off or locked: a resume would run with more
+    if getattr(job, "target", None) is not None:
+        # Held to one place (bridge/run_target.py), and what follows starts wherever the chat
+        # points by then, hours later for a limit. shortcut: it stays stopped until its person
+        # sends again; resume it once a park keeps the target and checks it at its start.
+        return False
     if not config.AUTO_RESUME or state.shutting_down:
         return False                              # shutdown → boot recovery's job
     if limits.is_limit_error(job.result or job.error_msg):
@@ -4060,6 +4078,21 @@ def _git_roots(store_session_id: "str | None", cwd: str) -> list:
     return list(dict.fromkeys(ln.strip() for ln in out.stdout.splitlines() if ln.strip()))
 
 
+def _stops_moved(job: Job) -> bool:
+    """A device's message whose chat, folder or access changed since it was shown where it runs
+    (bridge/run_target.py): its turn ends here, its child never started."""
+    if job.target is None:
+        return False
+    try:
+        job.target.check(job.cwd)
+    except run_target.Refused as e:
+        job.refused, job.refusal, job.error_msg = e, str(e), str(e)     # a refused turn is never resumed
+        job.add({"type": "error", "message": str(e)})
+        job.status = "error"
+    job.placed.set()
+    return job.refused is not None
+
+
 def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                    model: str | None = None, effort: str | None = None,
                    permission_mode: str | None = None, ponytail: str | None = None):
@@ -4074,6 +4107,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             job.status = "error"
             return
         if (job.runtime or "").startswith("acp:"):
+            if _stops_moved(job):
+                return
             _consume_acp(job, prompt, image_paths, cwd, model, effort, permission_mode)
             return
         full_prompt = job.prefix + _with_images(prompt, image_paths)
@@ -4139,6 +4174,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                **(_git_level_env(git_level))}
         cmd = _one_settings(cmd + job.extra_args + savers.settings_args(saving)
                             + (["--settings", json.dumps({"outputStyle": style})] if style else []))
+        if _stops_moved(job):       # last: building all that can take seconds
+            return
         try:
             proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -4460,7 +4497,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                         flow: str | None = None, flow_by: str | None = None, bold: bool = False,
                         sent_by: str | None = None, sent_why: str | None = None,
                         style: str | None = None,
-                        said_at: "float | str | None" = sender.NOW) -> Job | None:
+                        said_at: "float | str | None" = sender.NOW,
+                        target: "run_target.Bound | None" = None) -> Job | None:
     """Acquire the busy lock and start a streaming run. Returns None if busy.
 
     Resolves (or creates) the store session and runs it in the session's own cwd
@@ -4490,6 +4528,10 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
 
     said_at: when the prompt was taken in, for one that waited in a queue (bridge/sender.py).
 
+    target holds a device's message to where it was shown to run (bridge/run_target.py): only the very
+    session it names, only in that folder or on that machine, else it raises run_target.Refused
+    and nothing starts. `project` is left out then: the target has the folder.
+
     native_resume is boot recovery's run of a turn a restart cut: `prompt` is only
     the turn row's marker (recovery.CONTINUED), nothing is sent, and Claude Code
     carries the cut turn on by itself or declines (Job.resume_state).
@@ -4515,10 +4557,16 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         # miss that, and outlive an in-place re-exec beside its resumed session.
         return None
     said_at = sender.stamp(said_at)
-    project_dir = project or state.project_dir(chat_id)
-    session = _resolve_session(chat_id, project_dir, session_id=session_id,
-                               permission_mode=permission_mode, origin=origin,
-                               profile_id=profile_id)
+    if target is not None:
+        at = target.check()          # before anything here touches the chat
+        if run_target.busy(target.sid):
+            return None
+        project_dir, session = at.folder or config.BASE_PATH, at.session     # on another machine: not used
+    else:
+        project_dir = project or state.project_dir(chat_id)
+        session = _resolve_session(chat_id, project_dir, session_id=session_id,
+                                   permission_mode=permission_mode, origin=origin,
+                                   profile_id=profile_id)
     if not skip_pack and (store.parse_job(session.get("job")) or {}).get("untrusted"):
         # A Rivendell session on a client's words (bridge/rivendell.py marks it): every
         # turn of it runs locked, whoever sends it, since its transcript holds that text.
@@ -4528,6 +4576,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         return None
     try:
         from bridge import node_run  # local import: node_run reaches this module
+        if target is not None:       # again with the slot held: nothing else starts a turn here now
+            session = target.check().session
         if not native_resume and node_run.remote_of(session):
             # This chat's turns run on a paired node: the node runs it, this machine
             # keeps the chat (bridge/node_run.py). The slot is node_run's from here.
@@ -4539,9 +4589,12 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                 chat_id, session, prompt, image_paths, job_id=job_id,
                 model=model or shown["model"], effort=effort or shown["effort"],
                 permission_mode=permission_mode or shown["permission_mode"],
-                sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked, said_at=said_at)
+                sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked, said_at=said_at,
+                **({"target": target} if target is not None else {}))
         session, cwd, perm = _finalize_run_context(
             session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)
+        if target is not None:
+            target.check(cwd or "")      # no fallback folder for this one
         gone = cwd is None
         if gone:
             cwd = config.BASE_PATH      # bookkeeping only (the turn's sha): a refused run spawns nothing
@@ -4598,6 +4651,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         job.skip_pack = skip_pack
         job.locked = locked
         job.style = style
+        job.target = target
         job.native_resume = native_resume and not is_acp
         if runtime is None and account_slot and account_slot != accounts.DEFAULT_SLOT:
             runtime = f"claude:{account_slot}"

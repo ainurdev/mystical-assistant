@@ -6,6 +6,9 @@ node's own copy of the project. So every surface that starts a turn goes through
 runner.start_streaming_job as before, and that hands a session whose node is
 another machine to start() here.
 
+A message a paired device sent through /local/send is held to one session there
+(bridge/run_target.py): never a new session, a turn that runs there (_join) or `run`.
+
 How a turn goes:
   1. The node has a session of its own for this chat (created on its first turn
      there, origin `node:<this machine's id>`), so it resumes its own agent session
@@ -68,7 +71,7 @@ import threading
 import time
 import uuid
 
-from bridge import askcmd, cmdexplain, config, node_client, node_content, node_trust, sender, state, store
+from bridge import askcmd, cmdexplain, config, node_client, node_content, node_trust, run_target, sender, state, store
 
 NODE_GRACE = 300
 END_WAIT_S = 30  # a new prompt waits this long for the node to end a background wait
@@ -699,10 +702,14 @@ def start(
     sent_why: "str | None",
     skip_pack: bool = False,
     said_at: "float | str | None" = sender.NOW,
+    target=None,
 ):
     """Start a turn on the session's node. The caller holds the run slot; this
-    owns it from here and releases it when the turn ends."""
+    owns it from here and releases it when the turn ends. `target`
+    (bridge/run_target.py): only into the session there it names, as a turn of its own."""
     runner = _runner()
+    if target is not None:
+        target.check_there(busy_ok=True)       # before the turn is written down here
     node, project = remote_of(session)
     cls = _job_class()
     job = cls(job_id or uuid.uuid4().hex, chat_id, session["id"], node=node)
@@ -710,6 +717,7 @@ def start(
     job.sent_by = sent_by
     job.said_at = said_at = sender.stamp(said_at)
     job.runtime = f"node:{node}"
+    job.target = target
     if not node_trust.remote(node):
         job.refusal = "This chat runs on a machine that isn't paired any more. Pick another in the model menu."
     elif skip_pack:
@@ -851,7 +859,10 @@ def _run(
             return
         m = meta(store.get_session(sid) or session)
         rsid = m["remote"].get(job.node)
-        if rsid:
+        target = getattr(job, "target", None)
+        if target is not None:
+            rsid = target.check().there       # that machine asks for itself (send_there)
+        elif rsid:
             try:  # still there? (deleted on the node, or the node was reset)
                 node_client.api(
                     job.node, "GET", f"/local/sessions/{rsid}", query="tail=1"
@@ -869,7 +880,7 @@ def _run(
         else:
             had = True
         job.remote_sid = rsid
-        if (store.get_session(sid) or {}).get("butler"):
+        if (store.get_session(sid) or {}).get("butler") and target is None:
             _butler_there(job, rsid)
         history = catch_up(
             store.get_session(sid) or session, job.node, job.id, has_session=had
@@ -893,7 +904,7 @@ def _run(
             body["git_level"] = lvl
         # Nobody typed this one: a Butler dismissed there stays dismissed (butler.user_spoke).
         from bridge import butler
-        if not butler.from_user(job.sent_by, prompt):
+        if job.sent_by != run_target.PAIRED and not butler.from_user(job.sent_by, prompt):
             body["auto"] = True
         if job.sent_by:
             body["sent_by"] = job.sent_by
@@ -907,7 +918,14 @@ def _run(
             body["images"] = [_data_url(p) for p in image_paths if os.path.isfile(p)]
         body["prompt"] = carry_images(job, store.get_session(sid) or session, body["prompt"], rsid)
         try:
-            r = _post_run(job, body)
+            if target is not None:
+                for claim in ("project", "cwd"):
+                    body.pop(claim, None)        # that machine has them, and compares
+                r = target.send_there({**body, "force": True, **sender.ago(job.said_at)},
+                                      lambda: job.stop_asked, BUSY_RETRY_S)
+                job.placed.set()
+            else:
+                r = _post_run(job, body)
         except node_client.NodeError as e:
             if e.status == 409 and (r := _join(job, rsid, prompt, body.get("images") or [], auto=body.get("auto") is True)):
                 pass     # its own turn there took the message: followed below like ours
@@ -940,6 +958,9 @@ def _run(
         if job.stop_asked:  # Stop pressed before the node had a job to stop
             job.send_stop()
         _follow(job)
+    except run_target.Refused as e:
+        job.refused = e
+        _failed(job, str(e))
     except node_client.NodeError as e:
         msg = f"The node didn't run this turn: {e}"
         if e.status == 409:
