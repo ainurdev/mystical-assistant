@@ -463,11 +463,13 @@ def test_a_verdict_that_comes_later_names_what_changed_while_it_ran(c, monkeypat
     monkeypatch.setattr(gt, "_cwd", lambda s: str(repo))
     c.begin()
     c.job.add = c.job.events.append
-    said = gt.call(c.s, c.job, "run_checks", {"command": "touch began; sleep 0.7; echo 3 passed"})["content"][0]["text"]
+    # It ends once the edit is there, however slow this machine is, or after a minute without one.
+    cmd = "touch began; for i in $(seq 1200); do [ -s cart.py ] && break; sleep 0.05; done; echo 3 passed"
+    said = gt.call(c.s, c.job, "run_checks", {"command": cmd})["content"][0]["text"]
     assert "The result arrives as a message" in said
-    _until(lambda: (repo / "began").exists())
+    _until(lambda: (repo / "began").exists(), 60)
     (repo / "cart.py").write_text("half an edit")
-    _until(lambda: c.steers)
+    _until(lambda: c.steers, 60)
     assert "3 passed" in c.steers[0] and "2 files changed while it ran: began, cart.py." in c.steers[0]
 
 
