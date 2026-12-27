@@ -5,15 +5,17 @@ on a busy machine no longer does.
     python3 .claude/skills/bridge-tests/loadtest.py -n 20 -b 8 'tests/test_x.py::test_name'
 
 Prints a line per run, then red/total and the load average. Exits 0 when every run was green, 1 when
-any was red (its output is kept, and its path printed), 2 when it could not finish: the time limit, or
-an id pytest can't run. Ctrl-C or a kill still prints the count so far, and exits 128 + the signal.
+any was red, 2 when it could not finish: the time limit, or an id pytest can't run. Ctrl-C or a kill
+still prints the count so far, and exits 128 + the signal. The output of a red or unfinished run is
+kept, and its path printed.
 
 It holds the machine's suite slot (bin/suite-slot), so it waits for a push's or ticket's full suite and
 they wait for it. The burners and the time limit start once it has the slot. A Butler's `tests` lock is
 the caller's to take.
 
 Only what it started is stopped, by PID: `pkill -f` once matched other sessions' processes too. A
-burner also ends when this process is gone (kill -9) or at the time limit. Tests run at normal
+burner also ends when this process is gone (kill -9) or at the time limit, and the pytest running then
+ends at the time limit too, if not before. Tests run at normal
 priority: under `taskpolicy -b` they starved until the loop was killed (exit 137)."""
 import argparse
 import os
@@ -28,16 +30,22 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), *[os.pardir] * 3)
 VENV = os.path.expanduser("~/.cache/mystical-test-venv/bin")
 GRACE = 5   # seconds a stopped pytest gets to tear its fixtures down
 BURN = "my $parent = shift; alarm shift; while (getppid == $parent) { $x++ for 1 .. 1e6 }"
+# The alarm outlives the exec, so a hung pytest ends even when nothing is left to stop it.
+RUN = "alarm shift; exec @ARGV or die"
 
 
-def stop_run(run):
-    """Ctrl-C for pytest, then the whole session it leads. Unreaped until here, so its PID is still its own."""
-    os.kill(run.pid, signal.SIGINT)
+def stop(run):
+    """Ctrl-C for pytest if it still runs, then an end to whatever its tests left in its session."""
+    run.send_signal(signal.SIGINT)   # nothing to signal once it was reaped
     try:
         run.wait(GRACE)
     except subprocess.TimeoutExpired:
+        pass
+    try:
         os.killpg(run.pid, signal.SIGKILL)
-        run.wait()
+    except OSError:                  # nobody left in it
+        pass
+    run.wait()
 
 
 def main():
@@ -51,6 +59,11 @@ def main():
     a = ap.parse_args()
     if a.runs < 1 or a.burners < 0 or a.limit < 1:
         ap.error("--runs and --limit start at 1, --burners at 0")
+    python = os.path.join(VENV, "python3")
+    if not os.path.exists(python):
+        python = sys.executable
+    if subprocess.call([python, "-c", "import pytest"], stderr=subprocess.DEVNULL):
+        ap.error(f"{python} has no pytest: CLAUDE.md's Tests section makes the venv that does")
 
     try:
         # Held until this process ends, however it ends.
@@ -62,44 +75,42 @@ def main():
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, lambda n, _frame: caught.append(n))
     env = {**os.environ, "PATH": VENV + os.pathsep + os.environ.get("PATH", "")}
-    python = os.path.join(VENV, "python3")
-    if not os.path.exists(python):
-        python = sys.executable
     out = tempfile.mkdtemp(prefix="mystical-loadtest-")
-    end = time.monotonic() + a.limit
+    deadline = time.monotonic() + a.limit
+    backstop = str(a.limit + 2 * GRACE)
     burners, done, red, why = [], 0, 0, ""
     try:
         for _ in range(a.burners):
-            burners.append(subprocess.Popen(["perl", "-e", BURN, str(os.getpid()), str(a.limit + 2 * GRACE)]))
+            burners.append(subprocess.Popen(["perl", "-e", BURN, str(os.getpid()), backstop]))
         print("burners:", *[b.pid for b in burners], flush=True)
         while done < a.runs and not why:
             log = os.path.join(out, f"run-{done + 1}.log")
             began = time.monotonic()
             with open(log, "wb") as f:
-                run = subprocess.Popen([python, "-m", "pytest", "-q", "-p", "no:cacheprovider", *a.ids], cwd=ROOT,
-                                       env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
+                run = subprocess.Popen(["perl", "-e", RUN, backstop, python, "-m", "pytest", "-q", "-p",
+                                        "no:cacheprovider", *a.ids], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                       stdout=f, stderr=f, start_new_session=True)
             while run.poll() is None and not why:
                 if caught:
                     why = signal.Signals(caught[0]).name
-                elif time.monotonic() > end:
+                elif time.monotonic() > deadline:
                     why = f"{a.limit} s limit"
                 else:
                     time.sleep(0.05)
-            if why:
-                stop_run(run)
-            elif run.returncode in (2, 3, 4, 5):   # pytest's own: interrupted, internal error, usage, nothing collected
+            stop(run)
+            if not why and run.returncode in (2, 3, 4, 5):   # pytest's own: interrupted, internal, usage, no tests
                 why = f"pytest could not run them (exit {run.returncode})"
-                with open(log, errors="replace") as f:
-                    print("".join(f.readlines()[-15:]), end="")
+            if why:
+                why += f": {log}"
+                continue
+            done += 1
+            took = f"{time.monotonic() - began:.1f} s"
+            if run.returncode:
+                red += 1
+                print(f"run {done}/{a.runs}: red in {took}: {log}", flush=True)
             else:
-                done += 1
-                took = f"{time.monotonic() - began:.1f} s"
-                if run.returncode:
-                    red += 1
-                    print(f"run {done}/{a.runs}: red in {took}: {log}", flush=True)
-                    continue
                 print(f"run {done}/{a.runs}: green in {took}", flush=True)
-            os.unlink(log)
+                os.unlink(log)
     finally:
         for b in burners:
             b.kill()

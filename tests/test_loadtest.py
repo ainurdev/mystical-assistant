@@ -34,6 +34,11 @@ def _gone(pid):
     return False
 
 
+def _kept(out):
+    with open(re.search(r"^stopped after .*: (/\S+)$", out, re.M)[1]) as f:
+        return f.read()
+
+
 def _burner(out):
     return re.search(r"^burners: (\d+)$", out, re.M)[1]
 
@@ -69,14 +74,16 @@ def test_an_id_pytest_cannot_run_stops_at_once_and_is_not_a_red_run(tmp_path):
     p = _start(tmp_path, "x = 1\n", "-n", "3")
     out, _ = p.communicate(timeout=180)
     assert p.returncode == 2, out
-    assert "no tests ran" in out and "run 2/3" not in out
+    assert "run 2/3" not in out
+    assert "no tests ran" in _kept(out)
 
 
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGKILL])
 def test_stopped_midway_it_leaves_nothing_running(tmp_path, sig):
-    p = _start(tmp_path, "import os, pathlib, time\n"
+    p = _start(tmp_path, "import os, pathlib, subprocess, time\n"
                          "def test_long():\n"
-                         "    pathlib.Path(__file__).with_name('pid').write_text(f'{os.getpid()}.')\n"
+                         "    helper = subprocess.Popen(['sleep', '20'])\n"
+                         "    pathlib.Path(__file__).with_name('pid').write_text(f'{os.getpid()} {helper.pid}.')\n"
                          f"    time.sleep({5 if sig == signal.SIGKILL else 60})\n", "-n", "2")
     pid = tmp_path / "pid"
     deadline = time.time() + 90
@@ -86,10 +93,13 @@ def test_stopped_midway_it_leaves_nothing_running(tmp_path, sig):
     p.send_signal(sig)
     out, _ = p.communicate(timeout=180)
     assert _gone(_burner(out))
-    assert _gone(pid.read_text().rstrip("."))   # after kill -9 its run ends by itself, and no other starts
+    run, helper = pid.read_text().rstrip(".").split()
+    assert _gone(run)   # after kill -9 its run ends by itself, and no other starts
     if sig != signal.SIGKILL:
         assert p.returncode == 128 + sig
         assert "0/0 red" in out and "stopped after 0 of 2 runs" in out
+        with pytest.raises(ProcessLookupError):   # what the test left behind went with it
+            os.kill(int(helper), 0)
 
 
 def test_the_time_limit_ends_a_hung_run_and_says_what_finished(tmp_path):
@@ -98,3 +108,19 @@ def test_the_time_limit_ends_a_hung_run_and_says_what_finished(tmp_path):
     assert p.returncode == 2, out
     assert "0/0 red" in out and "stopped after 0 of 2 runs: 3 s limit" in out
     assert _gone(_burner(out))
+    assert "KeyboardInterrupt" in _kept(out)   # pytest's own word on where it was
+
+
+def test_a_hung_run_ends_at_the_limit_even_when_the_script_was_killed(tmp_path):
+    p = _start(tmp_path, "import os, pathlib, time\n"
+                         "def test_hangs():\n"
+                         "    pathlib.Path(__file__).with_name('pid').write_text(f'{os.getpid()}.')\n"
+                         "    time.sleep(600)\n", "--limit", "10")
+    pid = tmp_path / "pid"
+    deadline = time.time() + 90
+    while not (pid.exists() and pid.read_text().endswith(".")):
+        assert time.time() < deadline, "the first run never started"
+        time.sleep(0.02)
+    p.kill()
+    p.communicate(timeout=180)
+    assert _gone(pid.read_text().rstrip("."))
