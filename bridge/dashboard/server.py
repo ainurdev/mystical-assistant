@@ -219,6 +219,32 @@ def _mark_locks(via: str, sid: str, body: dict) -> None:
     butler_locks_node.mark(sid, via, mine and body.get("butler_locks") is True, body.get("butler_tests") is not False)
 
 
+def _take_over(via: str, sid: str, body: dict) -> "tuple[dict, int]":
+    """What a hub sends with its chat's turn, written to its session here right before that starts:
+    (why not, its code), or ({}, 200)."""
+    if pid := (body.get("profile_id") or "").strip():
+        # The hub's pick of this machine's profiles for its chat (node_run.
+        # set_node_profile): bind its session here to it before the turn, so the
+        # turn runs on that login. A run's profile_id otherwise only binds a new one.
+        if (rs := store.get_session(sid)) and rs.get("profile_id") != pid:
+            out, code = profiles.bind(rs, pid)
+            if code != 200:
+                return out, code
+    if body.get("git_level") in gitlevel.LEVELS:
+        # The hub's git level for its chat (node_run.git_level): this machine's hooks
+        # gate the turn, reading this machine's file, so it becomes the session's
+        # chat-scope level here, which wins over this project's and machine's.
+        try:
+            if gitlevel.load()["chats"].get(sid) != body["git_level"]:
+                gitlevel.put("chat", sid, body["git_level"])
+                from bridge import butler
+                butler.sync_levels(sid)                  # and a Butler's tasks with it
+        except ValueError:
+            pass
+    _mark_locks(via, sid, body)
+    return {}, 200
+
+
 def _via_owns_upload(via: str, p: str) -> bool:
     """Through the node port, an upload only of a turn in a session that device made
     here (UPLOAD_DIR/<job id>/...): what node_run fetches for the chat it follows,
@@ -3345,29 +3371,6 @@ class Handler(BaseHTTPRequestHandler):
             # A helper whose folder here is gone (its worktree removed): a turn would fall back
             # to the project's own checkout (runner._finalize_run_context).
             return self._json({"error": f"its folder {there} is gone there"}, 410)
-        if via and target is None and (rsid := (body.get("session_id") or "").strip()) \
-                and (pid := (body.get("profile_id") or "").strip()):
-            # The hub's pick of this machine's profiles for its chat (node_run.
-            # set_node_profile): bind its session here to it before the turn, so the
-            # turn runs on that login. A run's profile_id otherwise only binds a new one.
-            if (rs := store.get_session(rsid)) and rs.get("profile_id") != pid:
-                out, code = profiles.bind(rs, pid)
-                if code != 200:
-                    return self._json(out, code)
-        if via and target is None and (rsid := (body.get("session_id") or "").strip()) \
-                and body.get("git_level") in gitlevel.LEVELS:
-            # The hub's git level for its chat (node_run.git_level): this machine's hooks
-            # gate the turn, reading this machine's file, so it becomes the session's
-            # chat-scope level here, which wins over this project's and machine's.
-            try:
-                if gitlevel.load()["chats"].get(rsid) != body["git_level"]:
-                    gitlevel.put("chat", rsid, body["git_level"])
-                    from bridge import butler
-                    butler.sync_levels(rsid)                  # and a Butler's tasks with it
-            except ValueError:
-                pass
-        if via and target is None and (rsid := (body.get("session_id") or "").strip()):
-            _mark_locks(via, rsid, body)
         prompt = (body.get("prompt") or "").strip()
         images = body.get("images") or []
         if not prompt and not images:
@@ -3380,8 +3383,10 @@ class Handler(BaseHTTPRequestHandler):
         # Checked for the agent this run lands on: the session it would resume,
         # else the profile a fresh one gets (profiles.agent_for).
         proj = browser.rel(project_path or state.project_dir(chat))
-        agent = profiles.agent_for(store.resolve_session(chat, proj, session_id),
-                                   profile_id, proj)
+        row = store.resolve_session(chat, proj, session_id)
+        if via and target is None and row and profile_id not in (None, row.get("profile_id")):
+            row = None       # on the login it brings, bound to it below (_take_over)
+        agent = profiles.agent_for(row, profile_id, proj)
         err, model, permission_mode, effort = profiles.run_values(
             body.get("model"), body.get("permission_mode"), body.get("effort"), agent)
         if err:
@@ -3414,8 +3419,6 @@ class Handler(BaseHTTPRequestHandler):
             self._t0 += time.monotonic() - t
         if held:
             return self._json(held)
-        if via and target is None and (no := _via_run_refusal(chat, via, session_id or "")):
-            return self._json(no.body(), no.code)      # gone or taken back while the guard was asked
         job_id = uuid.uuid4().hex
         try:
             paths = _save_images(job_id, images) if images else []
@@ -3433,6 +3436,14 @@ class Handler(BaseHTTPRequestHandler):
         said_by = (run_target.sender_of(body, prompt, via) if target and via
                    else "mystical:butler-follow" if follow else _said_by(self, body, prompt))
         started = None
+        if via and target is None:
+            # Asked again: it can be gone or taken back since, as the guard above takes up to 25 s. Only
+            # now is anything written for it, so a refused one leaves that chat as it was.
+            no = _via_run_refusal(chat, via, session_id or "")
+            out, code = (no.body(), no.code) if no else _take_over(via, session_id, body)
+            if code != 200:
+                runner._cleanup_uploads(job_id)
+                return self._json(out, code)
         try:
             job = runner.start_streaming_job(chat, prompt, paths, project_path, job_id=job_id,
                                              sent_by=said_by, **_said_at(self, body),

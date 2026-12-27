@@ -1,20 +1,31 @@
 """A paired device's message for a chat it may not have changes nothing, on either route.
 
 An admin device passes `_via_owns` for any chat of this machine, another owner's too, and `run` then
-wrote its login and git level there and ran in the caller's own latest chat (2026-12-27). On
-test_send_target's invented desktops: the requests go through the port's gate and the dashboard's own
-handlers, what would write a preference only notes it, and the agent is an inert child.
+wrote its login and git level there and ran in the caller's own latest chat (2026-12-27).
+
+On invented desktops: the requests go through the port's gate and the dashboard's own handlers, and
+runner.start_streaming_job picks and checks the chat. Then nothing starts. The `desk` fixture stands
+in for Thread.start, so a turn is written down and ended in the test's own thread, before a worker or
+a child could be made; any other thread, child process or connection is refused and fails the test.
+So `desk.ran` is what would have been started, and where. What is past that handoff isn't covered
+here: the last look before the child, and the child.
 Run: python -m pytest tests/test_run_owner.py -q"""
 
+import json
 import os
+import socket
+import subprocess
+import threading
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 
-from bridge import butler, butler_locks_node, config, gitlevel, profiles, queue_manager, run_target, runner, store
-from tests.test_send_target import (CHAT, PHONE, _ask, _sql, away, chat, phone, ran, shown,  # noqa: F401
-                                    uuid_mirror, world)
+from bridge import (butler, butler_locks_node, config, experimental, git, gitlevel, models, node_client, node_run,
+                    node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler, toolsets)
+from tests.test_send_target import CHAT, FAR, HUB, PHONE, _ask, _sql, away, chat, phone, shown, uuid_mirror
 
+pytestmark = pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
 OTHER = CHAT + 7001
 PREFS = {"profile_id": "invented-login", "git_level": "push", "model": "opus", "effort": "low",
          "permission_mode": "plan", "butler_locks": True}
@@ -22,36 +33,116 @@ PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 
 
 @pytest.fixture
-def seen(world, monkeypatch, tmp_path):  # noqa: F811
-    """`w.did`: every write and start that was asked for, in order."""
-    w = world
-    w.did = []
+def desk(monkeypatch, tmp_path):
+    """HUB, which the phone is paired with, and FAR, which HUB is paired with, sharing the test's DB.
+    `ran`: the turns handed over, `prefs`: {chat: {login, git}} as it would be saved, `did`: every write
+    and start asked for, `sent`: HUB's requests to FAR, `waiting`/`last`: what happens during the
+    relevance check, and right before the start."""
+    base = os.path.realpath(tmp_path / "work")
+    w = SimpleNamespace(base=base, ran=[], prefs={}, did=[], sent=[], refused=[], waiting=None, last=None, leaving=None)
+    w.shop, w.tidy, w.far = (f"{base}/{x}" for x in ("shop", ".worktrees/shop/tidy", "far"))
+    for d in (w.shop, w.tidy, w.far):
+        os.makedirs(d)
+    before = set(threading.enumerate())
 
-    def note(owner, name, answer=None, real=None):
-        def f(*a, **k):
-            w.did.append((name, a[0]["id"] if a and isinstance(a[0], dict) else a[1] if name == "put" else a[0]))
-            return real(*a, **k) if real else answer
-        monkeypatch.setattr(owner, name, f)
-    note(profiles, "bind", ({}, 200))
-    note(profiles, "save_pick")
-    note(gitlevel, "put")
-    note(butler, "sync_levels")
-    note(butler, "user_spoke")
-    note(butler_locks_node, "mark")
-    note(queue_manager, "enqueue", "queued")
-    note(store, "create_session", real=store.create_session)
-    note(runner, "_base_cmd", real=runner._base_cmd)  # noqa: SLF001
+    def no(what):
+        def f(self, *a, **k):
+            w.refused.append(f"{what} {getattr(self, 'name', '')} {a[:1]}")
+            raise AssertionError(f"{what} in a test that starts nothing")
+        return f
+
+    def over(job, status="done"):
+        job.status = status
+        store.finish_turn(job.id, status, None, 0)
+        state.release_run(job.store_session_id)
+        job.placed.set()
+        job.exited.set()
+
+    def handed(self):                   # Thread.start: here, now, and never as a thread
+        target, args = self._target, self._args
+        if target is runner._run_streaming:  # noqa: SLF001
+            job, prompt, _images, cwd, model, _effort, mode = args[:7]
+            w.ran.append({"chat": job.store_session_id, "cwd": cwd, "told": prompt, "model": model, "mode": mode})
+            over(job)
+        elif target is node_run._run:  # noqa: SLF001
+            target(*args)               # what HUB asks of FAR, up to the turn there
+        else:
+            no("thread")(self, target)
+    monkeypatch.setattr(threading.Thread, "start", handed)
+    monkeypatch.setattr(subprocess.Popen, "__init__", no("child"))
+    monkeypatch.setattr(socket.socket, "connect", no("connection"))
+    monkeypatch.setattr(os, "system", no("child"))
+    monkeypatch.setattr(git, "_run", lambda cwd, *a, **k: (128, "", "not a git repository"))
+    monkeypatch.setattr(experimental, "enabled", lambda: False)
+    monkeypatch.setattr(runner, "_ensure_journal_thread", lambda: None)
+    monkeypatch.setattr(runner, "_jobs", {})
+    monkeypatch.setattr(titler, "kick", lambda *a, **k: None)
+    monkeypatch.setattr(toolsets, "servers", lambda refresh=False: [])      # else it asks `claude mcp list`
+    monkeypatch.setattr(models, "_refreshing", True)                        # else it fetches the list
+    monkeypatch.setattr(node_run, "_follow", lambda job, cursor=0: setattr(job, "status", "done"))
+    monkeypatch.setattr(node_run, "_finish", lambda job, r: over(job, job.status))
+
+    peer = {"kind": "mine", "level": "admin", "network": "both", "paired": 1.0}
+    w.phone = {"id": PHONE, "name": "Phone", "secret": "s1" * 16, **peer}
+    w.hub = {"id": HUB, "name": "Hub", "secret": "s2" * 16, **peer}
+    trust = {"id": HUB, "name": "Hub", "peers": [w.phone, w.hub], "access": {"port": 8792}, "remotes": [
+        {"id": FAR, "name": "Far", "secret": w.hub["secret"], "fingerprint": "00", "level": "admin", "paired": 1.0}]}
+    monkeypatch.setattr(config, "BASE_PATH", base)
     monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path / "up"))
-    return w
+    monkeypatch.setattr(roots, "_file", lambda: str(tmp_path / "roots.json"))
+    monkeypatch.setattr(node_trust, "read", lambda: json.loads(json.dumps(trust)))
+    monkeypatch.setattr(node_trust, "_load", lambda: json.loads(json.dumps(trust)))
+    monkeypatch.setattr(node_trust, "touch_peer", lambda *a, **k: None)
+
+    def call(node, method, path, body=None, timeout=0, query="", at=None):
+        w.sent.append((method, path.removeprefix("/node/api/"), body))
+        code, out = _ask(w, w.hub, method, path + (f"?{query}" if query else ""), body)
+        return code, json.dumps(out).encode(), "application/json"
+    monkeypatch.setattr(node_client, "call", call)
+
+    def once(name):
+        do = getattr(w, name)
+        setattr(w, name, None)
+        if do:
+            do()
+    monkeypatch.setattr(relevance, "should_check", lambda s, p, force=False: bool(s and w.waiting and not force))
+    monkeypatch.setattr(relevance, "check_relevance", lambda *a, **k: once("waiting") or
+                        {"related": True, "reason": "", "suggested_title": None})
+    start, carry = runner.start_streaming_job, node_run.carry_images
+    monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: once("last") or start(*a, **k))
+    monkeypatch.setattr(node_run, "carry_images", lambda *a: once("leaving") or carry(*a))
+
+    def save(name, what, sid, value=None):
+        w.did.append((name, sid))
+        if what:
+            w.prefs.setdefault(sid, {})[what] = value
+        return {}, 200
+    make = store.create_session
+    monkeypatch.setattr(profiles, "bind", lambda s, pid, scope="whole": save("bind", "login", s["id"], pid))
+    monkeypatch.setattr(profiles, "save_pick", lambda s, field, value: save("pick", value and field, s["id"], value))
+    monkeypatch.setattr(gitlevel, "load", lambda: {"chats": {s: p["git"] for s, p in w.prefs.items() if "git" in p}})
+    monkeypatch.setattr(gitlevel, "put", lambda scope, key, level: save("put", "git", key, level))
+    monkeypatch.setattr(butler, "sync_levels", lambda sid: save("levels", None, sid))
+    monkeypatch.setattr(butler_locks_node, "mark", lambda sid, *a: save("mark", None, sid))
+    monkeypatch.setattr(queue_manager, "enqueue", lambda sid, **k: save("queue", None, sid))
+    monkeypatch.setattr(store, "create_session", lambda *a, **k: save("new chat", None, a[1]) and make(*a, **k))
+    yield w
+    runner._drain_journal()  # noqa: SLF001
+    assert w.refused == [] and set(threading.enumerate()) <= before
 
 
 def _all():
+    runner._drain_journal()  # noqa: SLF001
     with closing(store._connect()) as c:  # noqa: SLF001
         return list(c.iterdump())
 
 
 def _give(sid):
     _sql("UPDATE sessions SET chat_id=? WHERE id=?", OTHER, sid)
+
+
+def _saved():
+    return [f for _d, _s, files in os.walk(config.UPLOAD_DIR) for f in files]
 
 
 DENIED = ["another owner's", "deleted", "never there", "none named", "a copy", "another device's", "a teammate's"]
@@ -78,33 +169,32 @@ def _denied(w, what):
 
 @pytest.mark.parametrize("route", ["run", "send"])
 @pytest.mark.parametrize("what", DENIED)
-def test_a_chat_it_may_not_have_changes_nothing(seen, what, route):
-    w = seen
-    latest = chat(w)                        # the caller's own, which `run` fell back to
+def test_a_chat_it_may_not_have_changes_nothing(desk, what, route):
+    w = desk
+    chat(w)                                 # the caller's own, which `run` fell back to
     sid, target = _denied(w, what)
-    assert store.latest_session(CHAT, "/shop")["id"] in (latest, sid)
     had, w.did[:] = _all(), []
     body = {"session_id": sid, "prompt": "go on", "images": [PIXEL], "force": True}
     body.update({**PREFS, "project": "/shop"} if route == "run" else {"target": target, "effort": "low"})
     code, got = phone(w, "POST", route, body)
-    assert 400 <= code < 500 and set(got) == {"error", "why"}, got
-    assert w.did == [] and _all() == had
-    assert ran(w) == [] and runner._jobs == {} and not os.path.exists(config.UPLOAD_DIR)  # noqa: SLF001
+    assert (w.ran, w.prefs, w.did, _saved(), runner._jobs) == ([], {}, [], [], {})  # noqa: SLF001
+    assert _all() == had and 400 <= code < 500 and got["error"]
 
 
-def test_the_answer_doesnt_tell_another_owners_chat_from_none(seen):
-    w = seen
+def test_the_answer_doesnt_tell_another_owners_chat_from_none(desk):
+    w = desk
     sid, target = _denied(w, "another owner's")
     for method, sub, body in (("POST", "run", {"prompt": "x", **PREFS}), ("POST", "send", {"prompt": "x", "target": target}),
                               ("GET", "send-target", None)):
         a, b = (phone(w, method, sub + ("" if body else f"?session_id={s}"), body and {**body, "session_id": s})
                 for s in (sid, "0" * 32))
         assert a == b and a[0] in (403, 404)
+    assert w.ran == [] and w.prefs == {}
 
 
-def test_passed_on_to_the_machine_it_runs_on_its_owner_counts_there_too(seen):
+def test_passed_on_to_the_machine_it_runs_on_its_owner_counts_there_too(desk):
     """HUB's own chat, its session on FAR given to another owner: FAR refuses HUB's message."""
-    w = seen
+    w = desk
     sid = chat(w)
     there = away(w, sid)
     at = shown(w, sid)["target"]
@@ -115,26 +205,32 @@ def test_passed_on_to_the_machine_it_runs_on_its_owner_counts_there_too(seen):
         "session_id": there, "target": {"v": 1, "stamp": at["there"]}, "prompt": "go on", "relayed": True, **
         {k: PREFS[k] for k in ("profile_id", "git_level", "butler_locks")}})
     assert (code, got["why"]) == (404, "no_chat")
-    assert w.did == [] and _all() == had and ran(w) == []
+    assert (w.ran, w.prefs, w.did) == ([], {}, []) and _all() == had
 
 
 @pytest.mark.parametrize("what", ["another owner's", "deleted"])
-def test_lost_while_the_guard_was_asked_it_starts_nowhere_else(seen, what):
-    w = seen
+@pytest.mark.parametrize("when", ["during the check", "right before the start"])
+def test_lost_after_it_was_let_in_it_starts_nowhere_else(desk, what, when):
+    """During the check nothing was written yet. The start itself asks once more, and by then the login and
+    git level went to the chat it was still allowed in: to no other one."""
+    w = desk
     chat(w)
     sid = chat(w, w.tidy)
-    w.waiting = lambda: _give(sid) if what == "another owner's" else store.delete_session(sid)
-    assert phone(w, "POST", "run", {"session_id": sid, "project": "/shop", "prompt": "go on"})[0] == 403
-    assert ran(w) == [] and [d for d in w.did if d[0] not in ("create_session", "mark")] == []
-    with pytest.raises(run_target.Refused):         # and the start itself asks once more
-        runner.start_streaming_job(CHAT, "go on", [], w.shop, session_id=sid, only_session=True)
-    assert ran(w) == [] and runner._jobs == {}  # noqa: SLF001
+    w.did[:] = []
+    setattr(w, "waiting" if when == "during the check" else "last",
+            lambda: _give(sid) if what == "another owner's" else store.delete_session(sid))
+    code, _got = phone(w, "POST", "run", {"session_id": sid, "project": "/shop", "prompt": "go on", "images": [PIXEL], **PREFS})
+    assert (w.ran, _saved(), runner._jobs) == ([], [], {}) and code == 403  # noqa: SLF001
+    if when == "during the check":
+        assert (w.prefs, w.did) == ({}, [])
+    else:
+        assert w.prefs == {sid: {"login": PREFS["profile_id"], "git": "push"}}
 
 
 @pytest.mark.parametrize("level", ["admin", "run"])
-def test_its_own_chat_runs_with_the_picks_it_brought(seen, level):
+def test_its_own_chat_runs_with_the_picks_it_brought(desk, level):
     """The login and git level go to that very chat, before its turn; a new one is made by asking for it."""
-    w = seen
+    w = desk
     w.phone["level"] = level
     if level == "admin":
         sid = chat(w, w.tidy)
@@ -146,6 +242,19 @@ def test_its_own_chat_runs_with_the_picks_it_brought(seen, level):
     w.did[:] = []
     code, got = phone(w, "POST", "run", {"session_id": sid, "project": "/shop", "prompt": "go on", "force": True, **PREFS})
     assert (code, got["session_id"]) == (200, sid), got
-    assert len(ran(w)) == 1 and [t["prompt"] for t in store.turns_of(sid)] == ["go on"]
-    assert w.did[:4] == [("bind", sid), ("put", sid), ("sync_levels", sid), ("mark", sid)]
-    assert [d[0] for d in w.did].count("_base_cmd") == 1 and "create_session" not in [d[0] for d in w.did]
+    assert w.ran == [{"chat": sid, "cwd": w.tidy if level == "admin" else w.shop, "told": "go on", "model": "opus", "mode": "plan"}]
+    assert w.did[:4] == [("bind", sid), ("put", sid), ("levels", sid), ("mark", sid)]
+    assert w.prefs == {sid: {"login": "invented-login", "git": "push", "model": "opus", "permission_mode": "plan", "effort": "low"}}
+
+
+@pytest.mark.parametrize("what", ["nothing to say", "the guard holds it"])
+def test_a_message_that_starts_no_turn_keeps_none_of_its_picks(desk, monkeypatch, what):
+    """They go with a turn. The Git switch has a route of its own; a hub sends them with each turn again."""
+    w = desk
+    sid = chat(w)
+    w.did[:] = []
+    if what != "nothing to say":
+        monkeypatch.setattr(relevance, "gate", lambda *a: {"suggest_new": True, "reason": "", "suggested_title": None})
+    code, got = phone(w, "POST", "run", {"session_id": sid, "prompt": "" if what == "nothing to say" else "go on", **PREFS})
+    assert (code, got.get("suggest_new")) == ((400, None) if what == "nothing to say" else (200, True))
+    assert (w.ran, w.prefs, w.did, _saved()) == ([], {}, [], [])

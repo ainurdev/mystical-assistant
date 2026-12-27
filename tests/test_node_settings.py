@@ -123,13 +123,17 @@ def _dash(via=None):
     return h, box
 
 
-def test_the_node_keeps_the_hubs_level_for_the_hubs_session_only():
+def test_the_node_keeps_the_hubs_level_for_the_hubs_session_only(monkeypatch):
     theirs = store.create_session(CHAT, "/org/node-side", origin="node:hubdev")
     mine = store.create_session(CHAT, "/org/node-side", origin="dashboard")
     h, box = _dash("hubdev")
     h._run(CHAT, {"session_id": theirs["id"], "git_level": "push", "prompt": ""})
-    assert box["code"] == 400  # the empty prompt, after the level was kept
-    assert gitlevel.resolve(theirs["id"], "/org/node-side")[0] == "push"
+    assert box["code"] == 400 and gitlevel.load()["chats"].get(theirs["id"]) is None, "nothing runs, nothing is kept"
+    levels = []
+    monkeypatch.setattr(runner, "start_streaming_job",
+                        lambda *a, **k: levels.append(gitlevel.resolve(theirs["id"], "/org/node-side")[0]))
+    h._run(CHAT, {"session_id": theirs["id"], "git_level": "push", "prompt": "hi", "force": True})
+    assert levels == ["push"], "kept before the turn starts"
 
     h._run(CHAT, {"session_id": mine["id"], "git_level": "push", "prompt": ""})
     assert box["code"] == 403 and gitlevel.load()["chats"].get(mine["id"]) is None
