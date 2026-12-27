@@ -1,6 +1,8 @@
 // One headless Google Chrome capture, driven over CDP: bridge-eyes' shot.mjs for the Mac.
 // usage: node macos/eyes/cdp.mjs <url> <out.png|out.jpg> <w> <h> <waitMs> [evalJs] [wait2Ms] [dpr=2] [full=0|1]
 // full=1 grows the viewport to the page's scrollHeight before the capture. CLIP=x,y,w,h (css px) crops.
+// FOR=<css selector> ends the waitMs sleep as soon as a match is visible, FOR2=<css selector> the wait2Ms one after
+// evalJs. waitMs and wait2Ms are then the most they wait: past that it exits 1, naming the selector, with no picture.
 const [url, out, w = 1280, h = 800, waitMs = 3000, evalJs = "", wait2 = 1500, dpr = 2, full = "0"] = process.argv.slice(2);
 const { spawn } = await import("node:child_process");
 const fs = await import("node:fs/promises");
@@ -33,9 +35,27 @@ await send("Page.enable"); await send("Runtime.enable");
 if (process.env.UA) await send("Network.enable").then(() => send("Network.setUserAgentOverride", { userAgent: process.env.UA }));
 if (process.env.PRELOAD) await send("Page.addScriptToEvaluateOnNewDocument", { source: process.env.PRELOAD });
 await send("Emulation.setDeviceMetricsOverride", { width: +w, height: +h, deviceScaleFactor: +dpr, mobile: false });
+const giveUp = async why => { console.error(why); ws.close(); await quit(); process.exit(1); };
+// The sleep, or with a selector a poll that ends it early. Visible: has a size, not hidden, not under opacity 0.
+async function settle(name, ms) {
+  const sel = process.env[name];
+  if (!sel) return sleep(ms);
+  const expression = `[...document.querySelectorAll(${JSON.stringify(sel)})].some(e => { const b = e.getBoundingClientRect();
+    return b.width > 0 && b.height > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }); })`;
+  // A page stuck in a script never answers, so the limit races the question too.
+  let over = false; const limit = sleep(ms).then(() => { over = true; });
+  while (!over) {
+    const r = await Promise.race([send("Runtime.evaluate", { expression, returnByValue: true }), limit]);
+    if (r?.result?.value === true) return;
+    if (/not a valid selector/.test(r?.exceptionDetails?.exception?.description))
+      await giveUp(`${name}=${sel}: not a valid selector`);
+    await Promise.race([sleep(100), limit]);
+  }
+  await giveUp(`${name}=${sel}: not visible after ${ms} ms`);
+}
 await send("Page.navigate", { url });
-await sleep(+waitMs);
-if (evalJs) { const r = await send("Runtime.evaluate", { expression: evalJs, awaitPromise: true, returnByValue: true }); console.log("eval:", JSON.stringify(r?.result?.value ?? r).slice(0, +(process.env.EVAL_MAX || 600))); await sleep(+wait2); }
+await settle("FOR", +waitMs);
+if (evalJs) { const r = await send("Runtime.evaluate", { expression: evalJs, awaitPromise: true, returnByValue: true }); console.log("eval:", JSON.stringify(r?.result?.value ?? r).slice(0, +(process.env.EVAL_MAX || 600))); await settle("FOR2", +wait2); }
 if (full === "1") {
   const r = await send("Runtime.evaluate", { expression: "Math.ceil(document.documentElement.scrollHeight)", returnByValue: true });
   await send("Emulation.setDeviceMetricsOverride", { width: +w, height: r.result.value, deviceScaleFactor: +dpr, mobile: false });
