@@ -54,6 +54,10 @@ export interface Chat {
   asked?: number | null;
   archived: number;
   branch?: string;
+  /** What newer desktops say beside the two (bridge/paired_titles.py at cf0b8565). False: Mystical wrote those words for an agent, so `title` is "untitled", and
+   *  `branch`, which is always exact, isn't to be drawn or searched (titles.ts). Anything else, true too, brings nothing out. */
+  title_visible?: boolean;
+  branch_visible?: boolean;
   missing?: boolean;
   model?: string | null;
   permission_mode?: string | null;

@@ -114,6 +114,26 @@ test("a copy's name is said without the words, and is sent by nobody", () => {
   assert.deepEqual([copies.newName(own, "Studio"), copies.sameName(own)], ["Mine (copy)", "called “Mine (copy)”"]);
 });
 
+test("a title that the desktop withheld is no name to begin a rename with, and a copy's isn't said", () => {
+  const c = { id: ID.moved, title: "untitled", title_visible: false, origin: "dashboard", project: "/shop" }, chat = { nodeId: S, chatId: c.id, title: c.title, ...chats.screenName(c as never), project: "/shop", projectName: "shop", folder: "/x" };
+  assert.deepEqual([chat.name, chats.fieldStart(chat)], [hid(ID.moved), ""]);
+  assert.match(copies.newName({ chat, title: copyTitle(c.title) }, "Studio"), /isn't shown here/);
+});
+
+test("a branch not to be drawn in lists is whole in a board's review, and another one since stops the yes", async () => {
+  const { world } = createBoardsDemo({ latencyMs: 0 }), gate = feedbackGate(world.link), chat = world.desktop(S)["chats"].get(BOARD_CHATS.other)!.chat as object as Record<string, unknown>, slug = "feat/mystical-a-task-of-yours-moved-1-count";
+  Object.assign(chat, { title: "Counting Stock", title_visible: true, branch: slug, branch_visible: false });
+  const book = createBoards({ link: gate.link, gate, guard: { blocked: () => null, tray: () => ({ files: [], busy: null, doubt: null }) }, desktop: (n) => createDesktopClient(gate.link, n), newId: () => "phone-key-1", keep: { getItem: async () => null, setItem: async () => {} } });
+  const desk = book.open(S, BOARD_CHATS.other, BOARDS.shop);
+  await desk.refresh();
+  const r = val(await desk.review([], "Two things"));
+  assert.deepEqual([r.target.title, r.target.branch], ["Counting Stock", slug]);
+  chat.branch = "feat/another";
+  const sent = () => world.traffic.filter((x) => x.method === "POST" && /\/(run|steer|respond)$/.test(x.path)).length, before = sent();
+  assert.equal((await desk.confirm(r)).ok, false);
+  assert.equal(sent(), before);
+});
+
 test("a board's review, critique and outcome call it so too, and the note on this phone holds no name", async () => {
   for (const [raw, name] of [[rawOf(ID.moved), hid(BOARD_CHATS.other)], [rawOf(ID.report), hid(BOARD_CHATS.other)], [rawOf(ID.quoted), rawOf(ID.quoted)]] as const) {
     const { world } = createBoardsDemo({ latencyMs: 0 }), gate = feedbackGate(world.link), d = world.desktop(S), kept: string[] = [];

@@ -489,6 +489,16 @@ test("a mode that a profile decides is known, and a prompt never leaves in anoth
   assert.deepEqual([await again, k.posts("/run")], [true, 1], "seen now, so the next tap sends it");
 });
 
+test("a title that its desktop withheld isn't kept on this phone as the chat's name", async () => {
+  const k = setup(), got = await k.app.desktop(IDS.studio).createChat({ project: "/notes" });
+  assert.ok(got.ok);
+  Object.assign(k.world.desktop(IDS.studio)["chats"].get(got.value.id)!.chat, { title: "untitled", title_visible: false });
+  await opened(k, got.value.id);
+  const kept = [...k.storage.data.values()].join();
+  assert.ok(kept.includes(got.value.id), "it is this phone's own");
+  assert.doesNotMatch(kept, /untitled|name not shown/);
+});
+
 test("the list says what isn't known: a new word for a state, and a message in doubt", async () => {
   const k = setup(), s = await opened(k);
   k.world.lose("request", (r) => r.path.endsWith("/run"));

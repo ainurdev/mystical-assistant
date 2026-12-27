@@ -11,7 +11,7 @@
  * An id means nothing without its desktop, so everything here takes both. Nothing in this
  * folder imports a mock, React or a platform API.
  */
-import { continuedName, heldTitle, madeHere, readOnly, receivedChat, removedThere, plainTitle, titleOf, type Chat, type Chats, type Desktop, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
+import { continuedName, madeHere, readOnly, receivedChat, removedThere, plainTitle, shownBranch, titleOf, type Chat, type Chats, type Desktop, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
 import { hostedEntry } from "../deviceRuns/index.ts";
 import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
 import { editorActivity, type EditorActivity } from "./elsewhere.ts";
@@ -204,11 +204,12 @@ export function createSessions(o: SessionsOptions): Sessions {
     // What run it is, is for full access only.
     const run = kind === "device_run" && rights.level === "admin" ? hostedEntry(nodeId, c) : null, job = kind || !rights.readChats ? null : o.jobOf?.(c);
     // The branch of a chat that goes on with a share can be made from its title (team.continue_plan), and so can a flow's (paths.py _branch_off): it goes where the title goes.
+    const branch = shownBranch(c);
     return {
     ...(!kind && shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
     ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
     ...(!kind && taskOf(c) ? { task: taskOf(c)! } : {}), ...(kind ? {} : butlerFacts(c)),
-    nodeId, id: c.id, ...(job ? { plugin: job.plugin } : {}), title: run?.title ?? job?.title ?? continuedName(c) ?? plainTitle({ ...c, title: titleOf(c) }) ?? "New chat", project: kind ? "" : c.project, ...(c.branch && !closed && !continuedName(c) && !heldTitle(c) ? { branch: c.branch } : {}),
+    nodeId, id: c.id, ...(job ? { plugin: job.plugin } : {}), title: run?.title ?? job?.title ?? continuedName(c) ?? plainTitle({ ...c, title: titleOf(c) }) ?? "New chat", project: kind ? "" : c.project, ...(branch && !closed ? { branch } : {}),
     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
     };

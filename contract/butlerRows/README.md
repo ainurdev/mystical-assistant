@@ -27,6 +27,10 @@ The row has no word on who named the chat, so two things stay:
 
 The desktop's `title_source` alone wouldn't settle it: a copy of a chat (`store.duplicate`) and a share's (`team.py`) file the same words as given by hand. The list needs the title already cut to what a person may read, as `chat_search._Visible.title` does at `425b5740`, and a mark that it was.
 
+A desktop from `cf0b8565` on does that. Beside a title it can say `title_visible`, beside a branch `branch_visible`. False holds back: a title there is "untitled", and goes by its id here, and a branch, which is always sent whole, is left out of labels and search (`shownBranch`), also under a title that may be read, since a flow's branch outlives a rename. Any other value, true too, leaves it to the words. Neither has to do with a search hit's `visible`, `origin` or `region`. Whatever compares a branch, aims at a folder or is agreed to takes the row's own `branch`.
+
+The marks are on the list's rows and on a brief. A Butler's board and its pins have none, and a branch made of only a few of such words gets none either: there the words alone decide, and a branch under a readable title is drawn.
+
 ## Against the desktop itself
 
 `real.json` is what the node port and the routes at `cc07d702` answered over invented Butlers, at each access level. `mobile/src/data/butlerRows.check.ts` gives it to the phone on two desktops at once, so every id and number is there twice.
