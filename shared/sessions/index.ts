@@ -24,6 +24,7 @@ export * from "./session.ts";
 export type { Draft, KeyValue, OwnChat, Unsure } from "./shelf.ts";
 export type { NoteTone, Row, Step } from "./fold.ts";
 export { blocksOf, spansOf, type Block, type Span } from "./markdown.ts";
+export { NOTHING, type Asked } from "./asked.ts";
 export { asking, type Asking } from "./card.ts";
 export { firstReview, sayElsewhere, type EditorActivity, type Elsewhere } from "./elsewhere.ts";
 export { sayMode, type ModeWords } from "./mode.ts";
@@ -177,7 +178,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     if (had) { had.users++; return had.session; }
     const session = createSession({
       client: app.desktop(nodeId), deviceId, chatId, shelf, clock, newKey, received: theirs.get(key), elsewhere: () => { const x = elsewhere.get(nodeId); return x && clock.now() - x.at < FRESH_MS ? x.by.get(chatId) ?? null : null; }, everyMs: o.everyMs,
-      mayRead: () => o.mayRead?.(nodeId) ?? true,
+      mayRead: () => o.mayRead?.(nodeId) ?? true, isJob: (chat) => !!o.jobOf?.(chat),
       onLink: (state, problem) => o.onLink?.(nodeId, problem && removedThere(problem) ? "removed" : state, problem),
     });
     open.set(key, { session, users: 1 });
@@ -211,7 +212,7 @@ export function createSessions(o: SessionsOptions): Sessions {
   const laneOpen = (nodeId: string, chatId: string): ListedChat["lane"] => {
     const s = open.get(at(nodeId, chatId))?.session.getSnapshot();
     if (!s || s.link !== "online" || s.turn.state === "unclear") return undefined;
-    return s.cards.length ? "ask" : s.turn.state === "live" ? "work" : "idle";
+    return s.cards.length || s.asked ? "ask" : s.turn.state === "live" ? "work" : "idle";
   };
   const drop = (key: string) => { const x = open.get(key); open.delete(key); if (x) tell(); void x?.session.close(); };
 

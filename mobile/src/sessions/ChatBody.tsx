@@ -21,7 +21,7 @@ import { Plain } from "../themeEffects/stage";
 import { Transcript } from "./Transcript";
 
 /** A card that can't be drawn is said to be there, and the next one is drawn anew. */
-const CardDock = guarded("card", Dock, (p) => [p.now.nodeId, p.now.chatId, p.now.cards[0]?.key], (p) => p.desktop);
+const CardDock = guarded("card", Dock, (p) => [p.now.nodeId, p.now.chatId, p.now.cards[0]?.key ?? p.now.asked?.key], (p) => p.desktop);
 
 /** What another part of the app adds to the composer. What isn't given isn't drawn. */
 export interface ChatExtras {
