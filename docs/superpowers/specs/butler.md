@@ -16,7 +16,7 @@ from the new-chat screen (`POST sessions {butler: true}`), from the chat's menu 
 by its own agent's `become_butler` tool when the user wants that. `butler/step-down` turns it back.
 
 A Butler:
-- **doesn't develop or watch.** Edit, Write, MultiEdit and NotebookEdit are switched off for its runs
+- **doesn't develop or watch.** Edit, Write, MultiEdit, NotebookEdit and Claude's session cron (CronCreate, CronDelete, CronList: they die with the turn's process, so a promised check never ran) are switched off for its runs
   (`butler.DENIED`), and its appended prompt carries `butler.NOTE`.
 - **is always reachable.** While its turn runs, your message folds into that turn (`queue_manager`
   `prefer_steer_fn`). A queued message of yours goes ahead of the turns the Butler queues for itself

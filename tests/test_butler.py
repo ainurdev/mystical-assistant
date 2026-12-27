@@ -110,6 +110,10 @@ def test_a_chat_becomes_a_butler_and_gets_the_butler_tools_instead_of_becoming_o
     cmd = runner._base_cmd("hi", CHAT, stream=True, interactive=True, claude_session_id="c" * 8, new_session=True,
                            disabled_tools=["Edit", "Write"], butler=True)
     assert "Edit" in cmd[cmd.index("--disallowedTools") + 1]
+    # Nor can it arm a session timer: a Claude cron lives in the process of one turn, which exits when the
+    # turn does, so the check it promised ("at 16:34 I'll check…") never ran (Ranker, 2026-12-27).
+    assert {"CronCreate", "CronDelete", "CronList"} <= set(butler.DENIED)    # runner adds DENIED to a Butler's run
+    assert "CronCreate" in butler.NOTE and "wait_for" in butler.NOTE and "butler_start" in butler.NOTE
     # A task can't be a Butler, nor a helper.
     butler.add(b.s, [{"title": "Fix the voucher", "brief": "x", "flow": "fix"}])
     (t,) = butler.tasks(b.s["id"])
