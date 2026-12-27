@@ -39,7 +39,7 @@ const no = (status: number, error: string, more: object = {}): Reply => ({ statu
 const ok = (body: unknown): Reply => ({ status: 200, body });
 const over = (s: string) => s === "done" || s === "failed" || s === "cancelled";
 const READS = /^butler(\/(updates|recs|followups|overlap|retro))?$/;
-const WRITES = /^butler\/(task|read|recs\/(start|dismiss|note)|followup\/(save|resolve|defer|reopen)|retro\/(start|stop|item)|pin)$/;
+const WRITES = /^butler\/(task|read|recs\/(start|dismiss|note)|followup\/(save|resolve|defer|reopen)|retro\/(start|stop|item|send|drop)|pin)$/;
 
 export class MockButler {
   readonly seed: ButlerSeed;
@@ -48,6 +48,15 @@ export class MockButler {
   private readonly plain: MockDesktop["handle"];
   /** The Butler's own machine doesn't answer: a Butler that lives on a third one. */
   away = false;
+  /** Takes butler/retro/send and /drop, which name the very Retro. False: a desktop from before them. */
+  exactRetro = true;
+  /** Whether a sent Retro's message reaches the Butler. */
+  tells = true;
+  /** How many pictures it sends with a Retro. Null: a desktop that doesn't say whether they would go. */
+  pictureLimit: number | null = 8;
+  /** What it says of a picture, by its path, when it isn't "ready". */
+  readonly pictureStates: Record<string, string> = {};
+  private readonly sent = new Map<string, { exact: string; body: Record<string, unknown> }>();
   /** Its chat is an ordinary one again. The board of its old tasks can still be read. */
   steppedDown = false;
   /** Its turns run on another machine: "new" before its first one, else the id it has there. */
@@ -157,8 +166,52 @@ export class MockButler {
         const side = (seq: number) => { const t = this.task(seq); return { id: t.id, seq, title: t.title, state: t.state, session: t.session ?? "", node_name: "", branch: t.branch ?? "" }; };
         return ok({ pairs: s.overlap.map((o) => ({ tasks: o.tasks.map(side), count: o.files.length, same_checkout: false, notes: [], files: o.files.map((path) => ({ path })) })), unchecked: [] });
       }
-      default: return ok(s.retro);
+      default: return ok(this.retro());
     }
+  }
+  /** A short name for the Retro as it stands: any item, draft or its state makes it another. */
+  private exact(): string {
+    const { retro: r, items } = this.seed.retro;
+    let h = 7;
+    for (const ch of JSON.stringify([r?.id, r?.state, r?.lede, items.map(({ updated: _, ...i }) => i)])) h = (h * 31 + ch.charCodeAt(0)) % 4294967291;
+    return `e${h}`;
+  }
+  private states(i: RetroItem): string[] { return Array.isArray(i.images) ? i.images.map((p) => this.pictureStates[p] ?? "ready") : []; }
+  private pictures(): { count: number; limit: number; ready: boolean } | null {
+    const limit = this.pictureLimit, all = this.seed.retro.items.flatMap((i) => this.states(i));
+    return limit === null ? null : { count: all.length, limit, ready: all.length <= limit && all.every((x) => x === "ready") };
+  }
+  private retro(): RetroView {
+    const { seed: s } = this, r = s.retro.retro;
+    if (!r || !this.exactRetro) return s.retro;
+    const pictures = this.pictures(), open = r.state === "building" || r.state === "ready", waits = (i: RetroItem) => !!s.tasks.find((t) => t.id === i.ref.task && (this.view(t) as { cards: { request_id: string }[] }).cards.some((c) => c.request_id === i.ref.request_id));
+    return { ...s.retro, retro: { ...r, butler: this.far ?? s.id, ...(open && this.owns() ? { exact: this.exact(), ...(pictures ? { pictures } : {}) } : {}) },
+      items: s.retro.items.map((i) => ({ ...i, ...(open && pictures && i.images?.length ? { pictures: this.states(i) } : {}), ...(i.ref.request_id ? { answerable: this.owns() && !this.far && waits(i), away: false } : {}) })) };
+  }
+  /** retro_replies.post, with the bridge's codes. Another machine's refusal is passed on without its code. */
+  private end(what: string, b: Record<string, unknown>): Reply {
+    const s = this.seed, r = s.retro.retro, refuse = (code: string, error: string, more: object = {}) => no(code === "nothing" ? 400 : 409, error, this.far ? {} : { code, ...more });
+    if (!this.exactRetro) return no(403, "this device's access doesn't include that");
+    if (!this.owns()) return no(404, "not found");
+    if (![b.butler, b.retro, b.exact].every((x) => typeof x === "string" && x)) return no(400, "copy it from the Retro", { code: "invalid" });
+    const had = this.sent.get(String(b.retro));
+    if (had && what === "send") return had.exact === b.exact ? ok({ ...had.body, again: true }) : refuse("submitted", "already submitted, with other answers");
+    if (had) return refuse("submitted", "already submitted");
+    if (!r || r.id !== b.retro || b.butler !== (this.far ?? s.id)) return refuse("changed", "That retro was replaced by a newer one. Read it again.");
+    if (r.state === "dismissed") return what === "drop" ? ok({ ok: true, again: true, retro: r.id }) : refuse("dismissed", "It was dismissed.");
+    if (this.exact() !== b.exact) return refuse("changed", "This retro changed since you read it, so nothing was sent. Read it again.");
+    if (what === "drop") { r.state = "dismissed"; return ok({ ok: true, retro: r.id }); }
+    if (!s.retro.items.some((i) => i.state !== "open" || i.reply.trim())) return refuse("nothing", "Nothing to send yet.");
+    const vague = s.retro.items.filter((i) => i.state === "answered" && !i.picks.length && !i.none && !i.reply.trim()).map((i) => i.id);
+    if (vague.length) return refuse("undecided", "An item is marked answered with no clear answer in it.", { items: vague });
+    const pictures = this.pictures(), had_ = s.retro.items.filter((i) => i.images?.length);
+    if (pictures && pictures.count > pictures.limit) return refuse("picture_limit", "This machine sends at most so many pictures at once.", { items: had_.map((i) => i.id) });
+    if (pictures && !pictures.ready) return refuse("pictures", "A picture is gone or isn't the one that was added.", { items: had_.filter((i) => this.states(i).some((x) => x !== "ready")).map((i) => i.id) });
+    const body = { ok: true, retro: r.id, sent: "", cards: {}, missed: [], told: this.tells, ...(pictures ? { outcome: this.tells ? "sent" : "uncertain",
+      pictures: { saved: pictures.count, sent: this.tells ? pictures.count : null, items: Object.fromEntries(had_.map((i) => [i.id, i.images!.length])) } } : {}) };
+    this.sent.set(r.id, { exact: String(b.exact), body });
+    r.state = "submitted";
+    return ok(body);
   }
   private recs(): object { return { cards: [{ id: "card-1", rows: this.seed.recs }], can_start: true }; }
 
@@ -241,11 +294,12 @@ export class MockButler {
         Object.assign(r, { state: "ready", can_stop: false, note: "Stopped before it was done." });
         return ok(s.retro);
       }
+      case "butler/retro/send": case "butler/retro/drop": return this.end(sub.slice(13), b);
       default: { // retro/item
         const r = s.retro.retro, it = s.retro.items.find((x) => x.id === b.item);
         if (!r || !it) return no(400, "No such item.");
         if (r.state !== "ready" && r.state !== "building") return no(400, `Retro #${r.seq} is ${r.state}.`);
-        const set: Partial<RetroItem> = "later_until" in b ? { state: "later" } : { state: String(b.state), picks: (b.picks as number[]) ?? [], none: b.none === true, reply: String(b.reply ?? "") };
+        const set: Partial<RetroItem> = "later_until" in b ? { state: "later", later_until: String(b.later_until) } : { state: String(b.state), later_until: null, picks: (b.picks as number[]) ?? [], none: b.none === true, reply: String(b.reply ?? "") };
         Object.assign(it, set, { updated: now });
         s.retro.handled = s.retro.items.filter((i) => i.state !== "open").length;
         return ok(it);

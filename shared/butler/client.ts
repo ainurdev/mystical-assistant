@@ -8,21 +8,24 @@
  *    run/<turn>/respond, which names both.
  *  - butler/tell turns into the answer of whatever question the task asks by then.
  *  - butler/clear hides whatever has finished by then, and names no task.
- *  - butler/retro/submit and dismiss act on the Retro that is open by then. A submit also
- *    answers cards by task and request alone.
+ *  - butler/retro/submit and dismiss act on the Retro that is open by then. butler/retro/send and
+ *    /drop name the very one, and are the only way here (retro.ts).
  *  - butler/locks overwrites a limit and takes no version. butler/add has no key.
  *
  * shortcut: `refusal` repeats the unexported one in shared/node/client.ts. Export that and
  * drop this when shared/node is next touched.
  */
 import { problemOf, type ErrorBody, type Method, type NodeLink, type Problem } from "../node/index.ts";
+import { RETRO_NO, type RetroName, type RetroNo, type RetroReceipt } from "./retro.ts";
 import { asBoard, isObject, isStub, type Board, type FollowUps, type Overlap, type Pin, type Recs, type RetroDraft, type RetroItem, type RetroScope, type RetroView, type UpdateMode, type Updates } from "./wire.ts";
 
 export type ButlerProblem =
   | Problem
   /** Trying again won't help by itself. butler_offline: the Butler lives on a third machine, which doesn't answer.
    *  not_started: it has nothing there before its first message. */
-  | { kind: "unavailable"; why: "desktop" | "experimental_off" | "not_butler" | "butler_offline" | "not_started"; message: string };
+  | { kind: "unavailable"; why: "desktop" | "experimental_off" | "not_butler" | "butler_offline" | "not_started"; message: string }
+  /** A Retro that wasn't sent or dropped as asked. `items`: the ones it is about. */
+  | { kind: "retro"; code: RetroNo; items: string[]; message: string };
 export type ButlerResult<T> = { ok: true; value: T } | { ok: false; problem: ButlerProblem };
 
 /** What the phone leaves to the desktop, in words for the person. */
@@ -30,7 +33,6 @@ export const UNSUPPORTED = {
   tell: "To message a task, open its chat. Sent from the board, your words could answer a question you haven't seen.",
   clear: "Clear finished tasks on the desktop. From here it could also hide one that has just finished.",
   submitRetro: "Your answers are kept on the desktop as a draft, and nothing is sent. Send or drop the Retro there.",
-  retroCard: "This stands for a request that is waiting now. Answer it under Tasks.",
   limits: "Ask the Butler to change a limit, in its chat.",
   answerTask: "This request can't be answered from here. Answer it on the desktop.",
   designs: "Open designs on the desktop.",
@@ -71,6 +73,9 @@ export interface ButlerClient {
   startRetro(butler: string, scope: RetroScope): Promise<ButlerResult<RetroView>>;
   stopRetro(butler: string, retro: string): Promise<ButlerResult<RetroView>>;
   draftRetro(butler: string, item: string, draft: RetroDraft): Promise<ButlerResult<RetroItem>>;
+  /** Once, and only that very Retro. `still`: asked right before it leaves. */
+  sendRetro(butler: string, name: RetroName, still?: () => boolean): Promise<ButlerResult<RetroReceipt>>;
+  dropRetro(butler: string, name: RetroName, still?: () => boolean): Promise<ButlerResult<{ again: boolean }>>;
   setPinned(butler: string, on: boolean): Promise<ButlerResult<unknown>>;
 }
 
@@ -93,8 +98,23 @@ function refusal(status: number, body: unknown, write: boolean, denied404: boole
   return status === 503 && b.offline === true ? off("butler_offline") : { kind: "desktop", message };
 }
 
+/** What butler/retro/send and /drop say when they refuse. Another machine's refusal comes without its reason, and of a 409 that could be any of them. */
+function retroNo(status: number, body: unknown): ButlerProblem | null {
+  const b = (isObject(body) ? body : {}) as { error?: unknown; code?: unknown; items?: unknown; old_node?: unknown }, message = typeof b.error === "string" ? b.error : `HTTP ${status}`;
+  const code = RETRO_NO.find((c) => c === b.code);
+  if (code && status >= 400 && status < 500) return { kind: "retro", code, items: Array.isArray(b.items) ? b.items.filter((i): i is string => typeof i === "string") : [], message };
+  return status === 409 && b.old_node !== true && !/experimental/i.test(message) ? { kind: "retro", code: "unknown", items: [], message } : null;
+}
+
+const whole = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
+/** What a receipt says of the pictures, or null when that can't be read. */
+function sentPictures(p: unknown): RetroReceipt["pictures"] {
+  return isObject(p) && whole(p.saved) && (p.sent === null || whole(p.sent)) && isObject(p.items) && Object.values(p.items).every(whole)
+    ? { saved: p.saved, sent: p.sent, items: p.items as Record<string, number> } : null;
+}
+
 export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient {
-  async function ask<T>(method: Method, sub: string, read: (b: Record<string, unknown>) => T | null, body?: unknown, denied404 = false): Promise<ButlerResult<T>> {
+  async function ask<T>(method: Method, sub: string, read: (b: Record<string, unknown>) => T | null, body?: unknown, denied404 = false, no?: typeof retroNo): Promise<ButlerResult<T>> {
     const write = method === "POST";
     let got;
     try {
@@ -102,7 +122,7 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     } catch (e) {
       return { ok: false, problem: problemOf(e, write) };
     }
-    if (got.status !== 200) return { ok: false, problem: refusal(got.status, got.body, write, denied404) };
+    if (got.status !== 200) return { ok: false, problem: no?.(got.status, got.body) ?? refusal(got.status, got.body, write, denied404) };
     if (isObject(got.body) && got.body.butler === null) return { ok: false, problem: { kind: "unavailable", why: "not_butler", message: "This chat isn't a Butler." } };
     const value = isObject(got.body) ? read(got.body) : null;
     // Asked for a part of a Butler that hasn't begun, the desktop answers with its empty board.
@@ -118,6 +138,12 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     ([butler, ...ids].every(isId) ? ask("POST", `butler/${sub}`, read, { session_id: butler, ...body }) : bad("not an id"));
   const get = async <T>(butler: string, sub: string, read: (b: Record<string, unknown>) => T | null, more = "", denied404 = false): Promise<ButlerResult<T>> =>
     (isId(butler) ? ask("GET", got(butler, sub, more), read, undefined, denied404) : bad("not a chat id"));
+
+  const end = async <T>(butler: string, sub: "retro/send" | "retro/drop", n: RetroName, still: (() => boolean) | undefined, read: (b: Record<string, unknown>) => T | null): Promise<ButlerResult<T>> => {
+    if (![butler, n.butler, n.retro, n.exact].every(isId)) return bad("not a Retro this phone can name");
+    if (still?.() === false) return bad("This was left before it could go.");
+    return ask("POST", `butler/${sub}`, (b) => (b.ok === true && b.retro === n.retro ? read(b) : null), { session_id: butler, butler: n.butler, retro: n.retro, exact: n.exact }, true, retroNo);
+  };
 
   return {
     nodeId,
@@ -147,6 +173,8 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     stopRetro: (b, retro) => post<RetroView>(b, "retro/stop", as("items"), { retro }, retro),
     draftRetro: (b, item, d) => post<RetroItem>(b, "retro/item", (r) => (typeof r.id === "string" ? (r as unknown as RetroItem) : null),
       "later" in d ? { item, later_until: d.later } : { item, ...d }, item),
+    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String), outcome: "outcome" in r ? String(r.outcome) : null, ...("pictures" in r ? { pictures: sentPictures(r.pictures) } : {}) } : null)),
+    dropRetro: (b, n, still) => end(b, "retro/drop", n, still, (r) => ({ again: r.again === true })),
     setPinned: (b, on) => post(b, "pin", (r) => r, { on }),
   };
 }

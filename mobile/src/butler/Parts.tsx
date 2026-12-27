@@ -1,8 +1,8 @@
 /* What else a Butler keeps: updates, follow-ups, recommendations, the Retro and its limits. Each
    is read when it is opened, and again when the connection comes back. */
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { dueLine, historyOf, limitLine, morning, newsOf, originOf, placeOf, slotLine, startedWord, unenforcedLine, UNSUPPORTED, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
+import { dropWords, dueLine, historyOf, isOpen, isRequest, limitLine, morning, nameOf, newsOf, originOf, pictureWords, placeOf, requestWord, reviewOf, sendWords, slotLine, startedWord, unenforcedLine, UNSUPPORTED, whyNotSend, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type RetroView, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Choice, dayOf, Field, Hint, modeWord, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
 
@@ -201,7 +201,10 @@ const SCOPES: [RetroScope, string][] = [["since-last", "Since the last one"], ["
 export function RetroPart() {
   const { c } = useLook(), { desk, now, name } = usePanel(), v = now.retro.value, r = v?.retro ?? null, off = now.board?.retro_off, due = now.board?.retro?.due ?? [];
   const [scope, setScope] = useState<RetroScope>("since-last");
-  const live = r?.state === "building" || r?.state === "ready";
+  const live = isOpen(v);
+  /** Items with something typed or picked that isn't kept yet: a send would leave it behind. */
+  const [loose, setLoose] = useState<readonly string[]>([]);
+  const onLoose = useCallback((id: string, on: boolean) => setLoose((all) => (all.includes(id) === on ? all : on ? [...all, id] : all.filter((x) => x !== id))), []);
   if (off) return <Hint icon="monitor">{off}</Hint>;
   return (
     <Part of="retro">
@@ -221,8 +224,8 @@ export function RetroPart() {
           <Txt size={13.5} color={c.txm}>{due.length === 1 ? "It comes back in your next Retro." : "They come back in your next Retro."}</Txt>
         </Box>
       )}
-      {v?.items.map((i) => <RetroBox key={`${i.id}/${i.updated}`} i={i} live={live} />)}
-      {live && <Hint icon="monitor">{UNSUPPORTED.submitRetro}</Hint>}
+      {v?.items.map((i) => <RetroBox key={`${i.id}/${i.updated}`} i={i} live={live} onLoose={onLoose} />)}
+      {live && (v && now.access.act && nameOf(v) ? <RetroEnd v={v} loose={loose.length} /> : <Hint icon="monitor">{UNSUPPORTED.submitRetro}</Hint>)}
       {!live && now.access.act && (
         <View style={{ gap: 8 }}>
           <Label>Look back on</Label>
@@ -235,19 +238,36 @@ export function RetroPart() {
   );
 }
 
-function RetroBox({ i, live }: { i: RetroItem; live: boolean }) {
+/** The end of the Retro on screen. What sending does is said before the tap that does it, and either question goes when the Retro moves. */
+function RetroEnd({ v, loose }: { v: RetroView; loose: number }) {
+  const { desk, now, name } = usePanel(), key = nameOf(v)?.exact, no = whyNotSend(v);
+  return (
+    <View style={{ gap: 8, paddingTop: 4 }}>
+      {!!no && <Hint icon="monitor">{no}</Hint>}
+      {loose > 0 && <Hint icon="monitor">{`You changed ${loose === 1 ? "an answer" : `${loose} answers`} above without keeping ${loose === 1 ? "it" : "them"}. Keep or undo that first.`}</Hint>}
+      <Buttons>
+        <Sure key={`drop/${key}`} label="Drop this Retro" disabled={loose > 0} ask={dropWords(v)} yes="Drop it" onYes={() => void desk.dropRetro(v)} />
+        {!no && <Sure key={`send/${key}/${reviewOf(v)}`} label="Send to the Butler" primary disabled={loose > 0} ask={sendWords(v, placeOf(now, "", name), now.mode)} yes="Send it" onYes={() => void desk.sendRetro(v)} />}
+      </Buttons>
+    </View>
+  );
+}
+
+function RetroBox({ i, live, onLoose }: { i: RetroItem; live: boolean; onLoose: (id: string, on: boolean) => void }) {
   const { c } = useLook(), { desk, now } = usePanel(), dead = useDead();
   const [picks, setPicks] = useState(i.picks ?? []), [none, setNone] = useState(!!i.none), [reply, setReply] = useState(i.reply ?? "");
-  const card = i.kind === "permission" || !!i.ref?.request_id, can = live && now.access.act && !card, many = i.kind === "multi";
-  const presets = i.presets ?? [], tick = i.kind === "ack" || i.kind === "action";
-  const dirty = JSON.stringify([picks, none, reply]) !== JSON.stringify([i.picks ?? [], !!i.none, i.reply ?? ""]);
+  const card = isRequest(i), can = live && now.access.act && !card, many = i.kind === "multi";
+  const presets = i.presets ?? [], tick = i.kind === "ack" || i.kind === "action", pictures = pictureWords(i, live);
+  const dirty = JSON.stringify([picks, none, reply]) !== JSON.stringify([i.picks ?? [], !!i.none, i.reply ?? ""]), unkept = can && dirty;
+  useEffect(() => { onLoose(i.id, unkept); return () => onLoose(i.id, false); }, [onLoose, i.id, unkept]);
   return (
     <Box hot={live && i.state === "open" && !card}>
       <Txt w="700" color={c.txb} lead={1.35}>{i.title}</Txt>
       {i.state !== "open" && <Txt size={13} color={c.txm}>{({ answered: "Answer kept as a draft", done: "Done", later: i.later_until === "next" ? "Set aside until the next Retro" : Number(i.later_until) ? `Set aside until ${dayOf(Number(i.later_until))}` : "Set aside" } as Record<string, string>)[i.state] ?? i.state}</Txt>}
       {!!i.body && <Prose text={i.body} />}
       {!!i.why && <Txt size={13.5} lead={1.4} color={c.txm}>{i.why}</Txt>}
-      {card && <Hint icon="concierge-bell">{UNSUPPORTED.retroCard}</Hint>}
+      {!!pictures && <Hint icon="monitor">{pictures}</Hint>}
+      {card && <Hint icon="concierge-bell">{requestWord(i, now.elsewhere || !now.access.answer)}</Hint>}
       {!tick && !card && presets.length > 0 && (
         <View accessibilityRole={many ? undefined : "radiogroup"} style={{ gap: 7 }}>
           {presets.map((p, k) => (

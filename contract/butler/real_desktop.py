@@ -247,6 +247,74 @@ def set_aside(butler_id, title, until):
     return iid
 
 
+told, tells = [], [True]
+
+
+def _enqueue(sid, **kw):
+    if not tells[0]:
+        raise OSError("the message to the Butler didn't go out")
+    told.append({"butler": sid, "text": kw["text"], "images": [os.path.relpath(p, config.UPLOAD_DIR) for p in kw["images"]]})
+    return "q"
+
+
+def review(butler_id, items):
+    """A Retro as its reviewer would leave it: what waits on a task now, and these. What it sends is only noted."""
+    from bridge import queue_manager
+    queue_manager.enqueue = _enqueue
+    retro._ping = lambda *a: None
+    retro.start(store.get_session(butler_id), "open")
+    reviewed()
+    rid = retro.latest(butler_id)["id"]
+    with retro._c() as c:
+        for n, i in enumerate(items):
+            retro._insert(c, rid, 100 + n, {"section": "dec", "kind": "choice", **i}, "model")
+        c.commit()
+    return rid
+
+
+def draft(butler_id, item, **kw):
+    """Somebody answers an item on the dashboard."""
+    retro.save(store.get_session(butler_id), {"item": item, **kw})
+
+
+def picture(butler_id, item, remove=None, off=None):
+    """Somebody adds a picture to an item there, or takes one off, or something becomes of its file. Invented bytes, no
+    picture. `off`: gone, changed, or unknown (from before a name had the hash of what was added). Where they are now."""
+    import base64
+    b, had = store.get_session(butler_id), retro._item(item)["images"]
+    if off == "gone":
+        os.remove(had[-1])
+    elif off == "changed":
+        with open(had[-1], "wb") as f:
+            f.write(b"not a pictura")
+    elif off == "unknown":
+        to = os.path.join(os.path.dirname(had[-1]), "1-abcdef.png")
+        os.rename(had[-1], to)
+        with retro._c() as c:
+            c.execute("UPDATE retro_items SET images=? WHERE id=?", (json.dumps([*had[:-1], to]), item))
+            c.commit()
+    elif remove is not None:
+        retro.save(b, {"item": item, "remove_image": remove})
+    else:
+        retro.save(b, {"item": item, "add_image": "data:image/png;base64," + base64.b64encode(b"not a picture").decode()})
+    return [os.path.relpath(p, config.UPLOAD_DIR) for p in retro._item(item)["images"]]
+
+
+def limits(count=8, mb=10):
+    """That machine's settings for pictures."""
+    config.UPLOAD_MAX_COUNT, config.UPLOAD_MAX_MB = count, mb
+
+
+def messages(to=True):
+    """What reached a Butler so far. `to`: whether the next one does."""
+    tells[0] = to
+    return told
+
+
+def decided(butler_id):
+    return [d["text"] for d in retro.decisions(butler_id)]
+
+
 def reviewed():
     """Every run of the Retro's reviewer so far, once none is under way."""
     import time
@@ -331,7 +399,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

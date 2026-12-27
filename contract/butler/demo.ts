@@ -26,7 +26,7 @@ function studio(at: number): ButlerSeed {
     id, kind, owes, state: "open", title, why, until: null, at: at - 1800, raised: at - 1800, result: null, again: false, back: false, in_retro: false,
     task: { seq, title, session, archived: false }, asks: [{ session, turn: hex(0x1003), seq: 3, quote: title, at: at - 1800, task: seq, by: "agent" }], changed: [] });
   const item = (id: string, kind: string, title: string, body: string, labels: string[], ref: RetroItem["ref"] = {}): RetroItem => ({ id, retro: "retro-3", section: "choices", kind, title, body, why: "", ref,
-    presets: labels.map((label, i) => ({ label, description: "", recommended: i === 0 })), state: "open", picks: [], none: false, reply: "", updated: at - 900 });
+    presets: labels.map((label, i) => ({ label, description: "", recommended: i === 0 })), state: "open", picks: [], none: false, reply: "", images: [], updated: at - 900 });
   return {
     id: BUTLER_IDS.butler, name: "Harbor release", title: "Get the harbor release out", project: "/shop", pinned: true,
     tasks: [
