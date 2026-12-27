@@ -1,17 +1,17 @@
 /**
  * What this phone may do with one Butler, from what the desktop said and nothing else.
  *
- * Two questions, and the desktop's board routes ask only the first of a paired device:
- *  - Is it this Mystical user's chat? They check that (multi_api _owned).
- *  - May this device have it? Follow-ups, overlaps and between-turn cards check that
- *    (server.py _via_owns). The board, updates, recommendations, limits and Retro don't, nor do
- *    the writes but followup/* (S14, BUT-F2). Reading the board is shared with paired
- *    devices on purpose there; acting on it is the open question.
- * So the second one is asked here for everything: a Butler is read only where this phone
- * may read the chat, and acted on only where it may drive it. That guards this app's own
- * taps. It is no protection for the desktop, which has to ask by itself.
+ * Two questions:
+ *  - Is it this Mystical user's chat? Every board route of the desktop checks that (multi_api _owned).
+ *  - May this device have it? Its reads mostly don't ask (S14, BUT-F2), on purpose. Its writes do since #180
+ *    (server.py _via_may_act): one of the owner's devices at admin, or the device that made the Butler. Work that
+ *    goes on to another machine, the Butler's own turns or one task's, takes the first. Older desktops let
+ *    any paired device act.
+ * So the second one is asked here for everything, whatever desktop it is. That guards this app's own taps
+ * and is no protection for the desktop. A 404 to a write that got past it is a refusal (desk.ts act).
  */
 import { madeHere, readOnly, type Chat, type Rights } from "../node/index.ts";
+import type { Rec, Task } from "./wire.ts";
 
 export interface ButlerAccess {
   /** Read the board, updates, recommendations, limits and Retro. */
@@ -36,3 +36,10 @@ export function butlerAccess(chat: Pick<Chat, "origin" | "mirror"> | null, devic
   if (why === "received") return { ...NO_ACCESS, openTasks: r.readChats, why }; // a teammate's chat, whatever its row says of a Butler
   return { read: own || r.readChats, private: own || (r.driveDesktopChats && why === null), act: why === null, answer: why === null && r.driveDesktopChats, openTasks: r.readChats, why };
 }
+
+/** The same for a Butler whose turns run on a third machine: the desktop passes work on only for a phone with full access, also when this phone made the Butler. */
+export const actElsewhere = (a: ButlerAccess, r: Rights): ButlerAccess => (a.act && !r.driveDesktopChats ? { ...a, act: false, why: "level" } : a);
+/** Whether this phone may set that task to `to`. One on another machine takes full access, but for ending one that hasn't begun there. */
+export const mayTask = (a: ButlerAccess, t: Pick<Task, "node" | "session">, to: "done" | "cancelled" | "queued"): boolean => a.act && (a.answer || !t.node || (to !== "queued" && !t.session));
+/** Whether it may start that recommendation: a task on another machine takes full access. Dismissing and noting don't. */
+export const mayStart = (a: ButlerAccess, r: Pick<Rec, "node_name">): boolean => a.act && (a.answer || !r.node_name);

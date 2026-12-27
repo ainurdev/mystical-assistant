@@ -1,6 +1,6 @@
 /* The task board and one task. */
 import { Linking, View } from "react-native";
-import { answerThere, cardLine, checksWord, COPY_HERE, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, NO_CHAT_HERE, overlapsOf, placeOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
+import { answerThere, cardLine, checksWord, COPY_HERE, finished, furtherWord, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, mayTask, NO_CHAT_HERE, overlapsOf, placeOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
 import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
 import { TaskDesigns } from "../designBoards";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
@@ -119,7 +119,8 @@ function PlanStep({ s, first }: { s: Step; first: boolean }) {
 
 function Actions({ t }: { t: Task }) {
   const { desk, now, name } = usePanel();
-  const where = placeOf(now, t.node_name, name), again = t.state === "failed" || t.state === "cancelled";
+  const where = placeOf(now, t.node_name, name), again = (t.state === "failed" || t.state === "cancelled"), may = (to: "done" | "cancelled" | "queued") => mayTask(now.access, t, to);
+  if (!may(again ? "queued" : "cancelled")) return finished(t) && !again ? null : <Hint icon="lock">{furtherWord(where, name)}</Hint>;
   return (
     <View style={{ gap: 8 }}>
       <Buttons>

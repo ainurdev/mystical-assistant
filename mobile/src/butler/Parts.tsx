@@ -2,7 +2,7 @@
    is read when it is opened, and again when the connection comes back. */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { dropWords, dueLine, historyOf, isOpen, isRequest, limitLine, morning, nameOf, newsOf, originOf, pictureWords, placeOf, requestWord, reviewOf, sendWords, slotLine, startedWord, unenforcedLine, UNSUPPORTED, whyNotSend, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type RetroView, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
+import { dropWords, dueLine, historyOf, isOpen, isRequest, furtherWord, limitLine, mayStart, morning, nameOf, newsOf, originOf, pictureWords, placeOf, requestWord, reviewOf, sendWords, slotLine, startedWord, unenforcedLine, UNSUPPORTED, whyNotSend, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type RetroView, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Choice, dayOf, Field, Hint, modeWord, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
 
@@ -183,9 +183,10 @@ function RecBox({ r }: { r: Rec }) {
           {dirty && <Buttons><Button label="Save the note" grow disabled={dead} onPress={() => void desk.noteRec(r, note)} /></Buttons>}
           <Buttons>
             <Button label="Dismiss" grow disabled={dead || dirty} onPress={() => void desk.dismissRec(r, true)} />
-            <Sure label={dirty ? "Save the note first" : "Start it"} primary disabled={dirty || now.recs.value?.can_start === false} yes="Start the task"
-              ask={[`Start “${r.title}” as a new task on ${placeOf(now, r.node_name, name)}?`, modeWord(now.mode, placeOf(now, r.node_name, name))].filter(Boolean).join(" ")} onYes={() => void desk.startRecs([r])} />
+            {mayStart(now.access, r) && <Sure label={dirty ? "Save the note first" : "Start it"} primary disabled={dirty || now.recs.value?.can_start === false} yes="Start the task"
+              ask={[`Start “${r.title}” as a new task on ${placeOf(now, r.node_name, name)}?`, modeWord(now.mode, placeOf(now, r.node_name, name))].filter(Boolean).join(" ")} onYes={() => void desk.startRecs([r])} />}
           </Buttons>
+          {!mayStart(now.access, r) && <Hint icon="lock">{furtherWord(r.node_name, name)}</Hint>}
         </>
       )}
       {!open && !!r.note && <Txt size={13.5} color={c.txm}>{`Your note: ${r.note}`}</Txt>}

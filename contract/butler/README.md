@@ -144,7 +144,11 @@ The mock forgets on a reload, so each of these starts from a fresh one.
     open. With the question open, put `2-b.png` there instead, then Send it: nothing is sent. `studio.pictureStates["/invented/2-b.png"]` as
     `"gone"`, `"changed"`, `"unknown"` or `"big"`, or `studio.pictureLimit` below the number of pictures: no Send, the item says why, Keep
     and Drop still work. `studio.pictureLimit = null` (older): no Send with a picture, Send without. `studio.tells = false`: saved, not known to have arrived.
-27. **Layout.** 320 dp and the largest text: the send question whole above its buttons, TalkBack through both taps, Back out of it.
+27. **Beyond the desktop, at run on a Butler this phone made.** A failed task and a recommendation with a machine named: no Run it again and no Start
+    it, a line that says what it takes, Dismiss still there. At admin both are back. With the Butler itself elsewhere: read only.
+28. **Turned down.** With "Cancel the task" open, lower the phone to work and confirm: not done, the board stays and its buttons go. To run: the
+    whole Butler goes. Step down instead and confirm "Pin it": not pinned, read only.
+29. **Layout.** 320 dp and the largest text: the send question whole above its buttons, TalkBack through both taps, Back out of it.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -156,22 +160,31 @@ native text metrics or the app really going to the background.
 
 Two different questions. *Is it this Mystical user's chat?* The desktop checks that on every board
 route (`multi_api._owned`). *May this paired device have it?* The desktop checks that
-(`server._via_owns`) on follow-ups, overlaps, between-turn cards and the calls to a running turn. It
-doesn't on the board, updates, recommendations, limits, Retro, nor on their writes (S14, BUT-F2).
-Reading the board is shared with paired devices on purpose there; whether they may act on it is
-still open. The app asks the second question for everything. That guards its own taps and is no
-protection for the desktop.
+(`server._via_owns`) on follow-ups, overlaps, between-turn cards and the calls to a running turn, and
+since #180 (`_via_may_act`) on every action of the board: one of the owner's devices at admin, or the
+device that made the Butler. It mostly doesn't on reads. That a board can be read is no right to
+anything, so the app asks the second question for everything, whatever desktop it is. That guards its
+own taps and is no protection for the desktop.
 
 | Phone's level | Sees | May do |
 |---|---|---|
 | admin | everything below, and the pinned list | everything below |
 | work | the board, updates, recommendations, Retro, limits, tasks' chats, and Butlers in the chat list. Follow-ups and overlaps only of a Butler it made | nothing, but for a Butler it made the same as the next row |
-| run (a guest always is), a Butler this phone made | that board and all its parts, but not its tasks' chats | done, cancel, run again, recommendations, follow-ups, Retro drafts. Not answer a task's request, nor pin |
+| run (a guest always is), a Butler this phone made | that board and all its parts, but not its tasks' chats | done, cancel, run again, recommendations, follow-ups, Retro drafts. Not answer a task's request, nor pin. Not what goes on to another machine (below) |
 | run or guest, any other Butler | nothing. It isn't asked about | nothing |
 | not paired | nothing | nothing |
 
 A copy of another machine's Butler (`origin: mirror:…`) is read only at every level. One that another device made *on this
 desktop* (`node:…`) is this desktop's own, and goes by the table. Experimental off: nothing is read, and the tab says where to turn it on.
+
+**What goes on to another machine** goes with the desktop's own access there, so it takes admin, also on a Butler this phone made. When the
+Butler's own turns run there, this phone only reads it, and its follow-ups too. When one task's do, or a recommendation is for one, that one
+can't be run, ended or started; ending a task that has no chat yet, and dismissing or noting a recommendation, still can.
+
+**Turned down after all that** (404, 403, or 400 "This chat isn't a Butler"): nothing was done and nothing is sent again. The phone reads anew who
+it is there, what the chat is and the board, and the buttons follow. When it can't, or may not read the chat any more, all of the Butler goes
+from the screen. A pin is said only when the board shows it, since a desktop from before #180 also says yes for a chat that just stopped
+being a Butler. A role change that is turned down is looked up too: for a chat sent to another machine meanwhile, half of it can be done.
 
 **Before anything is fetched or shown**, and again before each write: the desktop is asked who it is
 and what this phone's level is, then for the chat's own row. At `run` there is no row to
@@ -199,13 +212,13 @@ connection to there broke, and the answer may have arrived. So the phone calls i
 | | Route | The desktop lets | The app asks for |
 |---|---|---|---|
 | Pinned list | `GET butlers` | admin | admin |
-| Pin, unpin | `POST butler/pin` | run | admin: it changes the desktop's sidebar |
+| Pin, unpin | `POST butler/pin` | admin, or made here | admin: it changes the desktop's sidebar |
 | Board, updates, recommendations, Retro, limits | `GET butler`, `/updates`, `/recs`, `/retro` | run | work, or made here |
 | Follow-ups, overlaps | `GET butler/followups`, `/overlap` | admin, or made here | the same |
-| Done, cancel, run again | `POST butler/task` | run | admin, or made here |
-| Mark read, start, dismiss, note | `POST butler/read`, `/recs/*` | run | admin, or made here |
+| Done, cancel, run again | `POST butler/task` | admin, or made here | admin, or made here |
+| Mark read, start, dismiss, note | `POST butler/read`, `/recs/*` | admin, or made here | admin, or made here |
 | Save, resolve, defer, reopen | `POST butler/followup/*` | admin, or made here | the same |
-| Start, stop, draft a Retro | `POST butler/retro/start`, `/stop`, `/item` | run | admin, or made here |
+| Start, stop, draft a Retro | `POST butler/retro/start`, `/stop`, `/item` | admin, or made here | admin, or made here |
 | Send, drop a Retro | `POST butler/retro/send`, `/drop` | admin, or made here | the same, and `exact` |
 | Allow, deny, answer | `GET run/<turn>`, `POST run/<turn>/respond` | the turn's own device, or admin | admin |
 
@@ -276,7 +289,7 @@ Open under what is here:
 
 - `butler/task`, `recs/start`, `recs/dismiss`, `followup/*` and `retro/item` take no version. The app
   reads again right before it writes, which leaves a gap of one round trip.
-- Most board routes check the user, not the paired device ("Who may do what"). The app does, the desktop should.
+- Most board reads, and before #180 its actions too, check the user, not the paired device ("Who may do what"). The app does.
 - `shared/node`'s `Chat` doesn't name the row's `butler`, `butler_name` and `butler_of` yet. `pins.ts` reads them itself.
 - At `run` no list is given, so a Butler this phone made is found only by the app's own memory of it.
 - A chat whose permission mode comes from a profile or the desktop's fallback has none in its row. The app then says it can't tell.

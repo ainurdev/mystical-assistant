@@ -24,7 +24,7 @@
  */
 import { explanationOf, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { checkCard, placeOfTurn, sameCard, type Card, type CardRef, type Desktop, type DesktopClient, type Place, type QuestionAnswer, type Ran, type Result } from "../node/index.ts";
-import { butlerAccess, NO_ACCESS, type ButlerAccess } from "./access.ts";
+import { actElsewhere, butlerAccess, mayStart, mayTask, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
 import { storedButler } from "./pins.ts";
 import { answerThere, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
@@ -170,6 +170,9 @@ const CHANGED = "It changed before this left, so nothing was sent. This is how i
 const OTHER_MODE = "The Butler's permission mode changed since you read this, and a new task takes it over. Nothing was sent.";
 /** An answer that failed so may have arrived all the same. A conflict too: for a turn that runs on another machine the desktop says "no such request" also when only its connection to there broke. */
 const unsure = (p: ButlerProblem): boolean => p.kind === "uncertain" || p.kind === "conflict";
+/** Refused for who asks, or for what the chat is now. */
+const turnedDown = (p: ButlerProblem): boolean => p.kind === "not_found" || p.kind === "access" || (p.kind === "unavailable" && p.why === "not_butler");
+const stands = (got: { ok: boolean }): string => (got.ok ? "This is how it stands now." : "How it stands couldn't be read now.");
 const MAY_ARRIVE = "An earlier answer to this left this phone and may still arrive. Nothing is sent again by itself.";
 /** One request that was on screen: whose words these are. `sent`: an answer to it left, and its fate isn't known. */
 interface Kept { task: OpenCard["task"]; ref: CardRef; draft: Draft | null; sent: boolean }
@@ -208,6 +211,9 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
 
   /** A board to read only: of a chat that is no Butler any more, by its board or by its row, or one of another machine that hasn't begun and that no row vouches for. */
   const idle = (b: Board | null): boolean => !!b && (b.butler.former || isButler === false || (b.butler.unstarted && isButler !== true));
+  /** `a`, cut to what that board leaves of it. */
+  const leaves = (a: ButlerAccess, b: Board | null, on: Desktop | null): ButlerAccess => (idle(b) ? { ...a, act: false, answer: false }
+    : on && (elsewhere || (b && b.butler.id !== chatId)) ? actElsewhere(a, on.rights) : a);
   /** Whether the board lists that very request, on the same attempt of its task. */
   const lists = (board: Board, { task, ref }: Pick<OpenCard, "task" | "ref">): boolean => board.tasks.some((t) => t.id === task.id && t.session === task.session
     && t.cards.some((c) => c.job_id === ref.jobId && same(shows(c), shows(ref.card))));
@@ -222,7 +228,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const gone = card?.state === "open" && !lists(board, card);
     // Over, asked anew, or asked by another attempt: its words belong to nothing any more.
     kept = idle(board) ? [] : kept.filter((k) => lists(board, k));
-    set({ board, elsewhere: board.butler.unstarted || board.butler.id !== chatId, readAt: clock.now() / 1000, link: "online", problem: null, ...(idle(board) ? { access: { ...now.access, act: false, answer: false } } : {}),
+    set({ board, elsewhere: board.butler.unstarted || board.butler.id !== chatId, readAt: clock.now() / 1000, link: "online", problem: null, access: leaves(now.access, board, now.desktop),
       ...(gone ? { card: null, notice: { tone: "plain" as const, text: `#${card.task.seq}'s request is no longer open.` } } : {}) });
   }
   /** The name is the board's as last read, and only while it has the task on that very machine. */
@@ -281,7 +287,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   /** What identify() said, taken over: what this phone may no longer see goes from the screen and from memory. */
   function take({ desktop, access: a }: { desktop: Desktop; access: ButlerAccess }): boolean {
     if (!a.read) { set({ desktop }); failed({ kind: "access", message: "this phone may not read that chat" }); return false; }
-    const access = idle(now.board) ? { ...a, act: false, answer: false } : a;
+    const access = leaves(a, now.board, desktop);
     if (!access.answer) kept = [];
     set({ desktop, access,
       ...(access.private ? {} : { followups: part, overlap: part, ...(now.board?.followups ? { board: { ...now.board, followups: null } } : {}) }),
@@ -384,9 +390,20 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       return true;
     }
     const p = got.problem;
-    const told = a.told?.(p) ?? (p.kind === "uncertain" ? `No answer came back. It isn't known whether this arrived: ${a.what}.` : p.kind === "unreachable" ? `Nothing was sent. ${sayTrouble(p, name())}` : `Not done. ${sayTrouble(p, name())}`);
+    const told = a.told?.(p) ?? (p.kind === "uncertain" ? `No answer came back. It isn't known whether this arrived: ${a.what}.` : p.kind === "unreachable" ? `Nothing was sent. ${sayTrouble(p, name())}`
+      : p.kind === "not_found" && !key.startsWith("card:") ? `Not done. ${name()} turned it down: it isn't there, or this phone may not do that.` : `Not done. ${sayTrouble(p, name())}`);
     // Said again if the app leaves while this reads.
     out = () => told;
+    // Turned down, so what this phone may do, or what this chat is, isn't what was read. That is asked anew, and nothing goes again.
+    // A request's answer has its own way of finding out (checkCard).
+    if (turnedDown(p) && !key.startsWith("card:")) {
+      const who_ = await identify(true);
+      if (gone()) return false;
+      // Turned down and not known why: nothing of the Butler's stays up, not even as an older picture.
+      if (!who_.ok) { failed(who_.problem); kept = []; set({ ...nothing(), access: NO_ACCESS }); return stop(told); }
+      if (!take(who_.value) || !(await readBoard()).ok) return gone() ? false : stop(told);
+      if (gone()) return false;
+    }
     const more = p.kind === "unreachable" ? "" : a.after ? await a.after(p) : (await readBoard(), "");
     if (gone()) return false;
     return stop([told, more].filter(Boolean).join(" "));
@@ -420,7 +437,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       await readBoard();
       return done(recsIn(v).filter((r) => seen.some((s) => s.id === r.id)));
     },
-    async after() { await Promise.all([recsNow(), readBoard()]); return "This is how it stands now."; },
+    async after() { const [got] = await Promise.all([recsNow(), readBoard()]); return stands(got); },
   });
   const followAct = (key: string, seen: FollowUp, what: string, send: () => Promise<ButlerResult<unknown>>, said: string) => act(key, {
     what, send,
@@ -429,7 +446,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       return !got.ok ? got.why : got.value.items.some((f) => same(followStamp(f), followStamp(seen))) ? null : CHANGED;
     },
     async done() { await Promise.all([followsNow(), readBoard()]); return said; },
-    async after() { await followsNow(); return "This is how it stands now."; },
+    async after() { return stands(await followsNow()); },
   });
 
   /** The Retro on screen, sent or dropped: once, by its exact name, and only while a new read shows the very same. */
@@ -647,7 +664,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
 
     async setTask(seen, to) {
       if (to === "queued" ? seen.state !== "failed" && seen.state !== "cancelled" : finished(seen)) return false;
-      const how = async (t: Task | null) => (!t ? "It isn't on the board now." : t.state === to ? `The board shows #${seen.seq} as ${t.state} now.` : `The board still shows #${seen.seq} as ${t.state}. The first try may yet arrive.`);
+      const how = (t: Task | null, late = true) => (!t ? "It isn't on the board now." : t.state === to ? `The board shows #${seen.seq} as ${t.state} now.` : `The board still shows #${seen.seq} as ${t.state}.${late ? " The first try may yet arrive." : ""}`);
+      if (!mayTask(now.access, seen, to)) return false;
       const { mode } = now;
       return act<Board>(`task:${seen.id}`, {
         what: `#${seen.seq} ${DID[to]}`,
@@ -657,6 +675,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
           if (!got.task) return `#${seen.seq} isn't on the board now, so nothing was sent.`;
           if (got.task.session !== seen.session) return `#${seen.seq} was started again since, so nothing was sent. This is the new attempt.`;
           if (!same(taskStamp(got.task, to), taskStamp(seen, to))) return CHANGED;
+          if (!mayTask(now.access, got.task, to)) return `Nothing was sent. This phone's access on ${name()} has changed.`;
           return to === "queued" && now.mode !== mode ? OTHER_MODE : null;
         },
         send: () => butler.setTask(chatId, seen.id, to),
@@ -665,9 +684,9 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
           adopt(b);
           const t = b.tasks.find((x) => x.id === seen.id);
           // A task that is queued can have started by the time the board is drawn.
-          return t && (t.state === to || (to === "queued" && !finished(t))) ? (t.cancel && t.cancel.state !== "confirmed" ? `#${seen.seq}: ${t.cancel.line}.` : `#${seen.seq} ${DID[to]}.`) : await how(t ?? null);
+          return t && (t.state === to || (to === "queued" && !finished(t))) ? (t.cancel && t.cancel.state !== "confirmed" ? `#${seen.seq}: ${t.cancel.line}.` : `#${seen.seq} ${DID[to]}.`) : how(t ?? null);
         },
-        async after() { const got = await taskNow(seen.id); return got.ok ? how(got.task) : ""; },
+        async after(p) { const got = await taskNow(seen.id); return got.ok ? how(got.task, unsure(p)) : ""; },
       });
     },
 
@@ -677,14 +696,14 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       async done() { await Promise.all([load("updates"), readBoard()]); return null; },
     }),
     async startRecs(seen) {
-      if (!seen.length || seen.some((r) => r.state !== "open") || now.recs.value?.can_start === false) return false;
+      if (!seen.length || seen.some((r) => r.state !== "open") || now.recs.value?.can_start === false || !seen.every((r) => mayStart(now.access, r))) return false;
       const n = seen.length === 1 ? `“${seen[0]!.title}”` : `${seen.length} tasks`;
       return recAct("recs", seen, `starting ${n}`, () => butler.startRecs(chatId, seen.map((r) => r.id)), (rows) => {
         const filed = rows.flatMap((r) => (r.task ? [`#${r.task.seq}`] : []));
         return filed.length ? `Filed as ${filed.join(", ")}.` : `${name()} answered, but shows no new task yet.`;
       }, now.mode);
     },
-    dismissRec: (seen, on) => recAct("recs", [seen], `${on ? "dismissing" : "putting back"} “${seen.title}”`, () => butler.dismissRec(chatId, seen.id, on), () => (on ? "Dismissed. You can put it back." : "Put back.")),
+    dismissRec: (seen, on) => recAct("recs", [seen], `${on ? "dismissing" : "putting back"} “${seen.title}”`, () => butler.dismissRec(chatId, seen.id, on), (rows) => (rows[0]?.state !== (on ? "dismissed" : "open") ? stands({ ok: true }) : on ? "Dismissed. You can put it back." : "Put back.")),
     async noteRec(seen, note) {
       if (seen.state === "started") return false;
       return recAct("recs", [seen], `your note on “${seen.title}”`, () => butler.noteRec(chatId, seen.id, note, seen.note_rev), () => "Note saved. The agent gets it when the task starts.");
@@ -721,7 +740,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       },
       send: () => butler.startRetro(chatId, scope),
       async done(v) { set({ retro: { loading: false, problem: null, value: v } }); return "The Retro is being made. The Butler's own account does the work."; },
-      async after() { await retroNow(); return "This is how it stands now."; },
+      async after() { return stands(await retroNow()); },
     }),
     stopRetro: (id) => act<RetroView>("retro", {
       what: "stopping the Retro",
@@ -731,7 +750,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       },
       send: () => butler.stopRetro(chatId, id),
       async done(v) { set({ retro: { loading: false, problem: null, value: v } }); return "Stopped. What it found so far is here."; },
-      async after() { await retroNow(); return ""; },
+      async after() { return stands(await retroNow()); },
     }),
     async draftRetro(seen, draft) {
       // An answer kept for a live request could be sent days later, to another one.
@@ -754,17 +773,28 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
           // A draft names no pictures, so the ones on the item must still be there.
           return keptSo(it, draft) && same(it?.images, seen.images) && same(rest(got.value), rest(before)) ? null : "This Retro changed on the desktop while your answer was kept. This is how it stands now: look through it before you send it.";
         },
-        async after() { await retroNow(); return "This is what is kept there now."; },
+        async after() { return (await retroNow()).ok ? "This is what is kept there now." : stands({ ok: false }); },
       });
     },
     sendRetro: (seen) => endRetro(seen, "sent"),
     dropRetro: (seen) => endRetro(seen, "dropped"),
     // The pins are the desktop's sidebar, so they take "admin" there.
-    setPinned: async (on) => now.desktop?.rights.level === "admin" && act("pin", {
-      what: on ? "pinning this Butler" : "unpinning this Butler", still: async () => null, send: () => butler.setPinned(chatId, on),
-      async done() { await readBoard(); return on ? "Pinned, on the desktop too." : "Unpinned, on the desktop too. The Butler goes on."; },
-      async after() { const got = await readBoard(); return got.ok ? `It ${got.value.butler.pinned ? "is" : "isn't"} pinned now.` : ""; },
-    }),
+    async setPinned(on) {
+      if (now.desktop?.rights.level !== "admin") return false;
+      let kept_ = false;
+      const ok = await act("pin", {
+        what: on ? "pinning this Butler" : "unpinning this Butler", still: async () => null, send: () => butler.setPinned(chatId, on),
+        // An older desktop also says yes for a chat that stopped being a Butler meanwhile, and keeps nothing.
+        async done() {
+          const got = await readBoard();
+          kept_ = got.ok && got.value.butler.pinned === on && !idle(got.value);
+          return kept_ ? (on ? "Pinned, on the desktop too." : "Unpinned, on the desktop too. The Butler goes on.") : `${name()} took it, but ${got.ok ? `it shows this chat as ${idle(got.value) ? "no Butler any more" : got.value.butler.pinned ? "pinned" : "not pinned"}` : "how it stands couldn't be read now"}.`;
+        },
+        tone: () => (kept_ ? "plain" : "warn"),
+        async after() { const got = await readBoard(); return got.ok ? `It ${got.value.butler.pinned ? "is" : "isn't"} pinned now.` : ""; },
+      });
+      return ok && kept_;
+    },
   };
   return desk;
 }

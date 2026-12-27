@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
+import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, mayStart, mayTask, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -723,4 +723,160 @@ test("Retro, older: a desktop that names no exact Retro keeps drafts, and is nev
   assert.deepEqual([await s.d.sendRetro(s.seen()), await s.d.dropRetro(s.seen())], [false, false]);
   assert.equal(await s.d.draftRetro(s.item("Which name?"), { state: "answered", picks: [], none: false, reply: "Ada" }), true);
   assert.deepEqual([s.ends(), await s.told(), s.item("Which name?").reply], [[], [], "Ada"]);
+});
+
+/** Runs once, right after the phone's last read before a write and before that write arrives. */
+const between = (p: ReturnType<typeof phone>, last: string, then: () => Promise<unknown>): void => {
+  let armed = true;
+  p.after(async (r) => { if (armed && r.method === "GET" && r.path.startsWith(`/node/api/${last}`)) { armed = false; await then(); } });
+};
+const recsOf = (d: ButlerDesk) => d.getSnapshot().recs.value!.cards.flatMap((c) => c.rows);
+const REC = { title: "Rec A", why: "because", brief: "do it", from_task: "#1" };
+
+test("Board, access: a phone that made the Butler does on it what the desktop lets it, by the task's own id", async () => {
+  for (const level of ["work", "run"]) {
+    const id = await harbor({ origin: `node:${PHONE}` }), p = phone(), d = p.desk(id, true);
+    await at("recommend", { butler_id: id, items: [REC, { ...REC, title: "Rec B" }] });
+    await at("level", { to: level });
+    await d.open();
+    assert.equal(await d.setTask(row(d, 1), "cancelled"), true, said(d));
+    assert.equal(await d.setTask(row(d, 1), "queued"), true, said(d));
+    assert.equal(await d.setTask(row(d, 2), "done"), true, said(d));
+    await d.load("recs");
+    const [a, b] = recsOf(d);
+    assert.equal(await d.noteRec(a!, "gently"), true, said(d));
+    assert.equal(await d.dismissRec(b!, true), true, said(d));
+    assert.equal(await d.dismissRec(recsOf(d).find((r) => r.id === b!.id)!, false), true, said(d));
+    assert.equal(said(d), "Put back.");
+    assert.equal(await d.startRecs([recsOf(d).find((r) => r.id === a!.id)!]), true, said(d));
+    assert.equal(await d.startRetro("open"), true, said(d));
+    await at("reviewed");
+    const n = p.writes().length;
+    assert.equal(await d.setPinned(true), false, "the pins are the desktop's sidebar");
+    assert.equal(p.writes().length, n);
+  }
+  await at("level", { to: "admin" });
+});
+
+test("Board, access: work beyond the desktop takes full access, also on a Butler this phone made", async () => {
+  const id = await harbor({ origin: `node:${PHONE}` }), p = phone(), d = p.desk(id, true), raw = createButlerClient(p.link, HERE);
+  const [far, near] = await at<string[]>("recommend", { butler_id: id, items: [REC, { ...REC, title: "Rec B" }] });
+  await at("further", { butler_id: id, seq: 1, state: "failed", rec: far });
+  await at("further", { butler_id: id, seq: 2, state: "waiting" });
+  await d.open();
+  assert.ok(mayTask(d.getSnapshot().access, row(d, 1), "queued"), "at full access");
+  await at("level", { to: "run" });
+  await d.open();
+  await d.load("recs");
+  const rec = (x: string) => recsOf(d).find((r) => r.id === x)!;
+  assert.deepEqual([mayTask(d.getSnapshot().access, row(d, 1), "queued"), mayStart(d.getSnapshot().access, rec(far!)), mayStart(d.getSnapshot().access, rec(near!))], [false, false, true]);
+  assert.deepEqual([await d.setTask(row(d, 1), "queued"), await d.startRecs([rec(near!), rec(far!)])], [false, false]);
+  assert.deepEqual(p.writes(), []);
+  // The desktop's own word on both, and on what the phone does offer.
+  for (const got of [await raw.setTask(id, row(d, 1).id, "queued"), await raw.startRecs(id, [far!])]) assert.equal(!got.ok && got.problem.kind, "not_found");
+  assert.equal(await d.dismissRec(rec(far!), true), true, said(d));
+  assert.equal(await d.setTask(row(d, 2), "cancelled"), true, said(d));
+
+  // Its own turns run over there: then all of it does.
+  await at("level", { to: "admin" });
+  const away = await harbor({ origin: `node:${PHONE}`, far: true }, []), own = await at<string>("begin", { butler_id: away }), q = phone(), e = q.desk(away, true);
+  await at("add", { butler_id: own, tasks: TASKS });
+  await e.open();
+  assert.equal(e.getSnapshot().access.act, true);
+  for (const level of ["work", "run"]) {
+    await at("level", { to: level });
+    await e.open();
+    assert.deepEqual([e.getSnapshot().board!.tasks.length, e.getSnapshot().access.act, e.getSnapshot().access.why], [2, false, "level"], level);
+    assert.deepEqual([await e.setTask(row(e, 1), "cancelled"), await e.startRetro("open")], [false, false]);
+    const got = await createButlerClient(q.link, HERE).setTask(away, row(e, 1).id, "cancelled");
+    assert.equal(!got.ok && got.problem.kind, "not_found", "the desktop says the same");
+  }
+  await at("level", { to: "admin" });
+});
+
+test("Board, access: turned down after the last look is no success, isn't sent again, and what is left is read anew", async () => {
+  const acts: [string, string, (d: ButlerDesk) => Promise<boolean>][] = [
+    ["cancel", "butler?", (d) => d.setTask(row(d, 1), "cancelled")], ["note", "butler/recs?", (d) => d.noteRec(recsOf(d)[0]!, "gently")], ["dismiss", "butler/recs?", (d) => d.dismissRec(recsOf(d)[0]!, true)],
+    ["start", "butler/recs?", (d) => d.startRecs([recsOf(d)[0]!])], ["Retro", "butler/retro?", (d) => d.startRetro("open")], ["pin", "sessions/", (d) => d.setPinned(true)]];
+  for (const [what, last, go] of acts) for (const how of ["level", "role"] as const) {
+    if (what === "cancel" && how === "role") continue; // a former Butler's task can still be ended
+    const id = await harbor(), p = phone(), d = p.desk(id);
+    await at("recommend", { butler_id: id, items: [REC] });
+    await d.open();
+    await d.load("recs");
+    between(p, last, () => (how === "level" ? at("level", { to: "work" }) : at("step_down", { butler_id: id })));
+    assert.equal(await go(d), false, `${what} ${how}`);
+    assert.match(said(d), how === "level" ? /^Not done\. .* turned it down/ : /^Not done\. This chat isn't a Butler/, `${what} ${how}`);
+    assert.doesNotMatch(said(d), /too old|may yet arrive/);
+    const { access, notice, board } = d.getSnapshot();
+    assert.deepEqual([p.writes().length, access.act, notice!.tone, board!.tasks[0]!.state, board!.tasks.length, board!.butler.pinned], [1, false, "warn", "running", 2, false], `${what} ${how}`);
+    assert.equal(await go(d), false);
+    assert.equal(p.writes().length, 1, "and nothing more leaves");
+  }
+  // Run again takes the role, ending doesn't.
+  const id = await harbor(), p = phone(), d = p.desk(id);
+  await at("set_task", { butler_id: id, seq: 1, state: "cancelled" });
+  await d.open();
+  between(p, "butler?", () => at("step_down", { butler_id: id }));
+  assert.equal(await d.setTask(row(d, 1), "queued"), false);
+  assert.match(said(d), /^Not done\. This chat isn't a Butler.*still shows #1 as cancelled\.$/);
+  assert.deepEqual([p.writes(), d.getSnapshot().access.act], [["butler/task"], false]);
+});
+
+test("Board, access: a pin is said only when it shows, and losing the pairing leaves nothing", async () => {
+  const id = await harbor(), p = phone(), d = p.desk(id);
+  await d.open();
+  p.after(async (r) => { if (r.path.endsWith("butler/pin")) await at("step_down", { butler_id: id }); });
+  assert.equal(await d.setPinned(true), false, "taken, and gone with the role");
+  assert.match(said(d), /took it, but it shows this chat as no Butler any more/);
+  const lost = await harbor(), q = phone(), e = q.desk(lost);
+  await e.open();
+  between(q, "butler?", () => at("level", { to: null }));
+  assert.equal(await e.setTask(row(e, 1), "cancelled"), false);
+  assert.deepEqual([e.getSnapshot().board, e.getSnapshot().access.act, q.writes().length], [null, false, 1]);
+  await at("level", { to: "admin" });
+
+  // At "run" another's board can still be fetched there. That is no right to it here, and nor is not knowing.
+  for (const how of ["run", "unknown"]) {
+    const id_ = await harbor(), r = phone(), f = r.desk(id_);
+    await at("recommend", { butler_id: id_, items: [REC] });
+    await at("review", { butler_id: id_, items: LOOK });
+    await f.open();
+    for (const part of ["updates", "recs", "followups", "retro"] as const) { await f.load(part); assert.ok(f.getSnapshot()[part].value, part); }
+    let off = false;
+    r.after(async (q_) => {
+      if (!off && q_.method === "GET" && q_.path.includes("butler/recs?")) { off = true; await at("level", { to: how === "run" ? "run" : "work" }); }
+      else if (off && how === "unknown" && q_.method === "GET" && !q_.path.includes("butler")) return { status: 503, body: { error: "busy" } };
+    });
+    assert.equal(await f.dismissRec(recsOf(f)[0]!, true), false, how);
+    const now = f.getSnapshot();
+    assert.deepEqual([now.board, now.card, now.access.read, now.access.act, ...(["updates", "recs", "followups", "overlap", "retro"] as const).map((x) => now[x].value)], [null, null, false, false, undefined, undefined, undefined, undefined, undefined], how);
+    assert.match(said(f), /^Not done/);
+    const n = r.writes().length;
+    assert.deepEqual([await f.setTask({ id: "x" } as Task, "cancelled"), r.writes().length, n], [false, 1, 1]);
+    await at("level", { to: "admin" });
+  }
+});
+
+test("Board, access: a role change that broke off halfway isn't called undone", async () => {
+  const id = await harbor({ plain: true }, []), p = phone(), s = p.setup();
+  const seen = await s.reviewRole(id, "butler");
+  assert.ok(seen.ok, JSON.stringify(seen));
+  // Its turns go to another machine as the change leaves. The desktop changes its own row, and that machine then says no.
+  between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id }); await at("attic", { refusing: true }); });
+  const got = await s.change(seen.value, { confirmed: true });
+  await at("attic", { refusing: false });
+  assert.equal(await at("is_butler", { butler_id: id }), true, "its row here did change");
+  assert.deepEqual(got, { ok: true, value: { state: "unsure", now: null } });
+  assert.deepEqual(p.writes(), ["butler/elevate"]);
+
+  // The change was made and the answer to it is an error.
+  const two = await harbor({}, []), q = phone(), t = q.setup();
+  let look = await t.reviewRole(two, "chat");
+  // The desktop keeps its list for two seconds.
+  for (let i = 0; i < 100 && !look.ok; i++) { await new Promise((ok) => setTimeout(ok, 100)); look = await t.reviewRole(two, "chat"); }
+  assert.ok(look.ok, JSON.stringify(look));
+  q.after(async (r) => (r.path.endsWith("butler/step-down") ? { status: 400, body: { error: "broke off" } } : undefined));
+  assert.deepEqual(await t.change(look.value, { confirmed: true }), { ok: true, value: { state: "done", heard: false, now: "chat", open: 0 } });
+  assert.deepEqual(q.writes(), ["butler/step-down"]);
 });
