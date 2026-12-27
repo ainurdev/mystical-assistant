@@ -1200,8 +1200,8 @@ def _live(t: dict, s: "dict | None", status: dict, job) -> "tuple[str, str]":
         return "waiting", check_waits.label(w)
     if job is None and _there(t).get("state") == "working":
         return "working", "working…"      # a turn that machine started; followed here in a moment
-    try:
-        tw = timed_waits.pending(sid)
+    try:        # between turns: its Butler's message runs while a wait of its own stays (timed_waits.ended_by)
+        tw = timed_waits.pending(sid) if job is None else None
     except Exception:  # noqa: BLE001
         tw = None
     if tw:
@@ -1210,7 +1210,7 @@ def _live(t: dict, s: "dict | None", status: dict, job) -> "tuple[str, str]":
         return "waiting", f"waiting on {what}"
     if job is None and (lock := butler_locks.waiting_for(sid)):
         return "waiting", f"waiting for the lock {lock}"
-    if sid in (waits.active() or {}) or st.get("state") == "waiting":
+    if (job is None and sid in (waits.active() or {})) or st.get("state") == "waiting":
         return "waiting", st.get("label") or "waiting on another session"
     if st.get("state") in ("working", "background", "checking", "live") or job is not None:
         last = getattr(job, "last_at", None)

@@ -3,8 +3,10 @@
 bridge/waits.py waits on another session, because the bridge hears a turn end. These are
 things it has to go and look at, so one thread looks every POLL_S while any are waiting.
 The wake-up goes on the session's queue, as a wait's does, so PAUSE holds it. A prompt from
-you ends the wait (runner.start_streaming_job drops it), the same rule as waits.py. So does
-cancelling the Butler task that waits (bridge/wakes.py).
+you ends the wait (runner.start_streaming_job drops it), the same rule as waits.py; so does
+anything else that gives it something new to do, a flow's next step or a goal's nudge. Its
+Butler passing something on and a check's verdict don't (ended_by). Cancelling the Butler
+task that waits ends it too (bridge/wakes.py).
 
 Persisted next to the DB, so a restart keeps them. Capped at MAX_S: past that the agent is
 told nothing happened rather than waiting forever. Best-effort: nothing here may raise
@@ -100,6 +102,16 @@ def add(s: dict, a: dict) -> str:
         return wakes.CANCELLED
     _ensure_thread()
     return f"Waiting for {what}. End your turn now with one line. If the user sends a prompt first, the wait ends."
+
+
+def ended_by(sent_by: "str | None") -> bool:
+    """Does a turn from this sender end what its chat waits for, here and in waits.py? Not one from its Butler
+    or a check's verdict. The tool told the agent only your prompt ends its wait, so it ended such a turn still
+    meaning to wait, and nothing woke it: Ranker's message ended task #65's timer for its pipelines, #65 said it
+    would report when they finished, and the task and its Butler both went quiet (2026-12-27)."""
+    from bridge import butler, check_waits
+    by = str(sent_by or "")
+    return by != butler.SENT_BY and not by.startswith(check_waits.SENT_BY)
 
 
 def drop(sid: str, before: "float | None" = None) -> "dict | None":
