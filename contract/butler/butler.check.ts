@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, nameOf, noWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, nameOf, noWords, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { BUTLER_IDS, createButlerDemo, ELSEWHERE, type ButlerDemoOptions } from "./index.ts";
 
@@ -603,6 +603,24 @@ test("Retro: an answer that changed on the desktop while another was kept is sai
   s.world.link.request = async (r) => { const got = await plain(r); if (r.path.endsWith("retro/item")) Object.assign(s.studio.seed.retro.items[1]!, { reply: "Harbor walks", state: "answered" }); return got; };
   assert.equal(await s.desk.draftRetro(s.now().retro.value!.items[0]!, { later: "next" }), true);
   assert.match(said(s.desk), /changed on the desktop while your answer was kept.*look through it/);
+});
+
+test("Retro: pictures are named where they are, and ones that can't be counted send nothing", async () => {
+  const s = await reviewed(), items = s.studio.seed.retro.items, words = () => sendWords(s.seen(), "Studio", "default");
+  assert.doesNotMatch(words(), /picture/);
+  assert.equal(pictureWords(s.seen().items[1]!, true), null);
+  items[1]!.images = ["/invented/1-a.png"];
+  assert.equal(await s.desk.sendRetro(s.seen()), false, "added since it was read");
+  assert.ok(words().includes(`1 picture added on the desktop goes along too: 1 on “${items[1]!.title}” (left open). It can only be seen there`), words());
+  assert.doesNotMatch(pictureWords(items[1]!, false)!, /go(es)? along/, "over: nothing goes any more");
+  for (const images of [undefined, "x", [""], [7]]) {
+    items[1]!.images = images as string[];
+    await s.desk.load("retro");
+    assert.equal(await s.desk.sendRetro(s.seen()), false);
+    assert.match(said(s.desk), /can't tell which pictures/);
+  }
+  assert.deepEqual(s.ends(), []);
+  assert.equal(await s.desk.dropRetro(s.seen()), true, "dropping sends none of them");
 });
 
 test("Retro: every refusal and receipt says no more than is known", async () => {

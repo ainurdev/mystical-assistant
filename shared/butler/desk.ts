@@ -740,7 +740,9 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
           const got = await retroNow();
           if (!got.ok) return `${name()} took it, but this phone couldn't read it again. Look through the Retro before you send it.`;
           const rest = (v: RetroView | null) => v && [v.retro?.id, v.retro?.lede, v.items.filter((i) => i.id !== seen.id).map(itemLook)];
-          return keptSo(got.value.items.find((i) => i.id === seen.id), draft) && same(rest(got.value), rest(before)) ? null : "This Retro changed on the desktop while your answer was kept. This is how it stands now: look through it before you send it.";
+          const it = got.value.items.find((i) => i.id === seen.id);
+          // A draft names no pictures, so the ones on the item must still be there.
+          return keptSo(it, draft) && same(it?.images, seen.images) && same(rest(got.value), rest(before)) ? null : "This Retro changed on the desktop while your answer was kept. This is how it stands now: look through it before you send it.";
         },
         async after() { await retroNow(); return "This is what is kept there now."; },
       });

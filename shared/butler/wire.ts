@@ -151,7 +151,7 @@ export interface RetroItem {
   answerable?: boolean;
   /** Its task runs on yet another machine. */
   away?: boolean;
-  /** Pictures added on the desktop. They go along with a send. */
+  /** Pictures added on the desktop: paths there. Never opened or asked for from here; they go along with a send. */
   images?: string[];
 }
 export interface RetroView {

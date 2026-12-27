@@ -9,6 +9,10 @@
  * A Retro can hold a task's live request. When that item was answered, as the dashboard lets you, sending
  * the Retro answers the request too. This phone answers requests on their own card and nowhere else, so
  * such a Retro is left to the desktop. One that only lists a request answers nothing: it stays open.
+ *
+ * Pictures are added on the desktop and seen only there. A send takes those of every item, also of one set
+ * aside or left open. `exact` covers their paths, and each picture gets a path of its own, so another picture
+ * is another Retro. It covers neither what is in the files nor whether they are still there.
  */
 import type { RetroItem, RetroView } from "./wire.ts";
 
@@ -29,27 +33,43 @@ export function nameOf(v: RetroView | null | undefined): RetroName | null {
 /** Whether an item stands for a task's live request. Any one mark of it is enough. */
 export const isRequest = (i: RetroItem): boolean => i.kind === "permission" || !!i.ref?.request_id || i.answerable !== undefined;
 const handled = (i: RetroItem): boolean => i.state === "answered" || i.state === "done" || i.state === "later";
+/** The pictures on an item, or null when the desktop didn't list them in a way that can be counted. */
+const picturesOf = (i: RetroItem): number | null => (Array.isArray(i.images) && i.images.every(some) ? i.images.length : null);
+/** What a desktop passes on with one message unless it is set otherwise (UPLOAD_MAX_COUNT). It drops the rest and doesn't say so. */
+const PICTURES_MAX = 8;
 const things = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** Why this Retro can't be sent from here, or null. Dropping it answers nothing, so that asks only for its name. */
 export function whyNotSend(v: RetroView): string | null {
   const asks = v.items.filter((i) => isRequest(i) && i.state === "answered").length;
   if (asks) return `Sending this would also answer ${asks === 1 ? "a request a task" : `${asks} requests tasks`} may be waiting on. This phone answers those on their own card only, so send this Retro on the desktop.`;
-  return v.items.some((i) => handled(i) || !!i.reply?.trim()) ? null : "Nothing to send yet. Answer, mark or set aside at least one item.";
+  if (!v.items.some((i) => handled(i) || !!i.reply?.trim())) return "Nothing to send yet. Answer, mark or set aside at least one item.";
+  const pictures = v.items.map(picturesOf), all = pictures.reduce<number>((k, n) => k + (n ?? 0), 0);
+  if (pictures.includes(null)) return "This phone can't tell which pictures would go along, so send this Retro on the desktop.";
+  return all > PICTURES_MAX ? `It has ${all} pictures, and a desktop may pass on only the first ${PICTURES_MAX} without saying so. Remove some there first.` : null;
 }
 /** All of it that was before the person's eyes. The desktop's `exact` says the same: this doesn't take its word alone. */
 export const looksOf = (v: RetroView): string => JSON.stringify([v.retro?.id, v.retro?.lede, v.items.map(itemLook)]);
-export const itemLook = (i: RetroItem): unknown[] => [i.id, i.retro, i.kind, i.title, i.body, i.why, i.presets, i.state, i.picks, i.none, i.reply, i.later_until ?? null, i.images ?? [], i.ref];
+export const itemLook = (i: RetroItem): unknown[] => [i.id, i.retro, i.kind, i.title, i.body, i.why, i.presets, i.state, i.picks, i.none, i.reply, i.later_until ?? null, i.images ?? null, i.ref];
 
+/** What is said on an item that has pictures, or null. `live`: its Retro can still be sent. */
+export function pictureWords(i: RetroItem, live: boolean): string | null {
+  const n = picturesOf(i), one = n === 1;
+  if (n === null) return "This phone can't tell which pictures are on this. Look on the desktop.";
+  return n ? `${things(n, "picture")} added on the desktop. ${one ? "It" : "They"} can only be seen there${live ? `, and ${one ? "goes" : "go"} along if this Retro is sent, whatever you do with this item` : ""}.` : null;
+}
 /** What sending does, before it is done. `mode`: the Butler's own chat's. */
 export function sendWords(v: RetroView, where: string, mode: string | null): string {
   const n = (s: string) => v.items.filter((i) => i.state === s).length, answered = n("answered"), done = n("done"), later = n("later"), left = v.items.length - answered - done - later;
-  const drafts = v.items.filter((i) => !handled(i) && !!i.reply?.trim()).length, pictures = v.items.reduce((k, i) => k + (i.images?.length ?? 0), 0);
+  const drafts = v.items.filter((i) => !handled(i) && !!i.reply?.trim()).length;
+  const shown = v.items.filter((i) => picturesOf(i)), pictures = shown.reduce((k, i) => k + picturesOf(i)!, 0), one = pictures === 1;
+  const on = shown.map((i) => `${picturesOf(i)} on “${i.title}”${i.state === "later" ? " (set aside)" : handled(i) ? "" : " (left open)"}`).join(", ");
   return [
     `Send Retro ${v.retro?.seq ?? ""} to the Butler? ${things(answered, "answer")}, ${done} marked done or seen, ${later} set aside, ${left} left open.`,
     "It goes as one message to the Butler's chat, which then acts on your answers. Your decisions are recorded.",
     drafts ? `What you typed on ${things(drafts, "open item")} goes along too.` : "",
-    pictures ? `So ${pictures === 1 ? "does a picture" : `do ${pictures} pictures`} added on the desktop.` : "",
+    pictures ? `${things(pictures, "picture")} added on the desktop ${one ? "goes" : "go"} along too: ${on}. ${one ? "It" : "They"} can only be seen there, so look there first if you don't know ${one ? "it" : "them"}.` : "",
+    pictures ? "The desktop leaves out a picture whose file is gone, or that is over its own limit for one message, and doesn't say so." : "",
     later || left ? "What you set aside or left open is not decided, and comes up again." : "",
     v.retro?.state === "building" ? "It is still being made, and sending it stops that." : "",
     mode === null ? `This phone can't see the Butler's permission mode, so it may run commands on ${where} without asking.`

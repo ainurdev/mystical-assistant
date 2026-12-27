@@ -253,7 +253,7 @@ told, tells = [], [True]
 def _enqueue(sid, **kw):
     if not tells[0]:
         raise OSError("the message to the Butler didn't go out")
-    told.append({"butler": sid, "text": kw["text"]})
+    told.append({"butler": sid, "text": kw["text"], "images": [os.path.relpath(p, config.UPLOAD_DIR) for p in kw["images"]]})
     return "q"
 
 
@@ -275,6 +275,19 @@ def review(butler_id, items):
 def draft(butler_id, item, **kw):
     """Somebody answers an item on the dashboard."""
     retro.save(store.get_session(butler_id), {"item": item, **kw})
+
+
+def picture(butler_id, item, remove=None, lose=False):
+    """Somebody adds a picture to an item there, or takes one off, or its file goes. Invented bytes, no picture. Where they are now."""
+    import base64
+    b = store.get_session(butler_id)
+    if lose:
+        os.remove(retro._item(item)["images"][-1])
+    elif remove is not None:
+        retro.save(b, {"item": item, "remove_image": remove})
+    else:
+        retro.save(b, {"item": item, "add_image": "data:image/png;base64," + base64.b64encode(b"not a picture").decode()})
+    return [os.path.relpath(p, config.UPLOAD_DIR) for p in retro._item(item)["images"]]
 
 
 def messages(to=True):
@@ -371,7 +384,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, messages, decided)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, messages, decided)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, nameOf, planWord, storedButler, taskChat, waitOf, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
+import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -481,7 +481,7 @@ test("the chat of a task on another machine: nothing under its id here, until th
 });
 
 const LOOK = [{ title: "v1 or v2?", presets: [{ label: "v1", description: "", recommended: false }, { label: "v2", description: "", recommended: false }] }, { kind: "text", section: "q", title: "Which name?" }, { kind: "text", section: "q", title: "Which day?" }];
-type Msg = { butler: string; text: string };
+type Msg = { butler: string; text: string; images: string[] };
 /** An open Retro on the phone's screen, its first own item answered from the phone. `task`: a task's request is in it as well. */
 async function retro({ far = false, task = false } = {}) {
   const id = await harbor(far ? { far: true } : {}, far ? [] : TASKS), own = far ? await at<string>("begin", { butler_id: id }) : id;
@@ -570,6 +570,61 @@ test("Retro, exact: lower access or another role after it was read sends nothing
     await at("level", { to: "admin" });
     await at("switch", { to: true });
   }
+});
+
+test("Retro, pictures: another one, before the tap or as it leaves, isn't what was read, and a draft leaves them be", async () => {
+  const s = await retro(), day = s.item("Which day?").id, put = (more = {}) => at<string[]>("picture", { butler_id: s.id, item: day, ...more });
+  const [first] = await put();
+  await s.d.load("retro");
+  const exact = nameOf(s.seen())!.exact;
+  assert.match(pictureWords(s.item("Which day?"), true)!, /^1 picture added on the desktop. It can only be seen there/);
+  // One off, one on: as many as before.
+  await put({ remove: 0 });
+  const [second] = await put();
+  assert.notEqual(second, first);
+  assert.equal(await s.d.sendRetro(s.seen()), false);
+  assert.match(said(s.d), /^Nothing was sent.*changed/);
+  assert.equal(s.ends().length, 0);
+  assert.notEqual(nameOf(s.seen())!.exact, exact, "the question on screen was about the other name");
+  // After the phone's last look, only the desktop can tell.
+  let armed = true;
+  s.p.after(async (q) => { if (armed && q.method === "GET" && q.path.includes("butler/retro?")) { armed = false; await put({ remove: 0 }); await put(); } });
+  assert.equal(await s.d.sendRetro(s.seen()), false);
+  assert.match(said(s.d), /^Nothing was sent.*changed/);
+  assert.deepEqual([s.ends().length, await s.told()], [1, []]);
+
+  const there = s.item("Which day?").images;
+  for (const draft of [{ state: "answered", picks: [], none: false, reply: "Friday" }, { state: "open", picks: [], none: false, reply: "" }, { later: "next" }] as const) {
+    assert.equal(await s.d.draftRetro(s.item("Which day?"), draft), true);
+    assert.deepEqual([s.d.getSnapshot().notice, s.item("Which day?").images], [null, there]);
+  }
+  // One that is added while a draft is kept is said, and stays.
+  s.p.after(async (q) => { if (!armed && q.path.endsWith("retro/item")) { armed = true; await put(); } });
+  assert.equal(await s.d.draftRetro(s.item("Which day?"), { state: "answered", picks: [], none: false, reply: "Monday" }), true);
+  assert.match(said(s.d), /changed on the desktop while your answer was kept/);
+  assert.deepEqual([s.item("Which day?").images!.length, s.item("Which day?").reply], [2, "Monday"]);
+});
+
+test("Retro, pictures: those set aside or left open go too, as was said; what the desktop would drop unsaid holds it or is said", async () => {
+  const s = await retro(), day = s.item("Which day?").id, name = s.item("Which name?").id, put = (item: string, more = {}) => at<string[]>("picture", { butler_id: s.id, item, ...more });
+  const [aside] = await put(day), open = [...await put(name), (await put(name))[1]];
+  await s.d.load("retro");
+  assert.equal(await s.d.draftRetro(s.item("Which day?"), { later: "next" }), true);
+  assert.match(sendWords(s.seen(), "Studio", "default"), /3 pictures added on the desktop go along too: 2 on “Which name\?” \(left open\), 1 on “Which day\?” \(set aside\). They can only be seen there/);
+  await put(name, { lose: true });
+  assert.match(sendWords(s.seen(), "Studio", "default"), /leaves out a picture whose file is gone/);
+  assert.equal(await s.d.sendRetro(s.seen()), true, said(s.d));
+  // The gap: the name still fits, the lost one is left out, and the receipt doesn't tell.
+  assert.deepEqual((await s.told()).map((m) => [...m.images].sort()), [[open[0], aside].sort()]);
+  assert.equal(said(s.d), "Retro 1 is sent.");
+
+  const many = await retro(), on = (t: string) => many.item(t).id;
+  for (const t of ["v1 or v2?", "Which name?", "Which day?"]) for (let k = 0; k < 3; k++) await at("picture", { butler_id: many.id, item: on(t) });
+  await many.d.load("retro");
+  assert.equal(await many.d.sendRetro(many.seen()), false);
+  assert.match(said(many.d), /^Nothing was sent. It has 9 pictures/);
+  assert.deepEqual([many.ends(), await many.told()], [[], []]);
+  assert.equal(await many.d.dropRetro(many.seen()), true, said(many.d));
 });
 
 test("Retro, older: a desktop that names no exact Retro keeps drafts, and is never sent the older submit", async () => {
