@@ -81,7 +81,9 @@ if (reads === "refused") for (const kind of ["made by this phone", "made at the 
     const mine = await near(), id = await away(kind), p = phone(), d = p.desk(id, kind === "made by this phone");
     await whole(id, "at full access");
     await d.open();
-    for (const part of ["updates", "recs", "followups", "retro"] as const) { await d.load(part); assert.ok(d.getSnapshot()[part].value, part); }
+    // A copy's follow-ups are left alone at every access: the phone shows no private part of one.
+    assert.equal(d.getSnapshot().access.private, kind !== "a copy");
+    for (const part of ["updates", "recs", "followups", "retro"] as const) { await d.load(part); assert.equal(!!d.getSnapshot()[part].value, part !== "followups" || kind !== "a copy", part); }
     const was = d.getSnapshot().board!.tasks[0]!;
     assert.equal(d.getSnapshot().board!.tasks.length, 2);
 
