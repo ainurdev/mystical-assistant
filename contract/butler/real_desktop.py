@@ -194,6 +194,17 @@ def make(origin="dashboard", far=False, title="Harbor release", worktree=False, 
     return s["id"]
 
 
+def copy(machine, origin="dashboard"):
+    """Another machine's chat as this desktop lists it, stored the way node_mirror stores one. `origin`: what it is over there."""
+    import time
+    import uuid
+    sid, now = uuid.uuid4().hex, time.time()
+    store.upsert_mirror(CHAT, sid, "/shop", "Over there", now, now, {
+        "id": machine, "project": {machine: "/shop"}, "remote": {machine: sid},
+        "mirror": {"node": machine, "cursor": 0, "linked": [], "origin": origin}})
+    return sid
+
+
 def send_away(butler_id):
     """Somebody at the desktop picks another machine for its turns."""
     node_run.set_node(store.get_session(butler_id), OTHER, "/shop")
@@ -320,7 +331,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

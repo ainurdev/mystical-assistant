@@ -32,7 +32,7 @@ export const UNSUPPORTED = {
   submitRetro: "Your answers are kept on the desktop as a draft, and nothing is sent. Send or drop the Retro there.",
   retroCard: "This stands for a request that is waiting now. Answer it under Tasks.",
   limits: "Ask the Butler to change a limit, in its chat.",
-  answerTask: "This phone's access doesn't include answering its tasks. Answer on the desktop.",
+  answerTask: "This request can't be answered from here. Answer it on the desktop.",
   designs: "Open designs on the desktop.",
   add: "To hand over new work, write to the Butler in its chat.",
 } as const;

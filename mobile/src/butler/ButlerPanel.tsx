@@ -5,7 +5,8 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { boardLine, dueLine, openRecs, sayTrouble } from "../../../shared/butler/index.ts";
+import type { Chat } from "../../../shared/node/index.ts";
+import { boardLine, dueLine, openRecs, readOnlyWord, sayTrouble, taskChat } from "../../../shared/butler/index.ts";
 import { Button, CoveredCtx, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
 import { Buttons, Hint, Notice, Panel, Row, Sure, TAP, Trouble, usePanel, when, type PanelCtx } from "./bits";
 import { Card } from "./Card";
@@ -21,23 +22,30 @@ export interface ButlerPanelProps {
   machineName?: string;
   /** Opens a task's chat: the sidebar's nav.openChat. */
   onOpenChat: (chat: OpenChat) => void;
+  /** This desktop's list row of a chat, as last read. Only for a Butler that runs on another machine: without it no copy of its tasks' chats is offered. */
+  rowOf?: (chatId: string) => Pick<Chat, "id" | "origin" | "mirror"> | null | undefined;
   /** How the app draws an agent's Markdown. Without it the text is shown as it was written. */
   markdown?: (text: string) => ReactNode;
 }
 type View_ = { k: "home" } | { k: "task"; id: string } | { k: "updates" | "followups" | "recs" | "retro" | "limits" };
 const TITLES = { updates: "Updates", followups: "Follow-ups", recs: "Recommended", retro: "Retro", limits: "Limits and overlaps" } as const;
 
-export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, markdown }: ButlerPanelProps) {
+export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, rowOf, markdown }: ButlerPanelProps) {
   const { c } = useLook(), butlers = useButlers(), at = useButler(nodeId, chatId, 4000);
   const [view, setView] = useState<View_>({ k: "home" });
   const now = at?.now, desk = at?.desk, card = now?.card ?? null, name = now?.desktop?.info.name ?? machineName ?? "the desktop";
   const ctx = useMemo<PanelCtx | null>(() => (!now || !desk ? null : {
     desk, now, name, markdown,
+    chatOf: (id) => taskChat(now, id, rowOf?.(id)),
     openChat: !now.access.openTasks ? null : (t) => {
+      const is = taskChat(now, t.id, rowOf?.(t.id));
+      if (!is) return;
       butlers.opened(nodeId, t.id, { chatId, seq: t.seq });
-      onOpenChat({ machine: nodeId, id: t.id, title: t.title, ...(t.project ? { project: t.project } : {}), ...(t.target ? { target: t.target } : {}) });
+      onOpenChat({ machine: nodeId, id: t.id, title: t.title,
+        // Its folder and the places in it are the other machine's own.
+        ...(is === "own" && t.project ? { project: t.project } : {}), ...(is === "own" && t.target ? { target: t.target } : {}) });
     },
-  }), [now, desk, name, markdown, butlers, nodeId, chatId, onOpenChat]);
+  }), [now, desk, name, markdown, butlers, nodeId, chatId, onOpenChat, rowOf]);
 
   // A card isn't left open behind a closed panel.
   useEffect(() => () => desk?.closeCard(), [desk]);
@@ -103,7 +111,7 @@ function Home({ go }: { go: (v: View_) => void }) {
         <Txt size={18} w="700" color={c.txb}>{b.butler.name || b.butler.title}</Txt>
         <Txt size={13.5} color={c.txm}>{boardLine(b)}</Txt>
       </View>
-      {!now.access.act && <Hint icon="lock">{b.butler.former ? "Read only. This chat isn't a Butler any more. These are its old tasks." : now.access.why === "received" ? "Read only. This is a teammate's chat." : now.access.why === "other_machine" ? "Read only. This Butler belongs to another machine." : `Read only. To act from this phone, raise its access on ${name}, under Settings, Nodes.`}</Hint>}
+      {!now.access.act && <Hint icon="lock">{readOnlyWord(now, name)}</Hint>}
       <TaskList onTask={(id) => go({ k: "task", id })} />
       {/* On another machine and not begun: there is nothing behind these yet, and the board's note says how it starts. */}
       {!b.butler.unstarted && <><Label>Also here</Label>

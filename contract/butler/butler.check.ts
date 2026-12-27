@@ -5,9 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, sayTrouble, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, readOnlyWord, sayTrouble, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
-import { BUTLER_IDS, createButlerDemo, type ButlerDemoOptions } from "./index.ts";
+import { BUTLER_IDS, createButlerDemo, ELSEWHERE, type ButlerDemoOptions } from "./index.ts";
 
 const DEVICE = "f0".repeat(16);
 async function setup(o: ButlerDemoOptions & { on?: "studio" | "laptop" | "attic"; madeHere?: boolean; chat?: string } = {}) {
@@ -511,4 +511,30 @@ test("what was picked and typed on a question is there again after a lost answer
   await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
   assert.equal(s.desk.draftOf(s.now().card!.key), null, "another task's card has none of it");
   assert.equal(s.posts().filter(respond).length, 1);
+});
+
+test("a task's chat is only offered where it is one: here, or as a confirmed copy", async () => {
+  const s = await setup(), id = BUTLER_IDS.publish, copy = { id, origin: `mirror:${ELSEWHERE}`, mirror: { node: ELSEWHERE, origin: "dashboard" }, device: null, team: null };
+  await s.desk.open();
+  assert.equal(taskChat(s.now(), id), "own", "an ordinary Butler's needs no word from the list");
+  s.studio.far = "a1".repeat(16);
+  await s.desk.open();
+  assert.deepEqual([s.now().elsewhere, s.now().runsOn], [true, ELSEWHERE]);
+  assert.equal(taskChat(s.now(), id, copy), "copy");
+  for (const [what, row] of [["not listed", null], ["not asked for", undefined], ["a chat of this desktop with that id", { id, origin: "dashboard" }], ["another chat's row", { ...copy, id: "x" }],
+    ["a copy from a third machine", { ...copy, origin: `mirror:${"77".repeat(16)}`, mirror: { node: "77".repeat(16), origin: "dashboard" } }], ["only half of its marks", { id, origin: copy.origin }], ["marks that disagree", { ...copy, mirror: { node: "77".repeat(16), origin: "dashboard" } }], ["a copy of a teammate's", { ...copy, mirror: { node: ELSEWHERE, origin: "team:x" } }]] as const)
+    assert.equal(taskChat(s.now(), id, row), null, what);
+  assert.equal(taskChat({ ...s.now(), runsOn: null }, id, copy), null, "its machine isn't known");
+});
+
+test("why it can't be done here isn't called missing access unless it is", async () => {
+  assert.doesNotMatch(UNSUPPORTED.answerTask, /access/);
+  const word = async (level: "work" | "admin", steppedDown = false, far: string | null = null) => {
+    const s = await setup();
+    s.world.desktop(IDS.studio).setLevel(level); s.studio.steppedDown = steppedDown; s.studio.far = far;
+    await s.desk.open();
+    return readOnlyWord(s.now(), "Studio");
+  };
+  assert.match(await word("work"), /raise its access on Studio/);
+  assert.match(await word("admin", true), /isn't a Butler any more/);
 });

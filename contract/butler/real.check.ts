@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, planWord, storedButler, waitOf, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
+import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, planWord, storedButler, taskChat, waitOf, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -462,4 +462,20 @@ test("a real question's picks come back after a lost answer only while it still 
   assert.match(said(d), /isn't known.*shows that it was answered/);
   assert.equal((await at<unknown[]>("taken", { butler_id: id, seq: 2 })).length, 1);
   assert.deepEqual([row(d, 2).cards.length, p.writes().length], [0, 2]);
+});
+
+test("the chat of a task on another machine: nothing under its id here, until the desktop's list has a copy", async () => {
+  const id = await harbor({ far: true }, []), p = phone(), d = p.desk(id), far = await at<string>("begin", { butler_id: id });
+  await at("add", { butler_id: far, tasks: TASKS });
+  await d.open();
+  const s = d.getSnapshot();
+  assert.deepEqual([s.elsewhere, s.runsOn], [true, OTHER]);
+  assert.equal(taskChat(s, row(d, 1).session!), null);
+  const copy = await at<string>("copy", { machine: OTHER }), third = await at<string>("copy", { machine: "77".repeat(16) }), team = await at<string>("copy", { machine: OTHER, origin: "team:x" }), own = await at<string>("make", { plain: true });
+  type Row = { id: string; origin?: string | null };
+  const list = async () => ((await p.link.request({ nodeId: HERE, method: "GET", path: "/node/api/sessions" })).body as { sessions: Row[] }).sessions;
+  let rows = await list();
+  // The desktop keeps its list for two seconds.
+  for (let i = 0; i < 100 && ![copy, third, team, own].every((x) => rows.some((r) => r.id === x)); i++) { await new Promise((ok) => setTimeout(ok, 100)); rows = await list(); }
+  assert.deepEqual([copy, third, team, own].map((x) => taskChat(s, x, rows.find((r) => r.id === x))), ["copy", null, null, null]);
 });

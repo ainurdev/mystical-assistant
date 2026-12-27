@@ -66,6 +66,8 @@ export interface DeskSnapshot {
   board: Board | null;
   /** This desktop only passes the Butler on: it and its tasks' chats are on another machine. So no request of theirs has a turn here to answer. */
   elsewhere: boolean;
+  /** The machine this chat's turns run on, by its own row. Null: this desktop, or it isn't known. */
+  runsOn: string | null;
   /** When `board` was read, epoch seconds on this phone. */
   readAt: number | null;
   card: OpenCard | null;
@@ -147,6 +149,10 @@ const recStamp = (r: Rec) => [r.id, r.title, r.brief, r.why, r.flow, r.project, 
 const followStamp = (f: FollowUp) => [f.id, f.kind, f.owes, f.state, f.title, f.until, f.at, f.result, f.asks.length];
 const retroStamp = (i: RetroItem) => [i.id, i.retro, i.title, i.body, i.presets, i.state, i.picks, i.none, i.reply, i.updated];
 const recsIn = (r: Recs): Rec[] => r.cards.flatMap((c) => c.rows);
+/** The machine in a chat page's `node`: JSON text whose id is "" for a chat that came back. */
+function machineOf(node: string | null | undefined): string | null {
+  try { const id = (JSON.parse(node || "null") as { id?: unknown } | null)?.id; return typeof id === "string" && id ? id : null; } catch { return null; }
+}
 /** Past every event: a turn's cards without its transcript. */
 const NO_EVENTS = 1_000_000_000;
 const CHANGED = "It changed before this left, so nothing was sent. This is how it stands now.";
@@ -161,7 +167,7 @@ const DID: Record<TaskAct, string> = { done: "marked done", cancelled: "cancelle
 export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHere, clock }: DeskDeps): ButlerDesk {
   const part = { loading: false, problem: null };
   let now: DeskSnapshot = {
-    nodeId: d.nodeId, chatId, link: "opening", problem: null, desktop: null, access: NO_ACCESS, mode: null, board: null, elsewhere: false, readAt: null, card: null, busy: null, notice: null,
+    nodeId: d.nodeId, chatId, link: "opening", problem: null, desktop: null, access: NO_ACCESS, mode: null, board: null, elsewhere: false, runsOn: null, readAt: null, card: null, busy: null, notice: null,
     updates: { ...part, mode: "", query: "" }, recs: part, followups: part, overlap: part, retro: part,
   };
   const heard = new Set<() => void>();
@@ -187,7 +193,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
 
   const PARTS = ["updates", "recs", "followups", "overlap", "retro"] as const;
   /** Nothing of the Butler is left in memory. What was typed into the search stays. */
-  const nothing = (): Partial<DeskSnapshot> => ({ board: null, elsewhere: false, readAt: null, card: null, mode: null, ...Object.fromEntries(PARTS.map((p) => [p, { ...now[p], value: undefined, loading: false, problem: null }])) });
+  const nothing = (): Partial<DeskSnapshot> => ({ board: null, elsewhere: false, runsOn: null, readAt: null, card: null, mode: null, ...Object.fromEntries(PARTS.map((p) => [p, { ...now[p], value: undefined, loading: false, problem: null }])) });
 
   /** A board to read only: of a chat that is no Butler any more, by its board or by its row, or one of another machine that hasn't begun and that no row vouches for. */
   const idle = (b: Board | null): boolean => !!b && (b.butler.former || isButler === false || (b.butler.unstarted && isButler !== true));
@@ -250,7 +256,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         if (!page.ok) return page;
         const row = page.value.session;
         if (row.id !== chatId) return { ok: false, problem: { kind: "not_found", message: "another chat came back" } };
-        if (g === gen && n > rowTaken) { rowTaken = n; origin = row; elsewhere = !!row.node; isButler = storedButler(row); now = { ...now, mode: row.permission_mode || null }; }
+        if (g === gen && n > rowTaken) { rowTaken = n; origin = row; elsewhere = !!row.node; isButler = storedButler(row); now = { ...now, mode: row.permission_mode || null, runsOn: machineOf(row.node) }; }
       }
     } else if (!origin && madeHere?.()) {
       const own = await butler.followups(chatId);
