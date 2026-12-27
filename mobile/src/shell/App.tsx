@@ -46,6 +46,7 @@ import { createButlerSetups, NewButlerButton } from "../butlerSetup";
 import { BUTLER_TAB, ButlersProvider, sidebarPins } from "../butler";
 import { createDesktops } from "../data/desktops";
 import { keepIn } from "../data/keep";
+import { createNetwork } from "../data/network";
 import { quietLink, ruleless } from "../data/quiet";
 import { sharesLink } from "../data/shares";
 import { createBoards, feedbackGate } from "../designBoards";
@@ -369,7 +370,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
     void manage.clear(id);
     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); controls.transcripts.leave(x); reviews.delete(x); butlers.forget(x); docs.forget(x); autos.forget(x); flows.forget(x); rivendell.forget(x); learnLatch.forget(x); reach.delete(x); levels.delete(x); turnedAway.delete(x); marks.forget(x); systems.delete(x); suggestions.delete(x); edits.forget(x); void gitMemory.forget(x); works.delete(x); maps.delete(x); terminals.delete(x); commands.get(x)?.forget(); commands.delete(x); limits.forget(x); endTeam(x); teamDesk.forget(x); shares.allow(x, null); void pins.forget(x); }
     handoff.forget(id);
-    void desktops.clear(id).then(desktops.refresh);
+    void desktops.clear(id).then(() => desktops.refresh());
   };
   // Android builds the screen anew when the text size changes, and this outlives it.
   let last: NavState = HOME, picks = 0;
@@ -379,14 +380,17 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
   places.subscribe(() => { picks++; });
   const pairing = createPairing({ app, forgetAll: node.forgetAll, onPaired: (n) => fresh(n.id), onMoved: desktops.retry, onForgotten: fresh });
 
-  /** On another network an old connection may hang for a minute. Every chat starts over, as after the background. */
+  const network = createNetwork();
+  /** On another network an old connection may hang for a minute. Every chat starts over, as after the background.
+   *  Only where there is a network again, or another one, does a look at a desktop from before give way (data/network.ts). */
   async function reconnect(): Promise<void> {
     await sessions.suspend();
     checks.cut();
     await node.disconnect?.().catch(() => {});
+    const moved = network.take();
     if (AppState.currentState !== "active") return;
     sessions.resume();
-    void desktops.refresh();
+    void desktops.refresh({ moved });
   }
 
   /** A stored setting: null until it is read, so a default never overwrites what was kept. */
@@ -508,9 +512,11 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
       run(AppState.currentState);
       const sub = AppState.addEventListener("change", run), low = AppState.addEventListener("memoryWarning", marks.trim);
       const way = addNetworkStateListener(({ type, isConnected }) => {
+        network.saw({ type, isConnected });
         const now = `${type}/${isConnected}`, moved = net !== "" && net !== now;
         net = now;
-        if (moved && AppState.currentState === "active") void reconnect();
+        if (AppState.currentState !== "active") network.take(); // the return to the front reads everything anyway
+        else if (moved) void reconnect();
       });
       return () => { clearInterval(timer); sub.remove(); low.remove(); way.remove(); };
     }, []);
