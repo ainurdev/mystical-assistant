@@ -25,6 +25,7 @@ import { saidIn } from "../chatAside/said.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
 import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
+import { cameBack, turnsOn } from "../projects/pins.ts";
 import { withoutRunCommands } from "../eventRows/index.ts";
 import { picturesOf, type Picture } from "../gallery/index.ts";
 import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
@@ -125,8 +126,9 @@ export interface Snapshot {
   mode: ModeView;
   /** Whether an editor or a terminal on that desktop was at this chat when it was last asked. Null: it didn't say so, which doesn't mean that none is. */
   elsewhere: Elsewhere | null;
-  /** Why a prompt can't go to the desktop's queue from here, or null. other_machine: the chat's turns run on a third machine. */
-  noQueue: null | "level" | "other_machine" | "not_ready";
+  /** Why a prompt can't go to the desktop's queue from here, or null. other_machine: the chat's turns run on a third machine.
+   *  returned: they did, and a queued prompt doesn't say which machine it is for. unclear: nobody can tell from what that desktop says. */
+  noQueue: null | "level" | "other_machine" | "returned" | "unclear" | "not_ready";
   /** The desktop thinks the prompt belongs in another chat. Nothing was started. */
   held: { reason: string; suggestedTitle: string } | null;
   notice: Notice | null;
@@ -907,7 +909,10 @@ export function createSession(o: SessionDeps): HeldSession {
   /** The desktop's queue takes prompts for a third machine's chat too. Not from here. */
   function noQueue(): Snapshot["noQueue"] {
     if (link !== "online" || halted || access === "unknown" || !chat || !desktop) return "not_ready";
-    if (chat.node || access === "mirror") return "other_machine";
+    const on = turnsOn(chat, client.nodeId);
+    if (on === "away" || on === "copy" || access === "mirror") return "other_machine";
+    if (on === "unclear") return "unclear";
+    if (cameBack(chat, client.nodeId)) return "returned";
     return desktop.rights.level === "admin" && access === "drive" ? null : "level";
   }
 
@@ -916,7 +921,9 @@ export function createSession(o: SessionDeps): HeldSession {
     if (!text.trim() || !ready()) return false;
     const no = noQueue();
     if (no || draft.unsure) {
-      say("warn", draft.unsure ? "Not queued. This message may already have arrived." : no === "other_machine" ? "Not queued. This chat's work runs on another machine." : `Not queued. This phone's access on ${name()} doesn't include the queue.`);
+      say("warn", draft.unsure ? "Not queued. This message may already have arrived." : no === "other_machine" ? "Not queued. This chat's work runs on another machine."
+        : no === "returned" ? "Not queued. This chat has worked on another machine before, and a queued message doesn't say which machine it is for. Send it when the turn has ended."
+        : no === "unclear" ? `Not queued. ${name()} doesn't say clearly which machine this chat works on.` : `Not queued. This phone's access on ${name()} doesn't include the queue.`);
       changed();
       return false;
     }

@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { loginName } from "../../../shared/profiles/index.ts";
-import { receivedWords, sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
+import { placeWords, receivedWords, sayMode, type Snapshot } from "../../../shared/sessions/index.ts";
 import { Group, Label, Txt, useLook } from "../sidebar";
 import { useChatSession } from "./context";
 
@@ -21,13 +21,13 @@ export function SessionDetail({ nodeId, chatId, machineName, above, children }: 
   const { c } = useLook();
   const at = useChatSession(nodeId, chatId);
   if (!at.session) return null;
-  const { now } = at, name = now.desktop?.info.name ?? machineName ?? "The desktop";
+  const { now } = at, name = now.desktop?.info.name ?? machineName ?? "The desktop", place = placeWords(now.chat, nodeId, name);
   const rows: [string, string][] = [
-    ["Runs on", now.chat?.node ? `Another machine, through ${name}` : name], ["Connection", LINK[now.link]], ["Project", now.project?.replace(/^\//, "") || "Not known yet"],
+    ["Runs on", now.received ? name : place.on], ["Connection", LINK[now.link]], ["Project", now.project?.replace(/^\//, "") || "Not known yet"],
     ...(now.chat?.branch ? [["Branch", now.chat.branch] as [string, string]] : []),
     ...(now.chat && !now.received ? [[now.mode.now || !now.mode.id ? "Permission mode" : "Permission mode when last seen", `${sayMode(now.mode.id, name, now.mode).label}. ${sayMode(now.mode.id, name, now.mode).text}`] as [string, string]] : []),
     ...(now.access === "drive" && now.mode.key ? [["Agent", now.mode.who ? sayAgent(now.mode.who) : `This phone's access on ${name} doesn't show which agent or login this chat uses.`] as [string, string]] : []),
-    ["This phone, in this chat", ACCESS[now.access]], [`This phone, on ${name}`, now.desktop ? LEVEL[now.desktop.rights.level] : "Not known yet"],
+    ["This phone, in this chat", (now.access === "drive" && place.may) || ACCESS[now.access]], [`This phone, on ${name}`, now.desktop ? LEVEL[now.desktop.rights.level] : "Not known yet"],
     ...(now.madeHere ? [["Started", `On this phone. ${name} doesn't notify you about it, and doesn't carry it on after a restart.`] as [string, string]] : []),
   ];
   const ours = !now.received && ["drive", "read", "mirror"].includes(now.access);
@@ -42,7 +42,7 @@ export function SessionDetail({ nodeId, chatId, machineName, above, children }: 
           </View>
         ))}
       </Group>
-      <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{now.received ? receivedWords(now.received, name) : `The agent works on ${name} with that computer's rights, not on this phone.`}</Txt>
+      <Txt size={13} lead={1.45} color={c.txd} style={{ paddingTop: 10 }}>{now.received ? receivedWords(now.received, name) : place.works}</Txt>
       {children && ours && <View style={{ gap: 8, paddingTop: 14 }}>{children}</View>}
     </ScrollView>
   );

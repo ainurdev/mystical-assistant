@@ -12,7 +12,7 @@
 import { createDesk, createFlowsClient, flowThrough, promptThrough, type Ask, type Desk, type FlowProblem, type FlowResult, type FlowsClient, type Plan, type StartGuard } from "../../../shared/flows/index.ts";
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { linkCode, type DesktopClient, type NodeLink, type Problem, type Received, type SendInput, type SendResult } from "../../../shared/node/index.ts";
-import type { Pins } from "../../../shared/projects/index.ts";
+import { LATER, type Pins } from "../../../shared/projects/index.ts";
 import { accessGone, createLatch, type Latch } from "./latch.ts";
 
 export type Gate = { state: "open" } | { state: "shut" | "ask"; why: string };
@@ -87,6 +87,8 @@ export function createFlows(o: FlowsOptions): Flows {
       const at = await o.pins.mayRun(nodeId, chatId);
       if (!at.ok) return no({ kind: "conflict", message: at.message });
       if (at.basis !== "fresh") return no({ kind: "conflict", message: "Its desktop didn't say which folder this chat works in, so nothing was started." });
+      // An offered review is one prompt. A flow goes on by itself after its first.
+      if (ask.do === "flow" && at.later) return no({ kind: "conflict", message: `${LATER[at.later]} So no flow was started. Write in the chat instead, or start it on that desktop.` });
       const files = o.staged(nodeId, chatId), cares = [];
       if (at.folder !== null) cares.push(`It works in this chat's own worktree${at.branch ? `, on ${at.branch}` : ""}.${ask.do === "flow" ? " The desktop starts the later steps by itself. If that folder is gone by then, they run in the project's main checkout, so keep it until the flow has ended." : ""}`);
       if (files) cares.push(`${files === 1 ? "The file" : `The ${files} files`} beside your message ${files === 1 ? "stays" : "stay"} there and ${files === 1 ? "doesn't" : "don't"} go along.`);

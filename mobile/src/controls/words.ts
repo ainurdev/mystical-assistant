@@ -1,4 +1,5 @@
 /** What a control's problem means to the person holding the phone. */
+import { turnsOn } from "../../../shared/projects/index.ts";
 import { receivedChat, type Chat, type ControlProblem, type QueueItem, type RowOp } from "../../../shared/node/index.ts";
 import { sayProblem } from "../../../shared/sessions/index.ts";
 
@@ -25,7 +26,7 @@ export function sayControl(p: ControlProblem, desktop: string): string {
       case "automatic": return "Mystical queued that one itself, so it can't be changed.";
       case "paused": return "The queue is paused, so nothing was sent.";
       case "busy": return "The running turn can't take a message now. It stays in the queue.";
-      case "folder_queue": case "folder_gone": case "folder_moved": case "folder_branch": case "folder_outside": case "folder_unverified":
+      case "folder_queue": case "folder_gone": case "folder_moved": case "folder_branch": case "folder_outside": case "folder_returned": case "folder_unverified":
         return `${folderWords(p.why.slice(7))} Nothing was sent.`;
       case "unsaved": return `${desktop} couldn't save the change.`;
       default: return noPaths(p.message);
@@ -38,7 +39,7 @@ export function sayControl(p: ControlProblem, desktop: string): string {
 export const shutOut = (p: ControlProblem): boolean => p.kind === "access" || p.kind === "refused" || p.kind === "not_paired" || p.kind === "wrong_machine";
 
 /** Turns that run on a third machine, copies of its chats, and a teammate's. This app doesn't touch their queue. */
-export const elsewhere = (c: Pick<Chat, "node" | "mirror" | "origin">): boolean => !!receivedChat(c) || !!c.node || !!c.mirror || (c.origin ?? "").startsWith("mirror:");
+export const elsewhere = (c: Pick<Chat, "node" | "mirror" | "origin">): boolean => !!receivedChat(c) || turnsOn(c, "") !== "here";   // a page's `node` is there for a chat that came back too
 
 /** What a person may do with a row. Mystical's own (a Butler update) is only ever read, whatever `can` says. */
 export const takes = (item: QueueItem, op: RowOp): boolean => !item.automatic && !!item.can?.includes(op);
@@ -54,6 +55,7 @@ export function folderWords(why: string): string {
     case "moved": return "This chat works in another folder than before.";
     case "branch": return "This chat's worktree is on another branch than before.";
     case "outside": return "This chat works in a folder this phone may not use.";
+    case "returned": return "This chat has worked on another machine before.";
     default: return "It couldn't be checked which folder this chat works in.";
   }
 }

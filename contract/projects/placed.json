@@ -1,0 +1,1720 @@
+{
+ "about": "Written by contract/projects/real_placed.py from the bridge's own code. Do not edit.",
+ "desktop": "dddddddddddddddddddddddddddddddd",
+ "phone": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+ "other": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+ "projects": {
+  "projects": [
+   "/shop",
+   "/../elsewhere/notes"
+  ],
+  "base": "/home/you/work"
+ },
+ "cases": {
+  "on the desktop": {
+   "list": {
+    "id": "00000000000000000000000000000003",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000003",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "ended": null
+  },
+  "came back": {
+   "list": {
+    "id": "00000000000000000000000000000004",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000004",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "ended": null
+  },
+  "on the other machine": {
+   "list": {
+    "id": "00000000000000000000000000000005",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000005",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": [],
+   "ended": "done"
+  },
+  "on the other machine, a Butler's task": {
+   "list": {
+    "id": "00000000000000000000000000000006",
+    "project": "/shop",
+    "cwd": null,
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/shop",
+    "origin": "butler",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000006",
+      "project": "/shop",
+      "origin": "butler",
+      "cwd": null,
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/shop\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/shop",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": [],
+   "ended": "done"
+  },
+  "on the other machine, in a folder of its own": {
+   "list": {
+    "id": "00000000000000000000000000000007",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000007",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}, \"cwd\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/home/you/there/.worktrees/till/help\"}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": "/home/you/there/.worktrees/till/help",
+     "prompt": "Go on"
+    }
+   ],
+   "ran": [],
+   "ended": "done"
+  },
+  "on the other machine, its own folder gone there": {
+   "list": {
+    "id": "00000000000000000000000000000007",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000007",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}, \"cwd\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/home/you/there/.worktrees/till/help\"}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": "/home/you/there/.worktrees/till/help",
+     "prompt": "Go on"
+    }
+   ],
+   "ran": [],
+   "ended": "error",
+   "said": [
+    "The node didn't run this turn: its folder /home/you/there/.worktrees/till/help is gone there"
+   ]
+  },
+  "on the other machine, a folder of the desktop named": {
+   "list": {
+    "id": "00000000000000000000000000000008",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000008",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": [],
+   "ended": "done"
+  },
+  "on the other machine, a folder nobody has named": {
+   "list": {
+    "id": "00000000000000000000000000000009",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000009",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 410,
+    "error": "its folder /home/you/work/shop/nowhere is gone there"
+   },
+   "sent": [],
+   "ran": [],
+   "ended": null
+  },
+  "on a machine that isn't paired any more": {
+   "list": {
+    "id": "0000000000000000000000000000000a",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "0000000000000000000000000000000a",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [],
+   "ended": "error",
+   "said": [
+    "This chat runs on a machine that isn't paired any more. Pick another in the model menu."
+   ]
+  },
+  "a copy of the other machine's": {
+   "list": {
+    "id": "cccccccccccccccccccccccccccccccc",
+    "project": "/shop",
+    "cwd": null,
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "mirror": {
+     "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+     "origin": null,
+     "project": "/till"
+    },
+    "origin": "mirror:0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "cccccccccccccccccccccccccccccccc",
+      "project": "/shop",
+      "origin": "mirror:0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+      "cwd": null,
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"cccccccccccccccccccccccccccccccc\"}, \"mirror\": {\"node\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"cursor\": 0}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 403,
+    "error": "run in a session this device made here"
+   },
+   "sent": [],
+   "ran": [],
+   "ended": null
+  },
+  "on the other machine, at work": {
+   "list": {
+    "id": "0000000000000000000000000000000b",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "0000000000000000000000000000000b",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 403,
+    "error": "run in a session this device made here"
+   },
+   "sent": [],
+   "ran": [],
+   "ended": null
+  },
+  "on the other machine, made by this phone, at work": {
+   "list": {
+    "id": "0000000000000000000000000000000c",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "node:f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "0000000000000000000000000000000c",
+      "project": "/shop",
+      "origin": "node:f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+      "cwd": "/home/you/work/shop",
+      "work_cwd": null,
+      "node": "{\"id\": \"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\", \"project\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"/till\"}, \"remote\": {\"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e\": \"77777777777777777777777777777777\"}, \"profile\": {}}",
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": [],
+   "ended": "done"
+  },
+  "on the other machine, made by this phone, at run": {
+   "list": {
+    "id": "0000000000000000000000000000000d",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop",
+    "work_cwd": null,
+    "node": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+    "node_project": "/till",
+    "origin": "node:f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 403,
+    "body": {
+     "error": "this device's access (run) doesn't include that"
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": [],
+   "ended": "done"
+  },
+  "a folder inside the project": {
+   "list": {
+    "id": "0000000000000000000000000000000e",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop/packages/till",
+    "work_cwd": null,
+    "node": "",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "0000000000000000000000000000000e",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop/packages/till",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop/packages/till"
+   ],
+   "ended": null
+  },
+  "a folder inside a worktree": {
+   "list": {
+    "id": "0000000000000000000000000000000f",
+    "project": "/shop",
+    "cwd": "/home/you/work/.worktrees/shop/tidy/packages/till",
+    "work_cwd": null,
+    "node": "",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "0000000000000000000000000000000f",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/.worktrees/shop/tidy/packages/till",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [
+    "/home/you/work/.worktrees/shop/tidy/packages/till"
+   ],
+   "ended": null
+  },
+  "a folder inside the project, gone": {
+   "list": {
+    "id": "00000000000000000000000000000010",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop/packages/till-gone",
+    "work_cwd": null,
+    "node": "",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000010",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop/packages/till-gone",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 410,
+    "error": "its folder /home/you/work/shop/packages/till-gone is gone there"
+   },
+   "sent": [],
+   "ran": [],
+   "ended": null
+  },
+  "a folder inside the project, gone and not named": {
+   "list": {
+    "id": "00000000000000000000000000000011",
+    "project": "/shop",
+    "cwd": "/home/you/work/shop/packages/till-gone",
+    "work_cwd": null,
+    "node": "",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000011",
+      "project": "/shop",
+      "origin": "dashboard",
+      "cwd": "/home/you/work/shop/packages/till-gone",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/work/shop",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/shop"
+      },
+      {
+       "path": "/home/you/work/.worktrees/shop/tidy",
+       "branch": "wt/tidy",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": false,
+       "rel": "/.worktrees/shop/tidy"
+      }
+     ],
+     "merged": [
+      "wt/tidy"
+     ]
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "ended": null
+  },
+  "a project outside": {
+   "list": {
+    "id": "00000000000000000000000000000012",
+    "project": "/../elsewhere/notes",
+    "cwd": "/home/you/elsewhere/notes",
+    "work_cwd": null,
+    "node": "",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000012",
+      "project": "/../elsewhere/notes",
+      "origin": "dashboard",
+      "cwd": "/home/you/elsewhere/notes",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/elsewhere/notes",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/../elsewhere/notes"
+      }
+     ],
+     "merged": []
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [
+    "/home/you/elsewhere/notes"
+   ],
+   "ended": null
+  },
+  "a folder inside a project outside": {
+   "list": {
+    "id": "00000000000000000000000000000013",
+    "project": "/../elsewhere/notes",
+    "cwd": "/home/you/elsewhere/notes/drafts",
+    "work_cwd": null,
+    "node": "",
+    "origin": "dashboard",
+    "butler": false,
+    "missing": false
+   },
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000013",
+      "project": "/../elsewhere/notes",
+      "origin": "dashboard",
+      "cwd": "/home/you/elsewhere/notes/drafts",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 200,
+    "body": {
+     "worktrees": [
+      {
+       "path": "/home/you/elsewhere/notes",
+       "branch": "main",
+       "head": "1111111111",
+       "detached": false,
+       "is_main": true,
+       "rel": "/../elsewhere/notes"
+      }
+     ],
+     "merged": []
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [
+    "/home/you/elsewhere/notes/drafts"
+   ],
+   "ended": null
+  },
+  "a project outside, not allowed any more": {
+   "list": null,
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000014",
+      "project": "/../elsewhere/notes",
+      "origin": "dashboard",
+      "cwd": "/home/you/elsewhere/notes",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 400,
+    "body": {
+     "error": "invalid project"
+    }
+   },
+   "run": {
+    "status": 410,
+    "error": "its folder /home/you/elsewhere/notes is gone there"
+   },
+   "sent": [],
+   "ran": [],
+   "ended": null
+  },
+  "a project outside, not allowed any more and not named": {
+   "list": null,
+   "page": {
+    "status": 200,
+    "body": {
+     "session": {
+      "id": "00000000000000000000000000000015",
+      "project": "/../elsewhere/notes",
+      "origin": "dashboard",
+      "cwd": "/home/you/elsewhere/notes",
+      "work_cwd": null,
+      "node": null,
+      "butler": null
+     }
+    }
+   },
+   "trees": {
+    "status": 400,
+    "body": {
+     "error": "invalid project"
+    }
+   },
+   "run": {
+    "status": 200
+   },
+   "sent": [],
+   "ran": [
+    "/home/you/elsewhere/notes"
+   ],
+   "ended": null
+  }
+ },
+ "queued": {
+  "on the other machine": {
+   "item": [],
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Later"
+    }
+   ],
+   "ran": []
+  },
+  "a copy, from the managing desktop's own queue": {
+   "item": [],
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "cccccccccccccccccccccccccccccccc",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Later"
+    }
+   ],
+   "ran": []
+  },
+  "on the other machine, back on the desktop by then": {
+   "item": [],
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ]
+  },
+  "on the other machine, in another project by then": {
+   "item": [],
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "88888888888888888888888888888888",
+     "project": "/other",
+     "cwd": null,
+     "prompt": "Later"
+    }
+   ],
+   "ran": []
+  },
+  "on the other machine, its own folder gone by then": {
+   "item": [],
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": "/home/you/there/.worktrees/till/help",
+     "prompt": "Later"
+    }
+   ],
+   "ran": []
+  },
+  "in a worktree, gone by then": {
+   "item": [],
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ]
+  }
+ },
+ "raced": {
+  "on the desktop, on the other machine by then": {
+   "status": 200,
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": []
+  },
+  "on the other machine, back on the desktop by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ]
+  },
+  "on the other machine, in another project by then": {
+   "status": 200,
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "88888888888888888888888888888888",
+     "project": "/other",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": []
+  },
+  "on the other machine, not paired by then": {
+   "status": 200,
+   "sent": [],
+   "ran": []
+  },
+  "in a project outside, not allowed any more by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/elsewhere/notes"
+   ]
+  },
+  "in a worktree, in another checkout by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ]
+  },
+  "in a worktree, removed by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/work/shop"
+   ]
+  },
+  "in a worktree, on another branch by then": {
+   "status": 200,
+   "sent": [],
+   "ran": [
+    "/home/you/work/.worktrees/shop/late"
+   ]
+  },
+  "came back, on the other machine again by then": {
+   "status": 200,
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "Go on"
+    }
+   ],
+   "ran": []
+  }
+ },
+ "busy": {
+  "a task, the phone's plain send": {
+   "status": 409,
+   "error": "busy",
+   "sent": [],
+   "ran": [],
+   "queue": null
+  },
+  "a task, the phone adds to that turn": {
+   "status": 200,
+   "sent": [
+    {
+     "to": "the turn that runs on the other machine",
+     "turn": "99999999999999999999999999999999",
+     "prompt": "Also this"
+    }
+   ],
+   "ran": [],
+   "queue": null
+  },
+  "a task, the phone changes its machine while it runs": {
+   "status": 403,
+   "error": "not through another node",
+   "sent": [],
+   "ran": [],
+   "queue": null
+  },
+  "a task, the managing desktop changes its machine while it runs": {
+   "status": 400,
+   "error": "this chat is running a turn: change the machine when it ends",
+   "sent": [],
+   "ran": [],
+   "queue": null
+  },
+  "a task, queued on the managing desktop": {
+   "status": 200,
+   "sent": [],
+   "ran": [],
+   "queue": [
+    "queued"
+   ]
+  },
+  "a task, a queued prompt sent into the turn there": {
+   "status": 200,
+   "sent": [
+    {
+     "to": "the turn that runs on the other machine",
+     "turn": "99999999999999999999999999999999",
+     "prompt": "Later"
+    }
+   ],
+   "ran": [],
+   "queue": []
+  },
+  "a task, the phone adds to a turn that is over": {
+   "status": 409,
+   "error": "nothing running",
+   "sent": [],
+   "ran": [],
+   "queue": null
+  },
+  "a Butler, the phone's plain send": {
+   "status": 409,
+   "error": "busy",
+   "sent": [],
+   "ran": [],
+   "queue": null
+  },
+  "a Butler, the phone adds to that turn": {
+   "status": 200,
+   "sent": [
+    {
+     "to": "the turn that runs on the other machine",
+     "turn": "99999999999999999999999999999999",
+     "prompt": "Also this"
+    }
+   ],
+   "ran": [],
+   "queue": null
+  },
+  "a Butler, the phone changes its machine while it runs": {
+   "status": 403,
+   "error": "not through another node",
+   "sent": [],
+   "ran": [],
+   "queue": null
+  },
+  "a Butler, the managing desktop changes its machine while it runs": {
+   "status": 400,
+   "error": "this chat is running a turn: change the machine when it ends",
+   "sent": [],
+   "ran": [],
+   "queue": null
+  },
+  "a Butler, queued on the managing desktop": {
+   "status": 200,
+   "sent": [
+    {
+     "to": "the turn that runs on the other machine",
+     "turn": "99999999999999999999999999999999",
+     "prompt": "Later"
+    }
+   ],
+   "ran": [],
+   "queue": [
+    "done"
+   ]
+  },
+  "a Butler, the phone adds to a turn that is over": {
+   "status": 409,
+   "error": "nothing running",
+   "sent": [],
+   "ran": [],
+   "queue": null
+  }
+ },
+ "arrived": {
+  "its folder named": {
+   "status": 410,
+   "error": "its folder /home/you/work/.worktrees/shop/tidy is gone there",
+   "ran": []
+  },
+  "no folder named": {
+   "status": 200,
+   "ran": [
+    "/home/you/work/shop"
+   ]
+  }
+ },
+ "waited": {
+  "on the desktop, answered Wait": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": false
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  },
+  "on the desktop, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  },
+  "on the desktop, kept stopped": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {},
+   "ran": [],
+   "sent": []
+  },
+  "came back, answered Wait": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": false
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  },
+  "came back, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  },
+  "came back, kept stopped": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {},
+   "ran": [],
+   "sent": []
+  },
+  "a folder inside the project, answered Wait": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": false
+   },
+   "ran": [
+    "/home/you/work/shop/packages/till"
+   ],
+   "sent": []
+  },
+  "a folder inside the project, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [
+    "/home/you/work/shop/packages/till"
+   ],
+   "sent": []
+  },
+  "a folder inside the project, kept stopped": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {},
+   "ran": [],
+   "sent": []
+  },
+  "came back, away again by the reset, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [],
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "⏮ Your previous turn was cut off because the Claude usage limit was reached — not by the user. The limit has reset. Review your recent transcript and continue exactly where you left off; finish the task you were doing. Don't start over."
+    }
+   ]
+  },
+  "a folder inside the project, gone by the reset, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  }
+ }
+}

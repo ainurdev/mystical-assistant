@@ -43,7 +43,7 @@ export function queueTargetFrom(pins: FolderPins): QueueGuard {
   return async (nodeId, chat) => {
     const t = await pins.mayQueue(nodeId, chat.id);
     if (t.ok) return t.folder === null ? { state: "exact" } : { state: "worktree" };
-    return { state: t.why === "queue" || t.why === "gone" || t.why === "outside" ? "worktree" : "unknown", why: folderWords(t.why) };
+    return { state: t.why === "queue" || t.why === "gone" || t.why === "outside" || t.why === "returned" ? "worktree" : "unknown", why: folderWords(t.why) };
   };
 }
 
