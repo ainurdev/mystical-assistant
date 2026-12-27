@@ -1,5 +1,5 @@
 /** What the Agents tab stands on beside an open chat: who may see it, what holds a start, and in which folder one would work. Pure. */
-import type { Pins } from "../../../shared/projects/index.ts";
+import { LATER, type Pins } from "../../../shared/projects/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
 import type { Ask, FolderCheck, StartGuard, TeamClient } from "../../../shared/team/index.ts";
 import { folderWords } from "../controls/words.ts";
@@ -14,6 +14,9 @@ export const anyHold = (...holds: StartGuard[]): StartGuard => (nodeId, chatId) 
 /** By the chat's pinned folder. A turn that the desktop starts by itself goes through its queue, which names no folder. */
 export const folderCheck = (pins: Pick<Pins, "mayRun" | "mayQueue">, nodeId: string): FolderCheck => async (chatId, queued) => {
   const t = await (queued ? pins.mayQueue : pins.mayRun)(nodeId, chatId);
+  // The desktop puts a message in line when the agent can't take it, and starts helpers when it likes: never only now.
+  const later = t.ok ? t.later : t.why === "returned" ? t.why : undefined;
+  if (later) return `${LATER[later]} Write in the chat itself instead, or do it on that desktop.`;
   if (t.ok) return null;
   return t.why === "queue" ? "Main works in a worktree of its own, and this would start a turn of it that could work in the project's main folder. Write in the chat itself instead, or do it on that desktop."
     : `${folderWords(t.why)} Look at that in the chat first.`;

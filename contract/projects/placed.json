@@ -1520,5 +1520,201 @@
     "/home/you/work/shop"
    ]
   }
+ },
+ "waited": {
+  "on the desktop, answered Wait": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": false
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  },
+  "on the desktop, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  },
+  "on the desktop, kept stopped": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {},
+   "ran": [],
+   "sent": []
+  },
+  "came back, answered Wait": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": false
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  },
+  "came back, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  },
+  "came back, kept stopped": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {},
+   "ran": [],
+   "sent": []
+  },
+  "a folder inside the project, answered Wait": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": false
+   },
+   "ran": [
+    "/home/you/work/shop/packages/till"
+   ],
+   "sent": []
+  },
+  "a folder inside the project, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [
+    "/home/you/work/shop/packages/till"
+   ],
+   "sent": []
+  },
+  "a folder inside the project, kept stopped": {
+   "status": 200,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {},
+   "ran": [],
+   "sent": []
+  },
+  "came back, away again by the reset, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [],
+   "sent": [
+    {
+     "to": "the other machine",
+     "session": "77777777777777777777777777777777",
+     "project": "/till",
+     "cwd": null,
+     "prompt": "⏮ Your previous turn was cut off because the Claude usage limit was reached — not by the user. The limit has reset. Review your recent transcript and continue exactly where you left off; finish the task you were doing. Don't start over."
+    }
+   ]
+  },
+  "a folder inside the project, gone by the reset, not answered": {
+   "status": null,
+   "before": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "after": {
+    "kind": "limit",
+    "slot": 1,
+    "in": 3700.0,
+    "offer": true
+   },
+   "ran": [
+    "/home/you/work/shop"
+   ],
+   "sent": []
+  }
  }
 }

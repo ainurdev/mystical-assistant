@@ -16,8 +16,8 @@ import { pinWorktrees, turnsOn, type PinStore } from "../../shared/projects/inde
 type Obj = Record<string, any>;
 interface Went { status: number; error?: string; sent: Obj[]; ran: string[]; queue?: string[] | null }
 interface Case { list: Obj | null; page: { status: number; body: Obj }; trees: { status: number; body: Obj }; run: { status: number; error?: string }; sent: Obj[]; ran: string[]; ended: string | null; said?: string[] }
-const { desktop: D, other: OTHER, projects, cases, queued, raced, busy, arrived } = JSON.parse(readFileSync(new URL("./placed.json", import.meta.url), "utf8")) as
-  { desktop: string; other: string; projects: { base: string; projects: string[] }; cases: Record<string, Case>; queued: Record<string, { item: string[]; sent: Obj[]; ran: string[] }>; raced: Record<string, Went>; busy: Record<string, Went>; arrived: Record<string, Went> };
+const { desktop: D, other: OTHER, projects, cases, queued, raced, busy, arrived, waited } = JSON.parse(readFileSync(new URL("./placed.json", import.meta.url), "utf8")) as
+  { desktop: string; other: string; projects: { base: string; projects: string[] }; cases: Record<string, Case>; queued: Record<string, { item: string[]; sent: Obj[]; ran: string[] }>; raced: Record<string, Went>; busy: Record<string, Went>; waited: Record<string, { status: number | null; before: Obj; after: Obj; ran: string[]; sent: Obj[] }>; arrived: Record<string, Went> };
 const SHOP = "/home/you/work/shop";
 const of = (name: string): Case => { const c = cases[name]; assert.ok(c, `nothing recorded for "${name}"`); return structuredClone(c); };
 
@@ -51,12 +51,12 @@ test("T01 a chat that came back from another machine takes a message, in its own
   assert.equal((await x.send()).status, 200);
   assert.equal(x.posts.length, 1);
   assert.equal((x.posts[0]!.body as Obj).cwd, undefined);
-  assert.deepEqual(await x.pins.mayRun(D, x.id), { ok: true, folder: null, branch: null, basis: "fresh" });
+  assert.deepEqual(await x.pins.mayRun(D, x.id), { ok: true, folder: null, branch: null, basis: "fresh", later: "returned" });
   // Its queue stays shut: nothing in a queued row says that this machine was meant, and it has moved before.
   assert.equal(why(await x.pins.mayQueue(D, x.id)), "returned");
   assert.deepEqual(await queueTargetFrom(x.pins)(D, x.is.list as Chat), { state: "worktree", why: "This chat has worked on another machine before." });
   for (const op of ["enqueue", "resume", "retry", "steer"]) assert.deepEqual(await x.post(`queue/${op}`, { item_id: "q1" }).then((r) => [r.status, (r.body as Obj).why]), [409, "folder_returned"], op);
-  assert.equal((await x.post("queue/move", { session_id: "f".repeat(32), to: x.id })).status, 409);
+  assert.deepEqual((await x.post("queue/move", { session_id: "f".repeat(32), to: x.id }).then((r) => [r.status, (r.body as Obj).why])), [409, "folder_returned"]);
   assert.equal(x.posts.length, 1, "none of it left");
   // The desktop's own id means the same.
   const y = desk("came back"); y.node((m) => { m.id = D; });
@@ -173,7 +173,7 @@ test("T09 a folder inside a checkout takes a message, named, so that the desktop
     assert.deepEqual([x.is.run.status, x.is.ran], [200, [x.at.cwd]], name);
     assert.equal((await x.send()).status, 200, name);
     assert.deepEqual(x.posts.map((r) => (r.body as Obj).cwd), [x.at.cwd], name);
-    assert.deepEqual(await x.pins.mayRun(D, x.id), { ok: true, folder: x.at.cwd, branch, basis: "fresh" }, name);
+    assert.deepEqual(await x.pins.mayRun(D, x.id), { ok: true, folder: x.at.cwd, branch, basis: "fresh", later: "within" }, name);
   }
   assert.deepEqual(of("a folder inside the project, gone and not named").ran, [SHOP], "unnamed, it would slide into the main checkout");
   const gone = desk("a folder inside the project, gone");
@@ -240,4 +240,18 @@ test("T13 what a named folder doesn't close: the desktop looks at it before its 
     change(x);
     assert.deepEqual([(await x.send()).status, x.posts.length], [410, 1], name);
   }
+});
+
+test("T14 what Wait does at a usage limit: it takes the question away. The desktop goes on at the reset with or without it", () => {
+  for (const who of ["on the desktop", "came back", "a folder inside the project"]) {
+    const yes = waited[`${who}, answered Wait`]!, none = waited[`${who}, not answered`]!, stay = waited[`${who}, kept stopped`]!;
+    assert.deepEqual([yes.status, none.status, stay.status], [200, null, 200], who);
+    assert.deepEqual([yes.before.offer, yes.after.offer], [true, false], `${who}: only the offer goes`);
+    assert.deepEqual({ ...yes.after, offer: true }, yes.before, `${who}: the time and the login stay`);
+    assert.ok(yes.ran.length === 1, who); assert.deepEqual(yes.ran, none.ran, `${who}: it goes on either way`);
+    assert.deepEqual([stay.after, stay.ran], [{}, []], `${who}: only this ends it`);
+  }
+  const gone = waited["a folder inside the project, gone by the reset, not answered"]!;
+  assert.deepEqual(gone.ran, [SHOP], "it went on in the main checkout, and nobody was asked");
+  assert.deepEqual([waited["came back, away again by the reset, not answered"]!.ran, waited["came back, away again by the reset, not answered"]!.sent.length], [[], 1], "it went on at the other machine");
 });

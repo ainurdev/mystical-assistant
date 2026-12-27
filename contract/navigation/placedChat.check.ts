@@ -31,3 +31,26 @@ for (const [name, node, on, queue] of [
   assert.equal(x.sees(/^The agent works on Studio with/), name === "on the desktop" || name === "came back");
   assert.equal(x.writes().filter((r) => /\/(run|enqueue|steer)$/.test(r.path)).length, 1, "only the first message left");
 });
+
+const RETURNED = stored("came back"), OTHER = "Pick the paper bags";
+for (const [name, node, moves] of [["an ordinary chat", null, true], ["a chat that came back", RETURNED, false]] as const) test(`Move it, pressed in the queue of an ordinary busy chat, into ${name}`, async (t) => {
+  const world = twinWorld(), desk = world.desktop(S), real = world.link.request.bind(world.link);
+  const chats = (desk as unknown as { chats: Map<string, { chat: { id: string; title: string; project: string } }> }).chats, model = chats.get(IDS.shortChat)!, id = "c0".repeat(16);
+  chats.set(id, { ...structuredClone(model), chat: { ...structuredClone(model.chat), id, title: OTHER } });
+  Object.assign(world.link, { request: async (r: Parameters<typeof real>[0]) => { const got = await real(r), one = (got.body as { session?: { node?: unknown } } | null)?.session; if (r.nodeId === S && r.path.includes(`sessions/${id}`) && one) one.node = node; return got; } });
+  const x = createAppHarness(world); t.after(() => x.end());
+  desk.sendThere(IDS.shortChat, "long"); desk.queueThere(IDS.shortChat, "Then the maps");
+  await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(/^Tidy the reading list/), "the lists");
+  await x.tap(/^Tidy the reading list, .*Studio/); await x.until(() => x.has(/^Queue on Studio: 1 waiting/), "its queue");
+  const before = x.writes().length;
+  await x.tap(/^Queue on Studio: 1 waiting/); await x.until(() => x.has(/^Number 1, Then the maps/), "what waits"); await x.tap(/^Number 1, Then the maps/);
+  await x.until(() => !!x.grab("Move to another chat…"), "Move"); await x.tap("Move to another chat…");
+  await x.until(() => x.has(new RegExp(OTHER)), "the other chat is offered"); await x.tap(new RegExp(`${OTHER}(?!.*Studio)`)); await x.until(() => x.has("Move it"), "the question"); await x.tap("Move it");
+  if (moves) {
+    await x.until(() => x.sees("Moved to the other chat."), "it went");
+    assert.deepEqual(x.writes().slice(before).map((r) => r.path), ["/node/api/queue/move"]);
+    return;
+  }
+  await x.until(() => x.sees("Nothing was sent. That chat has worked on another machine before. A queued prompt doesn't carry its folder, so it could run in another one."), "the reason");
+  assert.equal(x.writes().length, before, "nothing left"); assert.ok(x.has(/^Number 1, Then the maps/), "and it still waits here");
+});

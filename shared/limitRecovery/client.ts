@@ -42,7 +42,7 @@ export type LimitProblem =
 export type LimitResult<T> = { ok: true; value: T } | { ok: false; problem: LimitProblem };
 
 /** What #70's `pins.mayRun` answers, as far as it is used here. `folder` null: the project's main checkout. */
-export type FolderSeen = { ok: true; folder: string | null; branch: string | null; basis: string } | { ok: false; why: string };
+export type FolderSeen = { ok: true; folder: string | null; branch: string | null; basis: string; /** The chat takes a prompt now, and a later start in it names no place: "returned", "within". */ later?: string } | { ok: false; why: string };
 /** All but `now` are needed. One that is missing or fails is a no, never a "not known" somebody may agree to. */
 export interface LimitOptions {
   /** #70's `pins.mayRun`: whether the chat's folder is still what it was. Only a "fresh" answer lets "wait" through. */
@@ -202,6 +202,8 @@ export function createLimitClient(link: NodeLink, desktop: DesktopClient, o: Lim
       try { f = await o.folder(nodeId, chatId); } catch { f = { ok: false, why: "unverified" }; }
       if (f.ok ? f.basis !== "fresh" : f.why === "unverified") return unsafe("It couldn't be checked which folder this chat works in, so this phone can't say where it would go on.");
       if (!f.ok || (f.folder !== null && f.folder !== got.value.folder)) return unsafe("This chat's folder isn't what it was. If the desktop goes on by itself, that can be in the project's main checkout. Look at the folder on the desktop first, or keep the chat stopped.");
+      // The answer only says that it is all right: the desktop goes on at the reset with or without it, and only "stay" ends that.
+      if (f.later) return unsafe(`${f.later === "returned" ? "This chat has worked on another machine before" : "This chat works in a folder inside its project"}, and at the reset the desktop goes on wherever the chat is by then. It does that without your answer too. Keep the chat stopped if it shouldn't, or answer on the desktop.`);
       folder = f;
     }
     return { ok: true, value: { nodeId, chatId, act, seen: got.value, folder, moving: act.do === "stay" && moving(chatId) } };

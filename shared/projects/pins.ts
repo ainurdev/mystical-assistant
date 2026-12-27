@@ -66,10 +66,22 @@ export type TargetWhy =
  */
 export type TargetBasis = "fresh" | "saved";
 export type Target =
-  /** `folder` null: the project's own. */
-  | { ok: true; folder: string | null; branch: string | null; basis: TargetBasis }
+  /** `folder` null: the project's own. `later`: good for a prompt that goes now, and for nothing that desktop starts by itself afterwards. */
+  | { ok: true; folder: string | null; branch: string | null; basis: TargetBasis; later?: Later }
   /** `now`: where the chat stands, for the person to look at. `accept` takes it. Left out where no prompt could go. */
   | { ok: false; why: TargetWhy; message: string; now?: { folder: string; branch: string | null } };
+
+/**
+ * Why a chat takes a prompt now and yet nothing may be set going in it that its desktop starts later: a flow's next steps, a
+ * message in line for an agent, helpers it may start unasked, a resume at a usage limit. Those name no machine and no folder.
+ * returned: it has run on another machine before. within: it works in a folder inside a checkout. Whoever asks `mayRun` for
+ * more than one prompt has to look at it. A worktree of its own isn't in it: P5 is that gap, and it was there before.
+ */
+export type Later = "returned" | "within";
+export const LATER: Record<Later, string> = {
+  returned: "This chat has worked on another machine before. What its desktop starts by itself later names no machine, so it could work on another one.",
+  within: "This chat works in a folder inside its project. What its desktop starts by itself later names no folder, so it could work in the project's main one.",
+};
 
 export interface Pins {
   /** Give this one to everything: createMystical, createProjectsClient. */
@@ -200,7 +212,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
   }
 
   /** `within`: the checkout this folder is inside of. `name`: say the folder to the desktop, so it looks once more itself. */
-  interface Facts { project: string; folder: string; main: boolean; listed: boolean; usable: boolean; branch: string | null; within?: string; /** It has run on another machine before. */ back?: boolean; name?: boolean }
+  interface Facts { project: string; folder: string; main: boolean; listed: boolean; usable: boolean; branch: string | null; within?: string; /** It has run on another machine before. */ back: boolean; name?: boolean }
   async function look(nodeId: string, chatId: string, still?: () => boolean): Promise<Facts | Extract<Target, { ok: false }>> {
     const unread = (what: string, status: number) => no("unverified", status === 403 ? `This phone's access there doesn't let it check ${what}, so nothing was sent.` : `It couldn't be checked ${what}, so nothing was sent.`);
     const one = await read(nodeId, `sessions/${encodeURIComponent(chatId)}?tail=1`, still);
@@ -225,16 +237,16 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
       bases.set(nodeId, base);
     }
     // A project outside the projects folder is only as good as the owner's leave for it, which can be taken back: the next read says.
-    const own = pathOf(bases.get(nodeId)!, project), outside = outsideKey(project);
     const back = cameBack(row, nodeId);
+    const own = pathOf(bases.get(nodeId)!, project), outside = outsideKey(project);
     if (folder === own && !outside) return { project, folder, main: true, listed: true, usable: true, branch: null, back };
     const t = await read(nodeId, `git/worktrees?project=${encodeURIComponent(project)}`, still), trees = isObject(t.body) ? (t.body as Partial<WorktreesWire>).worktrees : undefined;
-    if (outside && t.status === 400) return { project, folder, main: folder === own, listed: true, usable: false, branch: null };
+    if (outside && t.status === 400) return { project, folder, main: folder === own, listed: true, usable: false, branch: null, back };
     if (t.status !== 200 || !Array.isArray(trees)) return unread("this chat's worktree", t.status);
     if (folder === own) return { project, folder, main: true, listed: true, usable: true, branch: null, name: true, back };
     const tree = trees.find((x) => x.path === folder), branchOf = (x: typeof tree) => (x && !x.detached && x.branch ? x.branch : null);
-    if (tree) return { project, folder, main: !!tree.is_main, listed: true, usable: tree.rel !== null, branch: branchOf(tree) };
-    const lost = { project, folder, main: false, listed: false, usable: false, branch: null };
+    if (tree) return { project, folder, main: !!tree.is_main, listed: true, usable: tree.rel !== null, branch: branchOf(tree), back };
+    const lost = { project, folder, main: false, listed: false, usable: false, branch: null, back };
     if (!plainPath(folder)) return lost;
     // A folder inside a checkout: the nearest one around it, and no other project in between.
     const p = await read(nodeId, "projects", still), known = isObject(p.body) ? (p.body as Partial<ProjectsWire>).projects : undefined;
@@ -243,12 +255,11 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     const top = around?.path ?? (!trees.length && known.includes(project) && under(own, folder) ? own : null);
     if (top === null || notItsOwn(folder.slice(top.length + 1))) return lost;
     if (known.some((k) => { const at = pathOf(bases.get(nodeId)!, k); return at.length > top.length && (at === folder || under(at, folder)); })) return lost;
-    return { project, folder, main: false, listed: true, usable: around ? around.rel !== null : true, branch: around?.is_main ? null : branchOf(around), within: top };
+    return { project, folder, main: false, listed: true, usable: around ? around.rel !== null : true, branch: around?.is_main ? null : branchOf(around), within: top, back };
   }
 
   /** Never kept as the main checkout, which "saved" would trust with nothing read. Answers about a project's own folder that is outside the projects folder: named to the desktop, which answers 410 when its owner took that away since. */
   const named = new WeakMap<Target, string>();
-  const returned = new WeakSet<Target>();
   /** The chat as it is, held against what was known. `seen`: what a person agreed to instead. */
   async function check(nodeId: string, chatId: string, seen?: { folder: string; branch: string | null }, still?: () => boolean): Promise<Target> {
     const age = ageOf(nodeId), f = await look(nodeId, chatId, still);
@@ -264,9 +275,9 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     if (!f.usable) return no("outside", `That desktop doesn't let this phone work in ${f.folder}. Nothing was sent.`);
     if (want && !f.main && want.branch !== undefined && want.branch !== f.branch) return no("branch", `This chat's worktree is ${on(f.branch)} now, not ${on(want.branch)}. Nothing was sent.`, now);
     if (age === ageOf(nodeId)) await put(nodeId, chatId, { project: f.project, folder: f.folder, main: f.name ? null : f.main, ...(f.main ? {} : { branch: f.branch }), ...(f.within ? { within: f.within } : {}) });
-    const ok: Target = { ok: true, folder: f.main ? null : f.folder, branch: f.branch, basis: "fresh" };
+    const later: Later | null = f.back ? "returned" : f.within ? "within" : null;
+    const ok: Target = { ok: true, folder: f.main ? null : f.folder, branch: f.branch, basis: "fresh", ...(later ? { later } : {}) };
     if (f.name) named.set(ok, f.folder);
-    if (f.back) returned.add(ok);
     return ok;
   }
   /** For a caller that isn't the link: a desktop that can't be asked is an answer too. */
@@ -280,7 +291,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
   };
   const queue = async (nodeId: string, chatId: string): Promise<Target> => {
     const t = await check(nodeId, chatId);
-    if (t.ok && returned.has(t)) return no("returned", "This chat has worked on another machine before, and that desktop's queue doesn't say which machine a waiting prompt is for. Nothing was queued. Send it when the turn has ended.");
+    if (t.ok && t.later === "returned") return no("returned", "This chat has worked on another machine before, and that desktop's queue doesn't say which machine a waiting prompt is for. Nothing was queued. Send it when the turn has ended.");
     return t.ok && t.folder ? no("queue", "This chat works in its own worktree or in a folder inside its project. That desktop's queue doesn't hold on to the folder, so a waiting prompt could end up in the project's main one. Nothing was queued. Send it when the turn has ended.") : t;
   };
 
@@ -295,6 +306,8 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
       if (post && sub === "run" && body?.session_id) {
         const t = await run(nodeId, String(body.session_id).trim());
         if (!t.ok) return { status: 410, body: { error: t.message, why: t.why } };
+        // The first prompt of a flow. Its other steps are the desktop's own to start, through its queue.
+        if (t.later && (body.flow || body.bold)) return { status: 410, body: { error: `${LATER[t.later]} No flow was started.`, why: t.later } };
         const at = t.folder ?? named.get(t);
         if (t.folder && body.cwd && body.cwd !== t.folder) return { status: 410, body: { error: `This chat works in ${t.folder}, not in ${String(body.cwd)}. Nothing was sent.`, why: "moved" } };
         if (at) out = { ...req, body: { ...body, cwd: at } };

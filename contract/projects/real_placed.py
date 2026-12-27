@@ -412,6 +412,50 @@ for name, named in (("its folder named", True), ("no folder named", False)):
         state.release_run(there)
     arrived[name] = {"status": got["status"], **({"error": got["body"]["error"]} if "error" in got["body"] else {}), "ran": list(ran_in)}
 
+# A chat stopped at a usage limit: its card answered with Wait, not answered, or kept stopped. Then the reset comes.
+from bridge import limits, wakes  # noqa: E402
+
+waited, limits._arm_locked = {}, lambda target: None   # no timer: the reset is played below
+wakes.cut_since = lambda *a, **k: False
+
+
+def parked(sid):
+    e = limits.parked().get(sid)
+    return {"kind": e["kind"], "slot": e["slot"], "in": round(e["at"] - e["since"], -2), "offer": bool(e["offer"])} if e else {}
+
+
+def reset(name, sid, op=None, change=None):
+    assert limits.defer(sid, CHAT, shop, slot=1, reset_at=time.time() + 3600)
+    limits.offer(sid, [{"kind": "account", "slot": 2, "label": "Account 2"}])
+    was = parked(sid)
+    got = ask("POST", "notices", {"op": op, "session": sid}) if op else None
+    now = parked(sid)
+    if change:
+        change()
+    sent.clear()
+    ran_in.clear()
+    limits._fire(notify=lambda *a, **k: None)     # its real start; a turn here ends at the folder, as above
+    if ran_in:
+        state.release_run(sid)
+    settled(sid)
+    waited[name] = {"status": got["status"] if got else None, "before": was, "after": now, "ran": list(ran_in), "sent": [dict(x) for x in sent]}
+
+
+def came_back(title):
+    sid = away(chat(title))
+    node_run.set_node(store.get_session(sid), "")
+    return sid
+
+
+for who, make in (("on the desktop", lambda: chat("Limit")), ("came back", lambda: came_back("Limit, back")), ("a folder inside the project", lambda: chat("Limit, inside", cwd=till))):
+    reset(f"{who}, answered Wait", make(), "limit")
+    reset(f"{who}, not answered", make())
+    reset(f"{who}, kept stopped", make(), "unpark")
+w = came_back("Limit, away again")
+reset("came back, away again by the reset, not answered", w, change=lambda: away(w))
+w = chat("Limit, gone", cwd=till)
+reset("a folder inside the project, gone by the reset, not answered", w, change=lambda: shutil.rmtree(till))
+
 ids = {ME: "d" * 32, PHONE: PHONE, OTHER: OTHER}
 
 
@@ -427,7 +471,7 @@ def plain(x):
     return x
 
 
-got = plain({"desktop": ME, "phone": PHONE, "other": OTHER, "projects": projects, "cases": cases, "queued": queued, "raced": raced, "busy": busy, "arrived": arrived})
+got = plain({"desktop": ME, "phone": PHONE, "other": OTHER, "projects": projects, "cases": cases, "queued": queued, "raced": raced, "busy": busy, "arrived": arrived, "waited": waited})
 file = os.path.join(here, "placed.json")
 if "--write" in sys.argv:
     with open(file, "w", encoding="utf-8") as f:
@@ -439,7 +483,7 @@ else:
         want = json.load(f)
     want.pop("about")
     off = [k for k in want if want[k] != got.get(k)]
-    assert not off, f"not as recorded: {off}: {[n for k in ('cases', 'queued', 'raced', 'busy', 'arrived') for n in want[k] if want[k][n] != got[k].get(n)]}"
+    assert not off, f"not as recorded: {off}: {[n for k in ('cases', 'queued', 'raced', 'busy', 'arrived', 'waited') for n in want[k] if want[k][n] != got[k].get(n)]}"
     print(f"ok: {len(cases)} chats and {len(queued)} queued prompts as recorded")
 sys.stdout.flush()
 tmp.cleanup()
