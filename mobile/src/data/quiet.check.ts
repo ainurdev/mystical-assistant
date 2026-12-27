@@ -97,8 +97,10 @@ test("the app gives nobody the bare connection", () => {
   assert.match(app, /createTeamShares\(\{ link: sharesLink\(quiet, link\) \}\)/);
   assert.equal(app.match(/\bquiet\b(?!")/g)!.length, 3, "made, gated for everything, and the team shares' own narrow reads (data/shares.ts)");
   assert.deepEqual(app.match(/\bplaced\b(?!\.\w|=\{)/g)!.length, 2, "made, and given to the pins: nobody else reads through it");
-  // Beside the lists it knows and forgetting them, these four and in these places alone: each only looks at or changes what is in memory (shared/sessions/received.check.ts).
-  assert.deepEqual(app.match(/\bplaced\.\w+/g)!.filter((s) => s !== "placed.rows" && s !== "placed.forget").sort(), ["placed.continued", "placed.hitName", "placed.row", "placed.unname"]);
+  // Beside the lists it knows and forgetting them, these five and in these places alone: each only looks at or changes what is in memory (shared/sessions/received.check.ts).
+  assert.deepEqual(app.match(/\bplaced\.\w+/g)!.filter((s) => s !== "placed.rows" && s !== "placed.forget").sort(), ["placed.continued", "placed.hitName", "placed.row", "placed.row", "placed.unname"]);
+  // A Butler's board: rows of its own desktop, and none while this phone may not see everything there.
+  assert.match(app, /<ButlerTab [^\n]*rowOf=\{\(id\) => \(full\(at\.ref\.machine\) \? placed\.row\(at\.ref\.machine, id\) as Chat \| null : null\)\}/);
   assert.match(app, /lists: placed\.rows, hitName: placed\.hitName, seen: /);
   assert.match(app, /if \(may !== "work"\) placed\.unname\(id\);/); assert.match(app, /rowOf: \(n, c\) => placed\.row\(n, c\) as Chat \| null \}\)/); assert.match(app, /placed\.continued\(id, \(shares\.room\(id\)\?\.list\?\.value\.inbox \?\? \[\]\)\.flatMap\(\(r\) => \(r\.own && r\.facts\.thread \? \[\{ chat: r\.own, thread: r\.facts\.thread \}\] : \[\]\)\)\);/);
   const src = new URL("../", import.meta.url);
