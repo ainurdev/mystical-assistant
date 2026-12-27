@@ -34,7 +34,7 @@ export const SV: Record<string, StateView> = {
   asking: { lane: "ask", c: "var(--warn)", fill: true, t: "asking you a question" },
   live: { lane: "idle", c: "var(--info)", fill: false, t: "live in another window" },
   parked: { lane: "parked", c: "var(--info)", fill: true, t: "parked — resumes on its own" },
-  waiting: { lane: "wait", c: "var(--purple)", fill: true, t: "waiting on another session — wakes when it finishes" },
+  waiting: { lane: "wait", c: "var(--purple)", fill: true, t: "waiting — wakes on its own" },
   // MONITORING: answered, with background tasks still running in its process.
   // Busy, not resting (Orca's monitoring, 2026-12-12 · B LOOKOUT): a prompt now
   // queues behind them, and what they print may need the agent. Its own lane.
@@ -102,8 +102,11 @@ export function rowView(
   const part = s.butler ? "task" : "part";
   if (asks && v.lane !== "ask") v = { ...SV.asking, t: `${asks} ${part}${asks === 1 ? "" : "s"} asking you` };
   else if (v.lane !== "ask" && v.lane !== "work") {
-    const working = kv.filter((x) => x.lane === "work" || x.lane === "watch" || (s.butler && x.lane === "wait")).length;
-    if (working) v = { ...SV.working, t: s.butler ? `${working} task${working === 1 ? "" : "s"} working` : "its parts are working" };
+    const working = kv.filter((x) => x.lane === "work" || x.lane === "watch").length;
+    // Waiting isn't working: a Butler whose tasks all wait on a timer, CI or a lock says that.
+    const waiting = s.butler ? kv.filter((x) => x.lane === "wait").length : 0;
+    if (working) v = { ...SV.working, t: s.butler ? `${working} task${working === 1 ? "" : "s"} working${waiting ? `, ${waiting} waiting` : ""}` : "its parts are working" };
+    else if (waiting) v = { ...SV.waiting, t: `${waiting} task${waiting === 1 ? "" : "s"} waiting` };
   }
   if (s.butler) return { v };   // its board counts its tasks; the row carries no parts tag
   return { v, tk: { asks, done: s.tickets?.done ?? 0, total: s.tickets?.total ?? kids.length } };

@@ -597,7 +597,7 @@ def test_the_board_reads_working_while_its_butlers_message_runs_then_the_timer(c
     c.begin("[from the Butler “Ranker”] Round 6: fix the description.", butler.SENT_BY)
     assert (c.live()["live"], c.live()["label"]) == ("working", "working…")
     c.end(result="Fixed. Both pipelines are still running, and I'll send the final report when they finish.")
-    assert (c.live()["live"], c.live()["label"]) == ("waiting", "waiting on a timer")
+    assert (c.live()["live"], c.live()["label"]) == ("waiting", timed_waits.label(timed_waits.pending(c.sid)))
     c.b.fire()
     told, = c.told()
     assert "[waiting]\n   waiting on a timer" in told["prompt"]

@@ -2139,6 +2139,14 @@ def _build_status(bridge_running: list, awaiting: list, jobs: list,
     # One that said only its checks are left (bridge/check_waits.py): their verdict wakes it.
     for sid, w in check_waits.active().items():
         status.setdefault(sid, {"state": "waiting", "source": "bridge", "label": check_waits.label(w), **w})
+    # One that waits on a time, a PR, a CI run or a port (bridge/timed_waits.py), or for a Butler's lock.
+    # Only the board knew of these: everywhere else the chat read as idle, or done (2026-12-27).
+    from bridge import butler_locks, timed_waits
+    for sid, w in timed_waits.active().items():
+        status.setdefault(sid, {"state": "waiting", "source": "bridge", **w})
+    for sid, name in butler_locks.waiting().items():
+        status.setdefault(sid, {"state": "waiting", "kind": "lock", "source": "bridge",
+                                "label": f"waiting for the lock {name}"})
     # A chat whose own turn ended while its helpers (bridge/channel.py) still run isn't
     # done either: their reports wake it. Idle here, it read as finished on every surface
     # while it was only waiting (2026-11-21). No `on`: that is WaitForSession's, and a
