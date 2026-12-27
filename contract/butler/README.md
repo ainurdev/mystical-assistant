@@ -91,6 +91,7 @@ Add `createButlerDemo`, `attachButlers`, `MockButler`, `Harbor release` and `the
 tsc -p contract/butler/tsconfig.json      # strict, noUncheckedIndexedAccess
 node --test contract/butler/butler.check.ts
 node --test contract/butler/real.check.ts   # against the bridge's own code, offline; BUTLER_DESKTOP=<checkout> for another one
+node --test contract/butler/runReads.check.ts   # what a phone at "run" may read of a Butler elsewhere; for another checkout BUTLER_RUN_READS says "refused" or "read"
 ```
 
 ## On an emulator
