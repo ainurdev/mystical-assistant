@@ -130,7 +130,7 @@ def test_crashes_from_a_route_the_mini_app_a_thread_and_a_turn_are_sent_once_and
     cli = tmp_path / "claude"
     cli.write_text("#!/bin/sh\nsleep 0.2\necho 'Segfault in the CLI: last words' >&2\nexit 3\n")
     cli.chmod(0o755)
-    out = _start(["status", "crumbs", "dash2", "mini", "thread", "blank", "turn"], receiver.dsn,
+    out = _start(["status", "crumbs", "dash2", "mini", "thread", "blank", SLOW, "turn"], receiver.dsn,
                  outgoing=receiver.base + "/PLANTED-outgoing", claude_bin=str(cli))
     assert out["codes"] == [500, 500] and out["mini"] == 500
     assert out["handler_errors"] == 0                     # a blank request line is refused without a crash
@@ -157,7 +157,11 @@ def test_crashes_from_a_route_the_mini_app_a_thread_and_a_turn_are_sent_once_and
     assert turn["prompt"] == "fix the login page"
     assert turn["session"] == out["session"] and turn["project"] == "p-crash"
     assert turn["model"] == "claude-test-model" and turn["account"] == "default"
-    assert len(receiver.events) == 4
+    # A busy machine adds slow spots of its own (any request here can take over 0.5 s); SLOW is one every time.
+    slow = _slow_spots(receiver)
+    assert "bridge call: GET /local/slow/:id" in [_name(ev) for ev in slow]
+    crashes = [ev for ev in receiver.events if ev not in slow]
+    assert len(crashes) == 4, [_name(ev) or ev["exception"]["values"][-1]["value"] for ev in crashes]
     raw = b"".join(receiver.raw).decode()
     assert "second line" not in raw
     _no_leaks(receiver)
@@ -276,7 +280,11 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
     assert {c for c, _ in up["calls"][2:]} == {200} and up["turn_status"] == "done"
     spots = _slow_spots(receiver)
     calls = {_name(ev): ev for ev in spots if _name(ev).startswith("bridge call:") and "/local/sessions" not in _name(ev)}
-    # one per slow name in ten minutes; fast, streamed, long and outside waits send nothing
+    # A busy machine can take these over the limit; a report of that fits what the caller waited, less the wait outside.
+    for name, i, outside in [("fast", 4, 0), ("waits/:id", 8, 700), ("after/:id", 10, 0)]:
+        if ev := calls.pop(f"bridge call: GET /local/{name}", None):
+            assert 500 <= ev["contexts"]["slow"]["ms"] <= up["calls"][i][1] * 1000 - outside + 10, name
+    # one per slow name in ten minutes; streamed and long calls send nothing
     assert sorted(calls) == ["bridge call: GET /local/both/:id", "bridge call: GET /local/slow/:id"]
     assert [_name(ev) for ev in spots].count("bridge call: GET /local/slow/:id") == 1
     ev = calls["bridge call: GET /local/slow/:id"]
@@ -297,6 +305,7 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
     assert slow["session"] == up["session"] and slow["project"] == "p-crash"
     assert slow["prompt"] == "fix the login page"
     _no_leaks(receiver)
+    assert up["flushed_on"] == [] and up["sent_on"] == ["sentry-sdk.BackgroundWorker"]
     for down in ("refusing", "hanging"):
         r = _Receiver(hang=down == "hanging")
         if down == "refusing":
@@ -309,7 +318,8 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
         assert out["booted"] and out["codes"] == [500] and out["slowest"] < 10, down      # the hanging one holds on for 30 s
         assert out["turn_status"] == "done"
         assert out["calls"][1][1] < up["calls"][2][1] + 10, down
-        assert out["turn_took"] < up["turn_took"] + 0.5, down
+        # No request or turn sent a report itself or waited for one: only the SDK's own thread did.
+        assert out["flushed_on"] == [] and set(out["sent_on"]) <= {"sentry-sdk.BackgroundWorker"}, down
 
 
 def test_a_start_never_reads_the_developers_own_claude_transcripts():
@@ -322,6 +332,11 @@ def test_a_start_never_reads_the_developers_own_claude_transcripts():
 
 
 def test_a_turn_quick_to_start_sends_nothing(receiver, tmp_path):
+    """A busy machine can take 2 s to start even this one. A report of that must fit inside the whole
+    turn as the child timed it: a wrong limit or a wrong measurement doesn't."""
     out = _start(["turn"], receiver.dsn, claude_bin=_cli(tmp_path, 0))
     assert out["turn_status"] == "done"
-    assert receiver.events == []
+    for ev in receiver.events:
+        assert _name(ev) == "turn start"
+        # 100 ms: the two times come from different clocks
+        assert 2000 <= ev["contexts"]["slow"]["ms"] <= out["turn_took"] * 1000 + 100

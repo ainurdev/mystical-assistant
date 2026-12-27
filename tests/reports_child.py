@@ -10,6 +10,7 @@ child runs against a fresh state dir and never the live one.
 import json
 import logging
 import os
+import queue
 import sys
 import threading
 import time
@@ -39,6 +40,18 @@ store.init()
 for inst in case.get("instances", []):
     rivendell_instances.add_instance(**inst)
 reports.boot()
+SENT_ON, FLUSHED_ON = [], []            # the threads that sent a report, and that waited for one to go
+if reports.on():
+    _transport = reports._sdk.get_client().transport
+
+    def _noting(what, noted):
+        def call(*a, **k):
+            noted.append(threading.current_thread().name)
+            return what(*a, **k)
+        return call
+
+    _transport._send_request = _noting(_transport._send_request, SENT_ON)
+    _transport.flush = _noting(_transport.flush, FLUSHED_ON)
 reports.phase("imports")
 reports.phase("store")
 
@@ -86,6 +99,16 @@ dash.Handler._stream = _slow_stream
 mini.Handler._serve_static = _mini_boom
 
 
+TIMED = queue.Queue()      # each request's path, once the bridge has taken its time
+_bridge_call = reports.bridge_call
+
+
+def _timed_call(method, path, status, secs):
+    TIMED.put(path)
+    _bridge_call(method, path, status, secs)
+
+
+reports.bridge_call = _timed_call
 ERRORS = []
 
 
@@ -135,8 +158,11 @@ for step in case["steps"]:
     elif step == "mini":
         out["mini"] = _get(mport, "/boom/abc123def")[0]
     elif step.startswith("GET "):   # "GET /local/x?sleep=0.7": its code and time
-        code, _, took = _get(dport, step[4:])
-        out.setdefault("calls", []).append([code, took])
+        t = time.monotonic()
+        code = _get(dport, step[4:])[0]
+        while TIMED.get(timeout=30) != step[4:]:    # the bridge reads its clock after the answer: this time covers it
+            pass
+        out.setdefault("calls", []).append([code, time.monotonic() - t])
     elif step == "blank":        # a line that is not a request at all
         import socket
         with socket.create_connection(("127.0.0.1", dport), timeout=5) as sock:
@@ -171,9 +197,11 @@ for step in case["steps"]:
 for srv in SERVERS:            # a request's report is captured just after its answer is written
     srv.shutdown()
     srv.server_close()
+out["flushed_on"] = list(FLUSHED_ON)    # before this file's own flush
 if reports.on() and case.get("flush", True):
     reports._sdk.flush(5)
 out["sentry_imported"] = any(m == "sentry_sdk" or m.startswith("sentry_sdk.") for m in sys.modules)
 out["vendor_on_path"] = reports.VENDOR in sys.path
 out["handler_errors"] = len(ERRORS)
+out["sent_on"] = sorted(set(SENT_ON))
 print(json.dumps(out))

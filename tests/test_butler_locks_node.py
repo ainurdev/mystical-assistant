@@ -22,6 +22,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _NODE = textwrap.dedent("""
     import json, subprocess, sys, threading, uuid
+    answers, sys.stdout = sys.stdout, sys.stderr   # the bridge logs from its threads: never into an answer's line
     from bridge import butler_locks, butler_locks_node, check_waits, channel, experimental, gateway, gateway_tools, node_peer, node_trust, runner, store
     from bridge.dashboard import server
     node_trust.classify = lambda addr: "lan"   # the test is on loopback
@@ -48,7 +49,7 @@ _NODE = textwrap.dedent("""
     out = threading.Lock()
     def say(d):
         with out:
-            print(json.dumps(d), flush=True)
+            print(json.dumps(d), file=answers, flush=True)
     say({"port": srv.server_address[1], "code": code, "id": node_trust.node_id()})
     slots, toks = {}, {}
     def do(q):
@@ -115,12 +116,8 @@ class Node:
 
     def _read(self):
         for line in self.p.stdout:
-            try:
-                d = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(d, dict) and "r" in d:
-                self.got[d["id"]] = d["r"]
+            d = json.loads(line)
+            self.got[d["id"]] = d["r"]
 
     def ask(self, op, sid=None, **kw):
         self.n += 1
