@@ -1,5 +1,5 @@
 /* The task board and one task. */
-import { Fragment } from "react";
+import { Fragment, useRef } from "react";
 import { Linking, View } from "react-native";
 import { answerThere, briefOf, cardLine, checksWord, COPY_HERE, finished, furtherWord, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, mayTask, NO_CHAT_HERE, overlapsOf, placeOf, planWord, tellWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
 import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
@@ -94,7 +94,7 @@ export function TaskView({ id }: { id: string }) {
         // Feedback goes to the chat that made the design, never to the Butler.
         ? <View><Label>Designs</Label><TaskDesigns designs={t.designs} chatTitle={(chat) => (chat === t.session ? t.session_title || t.title : null)} /></View>
         : <Hint icon="monitor">{UNSUPPORTED.designs}</Hint>)}
-      {now.access.act && <Actions key={`${t.id}/${t.session}/${t.state}/${t.live}`} t={t} />}
+      {now.access.act && <Actions key={JSON.stringify([t.id, t.attempt, t.session, t.state, t.live])} t={t} />}
     </View>
   );
 }
@@ -124,17 +124,20 @@ function PlanStep({ s, first }: { s: Step; first: boolean }) {
   );
 }
 
+/** Its key has the attempt: a question that is open goes with the attempt it was about, however alike the next one looks. */
 function Actions({ t }: { t: Task }) {
-  const { desk, now, name } = usePanel();
+  const { desk, now, name } = usePanel(), asked = useRef(t);
+  /** The second tap is about what the first one was. */
+  const sure = { onAsk: () => { asked.current = t; } }, set = (to: "done" | "cancelled" | "queued") => void desk.setTask(asked.current, to);
   const where = placeOf(now, t.node_name, name), again = (t.state === "failed" || t.state === "cancelled"), may = (to: "done" | "cancelled" | "queued") => mayTask(now.access, t, to);
   if (!may(again ? "queued" : "cancelled")) return finished(t) && !again ? null : <Hint icon="lock">{furtherWord(where, name)}</Hint>;
   return (
     <View style={{ gap: 8 }}>
-      <Buttons>
-        {!finished(t) && <Sure label="Mark done" ask={`Mark #${t.seq} done? Tasks that wait for it can start. Its chat isn't stopped.`} yes="Mark it done" onYes={() => void desk.setTask(t, "done")} />}
-        {!finished(t) && <Sure label="Cancel task" ask={`Cancel #${t.seq}? Its running turn stops, and tasks that wait for it don't start.`} yes="Cancel the task" onYes={() => void desk.setTask(t, "cancelled")} />}
-        {again && <Sure label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat, in ${t.project_name || t.project} on ${where}.`, modeWord(now.mode, where)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
-      </Buttons>
+      {!t.attempt ? (!finished(t) || again) && <Hint icon="monitor">{UNSUPPORTED.attempt}</Hint> : <Buttons>
+        {!finished(t) && <Sure {...sure} label="Mark done" ask={`Mark #${t.seq} done? Tasks that wait for it can start. Its chat isn't stopped.`} yes="Mark it done" onYes={() => set("done")} />}
+        {!finished(t) && <Sure {...sure} label="Cancel task" ask={`Cancel #${t.seq}? Its running turn stops, and tasks that wait for it don't start.`} yes="Cancel the task" onYes={() => set("cancelled")} />}
+        {again && <Sure {...sure} label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat, in ${t.project_name || t.project} on ${where}.`, modeWord(now.mode, where)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => set("queued")} />}
+      </Buttons>}
       {!finished(t) && <Hint>{tellWord(t)}</Hint>}
     </View>
   );

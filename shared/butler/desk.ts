@@ -27,7 +27,7 @@ import { checkCard, sameCard, type Card, type CardRef, type Desktop, type Deskto
 import { actElsewhere, butlerAccess, mayStart, mayTask, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
 import { copiedButler, storedButler } from "./pins.ts";
-import { answerThere, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
+import { answerThere, UNSUPPORTED, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
 import { fateWords, isOpen, isRequest, isUnsure, itemLook, lacks, laterOf, looksOf, nameOf, noWords, outcomeOf, receiptWords, reviewOf, unsettled, whyNotSend, type RetroOutcome, type RetroReceipt } from "./retro.ts";
 import type { Board, BoardCard, FollowUp, FollowUps, Overlap, Rec, Recs, RetroDraft, RetroItem, RetroScope, RetroView, Task, Update, UpdateMode, Updates } from "./wire.ts";
 import { sayTrouble } from "./words.ts";
@@ -114,7 +114,7 @@ export interface ButlerDesk {
   /** One tap on the card shown under `key`. No "for this turn" or "in this chat" from the board. */
   answerPermission(key: string, choice: "allow" | "deny", say?: string): Promise<boolean>;
   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<boolean>;
-  /** `seen`: the row as the person had it before them. */
+  /** `seen`: the row as the person had it before them when they first tapped. It acts on that attempt of the task or on none. */
   setTask(seen: Task, to: TaskAct): Promise<boolean>;
   markRead(seen: Update[]): Promise<boolean>;
   startRecs(seen: Rec[]): Promise<boolean>;
@@ -151,8 +151,10 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 const cardId = (t: Pick<Task, "id" | "session">, c: Pick<BoardCard, "job_id" | "request_id">): string => [t.id, t.session, c.job_id, c.request_id].join("/");
 /** What the board shows of a card. Its `input` is cut there, so the whole one is compared on the turn. */
 const shows = (c: Card) => [c.request_id, c.kind, c.tool_name ?? null, c.summary ?? null, c.questions ?? null, c.cmd?.digest ?? null, c.at ?? null];
-/** What must not have changed under a tap on a task. A cancel stands whatever its chat does meanwhile. */
-const taskStamp = (t: Task, to: TaskAct) => [t.id, t.seq, t.title, t.session, t.state, ...(to === "cancelled" ? [] : [t.live, t.updated, t.cards.map((c) => cardId(t, c))])];
+/** What must not have changed under a tap on an attempt of a task. A cancel stands whatever that attempt does meanwhile, also when it begins, as long as it isn't over. */
+const taskStamp = (t: Task, to: TaskAct) => [t.id, t.seq, t.title, t.attempt, ...(to === "cancelled" ? [] : [t.session, t.state, t.live, t.updated, t.cards.map((c) => cardId(t, c))])];
+/** Whether that can be done to an attempt that stands so. */
+const fits = (t: Task, to: TaskAct): boolean => (to === "queued" ? t.state === "failed" || t.state === "cancelled" : !finished(t));
 const recStamp = (r: Rec) => [r.id, r.title, r.brief, r.why, r.flow, r.project, r.node_name, r.after, r.state, r.note, r.note_rev];
 const followStamp = (f: FollowUp) => [f.id, f.kind, f.owes, f.state, f.title, f.until, f.at, f.result, f.asks.length];
 const retroStamp = (i: RetroItem) => [itemLook(i), i.updated];
@@ -736,30 +738,39 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     answerQuestion: (key, answers) => ((g) => answer(key, answers.map((a) => [...a.labels, a.notes ?? ""].filter(Boolean).join(", ")).join("; ").slice(0, 120), (ref) => d.answerQuestion(ref, answers, undefined, () => g === gen), (c) => refuseAnswer(c, answers, name())))(gen),
 
     async setTask(seen, to) {
-      if (to === "queued" ? seen.state !== "failed" && seen.state !== "cancelled" : finished(seen)) return false;
-      const how = (t: Task | null, late = true) => (!t ? "It isn't on the board now." : t.state === to ? `The board shows #${seen.seq} as ${t.state} now.` : `The board still shows #${seen.seq} as ${t.state}.${late ? " The first try may yet arrive." : ""}`);
-      if (!mayTask(now.access, seen, to)) return false;
-      const { mode } = now;
+      if (!fits(seen, to) || !mayTask(now.access, seen, to) || now.busy || now.link !== "online") return false;
+      const { attempt } = seen, no = `#${seen.seq}`;
+      if (!attempt) { say(`Nothing was sent. ${UNSUPPORTED.attempt}`, "warn"); return false; }
+      /** How it stands after a try that wasn't confirmed. `late`: that one may still be on its way. It names its attempt, so a newer one is safe from it. */
+      const how = (t: Task | null, late: boolean) => (!t ? "It isn't on the board now."
+        : !t.attempt ? `The board shows ${no} as ${t.state} now, but not which attempt that is.`
+        : t.attempt !== attempt ? `${no} was started again since, and the board shows the new attempt, ${t.state}. ${to === "queued" ? "It doesn't say from where." : "Nothing was done to that one."}`
+        : t.state === to ? `The board shows ${no} as ${t.state} now. It doesn't say from where.` : `The board ${late ? "still shows" : "shows"} ${no} as ${t.state}.${late && fits(t, to) ? " The first try may yet arrive." : ""}`);
+      const { mode } = now, g = gen;
       return act<Board>(`task:${seen.id}`, {
         what: `#${seen.seq} ${DID[to]}`,
         async still() {
           const got = await taskNow(seen.id);
           if (!got.ok) return got.why;
-          if (!got.task) return `#${seen.seq} isn't on the board now, so nothing was sent.`;
-          if (got.task.session !== seen.session) return `#${seen.seq} was started again since, so nothing was sent. This is the new attempt.`;
-          if (!same(taskStamp(got.task, to), taskStamp(seen, to))) return CHANGED;
+          if (!got.task) return `${no} isn't on the board now, so nothing was sent.`;
+          if (!got.task.attempt) return `Nothing was sent. ${UNSUPPORTED.attempt}`;
+          if (got.task.attempt !== attempt) return `${no} was started again since, so nothing was sent. This is the new attempt.`;
+          if (!fits(got.task, to)) return `${no} is ${got.task.state} now, so nothing was sent.`;
+          if (!same(taskStamp(got.task, to), taskStamp(seen, to))) return got.task.title !== seen.title ? CHANGED : `${no} is still the same attempt, but it went on since you read it, so nothing was sent. This is how it stands now.`;
           if (!mayTask(now.access, got.task, to)) return `Nothing was sent. This phone's access on ${name()} has changed.`;
           return to === "queued" && now.mode !== mode ? OTHER_MODE : null;
         },
-        send: () => butler.setTask(chatId, seen.id, to),
+        send: () => butler.setTask(chatId, seen.id, attempt, to, () => g === gen && now.link === "online" && mayTask(now.access, seen, to)),
         async done(b) {
           adopted = ++reads;
           adopt(b);
           const t = b.tasks.find((x) => x.id === seen.id);
-          // A task that is queued can have started by the time the board is drawn.
-          return t && (t.state === to || (to === "queued" && !finished(t))) ? (t.cancel && t.cancel.state !== "confirmed" ? `#${seen.seq}: ${t.cancel.line}.` : `#${seen.seq} ${DID[to]}.`) : how(t ?? null);
+          // It was done to that attempt or refused. By the time the board is drawn, the task can have gone on from there.
+          if (to === "queued" ? t && t.attempt !== attempt && !finished(t) : t?.attempt === attempt && t.state === to) return t!.cancel && t!.cancel.state !== "confirmed" ? `${no}: ${t!.cancel.line}.` : `${no} ${DID[to]}.`;
+          return `${name()} took it: ${no} ${DID[to]}. ${!t ? "It isn't on the board now." : t.attempt && t.attempt !== attempt ? `The new attempt is ${t.state} now.` : `The board shows it as ${t.state} now.`}`;
         },
-        async after(p) { const got = await taskNow(seen.id); return got.ok ? how(got.task, unsure(p)) : ""; },
+        told: (p) => (p.kind === "stale" ? "Nothing was changed: it isn't what you saw any more, or this can't be done to it now." : null),
+        async after(p) { const got = await taskNow(seen.id); return got.ok ? how(got.task, unsure(p)) : "How it stands couldn't be read now."; },
       });
     },
 

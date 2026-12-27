@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { COMPACT_CHATS } from "../../../contract/autoCompact/mock.ts";
+import { addAttempts } from "../../../contract/butler/attempts.ts";
 import { BUTLER_IDS, createButlerDemo } from "../../../contract/butler/index.ts";
 import { BUTLER_CHATS } from "../../../contract/butlerActivity/mock.ts";
 import { ASIDE } from "../../../contract/chatAside/mock.ts";
@@ -25,6 +26,7 @@ const S = IDS.studio, B = BUTLER_IDS.butler;
 async function setup() {
   const clock = manualClock(), demo = createButlerDemo({ clock, latencyMs: 0, paired: ["studio", "laptop"] }), at = { target: { state: "exact" } as QueueTarget };
   clock.step(5000);
+  addAttempts(demo.world, S);
   const controls = createPhoneControls({ app: createMystical(demo.world), queueTarget: () => at.target, now: clock.now });
   const butlers = createButlers({ app: controls.app, link: demo.world.link, starting: controls.starting, clock }), desk = await butlers.desk(S, B);
   await desk.open();
@@ -67,7 +69,7 @@ test("the folder of the Butler's own chat holds back none of its starts, but sti
     assert.equal(await s.desk.startRecs([rec]), true, s.now().notice?.text);
     assert.equal(await s.desk.setTask(s.task(6), "queued"), true, s.now().notice?.text);
     assert.equal(await s.desk.startRetro("open"), true, s.now().notice?.text);
-    assert.deepEqual(s.posts(), ["butler/recs/start", "butler/task", "butler/retro/start"]);
+    assert.deepEqual(s.posts(), ["butler/recs/start", "butler/attempt", "butler/retro/start"]);
     const got = await s.controls.starting(S, B, async () => assert.fail("it isn't let through"));
     assert.ok("held" in got && /could run in another folder/.test(got.held));
   }

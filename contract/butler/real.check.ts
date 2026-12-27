@@ -932,7 +932,7 @@ test("Board, access: work beyond the desktop takes full access, also on a Butler
   assert.deepEqual([await d.setTask(row(d, 1), "queued"), await d.startRecs([rec(near!), rec(far!)])], [false, false]);
   assert.deepEqual(p.writes(), []);
   // The desktop's own word on both, and on what the phone does offer.
-  for (const got of [await raw.setTask(id, row(d, 1).id, "queued"), await raw.startRecs(id, [far!])]) assert.equal(!got.ok && got.problem.kind, "not_found");
+  for (const got of [await raw.setTask(id, row(d, 1).id, row(d, 1).attempt, "queued"), await raw.startRecs(id, [far!])]) assert.equal(!got.ok && got.problem.kind, "not_found");
   assert.equal(await d.dismissRec(rec(far!), true), true, said(d));
   assert.equal(await d.setTask(row(d, 2), "cancelled"), true, said(d));
 
@@ -951,7 +951,7 @@ test("Board, access: work beyond the desktop takes full access, also on a Butler
     if (level === "work" || board) assert.deepEqual([board!.tasks.length, access.why], [2, "level"], level);
     assert.deepEqual([access.act, access.pin], [false, false], level);
     assert.deepEqual([await e.setTask(first, "cancelled"), await e.startRetro("open"), await e.setPinned(true), q.writes()], [false, false, false, []]);
-    const got = await createButlerClient(q.link, HERE).setTask(away, first.id, "cancelled");
+    const got = await createButlerClient(q.link, HERE).setTask(away, first.id, first.attempt, "cancelled");
     q.forget();
     assert.equal(!got.ok && got.problem.kind, "not_found", "the desktop says the same");
   }
@@ -983,8 +983,8 @@ test("Board, access: turned down after the last look is no success, isn't sent a
   await d.open();
   between(p, "butler?", () => at("step_down", { butler_id: id }));
   assert.equal(await d.setTask(row(d, 1), "queued"), false);
-  assert.match(said(d), /^Not done\. This chat isn't a Butler.*still shows #1 as cancelled\.$/);
-  assert.deepEqual([p.writes(), d.getSnapshot().access.act], [["butler/task"], false]);
+  assert.match(said(d), /^Not done\. This chat isn't a Butler.*shows #1 as cancelled\.$/);
+  assert.deepEqual([p.writes(), d.getSnapshot().access.act], [["butler/attempt"], false]);
 });
 
 test("Board, access: a pin is said only when it shows, and losing the pairing leaves nothing", async () => {
@@ -1208,4 +1208,112 @@ test("Pin, made here: below full access only for the phone that made it, and sai
   const far = await harbor({ origin: `node:${PHONE}`, far: true }, []), p = phone(), d = p.desk(far, true);
   for (const level of ["work", "run"]) { await at("level", { to: level }); await d.open(); assert.deepEqual([d.getSnapshot().access.pin, await d.setPinned(true), p.writes()], [false, false, []], level); }
   await at("level", { to: "admin" });
+});
+
+// ── One attempt of a task: Cancel, Mark done and Run again on the desktop's own handlers ──
+
+const FULL = Array.from({ length: 7 }, (_, i) => ({ title: `Quay ${i + 1}`, brief: "Paint it" }));
+const stateOf = (d: ButlerDesk, seq: number) => row(d, seq).state;
+
+test("Attempt: each acts once on the attempt that was read, and Run again gives it another", async () => {
+  for (const far of [false, true]) {
+    const id = await harbor(far ? { far: true } : {}, far ? [] : TASKS), own = far ? await at<string>("begin", { butler_id: id }) : id, p = phone(), d = p.desk(id), on = { butler_id: own };
+    if (far) await at("add", { ...on, tasks: TASKS });
+    await d.open();
+    const first = row(d, 1), begins = () => at<number>("begins", { ...on, seq: 1 });
+    assert.ok(first.attempt); assert.equal(await begins(), 1);
+    assert.equal(await d.setTask(first, "cancelled"), true, said(d)); assert.equal(said(d), "#1 cancelled.");
+    const over = row(d, 1);
+    assert.deepEqual([over.state, over.attempt], ["cancelled", first.attempt], "ended, it is the same attempt");
+    // Two taps, a second phone's as well, and that very request once more: one new attempt, one start.
+    const q = phone(), e = q.desk(id);
+    await e.open();
+    const other = row(e, 1);
+    assert.deepEqual(await Promise.all([d.setTask(over, "queued"), d.setTask(over, "queued")]), [true, false], said(d));
+    assert.equal(said(d), "#1 queued to run again."); assert.notEqual(row(d, 1).attempt, first.attempt);
+    assert.equal(await e.setTask(other, "queued"), false); assert.match(said(e), /started again since, so nothing was sent/);
+    const raw = createButlerClient(p.link, HERE), twice = await raw.setTask(id, over.id, over.attempt, "queued");
+    assert.equal(!twice.ok && twice.problem.kind, "stale", JSON.stringify(twice));
+    assert.deepEqual([await begins(), p.writes(), q.writes()], [2, ["butler/attempt", "butler/attempt", "butler/attempt"], []], far ? "far" : "here");
+    assert.equal(await d.setTask(row(d, 2), "done"), true, said(d)); assert.equal(stateOf(d, 2), "done");
+  }
+});
+
+test("Attempt: a Cancel, a Done or a Run again that lands after someone else's leaves the new attempt and what waits for it", async () => {
+  for (const far of [false, true]) for (const to of ["cancelled", "done", "queued"] as const) {
+    const id = await harbor(far ? { far: true } : {}, far ? [] : TASKS), own = far ? await at<string>("begin", { butler_id: id }) : id, p = phone(), d = p.desk(id), on = { butler_id: own, seq: 1 };
+    if (far) await at("add", { butler_id: own, tasks: TASKS });
+    if (to === "queued") await at("set_task", { ...on, state: "failed" });
+    await d.open();
+    const seen = row(d, 1);
+    between(p, "butler?", async () => { if (to !== "queued") await at("set_task", { ...on, state: "cancelled" }); await at("set_task", { ...on, state: "queued" }); if (to === "queued") await at("set_task", { ...on, state: "failed" }); });
+    assert.equal(await d.setTask(seen, to), false);
+    assert.match(said(d), /^Nothing was changed: it isn't what you saw any more.*#1 was started again since, and the board shows the new attempt/, `${to} ${far}`);
+    const now = row(d, 1);
+    assert.deepEqual([now.state, now.attempt !== seen.attempt, p.writes(), await at("begins", on)], [to === "queued" ? "failed" : "running", true, ["butler/attempt"], 2], `${to} ${far}`);
+  }
+  // Someone cancelled it as the Done left. A Done on that would have let #2 start.
+  const id = await harbor({}, []), p = phone(), d = p.desk(id);
+  await at("add", { butler_id: id, tasks: [{ title: "Quay", brief: "x" }, { title: "Pier", brief: "y", after: 1 }] });
+  await d.open();
+  assert.equal(stateOf(d, 2), "waiting");
+  between(p, "butler?", () => at("set_task", { butler_id: id, seq: 1, state: "cancelled" }));
+  assert.equal(await d.setTask(row(d, 1), "done"), false);
+  assert.match(said(d), /^Nothing was changed.*The board shows #1 as cancelled\.$/);
+  assert.deepEqual([stateOf(d, 1), stateOf(d, 2), await at("begins", { butler_id: id, seq: 2 })], ["cancelled", "waiting", 0]);
+});
+
+test("Attempt: one that never began is told from the next, and may begin under a Cancel", async () => {
+  const id = await harbor({}, FULL), p = phone(), d = p.desk(id), last = { butler_id: id, seq: 7 };
+  await d.open();
+  const seen = row(d, 7);
+  assert.deepEqual([seen.state, seen.session], ["queued", null]);
+  await at("set_task", { ...last, state: "cancelled" }); await at("set_task", { ...last, state: "queued" });
+  await d.open();
+  const next = row(d, 7);
+  assert.deepEqual({ ...next, attempt: seen.attempt, updated: seen.updated }, seen, "but for when it changed, only the attempt differs");
+  assert.equal(await d.setTask(seen, "cancelled"), false); assert.match(said(d), /^#7 was started again since, so nothing was sent/);
+  assert.deepEqual(p.writes(), []);
+  between(p, "butler?", () => at("set_task", { butler_id: id, seq: 1, state: "done" }));       // a slot frees as the Cancel leaves
+  assert.equal(await d.setTask(next, "cancelled"), true, said(d));
+  assert.deepEqual([stateOf(d, 7), row(d, 7).attempt, !!row(d, 7).session, p.writes()], ["cancelled", next.attempt, true, ["butler/attempt"]]);
+});
+
+test("Attempt: access lost as it leaves, an answer lost here or beyond, and an owner without the route: one try, and said as it is", async () => {
+  const id = await harbor(), p = phone(), d = p.desk(id);
+  await d.open();
+  between(p, "butler?", () => at("level", { to: "work" }));
+  assert.equal(await d.setTask(row(d, 1), "cancelled"), false);
+  assert.match(said(d), /^Not done\. .* turned it down/); assert.deepEqual([stateOf(d, 1), d.getSnapshot().access.act], ["running", false]);
+  await at("level", { to: "admin" }); await d.open();
+  p.losing((r) => r.path.endsWith("butler/attempt"));
+  assert.equal(await d.setTask(row(d, 1), "cancelled"), false);
+  assert.match(said(d), /isn't known whether this arrived.*The board shows #1 as cancelled now/); assert.deepEqual([p.writes().length, stateOf(d, 1)], [2, "cancelled"]);
+
+  const away = await harbor({ far: true }, []), own = await at<string>("begin", { butler_id: away }), q = phone(), e = q.desk(away);
+  await at("add", { butler_id: own, tasks: TASKS });
+  await e.open();
+  for (const [how, words, n] of [[{ refusing: 401 }, /^Not done\. The Butler's own machine turned this desktop down/, 1], [{ refusing: 495 }, /^Not done\. The Butler's own machine turned this desktop down/, 2],
+    [{ refusing: 0 }, /isn't known whether this arrived.*still shows #1 as running. The first try may yet arrive/, 3], [{ refusing: null, losing: true }, /isn't known whether this arrived.*The board shows #1 as cancelled now/, 4]] as const) {
+    await at("attic", how);
+    assert.equal(await e.setTask(row(e, 1), "cancelled"), false);
+    await at("attic", { refusing: null });
+    assert.match(said(e), words, JSON.stringify(how)); assert.equal(q.writes().length, n);
+    assert.equal(stateOf(e, 1), n === 4 ? "cancelled" : "running");
+    assert.equal(e.getSnapshot().link, "online");
+  }
+});
+
+test("Attempt, older: a desktop or an owner that names none gets none of the three, and keeps its other controls", async () => {
+  for (const far of [false, true]) {
+    const id = await harbor(far ? { far: true } : {}, far ? [] : TASKS), own = far ? await at<string>("begin", { butler_id: id }) : id, p = phone(), d = p.desk(id);
+    if (far) await at("add", { butler_id: own, tasks: TASKS });
+    // On one that names it, take it off, as a relay passes on what an older owner said.
+    p.after(async (q, body) => { const b = body as { tasks?: Record<string, unknown>[] }; if (q.path.includes("api/butler?") && b.tasks) return { body: { ...b, tasks: b.tasks.map(({ attempt: _, ...t }) => t) } }; });
+    await at("set_task", { butler_id: own, seq: 2, state: "failed" });
+    await d.open();
+    for (const [seq, to] of [[1, "cancelled"], [1, "done"], [2, "queued"]] as const) { assert.equal(await d.setTask(row(d, seq), to), false); assert.match(said(d), /^Nothing was sent.*use the desktop/); }
+    assert.deepEqual([p.writes(), stateOf(d, 1), stateOf(d, 2)], [[], "running", "failed"]);
+    assert.equal(await d.setPinned(true), true, said(d)); assert.equal(await d.setPinned(false), true);
+  }
 });

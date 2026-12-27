@@ -54,10 +54,10 @@ export const Buttons = ({ children }: { children: ReactNode }) => <View style={{
  * A button that says first what it will do, then does it on a second, new tap. Give it a `key`
  * made of what it acts on: when that changes, or the connection drops, the question goes.
  */
-export function Sure({ label, ask, yes, primary, disabled, right, onYes }: { label: string; ask: string; yes: string; primary?: boolean; disabled?: boolean; right?: "pin"; onYes: () => void }) {
+export function Sure({ label, ask, yes, primary, disabled, right, onAsk, onYes }: { label: string; ask: string; yes: string; primary?: boolean; disabled?: boolean; right?: "pin"; /** The first tap. */ onAsk?: () => void; onYes: () => void }) {
   const [open, setOpen] = useState(false), dead = useDead(right) || !!disabled;
   useEffect(() => { if (dead) setOpen(false); }, [dead]);
-  return open ? <Confirm ask={ask} yes={yes} onNo={() => setOpen(false)} onYes={() => { setOpen(false); onYes(); }} /> : <Button label={label} primary={primary} grow disabled={dead} onPress={() => setOpen(true)} />;
+  return open ? <Confirm ask={ask} yes={yes} onNo={() => setOpen(false)} onYes={() => { setOpen(false); onYes(); }} /> : <Button label={label} primary={primary} grow disabled={dead} onPress={() => { onAsk?.(); setOpen(true); }} />;
 }
 function Confirm({ ask, yes, onYes, onNo }: { ask: string; yes: string; onYes: () => void; onNo: () => void }) {
   const { c, theme } = useLook(), armed = useArmed();

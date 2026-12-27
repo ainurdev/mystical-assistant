@@ -5,18 +5,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, itemWord, lacks, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, submittedWords, taskChat, tellWord, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, gated, groupOf, lineOf, LOOK_WORD, lookOf, itemWord, lacks, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, submittedWords, taskChat, tellWord, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
+import { addAttempts } from "./attempts.ts";
 import { BUTLER_IDS, createButlerDemo, ELSEWHERE, type ButlerDemoOptions } from "./index.ts";
 
 const DEVICE = "f0".repeat(16);
-async function setup(o: ButlerDemoOptions & { on?: "studio" | "laptop" | "attic"; madeHere?: boolean; chat?: string } = {}) {
+async function setup(o: ButlerDemoOptions & { on?: "studio" | "laptop" | "attic"; madeHere?: boolean; chat?: string; /** A desktop whose board names no attempts. */ older?: boolean } = {}) {
   const clock = manualClock(), demo = createButlerDemo({ clock, latencyMs: 0, ...o }), on = o.on ?? "studio", nodeId = IDS[on];
   clock.step(5000);
+  const attempts = o.older ? null : addAttempts(demo.world, nodeId);
   const app = createMystical(demo.world), desktop = app.desktop(nodeId), butler = createButlerClient(demo.world.link, nodeId);
   const desk = createButlerDesk({ desktop, butler, deviceId: DEVICE, clock, chatId: o.chat ?? (on === "laptop" ? BUTLER_IDS.laptopButler : BUTLER_IDS.butler), madeHere: () => !!o.madeHere });
   const posts = () => demo.world.traffic.filter((r) => r.method === "POST");
-  return { ...demo, clock, desktop, butler, desk, posts, now: () => desk.getSnapshot(), task: (seq: number): Task => desk.getSnapshot().board!.tasks.find((t) => t.seq === seq)! };
+  return { ...demo, clock, desktop, butler, desk, posts, again: (seq: number) => attempts!.again(demo.studio.task(seq).id), now: () => desk.getSnapshot(), task: (seq: number): Task => desk.getSnapshot().board!.tasks.find((t) => t.seq === seq)! };
 }
 const said = (d: ButlerDesk) => d.getSnapshot().notice?.text ?? "";
 const to = (path: string) => (r: LinkRequest) => r.path.startsWith(`/node/api/${path}`);
@@ -136,6 +138,7 @@ test("a task started again is another attempt, and another mode is another decis
   s.studio.change(1, { session: BUTLER_IDS.basket }); // its new attempt runs in another chat, and asks "req-1" too
   assert.equal(await s.desk.answerPermission(s.now().card!.key, "allow"), false);
   assert.match(said(s.desk), /started again since/);
+  s.again(1);
   assert.equal(await s.desk.setTask(old, "cancelled"), false);
   assert.match(said(s.desk), /started again since/);
   // The board can be behind: the card it lists isn't the chat's newest turn any more.
@@ -293,7 +296,7 @@ test("a changed task isn't acted on, and a lost change is read back", async () =
   assert.equal(await s.desk.setTask(seen, "cancelled"), false);
   assert.equal(s.posts().length, 0);
   assert.match(said(s.desk), /nothing was sent/);
-  s.world.lose("reply", to("butler/task"));
+  s.world.lose("reply", to("butler/attempt"));
   assert.equal(await s.desk.setTask(s.task(3), "cancelled"), false);
   assert.match(said(s.desk), /isn't known.*shows #3 as cancelled/);
   assert.equal(s.posts().length, 1);
@@ -786,6 +789,119 @@ test("Retro, delivery: refused for its place keeps every draft, and an over Retr
   const as = (state: "ready" | "submitted" | "dismissed", i = v.items[0]!) => itemWord(i, { ...v, retro: { ...v.retro!, state } }, day);
   assert.deepEqual([as("ready"), as("submitted"), as("dismissed"), as("submitted", v.items[1]!)], ["Answer kept as a draft", "Answered in this Retro", "Answer not sent", null]);
   assert.equal(as("submitted", { ...v.items[2]!, state: "answered" }), "Answered in this Retro. Its task shows what came of that");
+});
+
+const acts = (s: Awaited<ReturnType<typeof setup>>) => s.posts().filter((r) => /butler\/(attempt|task)$/.test(r.path)).map((r) => [r.path.replace("/node/api/", ""), r.body]);
+
+test("Attempt: a tap names the one that was on screen, and one started since is left alone however alike it looks", async () => {
+  for (const to of ["cancelled", "done", "queued"] as const) {
+    const s = await setup(), seq = to === "queued" ? 6 : 4;
+    await s.desk.open();
+    const seen = s.task(seq), body = { session_id: BUTLER_IDS.butler, task: seen.id, attempt: seen.attempt, state: to };
+    assert.ok(seen.attempt); if (to !== "queued") assert.equal(seen.session, null);
+    s.again(seq);
+    await s.desk.open();
+    const next = s.task(seq);
+    assert.deepEqual({ ...next, attempt: seen.attempt }, seen, "nothing else tells them apart");
+    assert.equal(await s.desk.setTask(seen, to), false);
+    assert.match(said(s.desk), /^#\d was started again since, so nothing was sent\. This is the new attempt\.$/);
+    assert.deepEqual(acts(s), []);
+    // Started again after the phone's last look: the desktop says so, and it isn't tried on the new one.
+    const t = await setup(), was = (await t.desk.open(), t.task(seq)), plain = t.world.link.request.bind(t.world.link);
+    t.world.link.request = async (r) => { if (r.path.endsWith("butler/attempt")) t.again(seq); return plain(r); };
+    assert.equal(await t.desk.setTask(was, to), false);
+    assert.match(said(t.desk), /^Nothing was changed: it isn't what you saw any more.*was started again since, and the board shows the new attempt/); assert.doesNotMatch(said(t.desk), /yet arrive|isn't known/);
+    assert.deepEqual(acts(t), [["butler/attempt", { ...body, attempt: was.attempt }]]);
+    assert.deepEqual([t.task(seq).state, t.task(seq).attempt !== was.attempt], [was.state, true]);
+  }
+});
+
+test("Attempt: a board that names none, or not as text, has nothing done to its tasks and keeps the rest", async () => {
+  const s = await setup({ older: true });
+  await s.desk.open();
+  assert.equal(s.task(3).attempt, "");
+  for (const [seq, to] of [[3, "cancelled"], [3, "done"], [6, "queued"]] as const) { assert.equal(await s.desk.setTask(s.task(seq), to), false); assert.equal(said(s.desk), `Nothing was sent. ${UNSUPPORTED.attempt}`); }
+  assert.deepEqual(acts(s), []);
+  assert.equal(await s.desk.setPinned(false), true, "other controls stay");
+  const o = await setup(), plain = o.world.link.request.bind(o.world.link);
+  await o.desk.open();
+  const seen = o.task(3);
+  for (const attempt of [undefined, null, 7, "", {}, ["x"]]) {
+    // Gone from the board between the tap's read and the one before.
+    o.world.link.request = async (r) => { const got = await plain(r); if (!r.path.includes("api/butler?")) return got; const b = structuredClone(got.body) as { tasks: Record<string, unknown>[] }; for (const t of b.tasks) t["attempt"] = attempt; return { ...got, body: b }; };
+    assert.equal(await o.desk.setTask(seen, "cancelled"), false); assert.match(said(o.desk), /doesn't say which attempt/);
+    assert.equal(o.task(3).attempt, "", JSON.stringify(attempt));
+    assert.equal((await o.butler.setTask(BUTLER_IDS.butler, seen.id, attempt as string, "cancelled")).ok, false, JSON.stringify(attempt));
+    o.world.link.request = plain; await o.desk.open();
+  }
+  assert.deepEqual(acts(o).filter(([, b]) => typeof (b as { attempt: unknown }).attempt !== "string" || !(b as { attempt: string }).attempt), []);
+});
+
+test("Attempt: the same one may begin under a cancel, and anything else that moved is said as what it is", async () => {
+  const s = await setup();
+  await s.desk.open();
+  const seen = s.task(4);
+  s.studio.change(4, { state: "running" });
+  assert.equal(await s.desk.setTask(seen, "done"), false);
+  assert.match(said(s.desk), /^#4 is still the same attempt, but it went on since you read it, so nothing was sent/);
+  assert.equal(await s.desk.setTask(seen, "cancelled"), true, said(s.desk));
+  assert.equal(said(s.desk), "#4 cancelled.");
+  assert.equal(await s.desk.setTask(seen, "cancelled"), false);
+  assert.equal(said(s.desk), "#4 is cancelled now, so nothing was sent.");
+  assert.equal(await s.desk.setTask(seen, "done"), false, "a late one could let go what waits for it");
+  const old = s.task(6), first = old.attempt;
+  assert.deepEqual(await Promise.all([s.desk.setTask(old, "queued"), s.desk.setTask(old, "queued")]), [true, false]);
+  assert.equal(said(s.desk), "#6 queued to run again."); assert.notEqual(s.task(6).attempt, first);
+  assert.equal(await s.desk.setTask(old, "queued"), false);
+  assert.equal(acts(s).length, 2);
+});
+
+test("Attempt: each answer says whether something was changed, once, and never by the older route", async () => {
+  type Say = { status: number; body: unknown };
+  const cases: [Say, RegExp, boolean?][] = [
+    [{ status: 409, body: { error: "Task #3 is done now", stale: true } }, /^Nothing was changed/], [{ status: 409, body: { error: "no" } }, /^Nothing was changed/], [{ status: 409, body: null }, /^Nothing was changed/],
+    [{ status: 401, body: { error: "bad signature", node: "Attic" } }, /^Not done\. The Butler's own machine turned this desktop down/], [{ status: 495, body: { error: "another certificate", node: "Attic" } }, /^Not done\. The Butler's own machine turned this desktop down/],
+    [{ status: 404, body: { error: "No such route.", node: "Attic" } }, /^Not done\. The Butler's own machine needs a newer Mystical/], [{ status: 404, body: { error: "No such route." } }, /^Not done\. Mystical on Studio is too old for this/],
+    [{ status: 400, body: { error: "This chat isn't a Butler." } }, /^Not done\. This chat isn't a Butler/], [{ status: 495, body: { error: "odd" } }, /^Not done\. odd/], [{ status: 429, body: { error: "slow down" } }, /^Not done\. slow down/],
+    ...[500, 502, 503, 504].map((status): [Say, RegExp, boolean] => [{ status, body: { error: "x", unknown: true, offline: true, node: "Attic" } }, /isn't known whether this arrived.*still shows #3 as running. The first try may yet arrive/, true]),
+    [{ status: 200, body: { odd: 1 } }, /isn't known whether this arrived/, true],
+  ];
+  for (const [answer, words, open] of cases) {
+    const s = await setup(), plain = s.world.link.request.bind(s.world.link), sent: LinkRequest[] = [];
+    await s.desk.open();
+    s.world.link.request = async (r) => { if (r.method === "POST") { sent.push(r); return answer; } return plain(r); };
+    const label = JSON.stringify(answer);
+    assert.equal(await s.desk.setTask(s.task(3), "cancelled"), false, label);
+    assert.match(said(s.desk), words, label); if (!open) assert.doesNotMatch(said(s.desk), /yet arrive|isn't known/, label);
+    assert.deepEqual(sent.map((r) => r.path), ["/node/api/butler/attempt"], label);
+    assert.deepEqual([s.now().link, s.task(3).state, s.now().access.act, s.now().notice!.tone], ["online", "running", true, "warn"], label);
+  }
+  // Lost on the way back, and somebody ran it again before the phone looked.
+  const s = await setup();
+  await s.desk.open();
+  const plain = s.world.link.request.bind(s.world.link);
+  s.world.link.request = async (r) => { if (!r.path.endsWith("butler/attempt")) return plain(r); await plain(r); s.studio.change(3, { state: "queued", session: null }); s.again(3); throw Object.assign(new Error("lost"), { code: "no_reply" }); };
+  assert.equal(await s.desk.setTask(s.task(3), "cancelled"), false);
+  assert.match(said(s.desk), /isn't known whether this arrived.*#3 was started again since, and the board shows the new attempt, queued. Nothing was done to that one/); assert.doesNotMatch(said(s.desk), /yet arrive/);
+  assert.equal(acts(s).length, 1);
+});
+
+test("Attempt: access that goes, or the app that leaves, while the start gate holds a Run again: nothing leaves", async () => {
+  for (const how of ["left", "gate"] as const) {
+    const s = await setup();
+    let go = () => {}, held = () => {};
+    const waits = new Promise<void>((ok) => { held = ok; });
+    const client = gated(s.butler, async (_n, _c, act) => { held(); await new Promise<void>((ok) => { go = ok; }); return how === "gate" ? { held: "An automation runs in there." } : { did: await act() }; });
+    const desk = createButlerDesk({ desktop: s.desktop, butler: client, deviceId: DEVICE, clock: s.clock, chatId: BUTLER_IDS.butler });
+    await desk.open();
+    const tap = desk.setTask(desk.getSnapshot().board!.tasks.find((t) => t.seq === 6)!, "queued");
+    await waits;
+    if (how === "left") desk.suspend();
+    go();
+    assert.equal(await tap, false);
+    assert.deepEqual(acts(s), [], how);
+    if (how === "gate") assert.match(said(desk), /^Not done\. An automation runs in there/);
+  }
 });
 
 test("a task without a chat isn't said to have one to open", async () => {

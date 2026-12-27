@@ -35,6 +35,12 @@ export interface Task {
   live: TaskLive;
   /** `live` in the desktop's words. */
   label: string;
+  /**
+   * Which attempt of the task this is: another one each time it is started again, and the same from being queued to its
+   * end, whatever chat it gets. It can't be read: it is only compared, and sent back as it came. "" from a machine
+   * that doesn't say, and then nothing here changes the task.
+   */
+  attempt: string;
   /** The chat of its current attempt. */
   session: string | null;
   session_title: string;
@@ -185,7 +191,7 @@ function asTask(r: Raw): Task | null {
   return {
     ...(r as unknown as Task),
     title: text(r.title), brief: text(r.brief), project: text(r.project), project_name: text(r.project_name), node: text(r.node), node_name: text(r.node_name),
-    live: text(r.live) || (r.state as string), label: text(r.label), session: text(r.session) || null, session_title: text(r.session_title), note: text(r.note),
+    attempt: text(r.attempt), live: text(r.live) || (r.state as string), label: text(r.label), session: text(r.session) || null, session_title: text(r.session_title), note: text(r.note),
     updated: count(r.updated), branch: text(r.branch), line: text(r.line), pr: isObject(r.pr) ? (r.pr as unknown as PullRequest) : null,
     plan: plan ? { done: count(plan.done), total: count(plan.total),
       steps: list(plan.steps).map((s) => ({ id: text(s.id), title: text(s.title), status: text(s.status) || "pending", note: text(s.note),
