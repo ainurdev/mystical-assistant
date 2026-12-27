@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { checksLine, receiptEmpty, receiptOf } from "./receipt.ts";
+import { changedLine, checksLine, receiptEmpty, receiptOf } from "./receipt.ts";
 
 const tool = (id: string, name: string, summary: string, detail?: string) => ({ type: "tool", id, name, summary, detail });
 const done = (id: string, more: Record<string, unknown> = {}) => ({ type: "tool_done", id, ...more });
@@ -53,6 +53,14 @@ assert.equal(checksLine({ ok: true, passed: 5, failed: 1, new: [], known: ["a"] 
 assert.equal(checksLine({ ok: true, passed: 12, failed: 0, new: [], known: [] }), "12 passed");
 assert.equal(checksLine({ ok: false, code: 3, passed: null, failed: null, new: [], known: [] }), "exit 3");
 assert.equal(checksLine({ ok: true, code: 0, passed: null, failed: null }), "passed");
+
+// what changed under a check
+assert.equal(changedLine({ changed: ["src/a.py"], changed_n: 1 }), "1 file changed while it ran: a.py");
+const twelve = { changed: ["src/a.py", "b.py", "c.py"], changed_n: 12 };
+assert.equal(changedLine(twelve), "12 files changed while it ran: a.py, b.py and 10 more");
+assert.equal(changedLine(twelve, true), "12 files changed while it ran: src/a.py, b.py, c.py and 9 more. The result may not describe the current files.");
+assert.equal(changedLine({ changed: [], changed_n: 0 }), null);
+assert.equal(changedLine({}), null);
 
 // nothing known, nothing drawn
 assert.ok(receiptEmpty(receiptOf([{ type: "text", text: "hi" }])));

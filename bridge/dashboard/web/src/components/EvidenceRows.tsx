@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Ban, Check, ChevronDown, CircleCheck, CircleX, FileText, KeyRound, ScrollText, ShieldAlert, X } from "lucide-react";
 import { api, type RunEvent } from "../api";
-import { checksLine } from "../lib/receipt";
+import { changedLine, checksLine } from "../lib/receipt";
 import { Markdown } from "./Markdown";
 import { Spinner } from "./ui";
 
@@ -15,6 +15,7 @@ import { Spinner } from "./ui";
 export function ChecksRow({ ev }: { ev: Extract<RunEvent, { type: "checks" }> }) {
   const [open, setOpen] = useState(false);
   const shown = ev.new.slice(0, 5);
+  const changed = changedLine(ev, open);
   return (
     <div>
       <button type="button" className="zrow ma-checks" data-err={ev.ok ? undefined : ""} aria-expanded={open} onClick={() => setOpen((o) => !o)}
@@ -25,6 +26,7 @@ export function ChecksRow({ ev }: { ev: Extract<RunEvent, { type: "checks" }> })
         <span className="ax-stat">{ev.ms >= 1000 ? `${(ev.ms / 1000).toFixed(1)}s` : null}</span>
         <span className="ax-chev"><ChevronDown size={12} aria-hidden className={`transition-transform duration-200 ${open ? "" : "-rotate-90"}`} /></span>
       </button>
+      {changed && <div className="ma-changed">{changed}</div>}
       {shown.length > 0 && (
         <ul className="ma-new">
           {shown.map((t) => <li key={t}>{t}</li>)}

@@ -39,6 +39,18 @@ const WRITES = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const COMMIT = /^\[([^\]\s]+)(?: \([^)]*\))? ([0-9a-f]{7,40})\] (.+)$/gm;
 const PR = /https:\/\/[\w.-]+\/[\w.~/-]+?\/(?:pull|merge_requests)\/(\d+)\b/g;
 
+/** The files that changed while a check ran, or null: its result may mix old and new ones. One line for the
+ *  card; `all` is for the opened one, every path the bridge named (ten at most) and what it means. An event
+ *  from before it looked has neither field. */
+export function changedLine(c: { changed?: string[]; changed_n?: number }, all = false): string | null {
+  const paths = c.changed ?? [];
+  if (!paths.length) return null;
+  const n = c.changed_n ?? paths.length;
+  const names = all ? paths : paths.slice(0, 2).map((p) => p.slice(p.lastIndexOf("/") + 1));
+  return `${n} file${n === 1 ? "" : "s"} changed while it ran: ${names.join(", ")}${n > names.length ? ` and ${n - names.length} more` : ""}`
+    + (all ? ". The result may not describe the current files." : "");
+}
+
 const countsOf = (e: Ev): TestCounts | null => {
   const c: TestCounts = {};
   if (e.passed != null) c.passed = e.passed;

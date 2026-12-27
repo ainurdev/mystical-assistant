@@ -40,6 +40,18 @@ export function checksLine(c: { ok?: boolean; code?: number; passed?: number | n
   return said ? `${head} · ${said}` : head;
 }
 
+/** The files that changed while a check ran, or null: its result may mix old and new ones. One line for the
+ *  card; `all` is for the opened one, every path the bridge named (ten at most) and what it means. An event
+ *  from before it looked has neither field. */
+export function changedLine(c: { changed?: string[]; changed_n?: number }, all = false): string | null {
+  const paths = c.changed ?? [];
+  if (!paths.length) return null;
+  const n = c.changed_n ?? paths.length;
+  const names = all ? paths : paths.slice(0, 2).map((p) => p.slice(p.lastIndexOf("/") + 1));
+  return `${n} file${n === 1 ? "" : "s"} changed while it ran: ${names.join(", ")}${n > names.length ? ` and ${n - names.length} more` : ""}`
+    + (all ? ". The result may not describe the current files." : "");
+}
+
 /** A commit from its command and what git printed. */
 function commitsIn(words: string[], output: string): ReceiptCommit[] {
   const said = [...output.matchAll(/^\[([^\]\s]+)(?: \(root-commit\))? ([0-9a-f]{6,})\] (.*)$/gm)];

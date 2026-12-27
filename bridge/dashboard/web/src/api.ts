@@ -417,7 +417,9 @@ export type RunEvent =
   // run_checks. A count the runner's output didn't show is null. `new`: failures not on
   // the project's known list; `known`: the ones that are. `log` is relative to the project.
   | { type: "checks"; command: string; ok: boolean; code: number; ms: number; passed: number | null;
-      failed: number | null; skipped: number | null; new: string[]; known: string[]; log: string; tail: string }
+      failed: number | null; skipped: number | null; new: string[]; known: string[]; log: string; tail: string;
+      /** Files that changed while it ran: ten names at most, and how many in all. Absent on an older check. */
+      changed?: string[]; changed_n?: number }
   // show_report: `path` is relative to the project, read with api.chatReport.
   | { type: "report"; path: string; title: string; summary: string; bytes: number }
   // request_secret, and whether it was given. Never the value, in either.
