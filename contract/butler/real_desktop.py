@@ -277,17 +277,32 @@ def draft(butler_id, item, **kw):
     retro.save(store.get_session(butler_id), {"item": item, **kw})
 
 
-def picture(butler_id, item, remove=None, lose=False):
-    """Somebody adds a picture to an item there, or takes one off, or its file goes. Invented bytes, no picture. Where they are now."""
+def picture(butler_id, item, remove=None, off=None):
+    """Somebody adds a picture to an item there, or takes one off, or something becomes of its file. Invented bytes, no
+    picture. `off`: gone, changed, or unknown (from before a name had the hash of what was added). Where they are now."""
     import base64
-    b = store.get_session(butler_id)
-    if lose:
-        os.remove(retro._item(item)["images"][-1])
+    b, had = store.get_session(butler_id), retro._item(item)["images"]
+    if off == "gone":
+        os.remove(had[-1])
+    elif off == "changed":
+        with open(had[-1], "wb") as f:
+            f.write(b"not a pictura")
+    elif off == "unknown":
+        to = os.path.join(os.path.dirname(had[-1]), "1-abcdef.png")
+        os.rename(had[-1], to)
+        with retro._c() as c:
+            c.execute("UPDATE retro_items SET images=? WHERE id=?", (json.dumps([*had[:-1], to]), item))
+            c.commit()
     elif remove is not None:
         retro.save(b, {"item": item, "remove_image": remove})
     else:
         retro.save(b, {"item": item, "add_image": "data:image/png;base64," + base64.b64encode(b"not a picture").decode()})
     return [os.path.relpath(p, config.UPLOAD_DIR) for p in retro._item(item)["images"]]
+
+
+def limits(count=8, mb=10):
+    """That machine's settings for pictures."""
+    config.UPLOAD_MAX_COUNT, config.UPLOAD_MAX_MB = count, mb
 
 
 def messages(to=True):
@@ -384,7 +399,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, messages, decided)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

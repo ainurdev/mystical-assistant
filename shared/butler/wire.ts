@@ -153,11 +153,15 @@ export interface RetroItem {
   away?: boolean;
   /** Pictures added on the desktop: paths there. Never opened or asked for from here; they go along with a send. */
   images?: string[];
+  /** While the Retro is open, one word for each of `images`, in their order: ready, gone, changed, unknown or big. */
+  pictures?: string[];
 }
 export interface RetroView {
   retro: { id: string; seq: number; state: "building" | "ready" | "submitted" | "dismissed"; can_stop?: boolean; lede: string; note: string;
     /** The Butler's id where it runs, and one string for all of this Retro as it stands (retro.ts). `exact` only for a device that may send it. */
-    butler?: string; exact?: string } | null;
+    butler?: string; exact?: string;
+    /** From a desktop that sends every picture as it was added, or nothing: how many there are in all, how many it sends at once, and whether all can go now. */
+    pictures?: { count: number; limit: number; ready: boolean } } | null;
   items: RetroItem[]; handled?: number; total?: number; sections?: { id: string; word: string }[];
 }
 export type RetroScope = "since-last" | "24h" | "open";

@@ -52,6 +52,10 @@ export class MockButler {
   exactRetro = true;
   /** Whether a sent Retro's message reaches the Butler. */
   tells = true;
+  /** How many pictures it sends with a Retro. Null: a desktop that doesn't say whether they would go. */
+  pictureLimit: number | null = 8;
+  /** What it says of a picture, by its path, when it isn't "ready". */
+  readonly pictureStates: Record<string, string> = {};
   private readonly sent = new Map<string, { exact: string; body: Record<string, unknown> }>();
   /** Its chat is an ordinary one again. The board of its old tasks can still be read. */
   steppedDown = false;
@@ -172,11 +176,17 @@ export class MockButler {
     for (const ch of JSON.stringify([r?.id, r?.state, r?.lede, items.map(({ updated: _, ...i }) => i)])) h = (h * 31 + ch.charCodeAt(0)) % 4294967291;
     return `e${h}`;
   }
+  private states(i: RetroItem): string[] { return Array.isArray(i.images) ? i.images.map((p) => this.pictureStates[p] ?? "ready") : []; }
+  private pictures(): { count: number; limit: number; ready: boolean } | null {
+    const limit = this.pictureLimit, all = this.seed.retro.items.flatMap((i) => this.states(i));
+    return limit === null ? null : { count: all.length, limit, ready: all.length <= limit && all.every((x) => x === "ready") };
+  }
   private retro(): RetroView {
     const { seed: s } = this, r = s.retro.retro;
     if (!r || !this.exactRetro) return s.retro;
-    const open = r.state === "building" || r.state === "ready", waits = (i: RetroItem) => !!s.tasks.find((t) => t.id === i.ref.task && (this.view(t) as { cards: { request_id: string }[] }).cards.some((c) => c.request_id === i.ref.request_id));
-    return { ...s.retro, retro: { ...r, butler: this.far ?? s.id, ...(open && this.owns() ? { exact: this.exact() } : {}) }, items: s.retro.items.map((i) => (i.ref.request_id ? { ...i, answerable: this.owns() && !this.far && waits(i), away: false } : i)) };
+    const pictures = this.pictures(), open = r.state === "building" || r.state === "ready", waits = (i: RetroItem) => !!s.tasks.find((t) => t.id === i.ref.task && (this.view(t) as { cards: { request_id: string }[] }).cards.some((c) => c.request_id === i.ref.request_id));
+    return { ...s.retro, retro: { ...r, butler: this.far ?? s.id, ...(open && this.owns() ? { exact: this.exact(), ...(pictures ? { pictures } : {}) } : {}) },
+      items: s.retro.items.map((i) => ({ ...i, ...(open && pictures && i.images?.length ? { pictures: this.states(i) } : {}), ...(i.ref.request_id ? { answerable: this.owns() && !this.far && waits(i), away: false } : {}) })) };
   }
   /** retro_replies.post, with the bridge's codes. Another machine's refusal is passed on without its code. */
   private end(what: string, b: Record<string, unknown>): Reply {
@@ -194,7 +204,11 @@ export class MockButler {
     if (!s.retro.items.some((i) => i.state !== "open" || i.reply.trim())) return refuse("nothing", "Nothing to send yet.");
     const vague = s.retro.items.filter((i) => i.state === "answered" && !i.picks.length && !i.none && !i.reply.trim()).map((i) => i.id);
     if (vague.length) return refuse("undecided", "An item is marked answered with no clear answer in it.", { items: vague });
-    const body = { ok: true, retro: r.id, sent: "", cards: {}, missed: [], told: this.tells };
+    const pictures = this.pictures(), had_ = s.retro.items.filter((i) => i.images?.length);
+    if (pictures && pictures.count > pictures.limit) return refuse("picture_limit", "This machine sends at most so many pictures at once.", { items: had_.map((i) => i.id) });
+    if (pictures && !pictures.ready) return refuse("pictures", "A picture is gone or isn't the one that was added.", { items: had_.filter((i) => this.states(i).some((x) => x !== "ready")).map((i) => i.id) });
+    const body = { ok: true, retro: r.id, sent: "", cards: {}, missed: [], told: this.tells, ...(pictures ? { outcome: this.tells ? "sent" : "uncertain",
+      pictures: { saved: pictures.count, sent: this.tells ? pictures.count : null, items: Object.fromEntries(had_.map((i) => [i.id, i.images!.length])) } } : {}) };
     this.sent.set(r.id, { exact: String(b.exact), body });
     r.state = "submitted";
     return ok(body);

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, nameOf, noWords, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { BUTLER_IDS, createButlerDemo, ELSEWHERE, type ButlerDemoOptions } from "./index.ts";
 
@@ -569,7 +569,7 @@ test("Retro: only the tap on it sends it, with its three names and nothing else"
   assert.match(sendWords(s.seen(), "Studio", null), /may run commands on Studio without asking/);
   assert.equal(await s.desk.sendRetro(s.seen()), true, said(s.desk));
   assert.deepEqual(s.ends(), [{ session_id: BUTLER_IDS.butler, ...name }]);
-  assert.deepEqual([said(s.desk), s.now().notice!.tone, nameOf(s.seen())], ["Retro 3 is sent.", "plain", null]);
+  assert.deepEqual([said(s.desk), s.now().notice!.tone, nameOf(s.seen())], ["Retro 3 was passed to the Butler. It may not have read it yet.", "plain", null]);
   assert.equal(s.task(1).cards.length, 1, "the request in it still waits");
 });
 
@@ -623,13 +623,49 @@ test("Retro: pictures are named where they are, and ones that can't be counted s
   assert.equal(await s.desk.dropRetro(s.seen()), true, "dropping sends none of them");
 });
 
+test("Retro: what the desktop says of the pictures has to add up before a send, and what it says went after one", async () => {
+  const s = await reviewed(), items = s.studio.seed.retro.items, plain = s.world.link.request.bind(s.world.link);
+  items[1]!.images = ["/invented/1-a.png", "/invented/2-b.png"];
+  type Body = { retro: Record<string, unknown>; items: Record<string, unknown>[] };
+  let twist: ((b: Body) => void) | null = null;
+  s.world.link.request = async (r) => { const got = await plain(r); if (r.path.includes("butler/retro?") && twist) { const body = structuredClone(got.body) as Body; twist(body); return { ...got, body }; } return got; };
+  const p = { count: 2, limit: 8, ready: true };
+  for (const [k, t] of ([(b) => { b.retro.pictures = null; }, (b) => { b.retro.pictures = { ...p, count: 1 }; }, (b) => { b.retro.pictures = { ...p, limit: 0 }; }, (b) => { b.retro.pictures = { ...p, ready: false }; }, (b) => { b.retro.pictures = { ...p, limit: 1 }; },
+    (b) => { delete b.items[1]!.pictures; }, (b) => { b.items[1]!.pictures = ["ready"]; }, (b) => { b.items[1]!.pictures = ["ready", "fine"]; }, (b) => { b.items[1]!.pictures = ["ready", "gone"]; }, (b) => { b.items[0]!.pictures = ["ready"]; }] as ((b: Body) => void)[]).entries()) {
+    twist = t;
+    await s.desk.load("retro");
+    assert.equal(await s.desk.sendRetro(s.seen()), false);
+    assert.match(said(s.desk), /^Nothing was sent. What the desktop says about the pictures in it doesn't add up/, `case ${k}`);
+  }
+  assert.deepEqual(s.ends(), []);
+  twist = null;
+  await s.desk.load("retro");
+  const v = s.seen(), id = v.items[1]!.id, whole = { saved: 2, sent: 2, items: { [id]: 2 } }, r = { again: false, told: true, missed: [], outcome: "sent", pictures: whole }, bare = { ...v, items: v.items.map((i) => ({ ...i, images: [], pictures: undefined })) };
+  assert.equal(outcomeOf(v, r), "sent");
+  assert.equal(outcomeOf(v, { ...r, told: false, outcome: "uncertain", pictures: { ...whole, sent: null } }), "uncertain");
+  const part = { ...r, outcome: "incomplete", pictures: { saved: 2, sent: 1, items: { [id]: 1 } } };
+  assert.equal(outcomeOf(v, part), "incomplete");
+  assert.match(receiptWords(v, part, "Studio"), /not all of it. 1 of 2 pictures went. Missing from: “What should the guide be called\?”/);
+  for (const odd of [{ ...part, outcome: "sent" }, { ...r, outcome: "incomplete" }, { ...r, outcome: "fine" }, { ...r, outcome: null }, { ...r, told: false }, { ...r, pictures: null }, { ...r, pictures: undefined }, { ...r, outcome: null, pictures: undefined }, { ...r, missed: [id] },
+    { ...r, pictures: { ...whole, sent: null } }, { ...r, pictures: { ...whole, saved: 3 } }, { ...r, pictures: { ...whole, items: {} } }, { ...r, pictures: { ...whole, items: { other: 2 } } }, { ...r, pictures: { ...whole, items: { [id]: 3 } } }, { ...r, outcome: "uncertain" }]) {
+    assert.equal(outcomeOf(v, odd), "mismatch", JSON.stringify(odd));
+    assert.match(receiptWords(v, odd, "Studio"), /doesn't match what you read.*isn't known what the Butler got/);
+  }
+  assert.deepEqual([outcomeOf(bare, { ...r, outcome: null, pictures: undefined }), outcomeOf(bare, r)], ["sent", "mismatch"]);
+  // A receipt that contradicts what was read, through the whole way.
+  s.world.link.request = async (q) => { const got = await plain(q); return q.path.endsWith("retro/send") ? { ...got, body: { ...(got.body as object), pictures: { ...whole, sent: 1 } } } : got; };
+  assert.equal(await s.desk.sendRetro(s.seen()), false);
+  assert.deepEqual([s.now().notice!.tone, s.ends().length], ["warn", 1]);
+  assert.match(said(s.desk), /doesn't match what you read/);
+});
+
 test("Retro: every refusal and receipt says no more than is known", async () => {
   const v = (await reviewed()).seen(), id = v.items[2]!.id, no = (c: Parameters<typeof noWords>[0], did: "sent" | "dropped" = "sent") => noWords(c, v, [id], did, "Studio");
-  for (const c of ["changed", "cards", "undecided", "nothing", "dismissed", "far"] as const) assert.match(no(c), /^Nothing was sent\./, c);
+  for (const c of ["changed", "cards", "undecided", "nothing", "dismissed", "far", "pictures", "picture_limit"] as const) assert.match(no(c), /^Nothing was sent\./, c);
   assert.match(no("cards"), /“Task #1 waits for your OK”/);
   assert.match(no("submitted"), /sent already, with other answers/);
   assert.doesNotMatch(no("sending") + no("unfinished") + no("unknown"), /Nothing was/);
   assert.match(no("unfinished"), /may have gone out.*isn't sent again/);
   assert.match(no("unknown", "dropped"), /isn't known whether the Retro was dropped/);
-  assert.match(receiptWords(v, { again: true, told: false, missed: [id] }, "Studio"), /had been sent already.*didn't reach the Butler.*1 request got no answer: “Task #1 waits for your OK”/);
+  assert.match(receiptWords(v, { again: true, told: true, missed: [id], outcome: null }, "Studio"), /not all of it.*1 request got no answer: “Task #1 waits for your OK”.*nothing went twice/);
 });

@@ -2,7 +2,7 @@
    is read when it is opened, and again when the connection comes back. */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { dropWords, dueLine, historyOf, isOpen, isRequest, limitLine, morning, nameOf, newsOf, originOf, pictureWords, placeOf, requestWord, sendWords, slotLine, startedWord, unenforcedLine, UNSUPPORTED, whyNotSend, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type RetroView, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
+import { dropWords, dueLine, historyOf, isOpen, isRequest, limitLine, morning, nameOf, newsOf, originOf, pictureWords, placeOf, requestWord, reviewOf, sendWords, slotLine, startedWord, unenforcedLine, UNSUPPORTED, whyNotSend, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type RetroView, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Choice, dayOf, Field, Hint, modeWord, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
 
@@ -247,7 +247,7 @@ function RetroEnd({ v, loose }: { v: RetroView; loose: number }) {
       {loose > 0 && <Hint icon="monitor">{`You changed ${loose === 1 ? "an answer" : `${loose} answers`} above without keeping ${loose === 1 ? "it" : "them"}. Keep or undo that first.`}</Hint>}
       <Buttons>
         <Sure key={`drop/${key}`} label="Drop this Retro" disabled={loose > 0} ask={dropWords(v)} yes="Drop it" onYes={() => void desk.dropRetro(v)} />
-        {!no && <Sure key={`send/${key}`} label="Send to the Butler" primary disabled={loose > 0} ask={sendWords(v, placeOf(now, "", name), now.mode)} yes="Send it" onYes={() => void desk.sendRetro(v)} />}
+        {!no && <Sure key={`send/${key}/${reviewOf(v)}`} label="Send to the Butler" primary disabled={loose > 0} ask={sendWords(v, placeOf(now, "", name), now.mode)} yes="Send it" onYes={() => void desk.sendRetro(v)} />}
       </Buttons>
     </View>
   );

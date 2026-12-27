@@ -28,7 +28,7 @@ import { butlerAccess, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
 import { storedButler } from "./pins.ts";
 import { answerThere, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
-import { allWent, fateWords, isOpen, isRequest, isUnsure, itemLook, looksOf, nameOf, noWords, receiptWords, whyNotSend } from "./retro.ts";
+import { fateWords, isOpen, isRequest, isUnsure, itemLook, looksOf, nameOf, noWords, outcomeOf, receiptWords, reviewOf, whyNotSend, type RetroReceipt } from "./retro.ts";
 import type { Board, BoardCard, FollowUp, FollowUps, Overlap, Rec, Recs, RetroDraft, RetroItem, RetroScope, RetroView, Task, Update, UpdateMode, Updates } from "./wire.ts";
 import { sayTrouble } from "./words.ts";
 
@@ -427,36 +427,38 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
 
   /** The Retro on screen, sent or dropped: once, by its exact name, and only while a new read shows the very same. */
   async function endRetro(seen: RetroView, did: "sent" | "dropped"): Promise<boolean> {
-    const was = nameOf(seen), g = gen, { mode } = now, send = did === "sent", what = `${send ? "sending" : "dropping"} Retro ${seen.retro?.seq ?? ""}`;
+    const was = nameOf(seen), g = gen, { mode } = now, send = did === "sent", look = send ? reviewOf : looksOf, what = `${send ? "sending" : "dropping"} Retro ${seen.retro?.seq ?? ""}`;
     // Only what is on screen now, and only this Butler's.
-    if (!was || !now.retro.value || looksOf(now.retro.value) !== looksOf(seen) || !same(nameOf(now.retro.value), was) || was.butler !== now.board?.butler.id) return false;
+    if (!was || !now.retro.value || look(now.retro.value) !== look(seen) || !same(nameOf(now.retro.value), was) || was.butler !== now.board?.butler.id) return false;
     const no = send ? whyNotSend(seen) : null;
     if (no) { say(`Nothing was sent. ${no}`, "warn"); return false; }
     const live = () => g === gen;
-    return act<{ again: boolean; told: boolean; missed: string[] }>("retro", {
+    let whole = false;
+    const ok = await act<Pick<RetroReceipt, "again"> | RetroReceipt>("retro", {
       what,
       async still() {
         const got = await retroNow();
         if (!got.ok) return got.why;
-        if (!same(nameOf(got.value), was) || looksOf(got.value) !== looksOf(seen) || was.butler !== now.board?.butler.id) return `${noWords("changed", seen, [], did, name())} ${fateWords(was, got.value, false)}`;
+        if (!same(nameOf(got.value), was) || look(got.value) !== look(seen) || was.butler !== now.board?.butler.id) return `${noWords("changed", seen, [], did, name())} ${fateWords(was, got.value, false)}`;
         return send && now.mode !== mode ? "The Butler's permission mode changed since you read this, and it acts on your answers in it. Nothing was sent." : null;
       },
       async send() {
-        if (send) return butler.sendRetro(chatId, was, live);
-        const got = await butler.dropRetro(chatId, was, live);
-        return got.ok ? { ok: true, value: { ...got.value, told: true, missed: [] } } : got;
+        return send ? butler.sendRetro(chatId, was, live) : butler.dropRetro(chatId, was, live);
       },
       async done(r) {
+        whole = !("told" in r) || outcomeOf(seen, r) === "sent";
         await Promise.all([retroNow(), readBoard()]);
-        return send ? receiptWords(seen, r, name()) : `Retro ${seen.retro?.seq ?? ""} ${r.again ? "had been dropped already" : "is dropped"}. Nothing in it was sent.`;
+        return "told" in r ? receiptWords(seen, r, name()) : `Retro ${seen.retro?.seq ?? ""} ${r.again ? "had been dropped already" : "is dropped"}. Nothing in it was sent.`;
       },
-      tone: (r) => (allWent(r) ? "plain" : "warn"),
+      tone: () => (whole ? "plain" : "warn"),
       told: (p) => (p.kind === "retro" ? noWords(p.code, seen, p.items, did, name()) : p.kind === "uncertain" ? null : `Nothing was ${did}. ${sayTrouble(p, name())}`),
       async after(p) {
         const [got] = await Promise.all([retroNow(), readBoard()]);
         return got.ok ? fateWords(was, got.value, p.kind === "uncertain" || (p.kind === "retro" && isUnsure(p.code))) : "How it stands couldn't be read now.";
       },
     });
+    // An answer that came back is no success by itself.
+    return ok && whole;
   }
 
   // ── Cards ──────────────────────────────────────────────────────────────────

@@ -140,7 +140,9 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 25. **Lost, untold, older.** `world.lose("reply", (r) => r.path.endsWith("retro/send"))`: not known, then shows as sent. On a fresh mock `studio.tells = false`:
     saved, but the Butler didn't get it. `studio.exactRetro = false`: neither button, and that it is sent on the desktop.
 26. **Pictures.** `studio.seed.retro.items[1].images = ["/invented/1-a.png"]`: the item says it has one, and the send question names the item, left
-    open. With the question open, put `2-b.png` there instead, then Send it: nothing is sent. With nine: no Send, and why; Drop still works.
+    open. With the question open, put `2-b.png` there instead, then Send it: nothing is sent. `studio.pictureStates["/invented/2-b.png"]` as
+    `"gone"`, `"changed"`, `"unknown"` or `"big"`, or `studio.pictureLimit` below the number of pictures: no Send, the item says why, Keep
+    and Drop still work. `studio.pictureLimit = null` (older): no Send with a picture, Send without. `studio.tells = false`: saved, not known to have arrived.
 27. **Layout.** 320 dp and the largest text: the send question whole above its buttons, TalkBack through both taps, Back out of it.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
@@ -221,9 +223,14 @@ used. The first tap says what will happen, the second does it. The Retro is read
 Anything typed and not kept holds it back. A send whose answer got lost is looked up; a new tap with the same name can't send it twice.
 
 **Pictures in a Retro** are added on the desktop and seen only there: this phone opens none and asks for none. An item says how many it has,
-and the first tap names each item that has any, since a send takes those of items set aside or left open too. Each has a path of its own,
-which `exact` covers, so swapping one for another holds the send back. A draft leaves them be, and that is checked. A Retro with more than 8
-isn't sent until some are removed on the desktop, and one whose pictures can't be counted is sent there.
+and the first tap names each item that has any, since a send takes those of items set aside or left open too. A desktop with `pictures`
+(`{count, limit, ready}` on the Retro, a word for each picture on its item) sends every one as it was added, or nothing. The phone sends only
+while that is there, adds up with the items and says that all can go: on screen, and again right before. `ready` isn't in `exact`, so both are
+compared. Otherwise each item says what is wrong and what helps. From an older desktop a Retro without pictures still goes, one with any
+doesn't. Drafts and dropping need none of this.
+
+**A receipt is held against what was read**: `outcome`, `told`, and how many pictures went from each item. "Passed to the Butler" is as far as
+it goes: whether the Butler has read it isn't known. One that says less, or contradicts itself or the Retro, is no success.
 
 **A task's request in a Retro.** Once it is answered in there, as the dashboard lets you, a send answers the task too. This phone answers
 requests on their own card only, so it doesn't send such a Retro and says to do it on the desktop. It can drop it. A request that is
@@ -257,9 +264,8 @@ Left to the desktop, and said so on screen:
 - **`butler/tell`** can turn into the answer to a question nobody saw. Wanted: a mode that only messages.
 - **`butler/clear`** hides whatever is finished by then. Wanted: the task ids.
 - **A Retro with a decided request in it** is sent on the desktop only.
-- **Pictures in a Retro.** `exact` covers their paths, not what is in the files. The desktop leaves out one whose file is gone, and those over
-  `UPLOAD_MAX_COUNT` (8, but a desktop can be set to fewer), and its receipt doesn't say so. The phone says it beforehand. Wanted: a digest and
-  a "still there" for each in `butler/retro`, a refusal instead of leaving any out, and what went in the receipt.
+- **Pictures in a Retro.** Passed on by another machine, a refusal has no code, so the phone can't tell that nothing went. It says it isn't known,
+  reads again and shows what is wrong by then. Wanted: the code passed on.
 - **What a task waits for** comes in detail for checks only. For a pull request, CI, a timer, a port, a lock or another chat the
   board has a label and nothing more, and the label is what shows. Wanted: `wait` for those kinds too.
 - **Due Retro items** come as at most 20 titles, without their dates, and only a new Retro takes them up.

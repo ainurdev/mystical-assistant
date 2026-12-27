@@ -106,6 +106,13 @@ function retroNo(status: number, body: unknown): ButlerProblem | null {
   return status === 409 && b.old_node !== true && !/experimental/i.test(message) ? { kind: "retro", code: "unknown", items: [], message } : null;
 }
 
+const whole = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
+/** What a receipt says of the pictures, or null when that can't be read. */
+function sentPictures(p: unknown): RetroReceipt["pictures"] {
+  return isObject(p) && whole(p.saved) && (p.sent === null || whole(p.sent)) && isObject(p.items) && Object.values(p.items).every(whole)
+    ? { saved: p.saved, sent: p.sent, items: p.items as Record<string, number> } : null;
+}
+
 export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient {
   async function ask<T>(method: Method, sub: string, read: (b: Record<string, unknown>) => T | null, body?: unknown, denied404 = false, no?: typeof retroNo): Promise<ButlerResult<T>> {
     const write = method === "POST";
@@ -166,7 +173,7 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     stopRetro: (b, retro) => post<RetroView>(b, "retro/stop", as("items"), { retro }, retro),
     draftRetro: (b, item, d) => post<RetroItem>(b, "retro/item", (r) => (typeof r.id === "string" ? (r as unknown as RetroItem) : null),
       "later" in d ? { item, later_until: d.later } : { item, ...d }, item),
-    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String) } : null)),
+    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String), outcome: "outcome" in r ? String(r.outcome) : null, ...("pictures" in r ? { pictures: sentPictures(r.pictures) } : {}) } : null)),
     dropRetro: (b, n, still) => end(b, "retro/drop", n, still, (r) => ({ again: r.again === true })),
     setPinned: (b, on) => post(b, "pin", (r) => r, { on }),
   };
