@@ -15,7 +15,7 @@ import { askFirst } from "./askFirst";
 import { CardDock as Dock, Held } from "./Cards";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
-import { ActivityGone, useActivity, type ActivityFrom } from "../butlerActivity";
+import { ActivityGone, BetweenTurns, useActivity, type ActivityFrom } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
 import { Plain } from "../themeEffects/stage";
 import { Transcript } from "./Transcript";
@@ -252,6 +252,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
       )}
       <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} limitRow={extras?.limitRow} local={local} />
       {activity.gone && !stuck && now.link === "online" && <ActivityGone onRead={() => void session.open()} />}
+      {!keys && <BetweenTurns session={session} between={sessions.between} activity={activity} />}
       <Line now={now} session={session} desktop={desktop} />
       {!now.cards.length && !keys && extras?.above?.(now)}
       {now.access === "read" || now.access === "mirror" || now.access === "none" ? <ReadOnly now={now} desktop={desktop} bottom={bottom} /> : (

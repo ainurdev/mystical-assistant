@@ -144,6 +144,9 @@ const KNOWN = new Set(["text", "thinking", "tool", "tool_done", "result", "error
 export const isKnown = (e: RunEvent): e is KnownEvent => KNOWN.has(e.type);
 
 /** GET sessions/<id>. All turn rows every time; events from the cursor on, or the last turns with `tail`. */
+/** GET butler?session=<chat>&cards=<seq>: what that Butler did, from that place on, 200 at most. `now`: the desktop's clock, epoch seconds. */
+export interface BetweenCards { cards: { seq: number; turn: string; at: number; [field: string]: unknown }[]; now: number }
+
 export interface ChatPage {
   session: Chat;
   turns: Turn[];

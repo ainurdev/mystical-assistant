@@ -13,7 +13,7 @@
  */
 import { continuedName, madeHere, readOnly, receivedChat, removedThere, titleOf, type Chat, type Desktop, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
 import { hostedEntry } from "../deviceRuns/index.ts";
-import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
+import { createBetween, taskOf, type Between, type TaskOf } from "../butlerActivity/index.ts";
 import { editorActivity, type EditorActivity } from "./elsewhere.ts";
 import type { Row } from "./fold.ts";
 import { createSession, type ChatSession, type Clock, type HeldSession, type LinkState } from "./session.ts";
@@ -109,6 +109,8 @@ export interface Sessions {
   /** Closes it once no screen shows it. Its draft stays. */
   release(session: ChatSession): void;
   chats(nodeId: string): Promise<Result<ChatList>>;
+  /** What a Butler did between turns on another machine this phone is paired with. */
+  between: Pick<Between, "of">;
   /** Keeps an empty chat this phone just made without a message, so that "run", which lists nothing, still shows it. */
   remember(nodeId: string, chat: Chat): Promise<void>;
   /** What a chat that is open here shows now. Null: it isn't open. Opens and reads nothing. */
@@ -157,6 +159,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     if (by) elsewhere.set(nodeId, { at: clock.now(), by }); else elsewhere.delete(nodeId);
     for (const { session } of open.values()) if (session.nodeId === nodeId) session.heard(by ? by.get(session.chatId) ?? null : undefined);
   }
+  const between = createBetween({ app, clock });
   let away = false, first: Promise<string> | null = null;
 
   /** This phone's id, once what is stored for others has been cleared away. */
@@ -218,7 +221,7 @@ export function createSessions(o: SessionsOptions): Sessions {
   const own = (shelf: Shelf, chat: Chat) => shelf.putOwn({ id: chat.id, project: chat.project, title: chat.title, turn: null, prompt: "", updated: clock.now() / 1000, mode: chat.permission_mode ?? null });
 
   return {
-    session: make,
+    session: make, between,
     async remember(nodeId, chat) { own(await shelfOf(nodeId), chat); },
     release(session) {
       const key = at(session.nodeId, session.chatId), had = open.get(key);
@@ -230,12 +233,14 @@ export function createSessions(o: SessionsOptions): Sessions {
       if (!who.ok) { hear(nodeId, of, null); return who; }
       const { rights } = who.value;
       if (!rights.readChats) {
+        if (of === era) between.learn(nodeId, null);
         hear(nodeId, of, null, who.value);
         return { ok: true, value: { rights, lists: "own", stale: false, busy: null, limited: null, chats: shelf.ownChats().map((c) =>
           listed(nodeId, deviceId, rights, shelf, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
       }
       const [got, running] = await Promise.all([client.chats(), rights.seeRunning ? client.running() : null]);
       if (!got.ok) { hear(nodeId, of, null); return got; }
+      if (of === era && !got.value.stale) between.learn(nodeId, got.value.sessions);
       const states = running?.ok ? running.value.status : null; // the list is worth showing without its badges
       const lane = (id: string): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, id); const s = states[id]?.state; return s === undefined ? "idle" : LANES[s]; };
       const active = states && !got.value.stale ? editorActivity(states, got.value.sessions) : null, read = clock.now() / 1000;
@@ -271,21 +276,21 @@ export function createSessions(o: SessionsOptions): Sessions {
       return { ok: true, chatId: chat.id, sent, mode: session.getSnapshot().mode.id ?? mode };
     },
     async suspend() {
-      away = true; era++; elsewhere.clear();
+      away = true; era++; elsewhere.clear(); between.rest(true);
       await Promise.all([...open.values()].map((x) => x.session.suspend()));
     },
     resume() {
       if (!away) return;
-      away = false;
+      away = false; between.rest(false);
       for (const x of open.values()) void x.session.open();
     },
     retry(nodeId) {
       for (const x of open.values()) if (x.session.nodeId === nodeId) void x.session.open();
     },
-    heardAccess(nodeId, why, lowered, raised) { for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.heardAccess(why, lowered, raised); },
-    removed(nodeId, why) { for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },
+    heardAccess(nodeId, why, lowered, raised) { between.lost(nodeId, !!why); for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.heardAccess(why, lowered, raised); },
+    removed(nodeId, why) { between.lost(nodeId, true); for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },
     async forget(nodeId) {
-      era++; elsewhere.delete(nodeId);
+      era++; elsewhere.delete(nodeId); between.lost(nodeId, true);
       for (const key of [...theirs.keys()]) if (key.startsWith(`${nodeId}/`)) theirs.delete(key);
       for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); tell(); await x.session.close(); }
       const s = shelves.get(nodeId) ?? shelfOf(nodeId);
@@ -294,7 +299,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     },
     async forgetAll() {
       const was = [...open.values()], had = [...shelves.values()];
-      era++; elsewhere.clear(); open.clear(); shelves.clear(); theirs.clear(); tell();
+      era++; elsewhere.clear(); between.lost(null); open.clear(); shelves.clear(); theirs.clear(); tell();
       first = null;                                    // the phone gets another id with its next pairing
       await Promise.all(was.map((x) => x.session.close()));
       for (const s of had) await s.then((x) => x.erase(), () => {});

@@ -99,6 +99,29 @@ All of these, or there is no button:
 
 The desktop looks `butler_of` up in its board's table by the task's current chat. An earlier attempt's chat isn't that any more, so its card has no button. A title is never compared. All of it is looked at again at the press.
 
+## A Butler that runs on another machine
+
+Made on one desktop, with its own turns on another: what it does between turns is recorded only there. The first desktop fetches it when its own dashboard opens the chat (`butler_activity.pull`), and never for a phone's read. `shared/butlerActivity/between.ts` asks the second one itself, `GET butler?session=<chat there>&cards=<seq>`, over the phone's own pairing.
+
+**Only for a chat that is proven to be the one**, each time anew:
+
+| Who says it | What |
+| --- | --- |
+| The first desktop, by its list | `butler`, `node` and `node_session` of this chat, and no other chat there names the same pair |
+| The first desktop, by the chat's page | The same machine and chat, in the stored `node` |
+| This phone | Paired with exactly that machine |
+| The second desktop, now | Full access (`/node/info`), and by `session/brief`: a Butler, no copy, `origin` is `node:<first desktop>` |
+
+Limit of the proof: the second desktop knows which device made the chat and not for which chat. That half is the first desktop's word alone. A change on either side drops all that was read.
+
+**What is shown.** A shut line under the transcript, "2 more from Laptop", that opens to the cards in that machine's order (`seq`). None is put into the transcript: the two number their turns differently, and by time a card can fall under the wrong one. No card has a way to a chat. A card the first desktop has too, by its id or by its own count (`butler.cards`), isn't shown twice.
+
+**Else one line**: newer activity may be there, and why this phone can't show it: not paired, not enough access, no answer, not provable, or an answer it can't read. Nothing else is tried, and never that chat's transcript.
+
+Every 15 seconds while the chat is on screen, 5 pages of 200 at most, the newest 400 kept, in memory only. A change of access or pairing, another chat there, the background or a closed chat voids what is on its way.
+
+Wired in `shared/sessions/index.ts` (`sessions.between`, told by `chats`, `heardAccess`, `removed`, `forget`, `suspend`) and `mobile/src/sessions/ChatBody.tsx` (one line). `App.tsx` needs nothing. `remote.ts` has the two invented desktops, `between.check.ts` the checks.
+
 ## Against the desktop itself
 
 `real.json` is what the node port, the routes, the board, the queue and the check-in at `cc07d702` answered over an invented Butler: a prompt, two tasks, words into a turn, a check-in with nothing to tell, a finding, words held and delivered, a task past the list's cutoff, a chat from before the cards, and a long brief in Markdown with the rows of the calls that sent it. `sentText.check.ts` draws that last one in the app itself. `realButler.check.ts` gives those answers to the phone's client and engine one after the other.

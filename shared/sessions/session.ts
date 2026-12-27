@@ -646,11 +646,11 @@ export function createSession(o: SessionDeps): HeldSession {
       const newest = got.value.turns.at(-1);
       if (access === "drive" && newest && (newest.id !== turn.id || (newest.status === "running") !== (turn.state !== "ended"))) return load(true);
       if (access === "drive" && rowOf(got.value) !== rowThen) return load(true); // its mode or profile was changed there
-      const before = `${cursor}/${turns.length}/${turn.state}/${chat?.title}/${chat?.permission_mode}`;
+      const seen = () => `${cursor}/${turns.length}/${turn.state}/${chat?.title}/${chat?.permission_mode}/${chat?.node}/${(chat as { butler?: unknown } | null)?.butler}`, before = seen();
       take(got.value);
       readAt = clock.now() / 1000;
       if (access !== "drive") turn = newest ? { ...IDLE, id: newest.id, state: newest.status === "running" ? "live" : "ended", started: newest.started } : IDLE;
-      if (before === `${cursor}/${turns.length}/${turn.state}/${chat?.title}/${chat?.permission_mode}`) { if (runs.length) changed(); continue; }
+      if (before === seen()) { if (runs.length) changed(); continue; }
       draw();
       changed();
     }
