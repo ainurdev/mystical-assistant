@@ -12,8 +12,10 @@ waiter's own queue, so PAUSE holds it the way it holds a goal nudge.
 
 Cancelling the Butler task that waits ends its wait (bridge/wakes.py).
 
-Any turn that starts on the waiter ends its wait (runner.start_streaming_job): a
-prompt of yours means you took over, and Claude can call the tool again. A target
+A turn that starts on the waiter ends its wait (runner.start_streaming_job): a
+prompt of yours means you took over, and Claude can call the tool again. Not one
+from its Butler or a check's verdict (timed_waits.ended_by): the tool told it only
+your prompt ends the wait, so it ends that turn still waiting. A target
 you STOPPED keeps its waiters waiting, because its work didn't finish, so
 RESUME or CANCEL is yours.
 

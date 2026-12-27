@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from bridge import (butler, butler_updates, channel, check_waits, gateway_tools as gt, goals, node_client, node_mirror,
-                    node_run, node_trust, queue_manager, runner, state, store, waits)
+                    node_run, node_trust, queue_manager, runner, state, store, timed_waits, waits)
 from tests.test_butler import _end, _no_tasks_left, b  # noqa: F401 — fixtures
 from tests.test_spinoffs import CHAT, runs, world  # noqa: F401 — fixtures
 
@@ -511,6 +511,96 @@ def test_a_real_start_ends_the_wait(world, monkeypatch):  # noqa: F811
         assert check_waits.pending(s["id"]) is None and check_waits._d["checks"][cid]["state"] == "queued"
     finally:
         state.release_run(s["id"])
+
+
+_REAL_START = runner.start_streaming_job     # the b fixture swaps it for a recorder
+
+
+@pytest.fixture
+def timer(monkeypatch, tmp_path):
+    """wait_for's timed waits on tmp, looked at only when a test ticks them."""
+    monkeypatch.setattr(timed_waits, "_path", lambda: str(tmp_path / "timed_waits.json"))
+    monkeypatch.setattr(timed_waits, "_waits", {})
+    monkeypatch.setattr(timed_waits, "_loaded", True)
+    monkeypatch.setattr(timed_waits, "_ensure_thread", lambda: None)
+
+
+def _queue_runs(c, monkeypatch, sent):  # noqa: F811
+    """The queue starts what was sent to the task, through its real glue to the real runner, and the turn ends
+    without a new wait_for: it fixed what it was told and said it still waits."""
+    monkeypatch.setattr(runner, "start_streaming_job", _REAL_START)
+    monkeypatch.setattr(runner, "_run_streaming", lambda *a, **k: None)
+    item = SimpleNamespace(agent="", chat_id=CHAT, prompt=sent["prompt"], images=[], project=sent["project"],
+                           run_job_id=None, model=None, effort=None, permission_mode=None, session_id=c.sid, flow=None,
+                           flow_by=None, bold=False, sent_by=sent["sent_by"], sent_why=sent["sent_why"], style=None,
+                           created=time.time())
+    try:
+        jid = queue_manager._default_run_fn(item)
+        assert jid
+        store.finish_turn(jid, "done", None, 1)
+    finally:
+        state.release_run(c.sid)
+        runner._jobs.pop(jid, None)
+
+
+def _send(c, by):  # noqa: F811
+    """A message for the task from `by`, as it is queued: its Butler's through butler_tell."""
+    if by == butler.SENT_BY:
+        butler.tell(c.b.s, "#1", "Round 6: fix the description, then finish as planned.")
+    else:
+        queue_manager.enqueue(c.sid, text="how is it going?", prompt="how is it going?", project=c.s["cwd"],
+                              sent_by=by, sent_why=None)
+    sent, = [m for m in c.b.sent if m["sid"] == c.sid]
+    assert sent["sent_by"] == by
+    return sent
+
+
+KEEPS = [(butler.SENT_BY, True), (check_waits.SENT_BY + "passed", True), ("dashboard", False), ("mystical:step", False)]
+
+
+@pytest.mark.parametrize("by, kept", KEEPS)
+def test_its_butler_or_a_verdict_leaves_the_timer_a_task_waits_on(c, timer, monkeypatch, by, kept):  # noqa: F811
+    """wait_for told the task "If the user sends a prompt first, the wait ends". Its Butler passing something on is not
+    that, nor a check's verdict: the task ends that turn still meaning to report when the time comes, and nothing woke
+    it (Ranker #65, 2026-12-27). Yours ends it, as a flow's next step does: something new to do."""
+    assert "Waiting for 660 s" in timed_waits.add(c.s, {"kind": "time", "seconds": 660,
+                                                         "then": "check both pipelines, then report"})
+    sent = _send(c, by)
+    assert timed_waits.pending(c.sid)                   # queued: nothing has ended it yet
+    _queue_runs(c, monkeypatch, sent)
+    if w := timed_waits._waits.get(c.sid):
+        w["at"] = time.time() - 1                       # its 660 s are up
+    timed_waits._tick()
+    woke = [m for m in c.b.sent if m["sid"] == c.sid and m["sent_by"] == "mystical:wait"]
+    assert bool(woke) == kept
+    if kept:
+        assert "You were waiting to: check both pipelines, then report." in woke[0]["prompt"]
+
+
+@pytest.mark.parametrize("by, kept", KEEPS)
+def test_its_butler_or_a_verdict_leaves_its_wait_on_another_session(c, monkeypatch, tmp_path, by, kept):  # noqa: F811
+    """WaitForSession said the same of a prompt of yours (bridge/waits.py)."""
+    monkeypatch.setattr(waits, "_path", lambda: str(tmp_path / "waits.json"))
+    monkeypatch.setattr(waits, "_loaded", True)
+    deploy = store.create_session(CHAT, "/shop", cwd=c.b.world.shop)["id"]
+    monkeypatch.setattr(waits, "_waits", {c.sid: {"on": deploy, "title": "Deploy", "then": "merge once it lands",
+                                                  "since": time.time(), "chat_id": CHAT}})
+    assert waits.waiting(c.sid)
+    _queue_runs(c, monkeypatch, _send(c, by))
+    assert waits.waiting(c.sid) == kept
+
+
+def test_the_board_reads_working_while_its_butlers_message_runs_then_the_timer(c, timer):  # noqa: F811
+    """A wait its Butler's message left on is the task's between turns, not while one runs, and it is what the
+    Butler hears when that turn ends: not "stopped", which read as done to it."""
+    timed_waits.add(c.s, {"kind": "time", "seconds": 660, "then": "check both pipelines, then report"})
+    c.begin("[from the Butler “Ranker”] Round 6: fix the description.", butler.SENT_BY)
+    assert (c.live()["live"], c.live()["label"]) == ("working", "working…")
+    c.end(result="Fixed. Both pipelines are still running, and I'll send the final report when they finish.")
+    assert (c.live()["live"], c.live()["label"]) == ("waiting", "waiting on a timer")
+    c.b.fire()
+    told, = c.told()
+    assert "[waiting]\n   waiting on a timer" in told["prompt"]
 
 
 # --- a task on another machine --------------------------------------------------------------

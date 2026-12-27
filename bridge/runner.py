@@ -4639,12 +4639,13 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                          sent_by=sent_by, sent_why=sent_why, said_at=said_at)
         from bridge import titler  # local import: runner<->* cycle
         titler.kick(chat_id, session, job.id)
-        waits.drop(session["id"])   # a new turn here ends its wait; Claude can wait again
-        from bridge import butler
+        from bridge import butler, timed_waits
+        ends = timed_waits.ended_by(sent_by)    # not its Butler's message or a check's verdict: it still waits
+        if ends:
+            waits.drop(session["id"])   # a new turn here ends its wait; Claude can wait again
         butler.turn_began(session["id"], prompt, sent_by)    # the same for its checks; a Butler may need to hear
-        if experimental.enabled():
-            from bridge import timed_waits      # same rule for wait_for
-            timed_waits.drop(session["id"])
+        if ends and experimental.enabled():
+            timed_waits.drop(session["id"])     # same rule for wait_for
         limits.clear_credits(session["id"])   # ...and a credits stop: you chose what's next
         savers.assign(session["id"])          # a new session draws its half of each trial
         from bridge import goals  # local import: runner<->* cycle

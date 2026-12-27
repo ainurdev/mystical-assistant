@@ -24,7 +24,7 @@ A Butler:
 - **runs tasks** (`butler_tasks` table): `butler_start` files them. Each starts in its own session
   (origin `butler`): code work (a `flow`) gets its own branch and worktree, other work runs in the
   project's checkout, and work with `node` runs on a paired machine through `node_run`. At most
-  `MAX_RUNNING` run at once. A task with `after` waits for that task to be done.
+  `MAX_RUNNING` work at once: one whose turn ended frees its slot before the Butler reviews it. A task with `after` waits for that task to be done.
 - **recommends, never self-assigns** (`butler_recs.py`): optional work it found in its own project goes on
   a card under its reply (`butler_recommend`) with why it matters and where it came from
   (`provenance.py`: a task and a public finding of this board, checked). It isn't a task and takes no

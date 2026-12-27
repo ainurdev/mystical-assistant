@@ -7,6 +7,8 @@ import os
 import sys
 import tempfile
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 os.environ["BASE_PATH"] = tempfile.mkdtemp()
@@ -19,6 +21,13 @@ from bridge import config, queue_manager, recovery, store  # noqa: E402
 store.init()
 
 CHAT = 555
+
+
+@pytest.fixture(autouse=True)
+def _no_other_orphans():
+    """recover() claims every turn left 'running' in the database a worker's test files share, and other files
+    leave some (test_profiles_runner): the first recovery test to run there counted theirs as its own."""
+    store.claim_orphaned_turns()
 
 
 def _orphan(project, *, claude_sid, cwd="/tmp/proj", chat=CHAT, model=None,
