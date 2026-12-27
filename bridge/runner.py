@@ -2401,6 +2401,8 @@ def _announce_end(job) -> None:
 #     claims and resumes it on the next boot and it reads INTERRUPTED. A child
 #     can die a beat before the main thread raises shutting_down; _stopping
 #     waits that beat out.
+#     A turn that had answered and only waited for a background command stays
+#     'running' too: recovery tells its chat the command is gone (cut_wait).
 #   - The account hit a usage limit: an immediate resume can only fail again, so
 #     the session is parked in bridge/limits.py, which resumes it when the limit
 #     resets.
@@ -3224,6 +3226,28 @@ def _drop_background(job: Job, state_: str) -> list:
         gone.append(job.bg_tasks.pop(tid))
         job.add({"type": "background_done", "id": tid, "state": state_, "text": ""})
     return gone
+
+
+def cut_wait(events: list) -> list:
+    """The background work an answered turn was still to hear from, by its transcript: the cards open after its
+    last answer, and those that ended after it with no word since (a stopped CLI ends its own on the way out).
+    [] for a turn that was at work, or that waited for nothing. A wait your message or its own limit ended
+    ("replaced", "expired") isn't one: that was said then."""
+    # shortcut: Helpers have no card here, so an answered turn that only a Helper kept up isn't seen.
+    open_, over, answered = {}, [], False
+    for ev in events:
+        kind = ev.get("type")
+        if kind == "background":
+            open_[ev.get("id")] = ev
+        elif kind == "background_done":
+            was = open_.pop(ev.get("id"), None)
+            if was and ev.get("state") not in ("replaced", "expired"):
+                over.append({**was, "state": ev.get("state")})
+        elif kind == "result":
+            answered, over = not ev.get("is_error"), []
+        elif kind in ("text", "thinking", "tool", "steer"):
+            answered = False
+    return [*over, *open_.values()] if answered else []
 
 
 def _bg_cap(job: Job) -> float:
@@ -4314,7 +4338,11 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                 except Exception as e:  # noqa: BLE001 — no memory error should hold the run slot
                     print(f"[butler] context: {e!r}", file=sys.stderr)
             if not restart_killed:   # else leave 'running' for boot recovery to resume
-                store.finish_turn(job.id, job.status, job.cost, job.elapsed)
+                # Answered, but the restart took the background command that was to wake it: the row
+                # stays 'running' so boot recovery finds it and tells the chat (recovery.STOPPED).
+                waiting = job.status == "done" and not job.interrupted and bool(cut_wait(job.events)) \
+                    and _stopping(proc.returncode if proc is not None else None)
+                store.finish_turn(job.id, "running" if waiting else job.status, job.cost, job.elapsed)
                 savers.check_done()   # a trial that just got its sessions says so
                 if job.status == "error":
                     reports.turn_ended(job)   # a CRASHED turn, on a team install

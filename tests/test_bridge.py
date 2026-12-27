@@ -1121,6 +1121,22 @@ def test_a_child_the_stop_killed_is_left_for_recovery_without_an_error(monkeypat
     assert _row(sid)["status"] == "running"
 
 
+@pytest.mark.parametrize("going_down", [True, False])
+def test_an_answered_turn_the_stop_cut_waiting_is_left_for_recovery(monkeypatch, going_down):
+    """Its answer was out and a background command was to wake it. The stop took both, so boot
+    recovery must find the turn and tell the chat. With the bridge staying up it is just done."""
+    from bridge import state
+    sid, job = _dying_turn(monkeypatch, f"p-stop-wait{going_down}", 0)
+    monkeypatch.setattr(state, "shutting_down", going_down)
+    job.status, job.cost = "done", 1.5
+    job.add({"type": "background", "id": "b1", "state": "running", "kind": "command", "text": "x", "command": "y"})
+    job.add({"type": "result", "result": "waiting"})
+    job.add({"type": "background_done", "id": "b1", "state": "stopped", "text": ""})
+    runner._run_streaming(job, "p", [], config.BASE_PATH)
+    row = _row(sid)
+    assert (row["status"], row["cost"]) == ("running" if going_down else "done", 1.5)
+
+
 @pytest.mark.parametrize("rc", [143, -2])
 def test_a_child_that_dies_before_the_flag_rises_is_still_the_restart(monkeypatch, rc):
     """The stop signal can reach the bridge and its child together, and the child
