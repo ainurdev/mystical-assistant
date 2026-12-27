@@ -9,9 +9,14 @@
  *
  *  Why a portal and not a row in the turn: the transcript is virtualized, and a
  *  sticky row only sticks inside its own turn's box; the host sits outside both.
- *  Without a host (a ticket tile, the agents view) the zone keeps its line inline. */
-import { createContext, useLayoutEffect, type ReactNode } from "react";
+ *  Without a host (a ticket tile, the agents view) the zone keeps its line inline.
+ *
+ *  One card per host: whichever mounted last draws (lib/liverow), the rest return
+ *  nothing and aren't counted. A window once showed three frozen "Starting" cards
+ *  beside the live one, on every chat. */
+import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Claims } from "../lib/liverow";
 import { ArrowDown, Pause, Play, Square } from "lucide-react";
 import { turnClock } from "../lib/boxdeck";
 
@@ -28,9 +33,23 @@ export type LiveHost = {
 
 export const LiveHostCtx = createContext<LiveHost | null>(null);
 
+const floors = new WeakMap<HTMLElement, Claims>();
+const floorOf = (host: HTMLElement): Claims => { let c = floors.get(host); if (!c) floors.set(host, c = new Claims()); return c; };
+
 export function LiveRow({ live, line, turnSecs }: { live: LiveHost & { host: HTMLElement }; line: ReactNode; turnSecs: number | null }) {
   const onRow = live.onRow;
-  useLayoutEffect(() => { onRow?.(1); return () => onRow?.(-1); }, [onRow]);
+  const mine = useRef<object>({});
+  const floor = floorOf(live.host);
+  const [shown, setShown] = useState(false);
+  // Subscribed before it adds itself, so its own add is heard here: set in a layout effect,
+  // it draws before the first paint, never a frame of two cards.
+  useLayoutEffect(() => {
+    const off = floor.subscribe(() => setShown(floor.owns(mine.current)));
+    floor.add(mine.current);
+    return () => { off(); floor.drop(mine.current); };
+  }, [floor]);
+  useLayoutEffect(() => { if (!shown) return; onRow?.(1); return () => onRow?.(-1); }, [onRow, shown]);
+  if (!shown) return null;
   return createPortal(
     <div className="live-row" data-away={live.atBottom ? undefined : ""}>
       {/* the spine through the station: before the ring, so the card covers it */}
