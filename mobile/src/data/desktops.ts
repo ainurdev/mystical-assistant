@@ -152,7 +152,6 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     // Only full access lists them, so any other level has none, and at once.
     const pins = level === "admin" && o.butlers ? await o.butlers(id, (key) => projects.find((x) => x.id === key)?.workspace ?? "default").catch(() => null) : [];
     if (!here()) return;
-    at.said = me.n;
     set(id, {
       // A list that wasn't read leaves the age of the last one.
       contact: { desktop: hello.value, problem: chats.ok ? null : chats.problem.kind === "access" ? chats.problem : null, readAt: chats.ok ? now() : before.contact.readAt, ...(chats.ok && chats.value.stale ? { saved: true } : {}) },
@@ -167,6 +166,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     });
     // Last: what the lists just learned of this phone's access is told by now, and a chat that it reopens isn't read twice.
     recovered(chats.ok);
+    at.said = me.n;
   }
   /** Whether a look starts now, or the one under way is joined. A second tap or signal right after the first one joins too. */
   function fresh(id: string, why?: Signal): boolean {
