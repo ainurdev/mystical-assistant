@@ -32,6 +32,9 @@ export const placeOf = (s: Pick<DeskSnapshot, "elsewhere" | "access">, named: st
 export const NO_CHAT_HERE = "Its chat is on another machine, and this phone knows of no copy here. Open it there.";
 export const COPY_HERE = "This is a copy of another machine's chat. It is read only here and can be behind.";
 
+/** For work on a machine beyond the desktop, which a phone with less than full access can't start or stop. */
+export const furtherWord = (where: string, desktop: string): string => `This runs on ${where}. To start or stop it from this phone, raise the phone's access on ${desktop}, under Settings, Nodes.`;
+
 /** Above a board with no buttons: why, as far as this phone was told. */
 export function readOnlyWord(s: Pick<DeskSnapshot, "access" | "board">, desktop: string): string {
   if (s.board?.butler.former) return "Read only. This chat isn't a Butler any more. These are its old tasks.";

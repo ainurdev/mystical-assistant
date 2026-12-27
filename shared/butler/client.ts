@@ -89,7 +89,8 @@ function refusal(status: number, body: unknown, write: boolean, denied404: boole
   const off = (why: "desktop" | "experimental_off" | "not_butler" | "butler_offline"): ButlerProblem => ({ kind: "unavailable", why, message });
   if (status === 401) return { kind: "refused", why: (["unpaired", "network", "clock"] as const).find((w) => w === b.why) ?? "signature", message };
   if (status === 403) return { kind: "access", message };
-  if (status === 404) return denied404 || /^no such (chat|butler)/i.test(message) ? { kind: "not_found", message } : off("desktop");
+  // A desktop says this of a write that this phone may not do, or not any more. One that lacks the route says it too.
+  if (status === 404) return denied404 || (write && /^not found$/i.test(message)) || /^no such (chat|butler)/i.test(message) ? { kind: "not_found", message } : off("desktop");
   if (status === 409) return /experimental/i.test(message) ? off("experimental_off") : b.old_node === true ? off("desktop") : { kind: "conflict", message };
   if (status === 400 && /isn't a butler/i.test(message)) return off("not_butler");
   if (status >= 400 && status < 500) return { kind: "invalid", message };

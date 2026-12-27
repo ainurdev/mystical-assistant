@@ -371,8 +371,12 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
       const { chatId, to } = review;
       const sent = await ask("POST", to === "butler" ? "butler/elevate" : "butler/step-down", { session_id: chatId });
       if (closed) return ended();
+      // For a chat whose turns were sent elsewhere since, the desktop changes its own row first and then asks that machine: a refusal can come after half of it.
+      const denied = !sent.ok && ["invalid", "conflict", "not_found"].includes(sent.problem.kind) ? roleOf(await boardOf(chatId)) : undefined;
+      if (closed) return ended();
+      if (denied === null) return { ok: true, value: { state: "unsure", now: null } };
       // In this app's words: the chat was fit a moment ago, so what the desktop minds is news.
-      if (!sent.ok && sent.problem.kind !== "uncertain") return sent.problem.kind === "invalid" || sent.problem.kind === "conflict" ? no({ kind: sent.problem.kind, message: "That desktop doesn't take this change for this chat. Nothing was changed." }) : sent;
+      if (!sent.ok && sent.problem.kind !== "uncertain" && denied !== to) return sent.problem.kind === "invalid" || sent.problem.kind === "conflict" ? no({ kind: sent.problem.kind, message: "That desktop doesn't take this change for this chat. Nothing was changed." }) : sent;
       const said = sent.ok ? (to === "butler" ? asRoleBoard(sent.value) : isObject(sent.value) && sent.value.ok === true ? { state: "none" as const } : null) : null;
       const heard = !!said && (to === "chat" || (said.state === "butler" && said.id === chatId));
       const board = await boardOf(chatId);

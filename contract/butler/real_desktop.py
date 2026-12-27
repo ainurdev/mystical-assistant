@@ -19,6 +19,7 @@ It opens no port, and a connection to anywhere raises. HOME, the state and the p
 empty temp folder and PATH is empty, so nothing of this machine's Mystical is read or found.
 """
 
+import contextlib
 import json
 import os
 import socket
@@ -134,7 +135,7 @@ def _forward(method, local, body, box):
         h._post_api(u.path, json.loads(body or b"{}"))
 
 
-away, there = set(), []
+away, there, refuses = set(), [], [False]
 _get_session = store.get_session
 store.get_session = lambda sid, *a, **k: None if sid in away and not there else _get_session(sid, *a, **k)
 
@@ -142,6 +143,8 @@ store.get_session = lambda sid, *a, **k: None if sid in away and not there else 
 def _attic(node, method, path, body=None, timeout=0, query=""):
     """node_client.api: the other machine's own routes, which know its own chats."""
     from urllib.parse import parse_qs
+    if refuses[0] and method == "POST":
+        raise node_client.NodeError("not while its update runs", 400)
     box = {}
     h = _handler(dash.Handler, path, {}, box)
     there.append(1)
@@ -383,6 +386,26 @@ def set_task(butler_id, seq, state):
     butler.update(store.get_session(butler_id), f"#{seq}", state)
 
 
+def further(butler_id, seq=0, state="", rec=""):
+    """A task, in that state and without a chat, or a recommendation, that is for another machine."""
+    with contextlib.closing(store._connect()) as c:
+        if seq:
+            c.execute("UPDATE butler_tasks SET node=?, state=?, session=NULL WHERE butler=? AND seq=?", (OTHER, state, butler_id, seq))
+        if rec:
+            c.execute("UPDATE butler_recs SET node=? WHERE id=?", (OTHER, rec))
+        c.commit()
+
+
+def attic(refusing):
+    """Whether the other machine turns down every change."""
+    refuses[0] = refusing
+
+
+def is_butler(butler_id):
+    """What the chat's own row here says."""
+    return butler.is_butler(store.get_session(butler_id))
+
+
 def step_down(butler_id):
     butler.step_down(store.get_session(butler_id))
 
@@ -399,7 +422,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:
