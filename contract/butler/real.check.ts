@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
+import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -594,7 +594,8 @@ test("Retro, pictures: another one, before the tap or as it leaves, isn't what w
   assert.deepEqual([s.ends().length, await s.told()], [1, []]);
 
   const there = s.item("Which day?").images;
-  for (const draft of [{ state: "answered", picks: [], none: false, reply: "Friday" }, { state: "open", picks: [], none: false, reply: "" }, { later: "next" }] as const) {
+  const drafts: RetroDraft[] = [{ state: "answered", picks: [], none: false, reply: "Friday" }, { state: "open", picks: [], none: false, reply: "" }, { later: "next" }];
+  for (const draft of drafts) {
     assert.equal(await s.d.draftRetro(s.item("Which day?"), draft), true);
     assert.deepEqual([s.d.getSnapshot().notice, s.item("Which day?").images], [null, there]);
   }
