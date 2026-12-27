@@ -12,7 +12,7 @@
  *   It is also held to the turn that offered it and to how the chat runs, by that desktop's own word (`onlyIf`), asked for before
  *   anything on its page is read. The yes sends that first word. What is asked again then can only stop it.
  */
-import { createDesk, createFlowsClient, flowThrough, promptThrough, type Ask, type Desk, type FlowProblem, type FlowResult, type FlowsClient, type Plan, type StartGuard } from "../../../shared/flows/index.ts";
+import { createDesk, createFlowsClient, flowThrough, promptThrough, REVIEWS_NOW, type Ask, type Desk, type FlowProblem, type FlowResult, type FlowsClient, type Plan, type StartGuard } from "../../../shared/flows/index.ts";
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { linkCode, type DesktopClient, type NodeLink, type Problem, type Received, type Destination, type OnlyIf, type SendInput, type SendResult } from "../../../shared/node/index.ts";
 import { LATER, type Pins } from "../../../shared/projects/index.ts";
@@ -118,7 +118,7 @@ export function createFlows(o: FlowsOptions): Flows {
         const { where, target } = held;
         if (!where.machine.here || where.folder === null) return no({ kind: "conflict", message: `${sayUnsent("unverified", nameOf())} Nothing was sent.` });
         seen = [target, where];
-        cares.push(sayPlace({ state: "known", key: "", where, busy: false }, nameOf()));
+        cares.push(sayPlace({ state: "known", key: "", where, busy: false }, nameOf()), REVIEWS_NOW);
       } else if (at.folder !== null) cares.push(`It works in this chat's own worktree${at.branch ? `, on ${at.branch}` : ""}. The desktop starts the later steps by itself. If that folder is gone by then, they run in the project's main checkout, so keep it until the flow has ended.`);
       if (files) cares.push(`${files === 1 ? "The file" : `The ${files} files`} beside your message ${files === 1 ? "stays" : "stay"} there and ${files === 1 ? "doesn't" : "don't"} go along.`);
       return { ok: true, value: { is: JSON.stringify([at.folder, at.branch, files, seen]), cares } };

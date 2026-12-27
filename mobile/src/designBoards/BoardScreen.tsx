@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type R
 import { AppState, Modal, ScrollView, View } from "react-native";
 import { useHold } from "../chatLinks/holds";
 import {
-  aboutOf, changedLine, desktopSteps, draw, LIKENESS, line, MARKED, MARKED_MEANS, MAX_WORDS, modeName, modeWarning, NOTES, outcomeLine, pathOf, sayBoardProblem, sendLabel, wayLine,
+  aboutOf, changedLine, checkedLine, desktopSteps, draw, LIKENESS, line, MARKED, MARKED_MEANS, MAX_WORDS, modeName, modeWarning, NOTES, outcomeLine, pathOf, sayBoardProblem, sendLabel, wayLine,
   type BoardDesk, type BoardProblem, type Boards, type BoardView, type Comment, type El, type PictureHead, type Review,
 } from "../../../shared/designBoards/index.ts";
 import { Button, Icon, Tap, Txt, useLook } from "../sidebar";
@@ -272,14 +272,14 @@ function CommentsStep({ v, desk, desktop, busy, problem, onProblem, onBack, onEd
             </View>
           </CommentRow>
         ))}
-        <Note>Drawing on a page and changing its values is done at the desktop. Those show up here, and can be sent from here.</Note>
+        <Note>Drawing on a page and changing its values is done at the desktop. Those show up here, and can be sent from here. A drawing can go into a turn that runs, or answer its question, but it can't start a new turn.</Note>
       </ScrollView>
     </Page>
   );
 }
 
 function ReviewStep({ desk, v, review: r, desktop, problem, onProblem, onBack, onSent }: { desk: BoardDesk; v: BoardView; review: Review; desktop: string; problem: BoardProblem | null; onProblem: (p: BoardProblem | null) => void; onBack: () => void; onSent: () => void }) {
-  const { c, theme } = useLook(), changed = changedLine(r), warning = modeWarning(r), sending = v.busy === "send";
+  const { c, theme } = useLook(), changed = changedLine(r), warning = modeWarning(r), checked = checkedLine(r), sending = v.busy === "send";
   const send = async () => {
     onProblem(null);
     const got = await desk.confirm(r, { ...(r.held !== null ? { force: true } : {}), ...(r.again ? { again: true } : {}) });
@@ -305,6 +305,7 @@ function ReviewStep({ desk, v, review: r, desktop, problem, onProblem, onBack, o
         {r.pages.map((p) => <Note key={p.name}>{p.version !== null ? `${line(p.name)}: version ${p.version}` : p.twins.length ? `${line(p.name)}: no version is named, because it shares them with ${p.twins.map((n) => `“${line(n)}”`).join(" and ")}` : `${line(p.name)}: has no version`}</Note>)}
         {r.pages.filter((p) => p.sameFile.length > 0).map((p) => <Note key={`${p.name}/file`} tone="care">{`${line(p.name)} is the same file as ${p.sameFile.map((n) => `“${line(n)}”`).join(" and ")}. A change to one changes them all.`}</Note>)}
         {r.comments.length > 0 && <Note>The desktop doesn't keep which version a comment was written on. Look whether each still fits.</Note>}
+        {checked && <Note>{checked}</Note>}
         <View style={{ gap: 6 }}>
           <Txt size={13} color={c.txm}>The whole message</Txt>
           <View style={{ padding: 12, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.m, backgroundColor: c.well }}><Txt mono selectable size={13.5} lead={1.5} color={c.txh}>{r.text}</Txt></View>

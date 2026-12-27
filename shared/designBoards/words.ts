@@ -73,6 +73,12 @@ export function wayLine(r: Review): string {
   if (r.way.k === "steer") return `The chat is working. This goes into the running turn${r.way.cards ? ", which waits for an approval first" : ""}.`;
   return "This starts a new turn in the chat, and the agent begins to work.";
 }
+/** What is held until a new turn starts, and what isn't. Null: this starts none. */
+export function checkedLine(r: Review): string | null {
+  if (r.way.k !== "turn") return null;
+  const one = r.pages.length === 1;
+  return `The agent works with the files as they are when it starts.${r.pages.length ? ` ${r.target.desktop} checks then that the HTML of ${one ? "the page" : "these pages"} is still what you reviewed. Pictures, styles and other files ${one ? "it uses" : "they use"} aren't checked, and can have changed.` : ""}`;
+}
 export const sendLabel = (r: Review): string => (r.held !== null ? "Send here anyway" : r.again ? "Send again anyway" : r.way.k === "answer" ? "Send as the answer" : r.way.k === "steer" ? "Add to the running turn" : "Send and start a turn");
 export const changedLine = (r: Review): string | null => (r.changed.length ? `Nothing was sent. Since you looked, this changed: ${r.changed.join(", ")}. Read it again below.` : null);
 

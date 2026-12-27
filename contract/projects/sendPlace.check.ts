@@ -16,8 +16,9 @@ import { createPhoneControls } from "../../mobile/src/controls/phone.ts";
 import { queueTargetFrom } from "../../mobile/src/controls/queue.ts";
 import { quietLink, ruleless } from "../../mobile/src/data/quiet.ts";
 import { createFlows } from "../../mobile/src/shell/flowHub.ts";
-import { createBoards, feedbackGate } from "../../shared/designBoards/index.ts";
+import { checkedLine, createBoards, feedbackGate, sayBoardProblem } from "../../shared/designBoards/index.ts";
 import type { Contact } from "../../shared/deviceRuns/index.ts";
+import { lastLook, REVIEWS_NOW, toldOf } from "../../shared/flows/index.ts";
 import { createMystical, withholdReceived, type NodeLink } from "../../shared/node/index.ts";
 import { pinWorktrees } from "../../shared/projects/index.ts";
 import { createSessions, sayPlace, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
@@ -302,7 +303,7 @@ async function asked(d: Awaited<ReturnType<typeof desk>>, what: (typeof PROMPTS)
   if (what === "review") {
     const words: string = await d.tell("offer", { chat }), { flows } = await d.work(), seen = value(value(await flows.open({ chatId: chat })).offer);
     assert.ok(seen, `no offer shows in ${JSON.stringify(more)}`); const look = () => flows.prepare({ chatId: chat }, { do: "offer", seen }) as Promise<Got>, yes = (p: any): Promise<Got> => flows.commit(p, { confirmed: true, free: true });
-    return { words, look, yes, flows, book: null, where: (p: any): string => p.cares.join(" ") };
+    return { words, look, yes, flows, book: null, where: (p: any): string => p.cares.filter((x: string) => x !== REVIEWS_NOW).join(" ") };
   }
   const id = await d.tell("board", { chat, ...more }), { boards } = await d.work(), book = boards.open(HUB, chat, id); await book.refresh();
   return { words: "Make it bigger", look: () => book.review(["c1"], "") as Promise<Got>, yes: (r: any, how = {}): Promise<Got> => book.confirm(r, how), flows: null, book, where: (r: any): string => `Runs on ${r.target.desktop}, in ${r.target.project} on ${r.target.branch}. Folder: ${r.target.folder}` };
@@ -471,7 +472,7 @@ test("P28 an answer that isn't exactly that word, or none: nothing is sent", rev
   }
   // Chats nobody can answer for.
   for (const what of PROMPTS) for (const kind of ["an editor's", "no login"]) {
-    if (what === "review" && kind === "an editor's") continue; // the phone shows no offer there
+    if (what === "review" && kind === "an editor's") continue; // P30
     const d = await desk(t), chat = await d.tell("chat", kind === "an editor's" ? { origin: "vscode" } : {}); if (kind === "no login") await d.change("login", { email: "" });
     const a = await asked(d, what, chat), got = await a.look(); assert.equal(got.ok, false, kind); assert.match(got.problem.message, /can't check everything you reviewed.*Do it on Hub/, kind); assert.deepEqual([d.ways(), await d.ran()], [[], []]);
   }
@@ -485,8 +486,67 @@ test("P29 what is frozen in the words and what they only point to", reviewed, as
   d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat); shown = value(await a.look()); await d.change("comment", { chat }); assert.equal((await a.yes(shown)).ok, false); assert.deepEqual([d.ways(), a.book!.get().review?.changed], [[], ["a comment"]]);
   // This is a gap, as it is: a picture that the page points to is in neither the version nor the hash.
   d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat); shown = value(await a.look()); d.net.before = () => d.change("picture", { chat }); value(await a.yes(shown)); assert.equal((await d.ran()).length, 1);
-  // Marks without words, and a page at an address, are only pointed to: neither goes.
-  for (const [more, says] of [[{ draw: true }, /has no words/], [{ url: "http://localhost:3000/" }, /is at an address/]] as const) { d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat, more); const no = await a.look(); assert.equal(no.ok, false); assert.match(no.problem.message, says); assert.deepEqual([d.ways(), await d.ran()], [[], []]); }
+  // A page at an address is only pointed to. The desktop's own look at that address is replaced in real_send.py: this is the phone's refusal alone.
+  for (const [more, says] of [[{ url: "http://localhost:3000/" }, /is at an address/]] as const) { d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat, more); const no = await a.look(); assert.equal(no.ok, false); assert.match(no.problem.message, says); assert.deepEqual([d.ways(), await d.ran()], [[], []]); }
   // Something added, and no comment: the page on screen is what it is about.
   d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat); shown = value(await a.book!.review([], "Calmer")); value(await a.yes(shown)); assert.deepEqual([d.sent[0]!.body.only_if.design.pages.map((p: Said) => p["name"]), (await d.ran()).length], [["Start"], 1]);
+});
+
+test("P30 an offered review in an editor's chat: that desktop's own reader never shows one, and one that shows all the same doesn't start", reviewed, async (t) => {
+  // The reader's own answer to a transcript in which the agent used the tool: a tool, and no offer.
+  let d = await desk(t), e = await d.tell("editors"); assert.deepEqual([e.events[0], e.events.some((x: string[]) => x[0] === "offer")], [["tool", "mcp__mystical__offer_review"], false]);
+  let { flows } = await d.work(); const none = value(await flows.open({ chatId: e.chat })); assert.equal(value(none.offer), null, "nothing to press"); assert.deepEqual([d.ways(), await d.ran()], [[], []]);
+  // The same offer in two chats, one of them an editor's by an invented reader. Shown in both, it starts in the other alone.
+  d = await desk(t); const own = await d.tell("chat"), words = await d.tell("offer", { chat: own }); e = await d.tell("editors", { like: own }); ({ flows } = await d.work());
+  const [there, here] = [value(value(await flows.open({ chatId: e.chat })).offer), value(value(await flows.open({ chatId: own })).offer)]; assert.ok(there, "the offer shows in the editor's chat"); assert.deepEqual([there.prompt, there], [words, here]);
+  const got = await flows.prepare({ chatId: e.chat }, { do: "offer", seen: there }) as Got; assert.equal(got.ok, false); assert.match(got.problem.message, /can't check everything you reviewed.*Do it on Hub.*Nothing was sent/); assert.deepEqual([d.ways(), await d.ran()], [[], []]);
+  value(await flows.commit(value(await flows.prepare({ chatId: own }, { do: "offer", seen: here })), { confirmed: true })); assert.deepEqual([d.sent.map((x) => x.body.session_id), (await d.ran()).length], [[own], 1]);
+});
+
+test("P31 the desktop's default mode changes after the look, in a chat with none of its own: nothing starts in either mode", reviewed, async (t) => {
+  for (const what of PROMPTS) {
+    // Unchanged, it starts, with the mode of the page on the command line.
+    let d = await desk(t), chat = await d.tell("chat", { mode: null }), a = await asked(d, what, chat), shown = value(await a.look()); const mode = (r: any) => (a.book ? r.target.mode : r.runs.mode);
+    assert.equal(mode(shown), "auto"); value(await a.yes(shown)); assert.deepEqual([(await d.ran()).map((r) => r.mode), d.sent[0]!.body.permission_mode], [["auto"], "auto"], what);
+    for (const to of ["plan", "default", "bypassPermissions"]) for (const when of ["looked at", "underway", "waiting", "last"]) {
+      const name = `${what}, auto to ${to}, ${when}`; d = await desk(t); chat = await d.tell("chat", { mode: null }); a = await asked(d, what, chat); shown = value(await a.look()); assert.equal(mode(shown), "auto", name);
+      const go = (x: Said = {}) => d.change("default mode", { chat, mode: to, ...x }); if (when === "underway") d.net.before = () => go(); else await go(when === "looked at" ? {} : { when });
+      const got = await a.yes(shown); assert.ok(!got.ok || got.value?.k === "unsure", name); assert.deepEqual([await d.ran(), d.ways(), (await d.tell("row", { chat })).permission_mode], [[], when === "looked at" ? [] : ["send"], null], name);
+      if (a.book) assert.deepEqual(await d.tell("marked"), ["open"], name);
+      if (when === "looked at") assert.equal(mode(value(await a.look())), to, `${name}: the change is real, and a new look shows it`);
+    }
+  }
+});
+
+test("P32 a chosen drawing starts no turn, with words or without. All of it stays, and one that isn't chosen is in nobody's way", reviewed, async (t) => {
+  const says = "One of the chosen comments is a drawing on “Start”. Its marks stay on the board and can change before the agent looks at them. Nothing was sent. Your comments stay on the board. Choose a plain comment in place of the drawing, or send the feedback on Hub.", noted = " What you added here is only on this phone, so type it again there.";
+  for (const words of ["", "Move this down"]) {
+    const d = await desk(t), chat = await d.tell("chat"), a = await asked(d, "feedback", chat, { draw: true, words, beside: true }), book = a.book!, was = JSON.stringify(book.get().comments);
+    for (const [ids, note] of [[["c1"], ""], [["c1"], "And calmer"], [["c1", "c2"], ""]] as const) {
+      const got = await book.review(ids, note) as Got; assert.equal(got.ok, false); assert.deepEqual([got.problem.why, sayBoardProblem(got.problem, "Hub")], ["unchecked", says + (note ? noted : "")], `"${words}", ${ids}`);
+    }
+    await book.refresh(); assert.deepEqual([JSON.stringify(book.get().comments), book.get().review, await d.tell("marked"), d.ways(), await d.ran()], [was, null, ["open", "open"], [], []], words);
+  }
+  // A plain comment beside a drawing goes, and says nothing of it. With both chosen neither does.
+  const d = await desk(t), chat = await d.tell("chat"), a = await asked(d, "feedback", chat, { beside: true }), both = await a.book!.review(["c1", "c2"], "") as Got; assert.equal(both.ok, false); assert.deepEqual([d.ways(), await d.tell("marked")], [[], ["open", "open"]]);
+  const shown = value(await a.look()); value(await a.yes(shown)); const told = JSON.stringify((await d.ran()).map((r) => r.told)); assert.deepEqual([(await d.ran()).length, told.includes("Make it bigger"), /drew|Round this/.test(told), await d.tell("marked")], [1, true, false, ["sent", "open"]]);
+  // Into a turn that runs, or as its answer, a drawing goes as before. Over by the yes, it starts none, and the review stays.
+  for (const how of ["runs", "asks", "ended"]) {
+    const d = await desk(t), chat = await d.tell("chat"), a = await asked(d, "feedback", chat, { draw: true, words: "Move this down" }), job = await d.tell("works", { chat, asks: how === "asks" }), first = value(await a.look()); let shown = first; assert.equal(checkedLine(shown), null);
+    // Marks moved since the look stop it on the phone, as before, and the new review can go.
+    if (how === "runs") { await d.change("marks", { chat, words: "Move this down" }); assert.equal((await a.yes(shown)).ok, false); shown = a.book!.get().review; assert.deepEqual([shown.changed, d.ways()], [["a comment"], []]); }
+    if (how === "ended") await d.tell("over", { chat });
+    if (how !== "ended") { const again = await a.yes(shown); assert.equal(again.ok, true, how); assert.deepEqual(d.ways(), [`run/${job}/${how === "asks" ? "respond" : "steer"}`]); assert.match(JSON.stringify(d.sent[0]!.body), /I drew around .*Move this down/); }
+    else { const got = await a.yes(shown); assert.deepEqual([got.ok, sayBoardProblem(got.problem, "Hub"), a.book!.get().review?.text, await d.tell("marked"), d.ways()], [false, says, shown.text, ["open"], []]); }
+    assert.deepEqual(await d.ran(), [], how);
+  }
+});
+
+test("P33 before the yes both say what is checked and what isn't, and an offered review shows every word the agent gets", reviewed, async (t) => {
+  let d = await desk(t), chat = await d.tell("chat", { at: "tidy", mode: "acceptEdits" }), a = await asked(d, "review", chat), shown = value(await a.look());
+  assert.equal(toldOf(shown), a.words); assert.match(toldOf(shown), /the till[^]*fix the ones that are real/); assert.ok(shown.cares.includes(REVIEWS_NOW)); assert.match(a.where(shown), /Runs on Hub, in \/shop on wt\/tidy/); assert.equal(shown.runs.mode, "acceptEdits");
+  assert.equal(lastLook(shown, "Hub"), "Hub is read once more when you press. Nothing is sent if the offer, the chat's last turn or its settings have changed. Changed files don't stop it.");
+  value(await a.yes(shown)); assert.deepEqual([d.sent[0]!.body.prompt, (await d.ran()).map((r) => [r.mode, r.branch])], [toldOf(shown), [["acceptEdits", "wt/tidy"]]]);
+  d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat); shown = value(await a.look());
+  assert.equal(checkedLine(shown), "The agent works with the files as they are when it starts. Hub checks then that the HTML of the page is still what you reviewed. Pictures, styles and other files it uses aren't checked, and can have changed.");
 });

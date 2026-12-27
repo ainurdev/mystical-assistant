@@ -9,6 +9,7 @@ command line for it. So `ran` is where a message really went,
 whatever was answered. A checkout from before the two routes is the older desktop: it is asked as it is.
 """
 
+import io
 import json
 import os
 import shutil
@@ -79,7 +80,7 @@ def repo(path):
 from bridge import config  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
-from bridge import aifeatures, check_waits, cmdexplain, design_board, design_proxy, experimental, gateway_tools, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler  # noqa: E402
+from bridge import aifeatures, check_waits, cmdexplain, design_board, design_proxy, experimental, gateway_tools, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler, transcript_jsonl  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 try:
@@ -277,12 +278,14 @@ def change(c):
         "git level": lambda: gitlevel.put("chat", sid, "off"),
         "mode": lambda: store.set_session_field(sid, "permission_mode", c.get("mode", "acceptEdits")),
         "profile": lambda: (store.set_session_field(sid, "permission_mode", None), store.set_session_field(sid, "profile_id", profiles.create({"name": "Loose", "mode": "bypassPermissions"})["id"])),
+        "default mode": lambda: setattr(config, "MINIAPP_PERMISSION_MODE", c["mode"]),       # as Settings changes it while it runs
         "model": lambda: store.set_session_field(sid, "model", "opus"),
         "page": lambda: design_board.put(design_board.root_for(store.get_session(sid)), shop, {"board": "till", "pages": [{"name": "Start", "html": "<p>Another till</p>"}]}, sid),
         "login": lambda: login(c.get("email", "two@example.com")),
         "role": lambda: store.set_session_field(sid, "butler", json.dumps({"since": 1})),
         "background": lambda: works({"chat": sid}),
         "comment": lambda: design_board.edit_comments(shop, {"board": "till", "put": {"id": "c1", "page": "Start", "text": "Make it smaller"}}),
+        "marks": lambda: design_board.edit_comments(shop, {"board": "till", "put": {"id": "c1", "page": "Start", "kind": "draw", "points": [[5, 5], [80, 80]], "text": c.get("words", "")}}),
         "picture": lambda: picture("other"),
         "another turn": lambda: (types({"chat": sid, "text": "Something else"}), ran({})),
         "slow": lambda: time.sleep(2.5),
@@ -342,8 +345,36 @@ def board(c):
     made = design_board.put(at, s["cwd"], {"title": "Till", "pages": [{"name": "Start", **({"url": c["url"]} if c.get("url") else {"html": '<p>Till</p><img src="till.png">'})}]}, c["chat"])
     if not c.get("url"):
         picture("till")
-    design_board.edit_comments(at, {"board": made["id"], "put": {"id": "c1", "page": "Start", **({"kind": "draw", "points": [[1, 1], [9, 9]], "text": ""} if c.get("draw") else {"text": "Make it bigger"})}})
+    design_board.edit_comments(at, {"board": made["id"], "put": {"id": "c1", "page": "Start", **({"kind": "draw", "points": [[1, 1], [9, 9]], "text": c.get("words", "")} if c.get("draw") else {"text": "Make it bigger"})}})
+    if c.get("beside"):
+        design_board.edit_comments(at, {"board": made["id"], "put": {"id": "c2", "page": "Start", "kind": "draw", "points": [[2, 2], [7, 7]], "text": "Round this off"}})
     return made["id"]
+
+
+NATIVE = "\n".join(json.dumps({"timestamp": "2026-01-01T00:00:00Z", "uuid": f"u{n}", "type": who, "message": {"role": who, "content": said}}) for n, (who, said) in enumerate((
+    ("user", "Build the till"),
+    ("assistant", [{"type": "tool_use", "id": "t1", "name": "mcp__mystical__offer_review", "input": {"title": "Review the till?", "focus": "the till"}}]),
+    ("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "The button will appear after your final answer."}]),
+    ("assistant", [{"type": "text", "text": "Built."}]))))
+
+
+def editors(c):
+    """An editor's chat. Its transcript is invented and only in memory, where the desktop would look for the editor's file. What is in
+    it is what the desktop's own reader makes of NATIVE, or, with `like`, all that another chat here shows: no reader gives that."""
+    sid, native = chat({"origin": "vscode"}), str(uuid.uuid4())
+    store.set_claude_session_id(sid, native)
+    if c.get("like"):
+        got = store.transcript(c["like"])
+        full = {k: got[k] for k in ("turns", "events", "next_cursor")}
+    else:
+        transcript_jsonl.open = lambda *_a, **_k: io.StringIO(NATIVE)
+        try:
+            full = transcript_jsonl._parse_full("in memory")
+        finally:
+            del transcript_jsonl.open
+    transcript_jsonl.find_transcript = lambda x: "in memory" if x == native else None
+    transcript_jsonl.parse_jsonl = lambda _path, cursor=0, sidechain=False: {**full, "events": [e for e in full["events"] if e["seq"] >= cursor]}
+    return {"chat": sid, "events": [[e["type"], e.get("name")] for e in full["events"]]}
 
 
 def marked(_c): return [x["status"] for x in design_board.comments(shop, "till")]
@@ -432,7 +463,7 @@ def copy(_c):
     return sid
 
 
-DO = {f.__name__: f for f in (request, chat, away, change, offer, board, marked, modes, works, said_to, over, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
+DO = {f.__name__: f for f in (request, chat, away, change, offer, board, editors, marked, modes, works, said_to, over, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
 for line in sys.stdin:
     cmd = json.loads(line)
     try:

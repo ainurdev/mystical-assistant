@@ -142,6 +142,13 @@ export function subjectOf(p: Plan): string {
     case "follow": return "";
   }
 }
+/** An offered review sends the agent's own words from before. A person reads all of them first: they can tell it to change files. */
+export const toldOf = (p: Plan): string => (p.ask.do === "offer" ? p.ask.seen.prompt : "");
+export const REVIEWS_NOW = "The agent reviews the files as they are when it starts. They can have changed since it offered this.";
+/** What the last look before a yes can stop. */
+export const lastLook = (p: Plan, desktop: string): string => p.ask.do === "offer"
+  ? `${desktop} is read once more when you press. Nothing is sent if the offer, the chat's last turn or its settings have changed. Changed files don't stop it.`
+  : `${desktop} is read once more when you press, and nothing is sent if this has changed.`;
 export function settingWords(c: Extract<Ask, { do: "setting" }>["change"]): string {
   if (!("flow" in c)) return { on: "Flows", autopick: "The desktop picks a flow as you type", smartzone: "Steps start with a fresh context" }[c.key];
   return `${flowName(c.flow)}: ${c.key === "step" ? `the step “${stepName(c.step)}”` : { on: "offered", next: "its next step starts by itself", tickets: "builds in parts", approve: "asks before it builds the parts" }[c.key]}`;

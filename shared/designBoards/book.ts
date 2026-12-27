@@ -439,8 +439,9 @@ export function createBoards(o: BoardsOptions): Boards {
       const mode = way.k === "turn" ? next : modeOf(seen.value.turn) === next && next !== "plan" ? next : null, place = (k: "cwd" | "branch") => textOf((row as Record<string, unknown> | undefined)?.[k]) ?? textOf((p.session as unknown as Record<string, unknown>)[k]);
       if (way.k === "turn" && chat.missing) return stop("folder");
       if (mode === null) return stop("mode");
-      const drawn = way.k === "turn" ? chosen.find((c) => c.kind === "draw" && !c.text.trim()) : undefined;
-      if (drawn) return stop("unchecked", `A drawing on “${drawn.page}” has no words, so the message would only point to the marks on the board, which can change. Add words to it, or send it on ${at.value}. Nothing was sent.`);
+      // Its words say "around here", and what is around there is only on the board: nothing holds the marks.
+      const drawn = way.k === "turn" ? chosen.find((c) => c.kind === "draw") : undefined;
+      if (drawn) return stop("unchecked", `One of the chosen comments is a drawing on “${drawn.page}”. Its marks stay on the board and can change before the agent looks at them. Nothing was sent. Your comments stay on the board. Choose a plain comment in place of the drawing, or send the feedback on ${at.value}.${note ? " What you added here is only on this phone, so type it again there." : ""}`);
       const held_ = way.k === "turn" && to.ok ? to.value : null, where = held_?.where ?? null, onlyIf = held_?.onlyIf ?? null;
       if (way.k === "turn" && !to.ok) return to.why && to.why !== "denied" ? stop("place", `Nothing was sent. ${sayUnsent(to.why, at.value)}`) : no(to.problem);
       if (where && (!where.machine.here || where.folder === null)) return stop("place", `Nothing was sent. ${sayUnsent("unverified", at.value)}`);

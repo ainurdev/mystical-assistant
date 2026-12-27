@@ -5,7 +5,7 @@
    thing, only looking is offered. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { actWords, askWords, asWords, fallbackWords, flowAbout, flowName, freeWords, gitWords, isEnding, many, modeName, runWords, sayProblem, SEV, spinBlock, spinWords, stepName, stepsLeft, subjectOf, wakeWords, type Act, type Ask, type Board, type Desk, type FlowsClient, type Plan } from "../../../shared/flows/index.ts";
+import { actWords, askWords, asWords, fallbackWords, flowAbout, flowName, freeWords, gitWords, isEnding, lastLook, many, modeName, runWords, sayProblem, SEV, spinBlock, spinWords, stepName, stepsLeft, subjectOf, toldOf, wakeWords, type Act, type Ask, type Board, type Desk, type FlowsClient, type Plan } from "../../../shared/flows/index.ts";
 import { Button, Group, Label, PickRow, type Machine } from "../sidebar";
 import { Buttons, Cares, Danger, Fact, Field, machineWords, Note, Page, Trouble, useDesk, useRead } from "./parts";
 import { SuggestPage } from "./Suggest";
@@ -175,6 +175,7 @@ function Review({ client, desk, machine, chatId, first, ask, draft, onBack, onSe
       </>}>
       {loose && <Cares of={["Something like this was sent from here before, and nobody knows whether it arrived. Look there first: sending now can do the work twice."]} />}
       <Fact label="What" value={about} />
+      <Fact mono label="The whole message" value={toldOf(p)} />
       {p.wakes.length > 0 && <Cares of={p.wakes.map(wakeWords)} />}
       {r ? <>
         <Fact label="What starts" value={runWords(r)} />
@@ -190,7 +191,7 @@ function Review({ client, desk, machine, chatId, first, ask, draft, onBack, onSe
         {alone.elevated && <Group><PickRow first kind="switch" label={fallbackWords(alone, desktop).label} sub={fallbackWords(alone, desktop).why} on={plain} onPress={() => setPlain(plain ? "" : p.seal)} /></Group>}
       </View>}
       <Cares of={p.cares} />
-      <Note>{`${desktop} is read once more when you press, and nothing is sent if this has changed.`}</Note>
+      <Note>{lastLook(p, desktop)}</Note>
     </Page>
   );
 }

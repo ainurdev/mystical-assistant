@@ -165,7 +165,7 @@ All three ways out (`run`, `steer`, `respond`) ask the guard four times: at the 
 
 ## Limits
 
-- Drawing on a page and changing values are done at the desktop. Such comments show here and go along in feedback.
+- Drawing on a page and changing values are done at the desktop. Such comments show here and go along in feedback, but a chosen drawing starts no new turn: nothing holds its marks (`contract/projects/README.md`).
 - Pages at an address and the shared browser are named, not opened.
 - Not drawn: svg, canvas, video, web fonts, gradients (their first colour), shadows, transforms, overlap (`position: absolute` stands in line), and grid areas or spans.
 - 6,000 elements are read and 1,500 parts drawn; past that the page says it is cut. Work is capped too, at 60,000 steps of reading and 3,000,000 looks at styles, whatever the page holds. In Node the worst 2 MB page of the checks takes about a quarter of a second. On a phone's JS thread it hasn't been measured; `MAX_LOOKS` in `css.ts` is the number to lower.
