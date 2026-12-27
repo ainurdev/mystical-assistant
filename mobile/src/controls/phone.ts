@@ -473,9 +473,9 @@ export function createPhoneControls(o: {
       const off = () => stopped(nodeId, chatId) ?? (holds.blocked(nodeId, "")?.state === "wait" ? modes.blocked(nodeId, "") : null);
       const held = off();
       if (held) return { held };
-      let is: Awaited<ReturnType<QueueGuard>>;
+      let is: Awaited<ReturnType<QueueGuard>>; // only its folder counts here: "old" is about prompts in the queue
       try { is = await o.queueTarget(nodeId, rowAt(nodeId, chatId).get() ?? ({ id: chatId } as Chat)); } catch { is = { state: "unknown" }; }
-      if (is.state !== "exact") return { held: `${is.why ? noPaths(is.why) : is.state === "worktree" ? "This chat works in a worktree of its own." : "It isn't known which folder this chat works in."} What it starts could run in another folder.` };
+      if (is.state !== "exact" && is.state !== "old") return { held: `${is.why ? noPaths(is.why) : is.state === "worktree" ? "This chat works in a worktree of its own." : "It isn't known which folder this chat works in."} What it starts could run in another folder.` };
       const since = off(); // a change can have begun while that was read
       return since ? { held: since } : { did: await carry1(nodeId, chatId, act) };
     },

@@ -13,7 +13,9 @@
  * that wait can then start by themselves, which the screen says beside it. Only where a chat has
  * helpers, and its end could set off more than its own queue, `stopRoute` sends it to a review first.
  *
- * A desktop that lists `queue_rows` does hold a waiting prompt to its place. There all of it goes by rows.ts instead.
+ * A desktop that lists `queue_rows` does hold a waiting prompt to its place. There all of it goes by rows.ts instead. On any other
+ * nothing here makes a prompt run: the guard says "old", and the link under it refuses the same (shared/projects/pins.ts). What is in
+ * its queue can still be read, edited, ordered, removed, paused and stopped.
  */
 import { checkQueued, type Attachment, type Chat, type ControlProblem, type ControlResult, type QueueChat, type QueueItem, type QueueSnapshot, type SessionControls } from "../../../shared/node/index.ts";
 import type { QueueOutcome } from "../../../shared/sessions/index.ts";
@@ -43,15 +45,16 @@ export interface QueueView {
   to: { key: string; words: string } | null;
 }
 /** Whether a prompt queued in a chat is sure to run in that chat's own folder. */
-export type QueueTarget = { state: "exact" } | { state: "worktree" | "unknown"; why?: string };
+/** "old": its folder is the project's own, but that desktop can put the prompt into a turn that runs, or start it wherever the chat is by then. */
+export type QueueTarget = { state: "exact" } | { state: "old"; why?: undefined } | { state: "worktree" | "unknown"; why?: string };
 export type QueueGuard = (nodeId: string, chat: Chat) => QueueTarget | Promise<QueueTarget>;
 /** What shared/projects' `Pins` has for this. Named here by its shape: that folder is another's. */
-export interface FolderPins { mayQueue(nodeId: string, chatId: string): Promise<{ ok: true; folder: string | null } | { ok: false; why: string }> }
+export interface FolderPins { mayQueue(nodeId: string, chatId: string): Promise<{ ok: true; folder: string | null } | { ok: false; why: string }>; holdsQueue(nodeId: string): Promise<boolean> }
 /** The guard over `pinWorktrees(link)`. The same `pins.link` has to be under the client: it refuses again by itself. */
 export function queueTargetFrom(pins: FolderPins): QueueGuard {
   return async (nodeId, chat) => {
     const t = await pins.mayQueue(nodeId, chat.id);
-    if (t.ok) return t.folder === null ? { state: "exact" } : { state: "worktree" };
+    if (t.ok) return t.folder !== null ? { state: "worktree" } : (await pins.holdsQueue(nodeId)) ? { state: "exact" } : { state: "old" };
     return { state: t.why === "queue" || t.why === "gone" || t.why === "outside" || t.why === "returned" ? "worktree" : "unknown", why: folderWords(t.why) };
   };
 }
@@ -133,13 +136,14 @@ export function createQueue(o: QueueOptions & { port?: RowsPort }): Queue {
   async function whyHeld(to?: Chat, fresh = true): Promise<string | null> {
     let is = folder;
     if (fresh) try { is = await o.target(to); } catch { is = { state: "unknown" }; }
-    if (!to && fresh) { asked = Date.now(); folder = is; put({ fits: is.state === "exact", unfit: is.state === "exact" ? null : words(is), resumes: is.state === "exact" ? "yes" : is.state === "worktree" ? "no" : "maybe" }); }
+    if (!to && fresh) { asked = Date.now(); folder = is; put({ fits: is.state === "exact", unfit: is.state === "exact" ? null : words(is), resumes: is.state === "exact" ? "yes" : is.state === "unknown" ? "maybe" : "no" }); }
     const off = o.blocked(to);
     if (off) return to ? "It has to be clear first which mode that chat is in. Open it and look." : off;
     if (is.state === "exact") return null;
     return words(is, to);
   }
   function words(is: Exclude<QueueTarget, { state: "exact" }>, to?: Chat): string {
+    if (is.state === "old") return `${name()} has an older Mystical. There a queued prompt can go into a turn that runs, or start in another folder than this chat's. Update Mystical on ${name()} to queue from this phone.`;
     const which = to ? "That chat" : "This chat", why = is.why && (to ? is.why.replace(/^This chat/, "That chat") : is.why);
     return `${why ? noPaths(why) : is.state === "worktree" ? `${which} works in a worktree of its own.` : `It isn't known which folder ${to ? "that" : "this"} chat works in.`} A queued prompt doesn't carry its folder, so it could run in another one.`;
   }

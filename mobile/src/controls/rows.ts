@@ -93,7 +93,7 @@ export function createRows(o: QueueOptions & { port: RowsPort }, store: Store<Qu
     const age = life, is = await folder();
     if (age !== life) return;
     folderAt = Date.now();
-    put({ resumes: is.state === "exact" ? "yes" : is.state === "worktree" ? "no" : "maybe" });
+    put({ resumes: is.state === "exact" ? "yes" : is.state === "unknown" ? "maybe" : "no" });
   }
 
   /** One write, then the list anew, whatever came of it. Null: done. "over": nobody may be told any more. */

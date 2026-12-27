@@ -218,24 +218,17 @@ async function lined(k: Kit) {
   k.out.length = 0;
   return { q, to, item: waitingIn(q.get().list)[0]! };
 }
-test("S10 Move it, from an ordinary queue: into a chat that came back nothing leaves, the reason is said, and the prompt still waits", async () => {
-  for (const [where, words] of [
-    ["returned", "Nothing was sent. That chat has worked on another machine before. A queued prompt doesn't carry its folder, so it could run in another one."],
-    ["worktree", "Nothing was sent. That chat works in another folder than before. A queued prompt doesn't carry its folder, so it could run in another one."],
-  ] as const) {
+test("S10 Move it, on a desktop that holds no queued prompt to its place: nothing leaves, the reason is said, and the prompt still waits", async () => {
+  for (const [where, why] of [["returned", "folder_returned"], ["worktree", "folder_moved"], ["main", "queue_old"]] as const) {
     const k = await phone(), { q, to, item } = await lined(k);
-    k.put(to.id, "/shop", where);
-    assert.equal(q.get().held, null, "the chat it waits in is fine");
+    if (where !== "main") k.put(to.id, "/shop", where);
+    assert.match(q.get().held!, /Update Mystical on /);
     await q.toChat(item, to);
-    assert.deepEqual(q.get().note, { tone: "warn", text: words });
+    assert.match(q.get().note!.text, /^Nothing was sent\. .*Update Mystical on /);
     assert.deepEqual([k.sent(), waitingIn(q.get().list)], [[], [item]], where);
     await q.read(); assert.deepEqual(waitingIn(q.get().list).map((i) => [i.id, i.text]), [[item.id, "Round the totals"]], "there too, untouched");
     // Past the action the link has the same no, with its own word.
     const raw = await k.pins.link.request({ nodeId: S, method: "POST", path: "/node/api/queue/move", body: { session_id: SHOP, item_id: item.id, to: to.id } });
-    assert.deepEqual([raw.status, (raw.body as Obj).why, k.sent()], [409, where === "returned" ? "folder_returned" : "folder_moved", []]);
+    assert.deepEqual([raw.status, (raw.body as Obj).why, k.sent()], [409, why, []]);
   }
-  const k = await phone(), { q, to, item } = await lined(k);
-  await q.toChat(item, to);
-  assert.deepEqual([q.get().note?.text, k.sent(), waitingIn(q.get().list)], ["Moved to the other chat.", ["queue/move"], []], "into an ordinary one it goes");
-  assert.deepEqual([(k.out[0]!.body as Obj).item_id, (k.out[0]!.body as Obj).to], [item.id, to.id]);
 });

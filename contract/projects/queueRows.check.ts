@@ -3,7 +3,8 @@
  *
  * A message queued from the phone on a desktop with `queue_rows`: it waits for the place that was on screen and starts there once, or
  * nowhere. The app's own controls, sessions and pins against real_send.py, as in sendPlace.check.ts. What counts is `ran`, where an agent
- * really started, and `sent`, what left the phone. The agents are inert: no model, no login, no network.
+ * really started, and `sent`, what left the phone. MYSTICAL_DESKTOP_OLD=<cc07d702>: a desktop with
+ * neither run_target nor queue_rows. MYSTICAL_DESKTOP_TARGET=<ecfafdb2>: one that lists `queue_target` in place of queue_rows. The agents are inert: no model, no login, no network.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -20,10 +21,10 @@ import { createSessions, type ChatSession, type KeyValue } from "../../shared/se
 
 type Said = Record<string, any>;
 const HUB = "a1".repeat(16), PHONE = "f0".repeat(16), HERE = fileURLToPath(new URL("../..", import.meta.url));
-const NEW = process.env["MYSTICAL_DESKTOP_ROWS"] ?? HERE, BEFORE = process.env["MYSTICAL_DESKTOP_BEFORE"] ?? "";
+const NEW = process.env["MYSTICAL_DESKTOP_ROWS"] ?? HERE, BEFORE = process.env["MYSTICAL_DESKTOP_BEFORE"] ?? "", OLD = process.env["MYSTICAL_DESKTOP_OLD"] ?? "", TARGET = process.env["MYSTICAL_DESKTOP_TARGET"] ?? "";
 const has = (root: string, what: string) => existsSync(`${root}/bridge/run_target.py`) && readFileSync(`${root}/bridge/run_target.py`, "utf8").includes(what);
 const rows = { skip: has(NEW, "queue_rows") ? false : "MYSTICAL_DESKTOP_ROWS names no desktop with queue_rows" };
-const older = { skip: has(BEFORE, "run_target") && !has(BEFORE, "queue_rows") ? false : "MYSTICAL_DESKTOP_BEFORE names no desktop from before queue_rows" };
+const older = { skip: has(BEFORE, "run_target") && !has(BEFORE, "queue_rows") && existsSync(`${OLD}/bridge/queue_manager.py`) && !existsSync(`${OLD}/bridge/run_target.py`) ? false : "MYSTICAL_DESKTOP_OLD and MYSTICAL_DESKTOP_BEFORE name no desktops from before queue_rows" };
 const nap = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 async function until(what: string, f: () => unknown, ms = 12000): Promise<void> {
   for (const end = Date.now() + ms; !(await f()); await nap(20)) if (Date.now() > end) assert.fail(`never came: ${what}`);
@@ -54,17 +55,26 @@ async function desk(t: TestContext, root = NEW) {
   } } as unknown as NodeLink;
   const kept = new Map<string, string>(), storage: KeyValue = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
   const pairing = { self: async () => ({ deviceId: PHONE, name: "Phone" }), list: async () => [{ id: HUB, name: "Hub", endpoint: { transport: "lan", host: "x", port: 1 } }] } as unknown as Parameters<typeof createMystical>[0]["pairing"];
+  const boot = () => {
   const placed = withholdReceived(quietLink(wire)), pins = pinWorktrees(placed, storage), base = createMystical({ link: ruleless(pins.link), pairing });
   const controls = createPhoneControls({ app: base, queueTarget: queueTargetFrom(pins), lists: placed.rows });
-  let key = 0;
+  let key = kept.size;
   const sessions = createSessions({ app: controls.app, storage, everyMs: 1000, newKey: () => `draft-${String(++key).padStart(6, "0")}`, clock: { now: Date.now, sleep: (ms) => nap(ms / 10) } });
+  return { controls, sessions };
+  };
+  let { controls, sessions } = boot();
+  /** The app is closed and opened again: nothing is left of it but what it stored. */
+  const reload = async () => { await sessions.suspend(); ({ controls, sessions } = boot()); };
   t.after(async () => { await sessions.suspend(); p.stdin.end(); setTimeout(() => p.kill(), 1500).unref(); });
   /** A chat in a turn, open on the phone, with its queue read and its place on screen. */
-  const busy = async (make: Said = {}) => {
-    const chat: string = await tell("chat", make); await tell("works", { chat });
+  const busy = async (make: Said = {}, then?: (chat: string) => Promise<unknown>) => {
+    const chat: string = await tell("chat", make); await tell("works", { chat }); await then?.(chat);
+    return { chat, ...(await open(chat)) };
+  };
+  const open = async (chat: string) => {
     const s = await sessions.session(HUB, chat); await until("the chat", () => s.getSnapshot().link === "online" && s.getSnapshot().chat);
     const q = controls.queue(HUB, s.getSnapshot().chat as Chat); await draw(q);
-    return { chat, s, q };
+    return { s, q };
   };
   /** What QueueLine does: it reads, and tells which place it drew. */
   const draw = async (q: Queue) => { await q.read(true); q.saw(q.get().to?.key ?? null); };
@@ -73,7 +83,7 @@ async function desk(t: TestContext, root = NEW) {
   const lines = (chat: string) => tell("lines", { chat }) as Promise<{ id: string; status: string; text: string; files: number; device_why: string | null }[]>;
   /** Everything that could still start has had its time. */
   const quiet = async (chat: string) => { await until("the queue to end", async () => (await lines(chat)).every((x) => x.status === "done" || x.status === "failed")); await ran(); await nap(150); return (await ran()).map((x) => x.cwd); };
-  return { tell, asks, sent, net, controls, sessions, busy, draw, tap, ran, lines, quiet, change: (what: string, x: Said = {}) => tell("change", { what, ...x }), ways: () => sent.map((x) => x.path) };
+  return { tell, asks, sent, net, get controls() { return controls; }, get sessions() { return sessions; }, reload, open, busy, draw, tap, ran, lines, quiet, change: (what: string, x: Said = {}) => tell("change", { what, ...x }), ways: () => sent.map((x) => x.path) };
 }
 const text = (s: ChatSession) => s.getSnapshot().draft.text, notice = (s: ChatSession) => s.getSnapshot().notice?.text ?? "", note = (q: Queue) => q.get().note?.text ?? "";
 const only = (q: Queue): QueueItem => { const all = q.get().list!.items; assert.equal(all.length, 1); return all[0]!; };
@@ -179,13 +189,75 @@ test("Q08 this phone's access goes: so does the list, and an answer from before 
   await b.q.remove(item); await b.q.read(true); assert.equal(b.q.get().list, null); assert.deepEqual(e.ways(), ["send/queue", "send/queue/rewrite"], "nor does an old button reach through a new pairing");
 });
 
-test("Q09 a desktop without queue_rows, `queue_target` listed or not: never asked for one. Its own queue stays as it was, and a worktree has none", older, async (t) => {
-  for (const [root, list] of [[BEFORE, null], ...(rows.skip ? [] : [[NEW, ["run_target", "queue_target"]]])] as [string, string[] | null][]) for (const at of ["shop", "tidy"]) {
-    const d = await desk(t, root), what = `${list ?? "older"} ${at}`; if (list) d.net.edit = (path, got) => { if (path === "/node/info") got.body.features = list; };
-    const { chat, s, q } = await d.busy({ at }); s.setDraft("Go on"); assert.equal(q.get().to, null);
-    assert.equal(await d.tap(s), at === "shop", `${what}: ${notice(s)}`); assert.deepEqual(d.ways(), at === "shop" ? ["queue/enqueue"] : [], what);
-    assert.equal(d.asks.some((p) => p.includes("send/queue")), false, what); assert.equal((await d.lines(chat)).length, at === "shop" ? 1 : 0, what);
+/** Desktops that can't hold a queued prompt, as the phone finds them: cc07d702, one with run_target alone, and one that lists only `queue_target` beside it. */
+const OLDER = (): [string, string][] => [["cc07d702", OLD], ["run_target alone", BEFORE], ...(has(TARGET, '"queue_target"') ? [["queue_target only", TARGET]] as [string, string][] : [])];
+const oldDesk = (t: TestContext, [, root]: [string, string]) => desk(t, root);
+const settled = async (d: Awaited<ReturnType<typeof desk>>) => { for (let i = 0; i < 3; i++) { await d.ran(); await nap(200); } return (await d.ran()).map((x) => x.cwd); };
+
+test("Q09 a desktop without queue_rows gets no queued message: not a Butler's running turn, not a chat that moves meanwhile. Said, and the words stay", older, async (t) => {
+  const seen: unknown[] = [], want: unknown[] = [];
+  for (const kind of OLDER()) for (const [what, make, then, after] of [
+    ["a Butler in the main checkout, in plan by now", { butler: true, mode: "default" }, "mode", null], ["an ordinary chat that moves", {}, null, "moved"], ["a worktree that changes branch", { at: "tidy" }, null, "branch"],
+  ] as [string, Said, string | null, string | null][]) {
+    const d = await oldDesk(t, kind), { chat, s, q } = await d.busy(make, then ? (id) => d.change(then, { chat: id, mode: "plan" }) : undefined); s.setDraft("Go on");
+    const went = await d.tap(s), said = /Update Mystical on Hub|doesn't carry its folder/.test(notice(s)), into = (await d.tell("said_to", { chat })).got.length;
+    if (after) { await d.change(after, { chat }); await d.tell("ends", { chat }); }
+    const got = [kind[0], what, { went, said, text: text(s), ways: d.ways(), rows: d.asks.some((p) => p.includes("send/queue")), "into the running turn": into, ran: await settled(d) }];
+    t.diagnostic(`seen ${JSON.stringify(got)}`); seen.push(got); assert.equal(q.get().to, null);
+    want.push([kind[0], what, { went: false, said: true, text: "Go on", ways: [], rows: false, "into the running turn": 0, ran: [] }]);
   }
+  assert.deepEqual(seen, want);
+});
+
+test("Q13 what is in such a queue already: nothing of the phone starts it, sends it into a turn or runs it again. Reading, editing, pausing, removing and Add go on", older, async (t) => {
+  const seen: unknown[] = [], want: unknown[] = [];
+  for (const kind of OLDER()) for (const what of ["send now", "run again", "move", "resume"]) {
+    const d = await oldDesk(t, kind); let into: string, act: (q: Queue, i: QueueItem) => Promise<void>, chat: string, q: Queue, base: string[] = [];
+    if (what === "run again") { // one that ran, in an idle chat
+      chat = await d.tell("chat"); await d.tell("queues", { chat, text: "Typed there" }); base = await d.quiet(chat); ({ q } = await d.open(chat));
+    } else { ({ chat, q } = await d.busy()); if (what === "resume") await q.pause(); await d.tell("queues", { chat, text: "Typed there" }); }
+    into = what === "run again" ? "" : chat; const there: string = await d.tell("chat", { title: "There" }), n = d.ways().length; await q.read(); const item = only(q);
+    act = what === "send now" ? (x, i) => x.sendNow(i) : what === "run again" ? (x, i) => x.again(i, { withoutFiles: false }) : what === "resume" ? (x) => x.resume()
+      : async (x, i) => { const got = await d.controls.app.desktop(HUB).chats("/shop"); assert.ok(got.ok); await x.toChat(i, got.value.sessions.find((c) => c.id === there)!); };
+    // The chat it would run in changes between the look and the tap's arrival.
+    if (what === "run again" || what === "move") d.net.before = { at: what === "move" ? "/queue/move" : "/queue/retry", go: () => d.change("moved", { chat: what === "move" ? there : chat }) };
+    await act(q, item); const said = /Update Mystical on Hub/.test(note(q)); d.net.before = undefined;
+    if (what === "resume") { await d.change("moved", { chat }); await d.tell("ends", { chat }); }
+    const got = [kind[0], what, { said, ways: d.ways().slice(n), "into the running turn": into ? (await d.tell("said_to", { chat: into })).got.length : 0, "ran more": (await settled(d)).slice(base.length) }];
+    t.diagnostic(`seen ${JSON.stringify(got)}`); seen.push(got); want.push([kind[0], what, { said: true, ways: [], "into the running turn": 0, "ran more": [] }]);
+  }
+  for (const kind of OLDER()) {
+    const d = await oldDesk(t, kind), { chat, s, q } = await d.busy(); await d.tell("queues", { chat, text: "Typed there" }); await d.tell("queues", { chat, text: "News", auto: true }); await q.read();
+    const mine = () => q.get().list!.items.find((i) => !i.automatic)!, news = q.get().list!.items.find((i) => i.automatic)!;
+    assert.deepEqual(await q.edit(mine(), "Typed here"), { state: "saved" }, `${kind[0]}: ${note(q)}`); await q.pause(); await q.remove(mine()); for (const f of [() => q.remove(news), () => q.edit(news, "x"), () => q.sendNow(news), () => q.first(news)]) await f();
+    assert.deepEqual([d.ways(), await statuses(d, chat)], [["queue/rewrite", "queue/pause", "queue/remove"], [["queued", "News"]]], kind[0]);
+    s.setDraft("For this turn"); await until("the turn", () => s.getSnapshot().turn.state === "live" && !s.getSnapshot().busy); assert.equal(await s.add({ shown: s.getSnapshot().mode.key }), true, notice(s));
+    assert.match(d.ways().at(-1)!, /^run\/[0-9a-f]+\/steer$/); assert.equal((await d.tell("said_to", { chat })).got.length, 1, "Add names its turn, and goes");
+  }
+  assert.deepEqual(seen, want);
+});
+
+test("Q14 a message in doubt stays so over a restart of the app, a 404, a desktop that turns older and one that turns back. It is never sent again", rows, async (t) => {
+  const d = await desk(t); let { chat, s, q } = await d.busy(); s.setDraft("Go on"); d.net.lose = "/send/queue"; assert.equal(await d.tap(s), false);
+  const still = async (when: string) => {
+    const { mode, place, turn } = s.getSnapshot(), shown = mode.key;
+    assert.deepEqual([text(s), s.getSnapshot().draft.unsure?.queue, s.getSnapshot().draft.unsure?.held], ["Go on", true, true], when);
+    assert.deepEqual([await d.tap(s), await s.send({ shown, place: place?.state === "known" ? place.key : null }), await s.send({ shown, force: true }), turn.state === "live" && (await s.add({ shown }))], [false, false, false, false], when);
+    await nap(200); assert.deepEqual([d.ways(), text(s)], [["send/queue"], "Go on"], when);
+  };
+  const back = async () => { await d.reload(); ({ s, q } = await d.open(chat)); };
+  await still("at once"); await back(); await still("opened again");
+  d.net.edit = (path, got) => { if (/\/(send\/)?queue\?/.test(path)) { got.status = 404; got.body = { error: "not found" }; } };
+  await q.read(true); assert.equal(q.get().list, null); await still("its queue answers 404"); await back(); await still("opened again on a 404");
+  // It turns older under the phone's feet: Resume has no route of its own, so the link asks first.
+  d.net.edit = undefined as never; await q.read(true); await q.pause(); const paused = d.sent.splice(0); assert.equal(paused.at(-1)!.path, "queue/pause"); d.sent.push(paused[0]!);
+  d.net.edit = (path, got) => { if (path === "/node/info") got.body.features = ["run_target"]; if (path.includes("/send/queue")) { got.status = 404; got.body = { error: "not found" }; } };
+  await q.resume(); assert.match(note(q), /Nothing was sent/); await still("it turned older, and the phone hasn't heard");
+  await d.controls.app.desktop(HUB).connect(); assert.equal(q.get().list, null, "what was read of the other kind goes"); await d.draw(q); await still("the phone has heard");
+  const other = await q.put("Go on", []); assert.ok(other.state === "refused"); await back(); await still("opened again there");
+  d.net.edit = undefined as never; await back(); await still("it turned back");
+  await q.resume(); assert.equal(d.sent.pop()!.path, "queue/resume", note(q)); await d.tell("ends", { chat }); assert.deepEqual(await d.quiet(chat), ["shop"]);
+  await back(); await q.read(true); assert.ok(!only(q).can!.includes("retry")); await q.again(only(q), { withoutFiles: false }); await still("it has run"); assert.equal((await d.ran()).length, 1);
 });
 
 test("Q10 to another chat: its place is shown first, it goes there or stays, and runs there once", rows, async (t) => {

@@ -948,7 +948,7 @@ export function createSession(o: SessionDeps): HeldSession {
     busy = "queue"; notice = null;
     changed();
     if (!(await agreed(how.shown, true))) return false;
-    if (!(await mark({ at: clock.now(), known: knownTurns(), queue: true, ...(desktop?.features.has("queue_rows") ? { held: true as const } : {}) })) || noQueue() || !mayLeave()) {
+    if (!(await mark({ at: clock.now(), known: knownTurns(), queue: true, held: true })) || noQueue() || !mayLeave()) {
       unmark(undefined);
       busy = null;
       changed();
