@@ -82,3 +82,7 @@ ok(butlerWorks.v.lane === "work" && butlerWorks.v.t === "2 tasks working" && but
 const butlerAsks = rowView(brief("b", { butler: true }), new Map([["k1", st("awaiting")]]), empty, noFlags, kids);
 ok(butlerAsks.v.lane === "ask" && butlerAsks.v.t === "1 task asking you", "a task asking you lifts its Butler to NEEDS YOU");
 ok(rowView(brief("b", { butler: true }), none, empty, noFlags, kids).v.lane === "idle", "a Butler with idle tasks rests");
+const butlerWaits = rowView(brief("b", { butler: true }), new Map([["k1", st("waiting")], ["k2", st("waiting")]]), empty, noFlags, kids);
+ok(butlerWaits.v.lane === "wait" && butlerWaits.v.t === "2 tasks waiting", "a Butler whose tasks all wait says so, not that they work");
+const butlerBoth = rowView(brief("b", { butler: true }), new Map([["k1", st("working")], ["k2", st("waiting")]]), empty, noFlags, kids);
+ok(butlerBoth.v.lane === "work" && butlerBoth.v.t === "1 task working, 1 waiting", "one at work outranks one that waits; both are counted");

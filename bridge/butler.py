@@ -1230,9 +1230,7 @@ def _live(t: dict, s: "dict | None", status: dict, job) -> "tuple[str, str]":
     except Exception:  # noqa: BLE001
         tw = None
     if tw:
-        what = {"pr": f"PR {tw.get('pr')}'s checks", "run": f"CI run {tw.get('run')}", "port": f"port {tw.get('port')}",
-                "time": "a timer"}.get(tw.get("kind") or "", "a wait")
-        return "waiting", f"waiting on {what}"
+        return "waiting", timed_waits.label(tw)
     if job is None and (lock := butler_locks.waiting_for(sid)):
         return "waiting", f"waiting for the lock {lock}"
     if (job is None and sid in (waits.active() or {})) or st.get("state") == "waiting":

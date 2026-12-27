@@ -11,10 +11,10 @@ import { TASK_SORTS, type TaskOrder, type TaskSort } from "../../lib/butlertasks
    It holds no state: SessionsPanel does, because the rows it draws tell the agents
    poll which chats to ask for, and that is settled per render of the panel. */
 
-export function ButlerTasks({ total, found, working, asks, fresh, q, onQ, order, onOrder, page, onPage, onToggle, children }: {
+export function ButlerTasks({ total, found, working, waiting, asks, fresh, q, onQ, order, onOrder, page, onPage, onToggle, children }: {
   total: number;
   found?: number;            // how many the sidebar's search is about; absent while it has none here
-  working: number; asks: number; fresh: number;
+  working: number; waiting: number; asks: number; fresh: number;
   q: string; onQ: (q: string) => void;
   order: TaskOrder; onOrder: (o: TaskOrder) => void;
   page: { page: number; pages: number; from: number; to: number; total: number } | null;   // null: folded
@@ -33,6 +33,7 @@ export function ButlerTasks({ total, found, working, asks, fresh, q, onQ, order,
           <span>{found != null && found < total ? `${found} of ` : ""}{total} task{total === 1 ? "" : "s"}</span>
           {asks > 0 && <span className="ma-tr-needs">{asks} need{asks === 1 ? "s" : ""} you</span>}
           {working > 0 && <span className="ma-tr-live">{working} working</span>}
+          {waiting > 0 && <span className="ma-tr-wait">{waiting} waiting</span>}
           {fresh > 0 && <span className="btasks-new">{fresh} new</span>}
         </button>
       </div>

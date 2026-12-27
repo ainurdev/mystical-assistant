@@ -40,6 +40,7 @@
 .ma-tr-fold:hover { color: var(--txm); }
 .ma-tr-car { flex: none; font-size: var(--t8); color: var(--txl); }
 .ma-tr-live { color: var(--ok); }
+.ma-tr-wait { color: var(--purple); }
 .ma-tr-needs { color: var(--warn); }
 .ma-sort { appearance: none; flex: none; max-width: 74px; padding: 0 3px; border: 0; background: transparent; cursor: pointer;
   font-family: inherit; font-size: var(--t95); color: var(--txl); }
