@@ -7,6 +7,10 @@
    the glide there: your own message moved the list, "Working…" came during the move, and from then on nothing was
    followed. So the threshold is all or nothing here, and this file says which.
 
+   A glide of the list's own is no hand, though Android announces it as one: startFlingAnimator in ReactScrollView.kt
+   says "momentum began" for it, as for a list that coasts on from a finger. Only what comes right after a lifted finger
+   is that. Taken for a hand, the glide to the message you sent ended the following it was part of.
+
    The list is upside down: 0 is the newest line, and a row's `top` is its newest edge. The list keeps your place when
    something grows below what you read. A row in view grows upward, its title first, so that is made up for here. */
 
@@ -24,9 +28,12 @@ export interface Follow {
   scrolled(y: number): void;
   sized(view: number): void;
   filled(content: number): void;
-  /** A finger took the list, or it coasts on from one. */
+  /** A finger moves the list. */
   held(): void;
-  /** It lies still again. */
+  /** It let go. The list may coast on. */
+  lifted(y: number): void;
+  /** "Momentum began" and "ended", from the finger or from a glide of the list's own. */
+  coasts(): void;
   rested(y: number): void;
   /** A press in this row, or in one that isn't known. */
   pressed(key?: string): void;
@@ -41,7 +48,7 @@ export interface Follow {
 }
 
 export function createFollow(o: { to(y: number, glide: boolean): void; changed(follow: boolean): void; /** Runs it once the list is laid out. */ later(run: () => void): void; now(): number }): Follow {
-  let follow = true, y = 0, view = 0, content = Infinity, hand = false, down = false, aim = false, owed = 0;
+  let follow = true, y = 0, view = 0, content = Infinity, hand: "" | "held" | "lifted" | "coasts" = "", down = false, aim = false, owed = 0;
   let press: { key?: string; at: number } | null = null;
   const set = (to: boolean) => { if (to !== follow) { follow = to; o.changed(to); } };
   const settle = () => {
@@ -52,24 +59,22 @@ export function createFollow(o: { to(y: number, glide: boolean): void; changed(f
     o.to(y, false);
     if (y <= 1 && !aim) set(true);
   };
-  const go = () => { aim = hand = false; owed = 0; set(true); o.to(0, true); };
+  const go = () => { aim = false; hand = ""; owed = 0; set(true); o.to(0, true); };
+  const still = () => { hand = ""; if (y <= 1) set(true); else if (down && y < NEAR) go(); };
+  const moved = (to: number) => { if (to !== y) down = to < y; y = to; };
   return {
     get: () => follow,
     scrolled(to) {
-      if (to !== y) down = to < y;
-      y = to;
+      moved(to);
       if (y <= 1 && !hand && !aim && !owed) set(true);
     },
     sized(to) { view = to; },
     filled(to) { content = to; },
-    held() { hand = true; aim = false; set(false); },
-    rested(to) {
-      if (!hand) return; // the end of a glide of our own
-      if (to !== y) down = to < y;
-      y = to;
-      hand = false;
-      if (y <= 1) set(true); else if (down && y < NEAR) go();
-    },
+    held() { hand = "held"; aim = false; set(false); },
+    // An iPhone says nothing more when the list doesn't coast on, and Android says at once that it does.
+    lifted(to) { moved(to); hand = "lifted"; o.later(() => { if (hand === "lifted") still(); }); },
+    coasts() { if (hand === "lifted") hand = "coasts"; },
+    rested(to) { if (hand === "coasts") { moved(to); still(); } },
     pressed(key) { press = { key, at: o.now() }; },
     grew(key, top, was, now) {
       const opened = now > was && !!press && (press.key === undefined || press.key === key) && o.now() - press.at < PRESS_MS;
@@ -84,3 +89,12 @@ export function createFollow(o: { to(y: number, glide: boolean): void; changed(f
     aimed() { aim = true; owed = 0; set(false); },
   };
 }
+
+type At = { nativeEvent: { contentOffset: { y: number } } };
+/** What the list says of itself, as it says it on both phones. */
+export const listEvents = (f: Follow) => ({
+  onScrollBeginDrag: () => f.held(),
+  onScrollEndDrag: (e: At) => f.lifted(e.nativeEvent.contentOffset.y),
+  onMomentumScrollBegin: () => f.coasts(),
+  onMomentumScrollEnd: (e: At) => f.rested(e.nativeEvent.contentOffset.y),
+});

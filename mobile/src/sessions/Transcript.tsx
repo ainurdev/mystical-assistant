@@ -12,7 +12,7 @@ import type { EventRowViewProps } from "../eventRows";
 import { RowPin, useAim } from "../messagePins";
 import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import type { Picture } from "../../../shared/gallery/index.ts";
-import { createFollow, keepsPlace, type Follow } from "./follow";
+import { createFollow, keepsPlace, listEvents, type Follow } from "./follow";
 import { Glyph, TAP } from "./glyph";
 import { guarded } from "../screenRecovery";
 import { picturesByRow, type ByRow } from "./pictureRows";
@@ -70,6 +70,7 @@ export function Transcript({ session, now, desktop, events, activity, limitRow =
     to: (offset, animated) => list.current?.scrollToOffset({ offset, animated }), changed: (on) => setAway(on ? null : { newest: newest.current }),
     later: (run) => { requestAnimationFrame(run); }, now: Date.now,
   }));
+  const [hears] = useState(() => listEvents(place));
   useEffect(() => { if (sends) place.sent(height); }, [place, sends]); // eslint-disable-line react-hooks/exhaustive-deps -- a screen that turns is no Send
   // A screen reader presses without a touch, so a card says it here as well.
   const flip = useCallback((key: string) => { place.pressed(); setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }); }, [place]);
@@ -85,10 +86,9 @@ export function Transcript({ session, now, desktop, events, activity, limitRow =
         renderItem={({ item }) => <RowPin row={item}><RowView row={item} pictures={by.get(item.key)} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} context={item.k === "end" ? context : undefined} /></RowPin>} onScrollToIndexFailed={missed}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
         maintainVisibleContentPosition={keepsPlace(!away)} CellRendererComponent={Cell}
-        onLayout={(e) => place.sized(e.nativeEvent.layout.height)} onContentSizeChange={(_, h) => place.filled(h)}
-        onScrollBeginDrag={place.held} onMomentumScrollBegin={place.held} onScrollEndDrag={(e) => place.rested(e.nativeEvent.contentOffset.y)} onMomentumScrollEnd={(e) => place.rested(e.nativeEvent.contentOffset.y)}
+        onLayout={(e) => place.sized(e.nativeEvent.layout.height)} onContentSizeChange={(_, h) => place.filled(h)} {...hears}
         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}
-        scrollEventThrottle={16} onScroll={(e) => { const { y } = e.nativeEvent.contentOffset, is = y > 600; place.scrolled(y); if (is !== far) setFar(is); }}
+        scrollEventThrottle={16} onScroll={(e) => { const { y } = e.nativeEvent.contentOffset; place.scrolled(y); setFar(y > 600); }}
         contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 16, paddingBottom: 8 }}
         ListHeaderComponent={live && (
           <View accessible accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14 }}>
