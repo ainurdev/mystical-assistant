@@ -159,6 +159,61 @@ def test_parse_pytest_and_others():
     assert gt.parse_output("all good")["passed"] is None
 
 
+def _counts(out):
+    got = gt.parse_output(out)
+    return got["passed"], got["failed"], got["skipped"]
+
+
+def _node(passed, failed=0, cancelled=0, skipped=0, mark="ℹ"):
+    rows = (("tests", passed + failed + cancelled + skipped), ("suites", 0), ("pass", passed), ("fail", failed),
+            ("cancelled", cancelled), ("skipped", skipped), ("todo", 0), ("duration_ms", 466.97))
+    return "".join(f"{mark} {k} {n}\n" for k, n in rows)
+
+
+def test_counts_come_from_summary_lines_never_from_what_a_check_prints():
+    printed = ('ok - vitest: its Tests line — got ["tests 1 failed, 12 passed err"]\n'
+               "ok - line: 9 test runs: 8 passed · 1 build\nTEST tests/a.py::test_x[echo 1 failed; false]\n")
+    assert _counts(printed) == (None, None, None)
+    # The run this came from: dashboard check && Mini App check && pytest, all green.
+    green = printed + _node(252) + printed + _node(38) + "13 passed in 0.41s\n" + printed
+    assert _counts(green) == (303, None, None) and gt.parse_output(green)["failures"] == []
+
+
+def test_node_test_counts_and_names():
+    out = ("✔ fine (2.4ms)\n\x1b[31m✖ breaks (here) \x1b[90m(0.68ms)\x1b[39m\x1b[39m\n﹣ later (0.05ms) # SKIP\n"
+           "✖ todo one (12.2ms) # TODO\n▶ group\n  ✖ inner bad (1.2ms)\n" + _node(2, 2, 1, 1) +
+           "\n✖ failing tests:\n\ntest at a.test.mjs:3:1\n✖ breaks (here) (0.68ms)\n  AssertionError: 1 == 2\n")
+    assert _counts(out) == (2, 3, 1)            # one that was cancelled fails the run too
+    assert gt.parse_output(out)["failures"] == ["breaks (here)", "inner bad"]
+    tap = "not ok 2 - breaks (here)\nnot ok 4 - todo one # TODO\n    not ok 1 - inner bad\n" + _node(2, 2, mark="#")
+    assert _counts(tap) == (2, 2, None) and gt.parse_output(tap)["failures"] == ["breaks (here)", "inner bad"]
+    # Its details come after the summary, however long they are.
+    assert _counts(_node(5, 1) + "x" * 30000)[:2] == (5, 1)
+
+
+@pytest.mark.parametrize("out,want", [
+    ("==== 1 failed, 2 passed, 3 skipped, 4 deselected, 1 xfailed, 2 warnings in 63.2s (0:01:03) ====\n", (2, 1, 3)),
+    ("1 passed, 2 errors in 0.5s\n", (1, None, None)),
+    ("\x1b[2m Test Files \x1b[22m \x1b[31m1 failed\x1b[39m | \x1b[32m9 passed\x1b[39m (10)\n"
+     "\x1b[2m      Tests \x1b[22m \x1b[31m2 failed\x1b[39m | \x1b[32m40 passed\x1b[39m | 3 skipped (45)\n", (40, 2, 3)),
+    ("Test Suites: 1 failed, 9 passed, 10 total\nTests:       2 failed, 40 passed, 42 total\n"
+     "Snapshots:   7 failed, 8 passed, 15 total\n", (40, 2, None)),
+    ("  1 failed\n    [chromium] › a.spec.ts:3:1 › x\n  2 skipped\n  30 passed (4.1s)\n", (30, 1, 2)),      # Playwright
+    ("test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+     "test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n", (8, 1, 1)),
+])
+def test_each_runners_summary(out, want):
+    assert _counts(out) == want
+
+
+def test_a_failures_name_leaves_out_how_long_it_took():
+    """A time in the name would make a known failure look new on the next run."""
+    assert gt.parse_output("--- FAIL: TestX (0.10s)\n    x_test.go:5: boom\nFAIL\nFAIL\texample/pkg\t0.215s\nFAIL\n"
+                           )["failures"] == ["TestX", "example/pkg"]
+    assert gt.parse_output(" FAIL  src/x.test.ts > adds up\n   × adds up 12ms\n")["failures"] == [
+        "adds up", "src/x.test.ts > adds up"]
+
+
 def _script(r, body):
     (r / "t.sh").write_text(body)
     return f"sh {r / 't.sh'}"
