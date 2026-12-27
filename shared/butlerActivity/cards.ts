@@ -12,6 +12,7 @@
  */
 import type { EventRow, Read } from "../eventRows/index.ts";
 import type { RunEvent } from "../node/index.ts";
+import { pageOf, textOf, wordsOf, type Span } from "../projectDocs/read.ts";
 
 export const ACTIVITY = "butler_activity";
 /** `at`: epoch seconds, where the desktop's stored copy says it. A running turn's own list doesn't. `task`: its number at this Butler. */
@@ -21,11 +22,26 @@ export const isActivity = (row: EventRow): row is ActivityRow => row.kind === "b
 type Fields = Record<string, unknown>;
 const WORDS = new Set(["started", "queued", "added", "sent", "resumed", "held", "delivered"]);
 
+/** The first line with words in it, without Markdown's marks. The start of the text is enough. */
+function firstWords(text: string): string {
+  for (const b of pageOf(text.slice(0, 2000)).blocks) {
+    // A paragraph keeps its lines, and one of them is enough.
+    const words = wordsOf("spans" in b ? { ...b, spans: upToLine(b.spans) } : b.k === "code" ? { ...b, text: b.text.trim().split("\n")[0]! } : b);
+    if (words) return words;
+  }
+  return "";
+}
+function upToLine(spans: readonly Span[]): Span[] {
+  const out: Span[] = [];
+  for (const s of spans) { const at = s.text.indexOf("\n"); if (at < 0) out.push(s); else { out.push({ ...s, text: s.text.slice(0, at) }); if (textOf(out).trim()) break; } }
+  return out;
+}
+
 function told(row: EventRow, e: Fields): ActivityRow {
   const out: ActivityRow = { ...row, kind: "butler" }, at = e.at;
   const say = (outcome: EventRow["outcome"], word: string, note: string) => { out.outcome = outcome; out.word = word; out.note = note; };
   // The shut card's line from the text as it is shown: the row's own still has a picture's address.
-  const line = out.parts?.[0]?.text.split("\n").find((l) => l.trim())?.trim();
+  const line = out.parts?.[0] && firstWords(out.parts[0].text);
   if (line) out.tease = line.length > 160 ? `${line.slice(0, /[\ud800-\udbff]/.test(line[159] ?? "") ? 159 : 160).trimEnd()}…` : line; else delete out.tease;
   if (typeof at === "number" && at > 0 && at < 1e11) out.at = at;
   if (typeof e.n === "number" && Number.isSafeInteger(e.n) && e.n > 0) out.task = e.n;

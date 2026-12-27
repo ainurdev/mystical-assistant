@@ -4,9 +4,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { foldKey, guardOf, isActivity, knownLoss, taskChat, type ActivityRow, type Gate, type Here, type ListedChat, type Seen } from "../../../shared/butlerActivity/index.ts";
+import type { EventRow } from "../../../shared/eventRows/index.ts";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
 import { EventRowView } from "../eventRows";
 import { Button, Txt, useLook } from "../sidebar";
+import { SentText } from "./SentText";
 
 /** One for the open chat. `gone`: it had cards, and they are hidden. `may`: the keys of the cards that have a button now. */
 export interface Activity { gate: Gate; gone: boolean; may: ReadonlySet<string>; open: (row: ActivityRow) => void }
@@ -56,6 +58,9 @@ function whenOf(at: number): string {
   return d.toDateString() === new Date().toDateString() ? `At ${time}.` : `On ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} at ${time}.`;
 }
 
+/** In place of the row's own plain texts. */
+const sent = (row: EventRow) => (row.parts?.length ? row.parts.map((p, i) => <SentText key={i} part={p} />) : null);
+
 export interface ActivityCardProps {
   row: ActivityRow;
   /** Kept outside the list by `foldKey`. */
@@ -70,5 +75,5 @@ export const ActivityCard = memo(function ActivityCard({ row, open, onOpen, acti
     return { ...rest, note: [row.note, at === undefined ? "" : whenOf(at)].filter(Boolean).join(" "), ...(may ? { chat } : {}) };
   }, [row, may]);
   if (!activity || activity.gate.hidden || !isActivity(row)) return null;
-  return <EventRowView row={shown} open={open} onOpen={() => onOpen(foldKey({ key: row.key, k: "event", row }, activity.gate))} onOpenChat={may ? () => activity.open(row) : undefined} />;
+  return <EventRowView row={shown} open={open} detail={sent} onOpen={() => onOpen(foldKey({ key: row.key, k: "event", row }, activity.gate))} onOpenChat={may ? () => activity.open(row) : undefined} />;
 });

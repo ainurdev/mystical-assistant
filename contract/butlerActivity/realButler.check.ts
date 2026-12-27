@@ -12,7 +12,7 @@ import { createSessions, type ChatSession, type Row } from "../../shared/session
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../mock/index.ts";
 
 interface Answer { name: string; status: number; body: Record<string, unknown> }
-const real = JSON.parse(readFileSync(new URL("./real.json", import.meta.url), "utf8")) as { ids: Record<"butler" | "one" | "two", string>; answers: Answer[] };
+const real = JSON.parse(readFileSync(new URL("./real.json", import.meta.url), "utf8")) as { ids: Record<"butler" | "one" | "two" | "long", string>; answers: Answer[] };
 const said = (name: string): Answer["body"] => { const a = real.answers.find((x) => x.name === name); assert.equal(a?.status, 200, name); return structuredClone(a!.body); };
 /** What of a check-in's prompt must never be read by a person: the desktop draws none of it (Transcript.tsx). */
 const INTERNAL = /\[mystical\]|Treat task output|Original brief|Why now|butler_inspect|\[butler:quiet\]/;
@@ -20,7 +20,7 @@ const ONLINE: Seen = { state: "online", lists: "all" };
 
 const breathe = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
 /** `now`: what that desktop holds. A read from a cursor gets `news`, and any other the `whole`. */
-async function phone(now: { whole: string; news?: string; turn?: string }) {
+async function phone(now: { whole: string; news?: string; turn?: string }, id = real.ids.butler) {
   let t = Date.UTC(2026, 11, 25, 9), waiting: { at: number; go(): void }[] = [];
   const clock = { now: () => t, sleep: (ms: number) => new Promise<void>((go) => { waiting.push({ at: t + ms, go }); }) };
   const pass = async (ms: number) => {
@@ -32,7 +32,7 @@ async function phone(now: { whole: string; news?: string; turn?: string }) {
   world.link.request = async (r) => {
     const path = r.path.replace("/node/api/", "");
     if (r.nodeId !== IDS.studio || r.method !== "GET") return plain(r);
-    if (path.startsWith(`sessions/${real.ids.butler}`)) {
+    if (path.startsWith(`sessions/${id}`)) {
       const from = Number(/[?&]cursor=(\d+)/.exec(path)?.[1] ?? 0), body = said(from && now.news ? now.news : now.whole);
       // Read again from a later place, the same desktop has nothing more.
       if (from) body.events = (body.events as { seq: number }[]).filter((e) => e.seq >= from);
@@ -47,7 +47,7 @@ async function phone(now: { whole: string; news?: string; turn?: string }) {
     return plain(r);
   };
   const storage = { getItem: async (k: string) => data.get(k) ?? null, setItem: async (k: string, v: string) => void data.set(k, v), removeItem: async (k: string) => void data.delete(k), getAllKeys: async () => [...data.keys()] };
-  const sessions = createSessions({ app: createMystical(world), clock, storage }), chat = await sessions.session(IDS.studio, real.ids.butler);
+  const sessions = createSessions({ app: createMystical(world), clock, storage }), chat = await sessions.session(IDS.studio, id);
   await pass(1000);
   return { now, chat, pass, sessions, read: async () => { void chat.open(); await pass(1000); } };
 }
@@ -109,4 +109,28 @@ test("a card leads to its task's chat, one past the list's cutoff too where the 
   const { one, two } = real.ids;
   assert.deepEqual(to(of(list.sessions)), [undefined, undefined, undefined, undefined, two, two, two]);
   assert.deepEqual(to(of([...list.sessions, ...list.old_tasks])), [one, undefined, one, one, two, two, two]);
+});
+
+/** Words of the briefs and messages of the long one, from each of their parts. */
+const SENT = /once\W|totals agree|BRIEF-|CLAUDE-WORDS|CODEX-WORDS/;
+test("a long brief stands on its card and nowhere else: not in the step that sent it, live, ended or read again", async () => {
+  const p = await phone({ whole: "a long brief, live: the chat", turn: "a long brief, live: the turn" }, real.ids.long), s = p.chat;
+  const look = (state: string) => {
+    const rows = drawn(s), cards = rows.flatMap((r) => (r.k === "event" && isActivity(r.row) ? [r.row] : [])), steps = rows.flatMap((r) => (r.k === "work" ? r.steps : []));
+    assert.deepEqual(cards.map((c) => c.title), ["Started: #1 Basket", "Messaged: #1 Basket", "Messaged: #1 Basket"], state);
+    assert.deepEqual(cards.map((c) => c.tease), ["Rounding in the basket", "Also the discount.", "Then"], state);
+    assert.match(cards[0]!.parts![0]!.text, /^# Rounding in the \*basket\*\n[^]*BRIEF-CODE[^]*BRIEF-END$/);
+    assert.deepEqual(steps.map((x) => x.name.replace("mcp__mystical__", "")), ["butler_start", "butler_tell", "butler_tell", "butler_status"], state);
+    assert.doesNotMatch(JSON.stringify(rows.filter((r) => r.k !== "event")), SENT, state);
+    assert.equal(steps[3]!.text, "which=running", "another tool of the Butler's keeps what it says");
+    assert.deepEqual(rows.filter((r) => r.k === "prompt").map((r) => r.text), ["Have the basket fixed. **Mine** stays as I wrote it."]);
+    return rows.map((r) => r.key);
+  };
+  const live = look("live");
+  Object.assign(p.now, { whole: "a long brief, ended: the chat", turn: undefined });
+  await p.read();
+  assert.deepEqual(look("ended").slice(0, live.length), live);
+  await p.sessions.suspend(); p.sessions.resume(); await p.pass(2000);
+  const keys = look("back again");
+  assert.deepEqual((await phone({ whole: "a long brief, ended: the chat" }, real.ids.long).then((o) => drawn(o.chat))).map((r) => r.key), keys);
 });

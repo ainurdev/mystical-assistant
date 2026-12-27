@@ -15,6 +15,8 @@
 | "Not delivered" for a refusal, a lost answer and a failure nobody knows | Refused, Not confirmed, Failed |
 | "Answered" where no answer is on record | Answer not recorded |
 | A picture's address in the shut card's line | `[Picture]`, as in the opened text |
+| The opened brief shows its Markdown marks, and so does the shut card's line | `SentText`: Markdown to read, and **Original** for the same text as it was written. Nothing in either can be pressed |
+| The step that sent a brief has the start of it beside the card, with Codex up to 200 characters | The step's name, how it ended and no words of it (`shared/eventRows/runs.ts`) |
 
 | Folder | What | Ships |
 | --- | --- | --- |
@@ -99,7 +101,7 @@ The desktop looks `butler_of` up in its board's table by the task's current chat
 
 ## Against the desktop itself
 
-`real.json` is what the node port, the routes, the board, the queue and the check-in at `cc07d702` answered over an invented Butler: a prompt, two tasks, words into a turn, a check-in with nothing to tell, a finding, words held and delivered, a task past the list's cutoff, and a chat from before the cards. `realButler.check.ts` gives those answers to the phone's client and engine one after the other.
+`real.json` is what the node port, the routes, the board, the queue and the check-in at `cc07d702` answered over an invented Butler: a prompt, two tasks, words into a turn, a check-in with nothing to tell, a finding, words held and delivered, a task past the list's cutoff, a chat from before the cards, and a long brief in Markdown with the rows of the calls that sent it. `sentText.check.ts` draws that last one in the app itself. `realButler.check.ts` gives those answers to the phone's client and engine one after the other.
 
 ```sh
 mkdir -p .mystical/scratch/pin && git archive cc07d702 bridge | tar -x -C .mystical/scratch/pin
@@ -125,7 +127,7 @@ They need #89, #66 and both patches, so they run in #62's tree:
 
 ```sh
 cd mobile && node_modules/.bin/tsc --noEmit && node_modules/.bin/tsc -p tsconfig.checks.json && node_modules/.bin/tsc -p ../contract/butlerActivity/tsconfig.json
-node --import ../shared/themes/extless.mjs --test ../contract/butlerActivity/butlerActivity.check.ts
+node --import ../shared/themes/extless.mjs --test '../contract/butlerActivity/*.check.ts'
 ```
 
 ## Where others edit the same files
@@ -141,7 +143,7 @@ Keep both sides, and run the checks of both together:
 Nothing here was drawn on a device. With both patches and the mock on, in Studio:
 
 1. "Butler of the shop, sample": 13 cards, and nowhere `[butler:quiet]`, "[mystical]" or "Treat task output". "The totals are right now." stands there without a prompt above it, and your own two prompts stay.
-2. Open the first card: all of the brief, and `**#5**` as written. Scroll far away and back: still open.
+2. Open the first card: all of the brief, with **#5** in bold. "Original" shows `**#5**` as written, and "Formatted" goes back. Scroll far away and back: still open.
 3. #4 and #5 have "Open its chat", and Back returns to the Butler. #6 has none: that chat is Laptop's.
 4. Leave the chat open, and in Settings press "In 15 seconds, the sample Butler sends a message between turns". Within 30 seconds one card more, at the end, and nothing you read moves. Again with Home in between.
 5. "Butler with nothing to tell": it opens on one line and "Earlier messages". Press it until the first card is there.

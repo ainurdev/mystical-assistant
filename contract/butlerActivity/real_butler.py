@@ -57,7 +57,7 @@ socket.create_connection = socket.getaddrinfo = _nowhere
 subprocess.run = subprocess.Popen = subprocess.check_output = _no_process
 sys.path.insert(0, root)
 
-from bridge import butler, config, experimental, models, node_peer, node_trust, queue_manager, runner, store  # noqa: E402
+from bridge import butler, codex_app, config, experimental, models, node_peer, node_trust, queue_manager, runner, store, transcript_jsonl  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -218,6 +218,62 @@ with closing(store._connect()) as c:
     c.commit()
 ask("from before the cards: the chat", f"sessions/{bid}?tail=12")
 
+# ── a brief as an agent gets one, and the calls that sent it ────────────────
+# Claude's rows by transcript_jsonl, Codex's by codex_app: both in one turn, which no real one has.
+BRIEF = """# Rounding in the *basket*
+
+Round **once**, at the end.
+Then run `npm test`, and see [the notes](https://example.com/notes).
+
+## What done means
+
+- totals agree
+  - also with __two__ discounts
+- [x] no new package
+1. Look first
+
+```sh
+npm test -- basket   # BRIEF-CODE
+```
+
+Never [press](javascript:alert(1)) <script>alert(1)</script> ![plan](https://example.com/p.png)
+
+""" + "A long line. " * 40 + "BRIEF-END"
+b2 = store.create_session(CHAT, "/shop", origin="dashboard", cwd=os.path.join(base, "shop"))
+store.rename(b2["id"], "Butler with a long brief")
+butler.elevate(b2)
+b2 = store.get_session(b2["id"])
+
+
+def claude(name, inp, tid):
+    name = "mcp__mystical__" + name
+    ev = {"type": "tool", "name": name, "id": tid, "summary": transcript_jsonl._summarize_tool(name, inp)}
+    if full := transcript_jsonl.tool_detail(name, inp):
+        ev["detail"] = full
+    return ev
+
+
+def codex(name, inp, tid):
+    return {"type": "tool", "id": tid, **codex_app._row({"type": "mcpToolCall", "server": "mystical", "tool": name, "arguments": inp})}
+
+
+job = start(CHAT, "Have the basket fixed. **Mine** stays as I wrote it.", [], session_id=b2["id"], sent_by="dashboard")
+tasks = {"tasks": [{"brief": BRIEF, "title": "Basket"}]}
+job.add(codex("butler_start", tasks, "c1"))
+three, = butler.add(b2, tasks["tasks"])
+job.add({"type": "tool_done", "id": "c1", "ms": 40})
+for made, words in ((claude, "**Also** the `discount`.\n\n- CLAUDE-WORDS"), (codex, "## Then\n\nCODEX-WORDS, *please*.")):
+    tid, say = made.__name__, {"task": "1", "text": words}
+    job.add(made("butler_tell", say, tid))
+    butler.tell(b2, "1", words)
+    job.add({"type": "tool_done", "id": tid, "ms": 40})
+job.add(claude("butler_status", {"which": "running"}, "s1"))
+job.add({"type": "tool_done", "id": "s1", "ms": 4})
+ask("a long brief, live: the chat", f"sessions/{b2['id']}?tail=12")
+ask("a long brief, live: the turn", f"run/{job.id}?cursor=0")
+finish(b2["id"], "The basket is being fixed.")
+ask("a long brief, ended: the chat", f"sessions/{b2['id']}?tail=12")
+
 # ── fixed ids, times and folders ─────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended", "since"}
@@ -241,6 +297,7 @@ def plain(x, key=""):
 
 names = plain({"butler": bid, "one": kid, "two": kid2})
 got = [plain(e) for e in log]
+names["long"] = plain(b2["id"])
 target = os.path.join(here, "real.json")
 if "--write" in sys.argv:
     with open(target, "w", encoding="utf-8") as f:

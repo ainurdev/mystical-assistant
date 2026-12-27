@@ -106,6 +106,19 @@ test("a Run keeps that it was asked, and loses its command, its output and any w
   assert.ok(!JSON.stringify(lost).includes("PRIVATE") && !opens(lost) && !textOf(lost, true).includes("PRIVATE"));
 });
 
+test("a Butler's call that sends words keeps its name, its place and its end, and no other call loses any", () => {
+  const call = (name: string, summary: string, more: object = {}) => ({ type: "tool", id: name + summary.length, name, summary, detail: "PRIVATE", ...more });
+  const list = [call("mcp__mystical__butler_start", "tasks=[{'brief': 'PRIVATE"), { type: "tool_done", id: "mcp__mystical__butler_start25", ms: 4, is_error: true }, call("mcp__mystical__butler_tell", "task=1 · text=PRIVATE"),
+    call("mcp__mystical__call_tool", "server=mystical, tool=butler_answer, arguments=PRIVATE"), { type: "permission", request_id: "r", tool_name: "mcp__mystical__butler_tell", summary: "task=1, text=PRIVATE", detail: "PRIVATE" }] as unknown as RunEvent[];
+  const safe = withoutRunCommands(list, null) as unknown as Record<string, unknown>[];
+  assert.ok(!JSON.stringify(safe).includes("PRIVATE"), JSON.stringify(safe));
+  assert.deepEqual(safe.map((e) => [e.type, e.name ?? e.tool_name]), [["tool", "mcp__mystical__butler_start"], ["tool_done", undefined], ["tool", "mcp__mystical__butler_tell"], ["tool", "mcp__mystical__butler_answer"], ["permission", "mcp__mystical__butler_tell"]]);
+  assert.equal(safe[1], list[1]);
+  const kept = [call("mcp__mystical__butler_status", "which=running"), call("mcp__mystical__butler_task", "task=1, state=done"), call("mcp__other__butler_tell", "text=x"), call("butler_tell", "x"), call("Bash", "butler_tell x")] as unknown as RunEvent[];
+  assert.equal(withoutRunCommands(kept, null), kept);
+  assert.ok(!JSON.stringify(withoutRunCommands(list)).includes("PRIVATE"), "nor where the turn doesn't say what ran it");
+});
+
 test("work in the background says which, how it stands and how it ended, and none of its words", () => {
   const list = JSON.parse(JSON.stringify(BACKGROUND)) as RunEvent[], before = JSON.stringify(list);
   for (let n = 1; n <= list.length; n++) for (const live of [true, false]) for (const r of rows(list.slice(0, n), live)) {
