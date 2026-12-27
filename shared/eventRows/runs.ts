@@ -19,6 +19,8 @@
  * agent titles its calls is told by the turn's `runtime` and never by how a title reads: Claude Code's names and
  * Codex's (codex_app.py _row) are the program's. A turn that doesn't say what ran it counts as one that titles.
  *
+ * The Butler's own calls that send a brief or a message lose their words too, for another reason: the card beside them has them.
+ *
  * It makes new objects and changes none. A step keeps the name it came with, because #91's lastAsked goes
  * by that and sees Claude's only: "action=stop", "action=start" or no text; any other is "unclear" there.
  */
@@ -26,6 +28,8 @@ import type { RunEvent } from "../node/index.ts";
 import { isSound } from "./read.ts";
 
 export const RUN_TOOL = "mcp__verify__Run", RUN_PROJECT = "mcp__mystical__run_project";
+/** The Butler's tools that send or propose words of its own: Codex's row has the start of the whole brief in it. A card tells what was sent. */
+const SENDS = /^butler_(start|tell|answer|recommend)$/, NOT_HERE = "what it says isn't shown here";
 const CALL_TOOL = "mcp__mystical__call_tool", NAMELESS = "Tool without a name";
 const HIDDEN = "its details aren't shown here", UNCLEAR = "the record doesn't say which tool, so its details aren't shown";
 /** What was asked, where the record has nothing else. No words at all is no word on the direction either. */
@@ -41,6 +45,9 @@ function inner(summary: unknown): string | null {
   // codex_app._args cuts at 200, so a name that ends there may go on.
   return m && (m[0].length < m.input.length || m.input.length < 200) ? m[1]! : null;
 }
+
+/** Whether it is one of the Butler's that send, by a name the program gave. Its end has no words of it. */
+const sends = (raw: unknown, summary: unknown): boolean => typeof raw === "string" && /^mcp__mystical__/.test(raw) && SENDS.test(raw === CALL_TOOL ? inner(summary) ?? "" : raw.slice(15));
 
 /** What to show in place of a call that is, or can be, one of these. Null: it is another tool. */
 function guard(raw: unknown, summary: unknown): { name: string; sure: boolean } | null {
@@ -83,6 +90,7 @@ export function withoutRunCommands(events: readonly RunEvent[], runtime?: string
         some = true;
         return { type: "tool", ...(id ? { id } : {}), name: titleOnly(e.name, e.detail), summary: UNCLEAR };
       }
+      if (!g && sends(e.name, e.summary)) { some = true; return { type: "tool", ...(id ? { id } : {}), name: e.name === CALL_TOOL ? `mcp__mystical__${inner(e.summary)}` : e.name, summary: NOT_HERE }; }
       if (!g) return raw;
       some = true;
       return { type: "tool", ...(id ? { id } : {}), name: g.name, summary: !g.sure ? UNCLEAR : plain && !e.detail ? said : HIDDEN };
@@ -107,6 +115,7 @@ export function withoutRunCommands(events: readonly RunEvent[], runtime?: string
           if (hasCommand(command) && !known.has(command)) g = { name: titleOnly(String(e.tool_name ?? ""), command), sure: false };
         }
       }
+      if (!g && sends(e.tool_name, e.summary)) { some = true; return { type: "permission", ...(typeof e.request_id === "string" ? { request_id: e.request_id } : {}), tool_name: e.tool_name as string, summary: `${e.tool_name as string}, ${NOT_HERE}` }; }
       if (!g) return raw;
       some = true;
       // An approval's `detail` is the whole call, so it doesn't tell whether the summary was cut.

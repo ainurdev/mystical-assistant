@@ -69,7 +69,8 @@ function Items({ items, open }: { items: Item[]; open: boolean }) {
   );
 }
 
-function Long({ part }: { part: Part }) {
+/** A text as it was written. */
+export function Long({ part }: { part: Part }) {
   const { c, theme } = useLook(), [most, setMost] = useState(AT_ONCE);
   // A line is never cut in two where there is one to end at.
   const at = part.text.length <= most ? part.text.length : Math.max(part.text.lastIndexOf("\n", most), most - 400), left = part.text.length - at;
