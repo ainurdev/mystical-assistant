@@ -132,6 +132,15 @@ The mock forgets on a reload, so each of these starts from a fresh one.
     giving `{ id, origin: "mirror:" + ELSEWHERE, mirror: { node: ELSEWHERE, origin: "dashboard" }, device: null, team: null }` for that chat: "Read the copy of its chat". On a fresh mock: "Open its chat", as in 7.
 21. **Lower access.** Studio at `work`, task #1: its request "can't be answered from here", with nothing about access. The board's top still says how to raise it.
 
+22. **Send a Retro.** Keep an answer on "Keep the winter page?", then Send to the Butler: it says 1 answer and 2 left open, then Send it. "Retro 3 is
+    sent.", and one `butler/retro/send`. Type in another item without keeping it first: both buttons are off and say why.
+23. **Drop it.** On a fresh mock: Drop this Retro, Drop it. One `butler/retro/drop`, nothing sent.
+24. **It moved.** With the send question open, `studio.seed.retro.items[1].reply = "Harbor walks"`, then Send it: nothing is sent, the new
+    words are there, and it has to be tapped anew. `studio.seed.retro.items[2]` with `state: "answered", picks: [0]`: no Send, and why.
+25. **Lost, untold, older.** `world.lose("reply", (r) => r.path.endsWith("retro/send"))`: not known, then shows as sent. On a fresh mock `studio.tells = false`:
+    saved, but the Butler didn't get it. `studio.exactRetro = false`: neither button, and that it is sent on the desktop.
+26. **Layout.** 320 dp and the largest text: the send question whole above its buttons, TalkBack through both taps, Back out of it.
+
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
 Retro and limits. At 390 px with normal text: a question, read only, a refusal, Experimental off, a
@@ -192,6 +201,7 @@ connection to there broke, and the answer may have arrived. So the phone calls i
 | Mark read, start, dismiss, note | `POST butler/read`, `/recs/*` | run | admin, or made here |
 | Save, resolve, defer, reopen | `POST butler/followup/*` | admin, or made here | the same |
 | Start, stop, draft a Retro | `POST butler/retro/start`, `/stop`, `/item` | run | admin, or made here |
+| Send, drop a Retro | `POST butler/retro/send`, `/drop` | admin, or made here | the same, and `exact` |
 | Allow, deny, answer | `GET run/<turn>`, `POST run/<turn>/respond` | the turn's own device, or admin | admin |
 
 **Pinned, hidden, stepped down.** Unpinning takes the card off the top of the sidebar, here and on
@@ -200,7 +210,21 @@ project row on the desktop, and ends when somebody writes to it. Stepping down e
 pinning is here.
 
 **A Retro draft** is kept on the desktop with `retro/item`, which changes that one saved answer and
-sends nothing to an agent. Sending the Retro is left to the desktop.
+sends nothing to an agent. After each one the Retro is read again, and anything else that moved is said.
+
+**Sending or dropping a Retro** goes by its exact name: `butler`, `id` and `exact` of `GET butler/retro`, to `butler/retro/send` or
+`/drop` (`shared/butler/retro.ts`). `exact` covers every item and draft, and only a desktop that has these routes gives it, to a device
+that may use them. Without it, answers stay drafts and the Retro is sent on the desktop: `butler/retro/submit` and `/dismiss` are never
+used. The first tap says what will happen, the second does it. The Retro is read again right before, and must be what was on screen.
+Anything typed and not kept holds it back. A send whose answer got lost is looked up; a new tap with the same name can't send it twice.
+
+**A task's request in a Retro.** Once it is answered in there, as the dashboard lets you, a send answers the task too. This phone answers
+requests on their own card only, so it doesn't send such a Retro and says to do it on the desktop. It can drop it. A request that is
+only listed stays open.
+
+**What isn't known is said so.** The desktop's receipt tells whether the Butler got the message and which requests got no answer. A
+Retro that merely shows as sent tells neither. A refusal passed on by another machine comes without its reason, so the phone reads
+the Retro again and doesn't claim that nothing went.
 
 **The chat's prompts and queue** aren't touched here: the Butler's screens send no prompt, so there is no
 `pick_once` to pass on, and a Butler's automatic messages show only in the chat.
@@ -225,7 +249,7 @@ Left to the desktop, and said so on screen:
   can't be answered on the board. Wanted: `job_id`, a 409 when it isn't that task's newest turn, and `_via_owns`.
 - **`butler/tell`** can turn into the answer to a question nobody saw. Wanted: a mode that only messages.
 - **`butler/clear`** hides whatever is finished by then. Wanted: the task ids.
-- **`butler/retro/submit` and `/dismiss`** name no Retro, and a submit answers live cards. Wanted: the Retro's id, and each card's turn.
+- **A Retro with a decided request in it** is sent on the desktop only. Pictures on an item are counted before a send, and not shown.
 - **What a task waits for** comes in detail for checks only. For a pull request, CI, a timer, a port, a lock or another chat the
   board has a label and nothing more, and the label is what shows. Wanted: `wait` for those kinds too.
 - **Due Retro items** come as at most 20 titles, without their dates, and only a new Retro takes them up.

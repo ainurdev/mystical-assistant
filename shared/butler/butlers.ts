@@ -54,6 +54,8 @@ export function gated(b: ButlerClient, starting: Starting): ButlerClient {
     setTask: (id, task, to) => (to === "queued" ? go(id, () => b.setTask(id, task, to)) : b.setTask(id, task, to)),
     startRecs: (id, recs) => go(id, () => b.startRecs(id, recs)),
     startRetro: (id, scope) => go(id, () => b.startRetro(id, scope)),
+    // It becomes a message in the Butler's own chat, for which the desktop names that chat's folder (retro._send).
+    sendRetro: (id, name, still) => go(id, () => b.sendRetro(id, name, still)),
   };
 }
 

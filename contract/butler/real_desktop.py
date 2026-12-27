@@ -247,6 +247,46 @@ def set_aside(butler_id, title, until):
     return iid
 
 
+told, tells = [], [True]
+
+
+def _enqueue(sid, **kw):
+    if not tells[0]:
+        raise OSError("the message to the Butler didn't go out")
+    told.append({"butler": sid, "text": kw["text"]})
+    return "q"
+
+
+def review(butler_id, items):
+    """A Retro as its reviewer would leave it: what waits on a task now, and these. What it sends is only noted."""
+    from bridge import queue_manager
+    queue_manager.enqueue = _enqueue
+    retro._ping = lambda *a: None
+    retro.start(store.get_session(butler_id), "open")
+    reviewed()
+    rid = retro.latest(butler_id)["id"]
+    with retro._c() as c:
+        for n, i in enumerate(items):
+            retro._insert(c, rid, 100 + n, {"section": "dec", "kind": "choice", **i}, "model")
+        c.commit()
+    return rid
+
+
+def draft(butler_id, item, **kw):
+    """Somebody answers an item on the dashboard."""
+    retro.save(store.get_session(butler_id), {"item": item, **kw})
+
+
+def messages(to=True):
+    """What reached a Butler so far. `to`: whether the next one does."""
+    tells[0] = to
+    return told
+
+
+def decided(butler_id):
+    return [d["text"] for d in retro.decisions(butler_id)]
+
+
 def reviewed():
     """Every run of the Retro's reviewer so far, once none is under way."""
     import time
@@ -331,7 +371,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, messages, decided)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, planWord, storedButler, taskChat, waitOf, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
+import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, nameOf, planWord, storedButler, taskChat, waitOf, type ButlerDesk, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -478,4 +478,109 @@ test("the chat of a task on another machine: nothing under its id here, until th
   // The desktop keeps its list for two seconds.
   for (let i = 0; i < 100 && ![copy, third, team, own].every((x) => rows.some((r) => r.id === x)); i++) { await new Promise((ok) => setTimeout(ok, 100)); rows = await list(); }
   assert.deepEqual([copy, third, team, own].map((x) => taskChat(s, x, rows.find((r) => r.id === x))), ["copy", null, null, null]);
+});
+
+const LOOK = [{ title: "v1 or v2?", presets: [{ label: "v1", description: "", recommended: false }, { label: "v2", description: "", recommended: false }] }, { kind: "text", section: "q", title: "Which name?" }, { kind: "text", section: "q", title: "Which day?" }];
+type Msg = { butler: string; text: string };
+/** An open Retro on the phone's screen, its first own item answered from the phone. `task`: a task's request is in it as well. */
+async function retro({ far = false, task = false } = {}) {
+  const id = await harbor(far ? { far: true } : {}, far ? [] : TASKS), own = far ? await at<string>("begin", { butler_id: id }) : id;
+  if (far) await at("add", { butler_id: own, tasks: TASKS });
+  if (task) await at("card", { butler_id: own, seq: 1, rid: "req-1" });
+  await at("review", { butler_id: own, items: LOOK });
+  const p = phone(), d = p.desk(id), seen = () => d.getSnapshot().retro.value!, item = (t: string) => seen().items.find((i) => i.title === t)!, before = (await at<Msg[]>("messages")).length;
+  await d.open();
+  await d.load("retro");
+  assert.equal(await d.draftRetro(item("v1 or v2?"), { state: "answered", picks: [1], none: false, reply: "" }), true);
+  assert.equal(d.getSnapshot().notice, null, "kept as it was given, and nothing else moved");
+  return { id, own, p, d, seen, item, ends: () => p.writes().filter((w) => /retro\/(send|drop|submit|dismiss)|respond|butler\/reply/.test(w)), told: async () => (await at<Msg[]>("messages")).slice(before), decided: () => at<string[]>("decided", { butler_id: own }) };
+}
+
+test("Retro, exact: it is sent once as it was read, what was left stays open, and a lost reply is no second send", async () => {
+  for (const far of [false, true]) {
+    const s = await retro({ far, task: !far }), name = nameOf(s.seen())!;
+    assert.equal(name.butler, s.own);
+    if (!far) assert.equal(s.seen().items[0]!.answerable, true, "a request is in it, and nobody decided it");
+    s.p.losing((r) => r.path.endsWith("retro/send"));
+    assert.equal(await s.d.sendRetro(s.seen()), false);
+    assert.match(said(s.d), /isn't known whether this arrived.*shows as sent now.*doesn't say from where/);
+    assert.equal(nameOf(s.seen()), null, "nothing left to send with");
+    assert.equal(await s.d.sendRetro(s.seen()), false);
+    assert.deepEqual([s.ends(), await s.decided()], [["butler/retro/send"], ["v2"]]);
+    const [msg, ...more] = await s.told();
+    assert.equal(more.length, 0);
+    assert.match(msg!.text, far ? /LEFT OPEN \(2/ : /LEFT OPEN \(3/);
+    // The very same request once more, as a tap from an older screen would: the desktop gives the first one's receipt.
+    const again = await createButlerClient(s.p.link, HERE).sendRetro(s.id, name);
+    assert.deepEqual(again, { ok: true, value: { again: true, told: true, missed: [] } });
+    assert.equal((await s.told()).length, 1);
+    if (!far) assert.deepEqual(await at("taken", { butler_id: s.id, seq: 1 }), [], "the task's request still waits");
+  }
+});
+
+test("Retro, exact: one that would answer a task's request isn't sent from here, and can still be dropped", async () => {
+  const s = await retro({ task: true });
+  await at("draft", { butler_id: s.id, item: s.seen().items[0]!.id, picks: [0], state: "answered" });
+  assert.equal(await s.d.sendRetro(s.seen()), false, "decided on the dashboard since it was read");
+  assert.match(said(s.d), /Nothing was sent.*changed.*Look through it again/);
+  assert.equal(await s.d.sendRetro(s.seen()), false);
+  assert.match(said(s.d), /would also answer a request.*send this Retro on the desktop/);
+  assert.deepEqual(s.ends(), []);
+  assert.equal(await s.d.dropRetro(s.seen()), true, said(s.d));
+  assert.match(said(s.d), /is dropped. Nothing in it was sent/);
+  assert.deepEqual([s.ends(), await s.told(), await s.decided(), await at("taken", { butler_id: s.id, seq: 1 })], [["butler/retro/drop"], [], [], []]);
+});
+
+test("Retro, exact: a draft or a newer Retro from the desktop, before the tap or as it leaves, is never sent for", async () => {
+  const s = await retro(), day = s.item("Which day?").id;
+  await at("draft", { butler_id: s.id, item: day, later_until: "next" });
+  assert.equal(await s.d.sendRetro(s.seen()), false);
+  assert.match(said(s.d), /Nothing was sent.*changed/);
+  assert.deepEqual([s.ends(), s.item("Which day?").state], [[], "later"], "and what it is now is on screen");
+  // Between the last read and the write only the desktop can tell. Passed on by another machine, it says no without the reason.
+  for (const far of [false, true]) {
+    const r = await retro({ far }), at_ = r.item("Which day?").id;
+    let armed = true;
+    r.p.after(async (q) => { if (armed && q.method === "GET" && q.path.includes("butler/retro?")) { armed = false; await at("draft", { butler_id: r.own, item: at_, reply: "Friday", state: "answered" }); } });
+    assert.equal(await r.d.sendRetro(r.seen()), false);
+    assert.match(said(r.d), far ? /didn't confirm this.*isn't known.*still open, and isn't what you read/ : /^Nothing was sent.*changed.*still open, and isn't what you read/);
+    assert.deepEqual([r.ends().length, (await r.told()).length, (await r.decided()).length], [1, 0, 0]);
+  }
+});
+
+test("Retro, exact: saved but not told is said, and a second tap at once is one send", async () => {
+  const s = await retro();
+  await at("messages", { to: false });
+  const [a, b] = await Promise.all([s.d.sendRetro(s.seen()), s.d.sendRetro(s.seen())]);
+  await at("messages", { to: true });
+  assert.deepEqual([a, b, s.ends().length], [true, false, 1]);
+  assert.match(said(s.d), /answers are saved on .*message didn't reach the Butler/);
+  assert.equal(s.d.getSnapshot().notice!.tone, "warn");
+  assert.deepEqual(await s.decided(), ["v2"]);
+});
+
+test("Retro, exact: lower access or another role after it was read sends nothing and leaves nothing to send with", async () => {
+  for (const [how, more] of [["level", { to: "work" }], ["level", { to: "run" }], ["level", { to: null }], ["switch", { to: false }], ["step_down", {}]] as const) {
+    const s = await retro(), seen = s.seen();
+    await at(how, how === "step_down" ? { butler_id: s.id } : more);
+    for (const end of [s.d.sendRetro, s.d.dropRetro]) assert.equal(await end(seen), false, how);
+    assert.deepEqual([s.ends(), await s.told()], [[], []], `${how} ${JSON.stringify(more)}`);
+    if (how === "level" && more.to === "work") { await s.d.load("retro"); assert.equal(nameOf(s.seen()), null); }
+    else if (how !== "step_down") assert.equal(s.d.getSnapshot().retro.value, undefined, "its contents are gone");
+    await at("level", { to: "admin" });
+    await at("switch", { to: true });
+  }
+});
+
+test("Retro, older: a desktop that names no exact Retro keeps drafts, and is never sent the older submit", async () => {
+  const s = await retro();
+  // On a desktop that has it, take it off, as one from before would answer.
+  if (nameOf(s.seen())) {
+    s.p.after(async (q, body) => { const b = body as { retro?: Record<string, unknown> }; if (q.path.includes("butler/retro?") && b.retro) { const { exact: _, butler: __, ...r } = b.retro; return { body: { ...b, retro: r } }; } });
+    await s.d.load("retro");
+  }
+  assert.equal(nameOf(s.seen()), null);
+  assert.deepEqual([await s.d.sendRetro(s.seen()), await s.d.dropRetro(s.seen())], [false, false]);
+  assert.equal(await s.d.draftRetro(s.item("Which name?"), { state: "answered", picks: [], none: false, reply: "Ada" }), true);
+  assert.deepEqual([s.ends(), await s.told(), s.item("Which name?").reply], [[], [], "Ada"]);
 });

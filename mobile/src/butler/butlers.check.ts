@@ -46,6 +46,18 @@ test("what holds the Butler's chat holds the work it would start, and never a De
   assert.equal(s.posts().length, 2);
 });
 
+test("what holds the Butler's chat holds a Retro's message to it, and not dropping the Retro", async () => {
+  const s = await setup(), seen = () => s.now().retro.value!;
+  await s.desk.load("retro");
+  assert.equal(await s.desk.draftRetro(seen().items[0]!, { state: "answered", picks: [0], none: false, reply: "" }), true);
+  s.controls.moved({ nodeId: S, chatId: B });
+  assert.equal(await s.desk.sendRetro(seen()), false);
+  assert.match(s.now().notice!.text, /^Nothing was sent\./);
+  assert.deepEqual(s.posts(), ["butler/retro/item"]);
+  assert.equal(await s.desk.dropRetro(seen()), true);
+  assert.deepEqual(s.posts(), ["butler/retro/item", "butler/retro/drop"]);
+});
+
 // The desktop gives each a folder by itself: contract/butler/real.check.ts has where they start.
 test("the folder of the Butler's own chat holds back none of its starts, but still an automation's or a flow's", async () => {
   for (const state of ["worktree", "unknown"] as const) {
