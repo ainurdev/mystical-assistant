@@ -27,6 +27,14 @@ const day = (at: number): string => { const d = new Date(at * 1000); return `${d
 export const jobNamed = (c: Pick<ManagedChat, "name" | "continued">, desktop: string): string =>
   `${c.continued === "share" ? "This chat goes on with one that a teammate sent" : c.continued ? "This chat has messages copied from another one, and this phone can't tell from which" : "This is the chat of a Rivendell job"}${c.continued === "times" ? ". It" : ", and this phone"} calls it “${c.name}”. ${desktop} has its own name for it. That one can be the first words of ${c.continued ? "a" : "the"} job's prompt, so it isn't shown here.`;
 
+/** Whether its title isn't said here, not even in the field of a rename: `name` is this phone's own. */
+export const nameHidden = (c: Pick<ManagedChat, "job" | "held">): boolean => c.job || !!c.held;
+/** What the field of a rename begins with. Never `name` of such a chat: sent, it would become the title there. */
+export const fieldStart = (c: Pick<ManagedChat, "job" | "held" | "title">): string => (nameHidden(c) ? "" : c.title);
+/** Why such a chat goes by another name here. Null: it goes by its own. */
+export const whyNamed = (c: Pick<ManagedChat, "name" | "continued" | "job" | "held">, desktop: string): string | null =>
+  c.job ? jobNamed(c, desktop) : c.held ? `This phone calls this chat “${c.name}”. Its name on ${desktop} reads like a message that Mystical wrote for an agent. That can tell what other chats are about, so it isn't shown here.` : null;
+
 /** Over a list with such chats in it. */
 export const namesHeld = (desktop: string): string => `Some names aren't shown. ${desktop} doesn't say in this list whether those chats are a Rivendell job's, and a job's name can be the first words of its prompt. Open one to see which it is.`;
 

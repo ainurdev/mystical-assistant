@@ -1,7 +1,8 @@
 /* Copy or move one chat, step by step: what can be done, where to, the look before the yes, and what came of it. */
 import { useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { WORKTREE_MOVE, WRONG_COPY, type CopyMoveAction, type CopyMoveOutcome, type CopyMoveProblem, type CopyMoveReview, type Place, type PlacedOne } from "../../../shared/chatCopyMove/index.ts";
+import { newName, sameName, WORKTREE_MOVE, WRONG_COPY, type CopyMoveAction, type CopyMoveOutcome, type CopyMoveProblem, type CopyMoveReview, type Place, type PlacedOne } from "../../../shared/chatCopyMove/index.ts";
+import { nameHidden } from "../../../shared/chatManagement/index.ts";
 import { Fact, Go, Page, Trouble, useAsked, useAway, useHere } from "../chatManagement/parts";
 import type { Management } from "../chatManagement/manage";
 import { Field, Note, useAct } from "../projects/parts";
@@ -124,7 +125,7 @@ function Look({ review: { desktop, chat, action, title, to, notes }, busy, onYes
       <Group>
         <Fact first name="Desktop">{desktop}</Fact>
         <Fact name="Chat">{`${chat.name}\nid …${chat.chatId.slice(-6)}`}</Fact>
-        {copy && <Fact name="The new chat's name">{chat.job ? `The name this chat has on ${desktop}, with “(copy)” after it. It can be the first words of ${chat.continued ? "a" : "the"} job's prompt, so it isn't shown here.` : title}</Fact>}
+        {copy && <Fact name="The new chat's name">{newName({ chat, title }, desktop)}</Fact>}
         <Fact name={copy ? "Original works in" : "From"}>{at(chat)}</Fact>
         <Fact name={copy ? "Copy works in" : "To"}>{at(to)}</Fact>
       </Group>
@@ -150,7 +151,7 @@ function Stopped({ problem, desktop, onAgain }: { problem: CopyMoveProblem; desk
 }
 
 function After({ review, outcome, onAgain, onOpen, onClose }: { review: CopyMoveReview; outcome: CopyMoveOutcome; onAgain: () => void; onOpen?: (c: PlacedOne) => void; onClose: () => void }) {
-  const { c } = useLook(), { desktop, title, to } = review, copy = review.action.do === "copy", named = review.chat.job ? "of the name the copy would get" : `called “${title}”`;
+  const { c } = useLook(), { desktop, to } = review, copy = review.action.do === "copy", named = sameName(review);
   const row = { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 6 } as const, col = { gap: 8, paddingTop: 14, alignItems: "flex-start" } as const;
   if (outcome.state === "unsure") {
     const { seen } = outcome;
@@ -171,7 +172,7 @@ function After({ review, outcome, onAgain, onOpen, onClose }: { review: CopyMove
   return (
     <View style={col}>
       <Txt size={17} w="700" lead={1.4} color={c.txb} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-        {outcome.state === "copied" ? `Copied on ${desktop}. ${chat.job ? `This phone calls the new chat “${chat.name}”.` : review.chat.job ? "" : `The new chat is called “${chat.name}”.`}` : `Moved on ${desktop}. The chat is in ${chat.projectName} now.`}
+        {outcome.state === "copied" ? `Copied on ${desktop}. ${nameHidden(chat) ? `This phone calls the new chat “${chat.name}”.` : review.chat.job ? "" : `The new chat is called “${chat.name}”.`}` : `Moved on ${desktop}. The chat is in ${chat.projectName} now.`}
       </Txt>
       {outcome.state === "copied" && outcome.wrong && <Note say tone="care">{WRONG_COPY[outcome.wrong]}</Note>}
       {outcome.state === "moved" && <>

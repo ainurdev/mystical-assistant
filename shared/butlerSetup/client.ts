@@ -21,7 +21,7 @@
  * where the desktop shows it, else "unsure". What changes between that last read and the write, a
  * few milliseconds, isn't seen, since neither route takes a version.
  */
-import { problemOf, type Chat, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type Profile, type RefusalWhy } from "../node/index.ts";
+import { plainTitle, problemOf, type Chat, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type Profile, type RefusalWhy } from "../node/index.ts";
 import { storedButler } from "../butler/pins.ts";
 import { asRoleBoard, isId, isObject, type RoleBoard, type RoleRow } from "./wire.ts";
 import { newNotes, roleNotes } from "./words.ts";
@@ -59,13 +59,14 @@ export interface NewReview {
   /** The project's key there, and its name. */
   project: string; projectName: string;
   runs: RunsOn;
-  /** Titles of the Butlers this project has. Null: this phone may not read the list. */
+  /** What this phone calls the Butlers this project has. Null: this phone may not read the list. */
   others: string[] | null;
   notes: string[];
 }
 export interface RoleReview {
   nodeId: string; desktop: string; chatId: string;
   to: Role;
+  /** What this phone calls it (shared/node/titles.ts). Whether it was renamed since is told by its own title. */
   title: string; project: string; projectName: string;
   runs: RunsOn;
   notes: string[];
@@ -233,7 +234,7 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
     if (why) return blocked({ why: "phone", message: why });
     const rows = (list?.value.sessions ?? null) as RoleRow[] | null;
     const butlers = rows?.filter((r) => r.project === project && r.butler === true && !r.archived) ?? null;
-    const facts = { nodeId, desktop: info.name, project, projectName: nameOf(projects.value.names, project), runs, others: butlers?.map((r) => r.title || "Untitled") ?? null };
+    const facts = { nodeId, desktop: info.name, project, projectName: nameOf(projects.value.names, project), runs, others: butlers?.map((r) => plainTitle(r) || "Untitled") ?? null };
     return { ok: true, value: { me, known: rows && new Set(rows.map((r) => r.id)), review: { ...facts, notes: newNotes({ ...facts, level: rights.level, doubt: doubt.has(project) }) },
       mark: JSON.stringify([info.name, rights.level, facts.projectName, runs, butlers?.map((r) => r.id).sort() ?? null]) } };
   }
@@ -342,10 +343,10 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
     if (out.length) return blocked(...out);
 
     const finished = b.state === "none" ? 0 : b.tasks, pin = b.state === "butler" ? { pinned: b.pinned, name: b.name } : { pinned: false, name: "" };
-    const facts = { nodeId, desktop: info.name, chatId, to, title: c.title || "Untitled", project: c.project, projectName: nameOf(names.ok ? names.value.names : {}, c.project), runs };
+    const facts = { nodeId, desktop: info.name, chatId, to, title: plainTitle(c) || "Untitled", project: c.project, projectName: nameOf(names.ok ? names.value.names : {}, c.project), runs };
     return { ok: true, value: { review: { ...facts, notes: roleNotes({ ...facts, finished, ...pin, retroReady: b.state !== "none" && b.retro === "ready" }) },
       // `asked`: a turn that came and went since then is news too.
-      mark: JSON.stringify([info.name, to, facts.title, c.project, c.origin ?? null, runs, finished, pin, b.state !== "none" && b.retro, c.asked ?? null]) } };
+      mark: JSON.stringify([info.name, to, c.title || "Untitled", c.project, c.origin ?? null, runs, finished, pin, b.state !== "none" && b.retro, c.asked ?? null]) } };
   }
 
   /** What both writes share: one yes, one review, one at a time, and everything read again. */

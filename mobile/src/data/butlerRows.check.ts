@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../../../contract/mock/index.ts";
 import { sidebarPins } from "../butler/adapt";
+import { makerLabel, openLabel, openName } from "../shell/chatLabel";
 import { taskChat, type Here, type ListedChat, type Seen } from "../../../shared/butlerActivity/index.ts";
 import type { Pin } from "../../../shared/butler/index.ts";
 import { createMystical, withholdReceived, type LinkResponse } from "../../../shared/node/index.ts";
@@ -16,7 +17,8 @@ type Row = Record<string, unknown> & { id: string };
 type Body = Record<string, unknown> & { sessions: Row[]; old_tasks?: Row[] };
 interface Answer { status: number; body: Body }
 const real = JSON.parse(readFileSync(new URL("../../../contract/butlerRows/real.json", import.meta.url), "utf8")) as
-  { ids: Record<"shop" | "web" | "plain" | "one" | "two" | "header" | "prices" | "again", string>; steps: Record<string, Record<string, Answer>> };
+  { ids: Record<"shop" | "web" | "plain" | "one" | "two" | "header" | "prices" | "again"
+    | "moved" | "counted" | "pinned" | "short" | "report" | "copy" | "there" | "went" | "talk" | "quoted" | "given" | "alike" | "logged" | "mirrored" | "mirroredTask" | "afar", string>; steps: Record<string, Record<string, Answer>> };
 const ID = real.ids, NAME = new Map(Object.entries(ID).map(([k, v]) => [v, k])), { studio: S, laptop: L } = IDS;
 
 /** Two paired desktops, both answering as recorded, each at its own step: every id and task number is on both. */
@@ -48,7 +50,7 @@ async function phone(steps: Record<string, string> = { [S]: "asks", [L]: "answer
   const list = (p: Partial<SidebarPrefs> = {}, find = "") => { const d = tidy(desktops.data()), q = prefs(p); return buildList({ data: d, prefs: q, scope: scopeOf(d.machines, q), find }); };
   const chat = (id: string, on = S) => desktops.data().chats.find((c) => c.machine === on && c.id === id);
   const old = (on = S) => (desktops.data().oldTasks ?? []).filter((c) => c.machine === on);
-  return { world, desktops, steps, change, failing, list, chat, old, async to(step: string, on = S, level?: "run" | "work" | "admin") { steps[on] = step; if (level) world.desktop(on).setLevel(level); await desktops.refresh(); } };
+  return { world, app, desktops, steps, change, failing, list, chat, old, async to(step: string, on = S, level?: "run" | "work" | "admin") { steps[on] = step; if (level) world.desktop(on).setLevel(level); await desktops.refresh(); } };
 }
 /** The list as words: a lane with its number, a chat with what stands beside its name. */
 const shown = (items: Item[]) => items.map((i) => {
@@ -213,4 +215,97 @@ test("older tasks go with the access, the pairing, and at another machine's answ
   const again = await late(), gone = again.desktops.clear(S);
   assert.equal(again.old().length, 0, "at once, before a new pairing is read");
   await gone;
+});
+
+/* A chat nobody named is called by the start of its first message, on the list of cc07d702 and of 425b5740 alike. These got theirs from Mystical. */
+const FIRST = "named by a first message", hid = (id: string) => `Chat, name not shown (id …${id.slice(-6)})`;
+const rawOf = (id: string) => real.steps[FIRST]!.sessions!.body.sessions.find((c) => c.id === id)!;
+
+test("a name taken from a message that Mystical wrote is in no row, no Butler's name and no pin", async () => {
+  const k = await phone({ [S]: FIRST, [L]: "answered" }), d = k.desktops.data(), all = JSON.stringify(d);
+  for (const id of [ID.moved, ID.copy, ID.report, ID.went, ID.mirrored]) {
+    assert.match(rawOf(id).title as string, /^(\[mystical\] A task of yours moved|The device run you sent finished on `HIDDEN-DEVICE`|This chat also ran on another machine)/, "what the desktop sent");
+    assert.equal(k.chat(id)?.title, hid(id));
+  }
+  assert.doesNotMatch(all, /HIDDEN-|yours moved:|#1 “|device run you sent finished on|also ran on another|This runs on/);
+  assert.deepEqual([k.chat(ID.moved)?.butler, k.chat(ID.counted)?.task], [{ name: hid(ID.moved) }, { butler: ID.moved, n: 1, of: hid(ID.moved) }]);
+  assert.deepEqual([k.chat(ID.short)?.title, k.chat(ID.short)?.butler], [hid(ID.short), { name: "Stock" }], "the short name was given");
+  assert.equal(d.butlers.find((b) => b.id === ID.pinned)?.name, hid(ID.pinned));
+  assert.equal(k.chat(ID.there)?.title, "Paint it\n\nTwo coats.", "a task's own words stay, the orders behind them go");
+});
+
+test("a search finds such a chat by the name that is shown, and never by the one that isn't", async () => {
+  const k = await phone({ [S]: FIRST, [L]: "answered" }), finds = (q: string) => k.list(on(S), q).flatMap((i) => (i.t === "chat" ? [NAME.get(i.chat.id)] : [])).sort();
+  for (const q of ["HIDDEN-DEVICE", "yours moved:", "#1 “count", "sent finished on", "also ran on", "this runs on"]) assert.deepEqual(finds(q), [], q);
+  assert.deepEqual(finds("name not shown"), ["afar", "alike", "copy", "mirrored", "moved", "pinned", "report", "short", "went"]);
+  assert.deepEqual([finds("yours moved"), finds("two coats"), finds("stock (").length], [["quoted"], ["there"], 0]);
+});
+
+test("a flow's branch, which the desktop makes of such a name, goes where the name goes", async () => {
+  const k = await phone({ [S]: FIRST, [L]: "answered" });
+  k.change.set(S, (path, b) => { if (path === "sessions") for (const c of b.sessions) c.branch = c.id === ID.moved ? "feat/mystical-a-task-of-yours-moved-1-count" : "feat/basket"; });     // flowbranch.title_slug of it
+  await k.desktops.refresh();
+  assert.deepEqual([k.chat(ID.moved)?.branch, k.chat(ID.given)?.branch], [undefined, "feat/basket"]);
+  assert.deepEqual(k.list(on(S), "moved-1-count").filter((i) => i.t === "chat"), []);
+});
+
+/** The slug a flow makes of such a title, and what a desktop says beside it (bridge/paired_titles.py at cf0b8565): both values stay whole, a mark says not to draw them. */
+const SLUG = "feat/mystical-a-task-of-yours-moved-1-count", HELD_BRANCH = { branch: SLUG, worktree: "/x/.worktrees/mystical-a-task-of-yours-moved-1-count", branch_visible: false };
+
+test("a branch that the desktop says not to show is in no label and found by no search, also under a title that may be read", async () => {
+  const k = await phone({ [S]: FIRST, [L]: FIRST }), find = (q: string, m = S) => k.list(on(m), q).flatMap((i) => (i.t === "chat" ? [i.chat.id] : []));
+  k.change.set(S, (path, b) => { if (path === "sessions") Object.assign(b.sessions.find((c) => c.id === ID.given)!, HELD_BRANCH, { title: "Counting Stock", title_visible: true }); });
+  k.change.set(L, (path, b) => { if (path === "sessions") Object.assign(b.sessions.find((c) => c.id === ID.given)!, { title: "Laptop's own", branch: SLUG }); });
+  await k.desktops.refresh();
+  assert.deepEqual([k.chat(ID.given)?.title, k.chat(ID.given)?.branch], ["Counting Stock", undefined]);
+  assert.doesNotMatch(JSON.stringify(k.desktops.data().chats.filter((c) => c.machine === S)), /yours-moved/);
+  assert.deepEqual([find("yours-moved"), find("counting stock"), find("yours-moved", L)], [[], [ID.given], [ID.given]], "the same id on Laptop, which said nothing of its branch, keeps it");
+});
+
+test("a mark never brings anything out, and one that is missing or odd leaves it to the words", async () => {
+  for (const mark of [undefined, true, null, 0, "false"]) {
+    const k = await phone({ [S]: FIRST, [L]: "answered" }), marks = mark === undefined ? {} : { title_visible: mark, branch_visible: mark };
+    k.change.set(S, (path, b) => { if (path === "sessions") for (const c of b.sessions) Object.assign(c, c.id === ID.moved ? { branch: SLUG } : { branch: "feat/basket" }, marks); });
+    await k.desktops.refresh();
+    assert.deepEqual([k.chat(ID.moved)?.title, k.chat(ID.moved)?.branch], [hid(ID.moved), undefined], String(mark));
+    assert.deepEqual([k.chat(ID.given)?.title, k.chat(ID.given)?.branch], [rawOf(ID.given).title, "feat/basket"], String(mark));
+  }
+});
+
+test("a title that the desktop withheld goes by the id here, and what it sent of the branch stays as it was", async () => {
+  const k = await phone({ [S]: FIRST, [L]: "answered" }), now = { branch: SLUG };
+  k.change.set(S, (path, b) => { if (path === "sessions") for (const c of b.sessions) if (c.id === ID.moved || c.id === ID.report) Object.assign(c, HELD_BRANCH, now, { title: "untitled", title_visible: false }); });
+  await k.desktops.refresh();
+  assert.deepEqual([ID.moved, ID.report].map((id) => [k.chat(id)?.title, k.chat(id)?.branch]), [[hid(ID.moved), undefined], [hid(ID.report), undefined]], "two of them are told apart");
+  assert.equal(k.chat(ID.moved)?.butler?.name, hid(ID.moved));
+  // What pages compare, aim at and review by: the row as the desktop gave it, through the app's own client and guard.
+  const row = async () => { const got = await k.app.desktop(S).chats(); assert.ok(got.ok); const c = got.value.sessions.find((x) => x.id === ID.moved)! as unknown as Record<string, unknown>; return [c.branch, c.worktree, c.branch_visible, c.title_visible]; };
+  const was = await row(); now.branch = "feat/another";
+  assert.deepEqual([was, await row()], [[SLUG, HELD_BRANCH.worktree, false, false], ["feat/another", HELD_BRANCH.worktree, false, false]], "in one folder, on another branch");
+});
+
+test("a person's words, a given name, a task's name, places and counts stay as they were", async () => {
+  const k = await phone({ [S]: FIRST, [L]: "answered" });
+  for (const id of [ID.talk, ID.quoted, ID.given, ID.logged, ID.mirroredTask, ID.counted, ID.plain]) assert.equal(k.chat(id)?.title, rawOf(id).title);
+  assert.equal(k.chat(ID.logged)?.title, "[mystical] in the log: drop it", "a task has its name from its Butler, never from a message");
+  assert.equal(k.chat(ID.mirroredTask)?.task, undefined, "a copy is still nobody's task");
+  // The price: the row doesn't say who named it, so a given name that starts just as Mystical does is held back too.
+  assert.equal(k.chat(ID.alike)?.title, hid(ID.alike));
+  assert.deepEqual([k.chat(ID.moved)?.project, k.chat(ID.moved)?.workspace, countsIn(k.desktops.data(), at(S)).ask], ["/shop", "default", 0]);
+  assert.equal(k.desktops.data().chats.filter((c) => c.machine === S).length, real.steps[FIRST]!.sessions!.body.sessions.length);
+  await k.to("asks, at run", S, "run");
+  assert.deepEqual(k.desktops.data().chats.filter((c) => c.machine === S), []);
+});
+
+test("the tabs of an open chat call it as the sidebar does", () => {
+  const see = (id: string) => { const chat = rawOf(id) as unknown as Parameters<typeof makerLabel>[0] & object, title = chat.title!; return { chat, title, now: { chat, title, received: null } }; };
+  for (const id of [ID.moved, ID.report, ID.went, ID.mirrored, ID.copy]) {
+    const { chat, title, now } = see(id), name = hid(id);
+    assert.deepEqual([openLabel(now, null, { ref: { title } }), openLabel(now, chat, { chat: { title: name }, ref: {} }), makerLabel(chat, title)], [name, name, name]);
+    assert.match(openName(now, chat, { ref: {} }).spot ?? "", /its name there differs/);
+  }
+  for (const id of [ID.quoted, ID.given, ID.logged]) {
+    const { chat, title, now } = see(id);
+    assert.deepEqual([openName(now, chat, { ref: {} }), makerLabel(chat, title)], [{ chat: title }, title]);
+  }
 });

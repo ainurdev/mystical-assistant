@@ -5,7 +5,8 @@
 
 Real: the node port's gate and level check, the routes behind it, the list and its older tasks, the
 status map, the pins, the workspaces, the board and the store. Not real: the signature, and the agents
-(a job whose process does nothing, and that asks or ends when this file says so).
+(a job whose process does nothing, and that asks or ends when this file says so), nor the queue, which
+starts at once here, nor the other machine, whose answers are written below.
 
 It opens no port and starts no process, and a connection raises. HOME, the database and all that
 config reads point into one temp folder. Ids, times and folders are replaced by fixed ones.
@@ -52,7 +53,7 @@ socket.create_connection = socket.getaddrinfo = _nowhere
 subprocess.run = subprocess.Popen = subprocess.check_output = _no_process
 sys.path.insert(0, root)
 
-from bridge import butler, config, experimental, models, node_peer, node_trust, runner, store, workspaces  # noqa: E402
+from bridge import butler, config, device_ask, experimental, models, node_client, node_mirror, node_peer, node_run, node_trust, queue_manager, runner, store, workspaces  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -221,6 +222,77 @@ butler.step_down(row(shop))
 store.archive(web)
 ask("no Butler any more", *LISTS)
 
+# ── chats nobody named: the store takes the start of their first message, which here Mystical wrote ─
+queue_manager.enqueue = lambda sid, prompt, chat_id, sent_by=None, sent_why=None, **_k: start(chat_id, prompt, [], session_id=sid, sent_by=sent_by, sent_why=sent_why)
+NODE = "ab" * 16                                            # another desktop of theirs, paired with this one
+node_trust.add_remote({"id": NODE, "name": "Attic", "host": "127.0.0.1", "port": 1, "transport": "lan", "level": "run", "secret": "invented", "fingerprint": "invented"})      # in its own temp home
+said_there: dict = {}
+node_client.api = lambda _node, _method, path, *_a, **_k: said_there.get(path, {})
+
+
+def unnamed(origin="dashboard"):
+    return store.create_session(CHAT, "/shop", origin=origin, cwd=os.path.join(base, "shop"))["id"]
+
+
+def checked_in(pin=None, name=""):
+    """An empty chat made a Butler at its board. Its first message is Mystical's: its task stopped."""
+    sid = unnamed()
+    butler.elevate(row(sid))
+    if pin is not None:
+        butler.set_pin(row(sid), pin, name=name)
+    t, = butler.add(row(sid), [{"title": "Count the stock", "brief": "HIDDEN-BRIEF of a client."}])
+    finish(kid(t))
+    butler._pending[sid] = {t["id"]: "stopped"}
+    butler._fire(sid)
+    finish(sid)
+    return sid, kid(t)
+
+
+moved, counted = checked_in()
+pinned, _ = checked_in(True)
+short, _ = checked_in(False, "Stock")
+report = unnamed()
+device_ask._tell("r1", {"session": report}, {"status": "COMPLETED", "device": {"name": "HIDDEN-DEVICE"}, "result": "HIDDEN-REPORT"})
+finish(report)
+copy = store.duplicate(moved)["id"]                         # the desktop files a copy's name as one that was given
+# A task on another machine: there it is a chat without a name, and its first message has the orders behind the brief.
+far_task, = butler.add(row(afar := checked_in(False, "Afar")[0]), [{"title": "Paint it", "brief": "Two coats.", "node": NODE}])
+there = unnamed(f"node:{NODE}")
+start(CHAT, store.last_turn(kid(far_task))["prompt"], [], session_id=there, sent_by="mystical:butler")
+finish(there)
+# A chat that moved to another machine brings what was said before in front of its next message.
+talk = unnamed()
+start(CHAT, "Is the kettle on?", [], session_id=talk, sent_by="dashboard")
+finish(talk)
+went = unnamed(f"node:{NODE}")
+start(CHAT, node_run.catch_up(row(talk), NODE, None, has_session=False) + "And the tea?", [], session_id=went, sent_by="dashboard")
+finish(went)
+# Somebody's own words, which hold the same.
+quoted = unnamed()
+start(CHAT, "Why does it say \u201c[mystical] A task of yours moved\u201d?", [], session_id=quoted, sent_by="dashboard")
+finish(quoted)
+given = chat("/shop", "Reply to: The device run you sent finished late")
+alike = chat("/shop", "[mystical] notes")
+named_task, = butler.add(row(afar), [{"title": "[mystical] in the log: drop it", "brief": "One line."}])
+# And both kinds as another machine's, which this desktop copies into its own list.
+briefs = [dash._session_brief(row(x)) for x in (moved, kid(named_task))]
+mirrored, mirrored_task = "cd" * 16, "ce" * 16
+said_there["/local/sessions"] = {"sessions": [{**b, "id": i, "origin": o} for b, i, o in zip(briefs, (mirrored, mirrored_task), ("dashboard", "butler"))]}
+node_mirror.sync_list(CHAT, NODE, local={})
+ask("named by a first message", *LISTS)
+
+# ── the same ones opened, and out of the lists: the archived list's rows have no `job`, `butler` or `mirror` ─
+ARCHIVED = (moved, copy, report, there, went, quoted, given, alike, named_sid := kid(named_task), mirrored)
+ask("opened", *(f"sessions/{sid}" for sid in ARCHIVED))
+for sid in ARCHIVED:
+    store.set_lifecycle(sid, "done")
+ask("archived", "history?archived=1", "sessions", f"session/brief?session={mirrored}", *(f"sessions/{sid}" for sid in ARCHIVED))     # a mirrored row there says too little, so the phone asks
+log["archived"]["history?archived=1"]["body"]["sessions"].sort(key=lambda r: (r["title"], r["origin"]))      # a copy has its original's times, and then their ids decided
+for step in ("opened", "archived"):         # only what names them: what was said there is no part of this
+    for sub, box in log[step].items():
+        if sub.startswith("sessions/"):
+            box["body"].update(turns=[], events=[])
+
 # ── fixed ids, times and folders ─────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended", "since", "last"}
@@ -243,7 +315,9 @@ def fixed(x, key=""):
 
 
 names = fixed({"shop": shop, "web": web, "plain": plain, "one": first, "two": kid(a2), "header": kid(b1), "prices": kid(far), "again": again})
-got = {step: {sub: fixed(a) for sub, a in subs.items()} for step, subs in log.items()}
+got = {step: {fixed(sub): fixed(a) for sub, a in subs.items()} for step, subs in log.items()}
+names |= fixed({"moved": moved, "counted": counted, "pinned": pinned, "short": short, "report": report, "copy": copy, "there": there, "went": went, "talk": talk,
+               "quoted": quoted, "given": given, "alike": alike, "logged": named_sid, "mirrored": mirrored, "mirroredTask": mirrored_task, "afar": afar})     # after the rest, so that the earlier steps keep their ids
 target = os.path.join(here, "real.json")
 if "--write" in sys.argv:
     with open(target, "w", encoding="utf-8") as f:

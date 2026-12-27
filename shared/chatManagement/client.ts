@@ -19,7 +19,7 @@
  * A write leaves once, for one confirmed review. When its answer is lost the chat is read, never
  * written again: `done` when it shows the change, else `unsure`, and a person decides.
  */
-import { continuedBy, continuedName, mayBePrompt, problemOf, receivedChat, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
+import { continuedBy, continuedName, mayBePrompt, plainTitle, problemOf, receivedChat, type Chat, type ChatPage, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type RefusalWhy, type Turn } from "../node/index.ts";
 import { jobChat } from "../rivendellJobs/index.ts";
 import type { Lifecycle, ManagedRow, StatusRow } from "./wire.ts";
 
@@ -47,7 +47,7 @@ export type ManageResult<T> = { ok: true; value: T } | { ok: false; problem: Man
 /** One chat on one desktop, as last read. Its id means nothing without `nodeId`. */
 export interface ManagedChat {
   nodeId: string; chatId: string;
-  /** Its own name on that desktop. Only to compare with: a job's can be the first words of its prompt. A screen shows `name`. */
+  /** Its own name on that desktop. Only to compare with: a job's can be the first words of its prompt, and one nobody gave those of a message of Mystical's. A screen shows `name`. */
   title: string;
   /** What this phone calls it, as its lists do. */
   name: string;
@@ -55,6 +55,8 @@ export interface ManagedChat {
   job: boolean;
   /** It goes on with a chat that a teammate sent ("share"), or only may ("times"), and `name` is this phone's for it (shared/node/copies.ts). `job` is set too: its title is handled the same. */
   continued?: "share" | "times";
+  /** Its title has words that Mystical wrote for an agent, and `name` is without them (shared/node/titles.ts). Unlike a job's, a new title is shown here too. */
+  held?: boolean;
   /** An archived chat whose row doesn't say whether it is a job's, and whose title can be one's prompt. `name` holds nothing of that title. */
   unsure?: boolean;
   /** The project's key there, and its name. */
@@ -120,15 +122,17 @@ export interface ManagerOptions {
   local(chatId: string): Promise<LocalChat> | LocalChat;
 }
 
-/** What to call a chat on a screen: a job's by the rule of the lists (jobChat), any other by its own title. `row`: as in ManagerOptions. */
-export function screenName(c: Chat, row: Chat | null = null): { name: string; job: boolean; continued?: "share" | "times" } {
+/** What to call a chat on a screen: a job's by the rule of the lists (jobChat), any other by its own title, less what Mystical wrote for an agent (plainTitle). `row`: as in ManagerOptions. */
+export function screenName(c: Chat, row: Chat | null = null): { name: string; job: boolean; continued?: "share" | "times"; held?: boolean } {
   const had = row?.id === c.id ? row as ManagedRow : null, mirror = c.mirror ?? had?.mirror, whole = { ...c, ...(mirror ? { mirror } : {}), ...(!("job" in c) && had?.job ? { job: had.job } : {}) };
   const job = receivedChat(whole) ? null : jobChat(whole);
   if (job) return { name: job.title, job: true };
   const went = continuedName(c);
   if (went) return { name: went, job: true, continued: continuedBy(c)! };
   // A copy whose original isn't known may be a job's.
-  return { name: !mirror && (c.origin ?? "").startsWith("mirror:") ? "A chat of another machine" : c.title || "Untitled", job: false };
+  if (!mirror && (c.origin ?? "").startsWith("mirror:")) return { name: "A chat of another machine", job: false };
+  const title = c.title || "Untitled", name = plainTitle({ ...whole, title }) ?? title;
+  return { name, job: false, ...(name !== title ? { held: true } : {}) };
 }
 
 /** GET history leaves `job` out. What a chat is called whose title can then be a job's prompt (shared/node/copies.ts mayBePrompt). */
@@ -435,7 +439,7 @@ export function createChatManager({ link, desktop, deviceId, local, row: listed 
     },
     named(chat) {
       const row = closed || chat.job || chat.nodeId !== nodeId ? null : listed(chat.chatId), now = row && "job" in row && screenName({ ...row, title: chat.title, project: chat.project });
-      return now && (now.job || chat.unsure) ? { ...chat, ...now, unsure: false } : chat;
+      return now && (now.job || chat.unsure) ? { ...chat, held: false, ...now, unsure: false } : chat;
     },
     async review(chatId, action) {
       const from = era, got = await read(chatId, action);

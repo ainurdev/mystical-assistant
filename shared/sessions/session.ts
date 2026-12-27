@@ -703,7 +703,7 @@ export function createSession(o: SessionDeps): HeldSession {
     cursor = page.next_cursor;
     const newest = turns.at(-1);
     if (madeHere(page.session, deviceId)) {
-      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title, turn: newest?.id ?? null, prompt: newest && !automatic(newest) ? newest.prompt.slice(0, 4000) : "", updated: page.session.updated, mode });
+      shelf.putOwn({ id: chatId, project: page.session.project, title: page.session.title_visible === false ? null : page.session.title, turn: newest?.id ?? null, prompt: newest && !automatic(newest) ? newest.prompt.slice(0, 4000) : "", updated: page.session.updated, mode });
     } else shelf.dropOwn(chatId);
   }
 

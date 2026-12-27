@@ -122,6 +122,16 @@ test("M02 a copy is one request, leaves the original alone, starts nothing, and 
   assert.match(reasons(await d.studio.review(o.chat.chatId, COPY)), /remember none/);
 });
 
+test("M02b a name that a message of Mystical's gave is in no note, and the copy is known by it all the same", async () => {
+  const d = demo(), raw = "[mystical] A task of yours moved:\n\n#1 “Count the stock” [sto";
+  d.there.chat(CHAT).title = raw;
+  const o = val(await d.studio.confirm(val(await d.studio.review(CHAT, COPY)), YES)), again = val(await d.studio.review(CHAT, COPY));
+  assert.ok(o.state === "copied" && o.chat.title === copyTitle(raw));
+  assert.match(again.notes[0]!, /of the name this copy would get/);
+  assert.doesNotMatch(JSON.stringify([o.chat.name, again.chat.name, again.notes]), /mystical|Count the/);
+  assert.equal(d.there.chat(CHAT).title, raw);
+});
+
 test("M03 what can't be copied well isn't", async () => {
   const cases: [string, (d: Demo) => void, RegExp][] = [
     ["a turn", (d) => { d.desk.sendThere(CHAT, "Go on"); }, /running for good/],
