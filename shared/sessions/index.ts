@@ -108,7 +108,8 @@ export interface Sessions {
   session(nodeId: string, chatId: string): Promise<ChatSession>;
   /** Closes it once no screen shows it. Its draft stays. */
   release(session: ChatSession): void;
-  chats(nodeId: string): Promise<Result<ChatList>>;
+  /** `still`: asked after every wait. False: a newer look took this one's place, so nothing of its answer is taken in or told to an open chat. */
+  chats(nodeId: string, still?: () => boolean): Promise<Result<ChatList>>;
   /** Keeps an empty chat this phone just made without a message, so that "run", which lists nothing, still shows it. */
   remember(nodeId: string, chat: Chat): Promise<void>;
   /** What a chat that is open here shows now. Null: it isn't open. Opens and reads nothing. */
@@ -227,10 +228,11 @@ export function createSessions(o: SessionsOptions): Sessions {
       const key = at(session.nodeId, session.chatId), had = open.get(key);
       if (had?.session === session && --had.users <= 0) drop(key);
     },
-    async chats(nodeId) {
+    async chats(nodeId, still = () => true) {
       const of = era, deviceId = await self(), shelf = await shelfOf(nodeId), client = app.desktop(nodeId);
-      const who = await client.connect();
-      if (!who.ok) { hear(nodeId, of, null); return who; }
+      const who = await client.connect(), late: Result<ChatList> = { ok: false, problem: { kind: "desktop", message: "a newer look took this one's place" } };
+      if (!who.ok) { if (still()) hear(nodeId, of, null); return who; }
+      if (!still()) return late;
       const { rights } = who.value;
       if (!rights.readChats) {
         hear(nodeId, of, null, who.value);
@@ -238,7 +240,8 @@ export function createSessions(o: SessionsOptions): Sessions {
           listed(nodeId, deviceId, rights, shelf, { ...c, origin: `node:${deviceId}`, archived: 0 }, laneOpen(nodeId, c.id))) } };
       }
       const [got, running] = await Promise.all([client.chats(), rights.seeRunning ? client.running() : null]);
-      if (!got.ok) { hear(nodeId, of, null); return got; }
+      if (!got.ok) { if (still()) hear(nodeId, of, null); return got; }
+      if (!still()) return late;
       const states = running?.ok ? running.value.status : null; // the list is worth showing without its badges
       const lane = (id: string): ListedChat["lane"] => { if (!states) return laneOpen(nodeId, id); const s = states[id]?.state; return s === undefined ? "idle" : LANES[s]; };
       const active = states && !got.value.stale ? editorActivity(states, got.value.sessions) : null, read = clock.now() / 1000;
