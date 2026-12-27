@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 import { controlRights, messageKey, type ControlProblem, type MessageRef } from "../../../shared/node/index.ts";
 import type { Snapshot } from "../../../shared/sessions/index.ts";
-import { automatic, knownTurn, sift } from "../../../shared/automaticPrompts/index.ts";
+import { knownRow, sift } from "../../../shared/automaticPrompts/index.ts";
+import { knownLoss } from "../../../shared/butlerActivity/index.ts";
 import { safeHit, type SafeHit } from "../../../shared/deviceRuns/index.ts";
 import { provenHit, WITHHELD } from "../../../shared/turnOutcomes/index.ts";
 import { Button, Group, Tap, Txt, useLook } from "../sidebar";
@@ -82,19 +83,23 @@ export function FindInChat({ controls, now, desktop, onShow }: { controls: Phone
   const shown = useRef(now);
   useEffect(() => { shown.current = now; });
   const q = words.trim(), long = [...q].length >= 2, { nodeId, chat, title } = now;
-  const may = !!now.desktop && controlRights(now.desktop.rights.level).search, id = chat?.id, project = chat?.project;
+  // What was found goes with the access to the chat, and doesn't come back with it: it is looked for anew.
+  const lost = !chat || knownLoss(now, undefined);
+  if (lost && (state || open)) { setState(null); setOpen(null); }
+  const may = !lost && !!now.desktop && controlRights(now.desktop.rights.level).search, id = chat?.id, project = chat?.project;
   useEffect(() => {
     if (!long || !may || id === undefined || project === undefined) return;
     let on = true;
     const t = setTimeout(() => {
       void controls.app.desktop(nodeId).controls.searchChat({ id, project, title }, q).then((r) => { if (on) setState(r.ok ? { of: q, hits: r.value.flatMap((h) => {
-        const turn = shown.current.turns.find((x) => x.id === h.message?.turnId), own = sift(h, q, shown.current.chat, turn && knownTurn(turn));
+        const known = knownRow(shown.current.rows, h.message?.turnId, shown.current.senders), own = sift(h, q, shown.current.chat, known);
         const safe = own && safeHit(own.hit, (n) => [...(controls.lists(n) ?? []), ...(shown.current.chat ? [shown.current.chat] : [])], own.from);
-        return safe ? [{ ...safe, auto: h.kind === "prompt" && !!turn && automatic(turn) }] : [];
+        return safe ? [{ ...safe, auto: h.kind === "prompt" && !!known?.by?.startsWith("mystical:") }] : [];
       }).map((h) => (h.withheld ? h : provenHit(h, () => shown.current.rows))) } : { of: q, problem: r.problem }); });
     }, WAIT_MS);
     return () => { on = false; clearTimeout(t); };
   }, [controls, nodeId, id, project, title, q, long, may]);
+  if (lost) return <Note>{`This phone can't read this chat on ${desktop} now, so it finds nothing in it.`}</Note>;
   if (!may) return <Note>{`This phone's access on ${desktop} doesn't include search.`}</Note>;
   if (open) {
     return <View><View style={{ flexDirection: "row" }}><Button label="Back to the results" onPress={() => setOpen(null)} /></View><MessageView controls={controls} message={open} words={q} desktop={desktop} onShow={onShow} /></View>;

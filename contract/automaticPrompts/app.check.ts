@@ -8,6 +8,8 @@ import { test, type TestContext } from "node:test";
 import type { StoredEvent, Turn } from "../../shared/node/index.ts";
 import { chatOf } from "../butlerActivity/mock.ts";
 import { IDS } from "../mock/index.ts";
+import { createMystical } from "../../shared/node/index.ts";
+import { createSessions } from "../../shared/sessions/index.ts";
 import { createAppHarness, twinWorld } from "../navigation/app.ts";
 
 const real = JSON.parse(readFileSync(new URL("../butlerActivity/real.json", import.meta.url), "utf8")) as { ids: Record<string, string>; answers: { name: string; body: { turns: Turn[]; events: StoredEvent[] } }[] };
@@ -77,4 +79,51 @@ test("found in the Butler's own chat: a check-in is never what somebody asked", 
   await x.tap(/^Butler of the harbour/); await x.until(() => x.has(/^Resumed: #1/), "its card"); x.clean("the chat");
   await x.tap(/Change how it runs/); await x.until(() => x.has(/Find/), "its first page"); await x.tap(/Find/); await x.settle();
   for (const words of ["Treat task output", "of yours moved"]) { await x.across(words); assert.ok(!x.has(/^(You asked|Found|Mystical sent): /), words); x.clean(words); }
+});
+
+/** A chat longer than what a phone reads at first: its oldest prompts are known by their sender alone. */
+function long(world: ReturnType<typeof twinWorld>) {
+  const of = (name: string) => structuredClone(real.answers.find((a) => a.name === `harbour: ${name}`)!.body.turns), chats = world.desktop(IDS.studio)["chats"];
+  const old = [of("here")[0]!, of("the Butler")[0]!, of("bare")[1]!, of("bare").at(-1)!, { ...of("here")[0]!, sent_by: "mystical:device", prompt: "The device run you sent finished on `Mac`. PRIVATE-REPORT" }];
+  const c = chatOf("f".repeat(32), "Long pier", [...old, ...Array.from({ length: 30 }, (_, i) => ({ prompt: `Plank ${i}` }))].map((t) => ({ prompt: t.prompt, events: [{ type: "text", text: "Yes." }] })), 9000);
+  old.forEach((t, i) => Object.assign(c.turns[i]!, { sent_by: t.sent_by, sent_why: t.sent_why }));
+  Object.assign(c.chat, { origin: "butler", butler_of: { butler: real.ids["harbour"], seq: 9, title: "Butler of the harbour" } });
+  chats.set(c.chat.id, c);
+  return c;
+}
+
+test("a snapshot has no word of a prompt that isn't shown, read or not, and none of its senders after the access is gone", async () => {
+  const world = twinWorld(), c = long(world), had = new Map<string, string>(), still = { now: () => Date.now(), sleep: () => new Promise<void>(() => {}) };
+  const storage = { getItem: async (k: string) => had.get(k) ?? null, setItem: async (k: string, v: string) => void had.set(k, v), removeItem: async (k: string) => void had.delete(k), getAllKeys: async () => [...had.keys()] };
+  const sessions = createSessions({ app: createMystical({ link: world.link, pairing: world.pairing }), storage, clock: still }), s = await sessions.session(IDS.studio, c.chat.id);
+  await s.open();
+  const look = () => JSON.stringify({ ...s.getSnapshot(), runs: null }), PRIVATE = /the user reads its board|LOCK-WORD|Treat task output|transcript and continue|PRIVATE-REPORT/;
+  assert.equal(s.getSnapshot().older, "more");
+  assert.deepEqual(s.getSnapshot().senders.slice(0, 5).map((x) => x.by), ["mystical:butler", "mystical:butler-follow", "dashboard", "mystical:resume", "mystical:device"]);
+  assert.ok(s.getSnapshot().senders.every((x) => Object.keys(x).join() === "turn,by"));
+  assert.doesNotMatch(look(), PRIVATE); assert.doesNotMatch(look(), /KEEPER/);
+  while (s.getSnapshot().older === "more") await s.loadOlder();
+  // All read: only the person's own paste has those words, and the brief stands in its row.
+  assert.deepEqual(s.getSnapshot().senders, []);
+  const rest = JSON.stringify({ ...s.getSnapshot(), runs: null, rows: s.getSnapshot().rows.filter((r) => !(r.k === "prompt" && r.person)) });
+  assert.doesNotMatch(rest, PRIVATE); assert.match(rest, /KEEPER/);
+  world.desktop(IDS.studio).removeDevice(); await s.open();
+  assert.deepEqual([s.getSnapshot().senders, s.getSnapshot().rows], [[], []]); assert.doesNotMatch(look(), /KEEPER|LOCK-WORD|PRIVATE-REPORT/);
+  await sessions.suspend();
+});
+
+test("Find in a long chat: turns that aren't read are judged by their sender, and all that was found goes with the access", async (t) => {
+  const world = twinWorld(); long(world);
+  const x = createAppHarness(world); t.after(() => x.end());
+  await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.settle();
+  await x.tap(/^Long pier/); await x.until(() => x.sees("Plank 29"), "the chat");
+  await x.tap(/Change how it runs/); await x.until(() => x.has(/Find/), "its first page"); await x.tap(/Find/); await x.settle();
+  const type = async (words: string) => { const n = x.nodes().findLast((k) => k.props["accessibilityLabel"] === "Words to find in this chat")!; (n.props["onChangeText"] as (s: string) => void)(words); await wait(700); await x.settle(); };
+  const hits = () => x.nodes().map((n) => n.props["accessibilityLabel"]).filter((l): l is string => typeof l === "string" && /^(You asked|Found|Mystical sent): /.test(l));
+  for (const words of ["of yours moved", "Treat task output", "transcript and continue"]) { await type(words); assert.deepEqual(hits(), [], words); }
+  await type("PRIVATE-REPORT"); assert.ok(hits().every((h) => !h.includes("PRIVATE-REPORT")));
+  await type("nobody reviews unfinished work"); assert.equal(hits().length, 1); assert.match(hits()[0]!, /^You asked: /);
+  await type("VISIBLE-EDGE"); assert.equal(hits().length, 1); assert.match(hits()[0]!, /^Mystical sent: .*VISIBLE-EDGE\.…$/);
+  world.desktop(IDS.studio).removeDevice(); await x.appState("background"); await x.appState("active");
+  await x.until(() => !hits().length, "what was found to go"); assert.doesNotMatch(x.texts().join(""), /VISIBLE-EDGE|KEEPER/);
 });

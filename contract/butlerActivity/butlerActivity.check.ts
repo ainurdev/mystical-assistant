@@ -247,7 +247,8 @@ test("a quiet ending keeps a card, a finding, a report and a reply, also after t
   k.studio["chats"].set(c.chat.id, c);
   const s = await k.open(B.elsewhere), rows = rowsOf(s);
   assert.deepEqual(rows.map((r) => (r.k === "event" ? r.row.kind : r.k === "prompt" || r.k === "text" || r.k === "added" ? r.text : r.k)),
-    ["card", "butler", "finding", "Finding: two totals differ.", "report", "report", "reply", "Also look at the tax"]);
+    // The first of each is the check-in's own prompt: its row is there, and has none of its words.
+    ["", "butler", "", "Finding: two totals differ.", "", "report", "", "Also look at the tax"]);
   const again = createSessions({ app: createMystical(k.world), clock: k.clock, storage: k.storage }), t = again.session(IDS.studio, B.elsewhere);
   await k.pass(1000);
   assert.deepEqual(rowsOf(await t), rows);
