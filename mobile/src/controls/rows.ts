@@ -43,7 +43,8 @@ export function createRows(o: QueueOptions & { port: RowsPort }, store: Store<Qu
   let offered: { id: string; key: string; target: SendTarget } | null = null;
   const warn = (text: string) => put({ note: { tone: "warn", text } });
   const stale = () => `It has changed on ${name()} since this phone last read it. Nothing was done. Look at it again.`;
-  const lost = () => `No answer came back, so it isn't known whether ${name()} did it. The list was read again, but it can't prove that, and nothing is sent again by itself. Look here and in the chat before you go on.`;
+  /** `read`: whether the list was read after it. A phone shut out meanwhile, or cut off, has nothing newer to look at. */
+  const lost = (read: boolean) => `No answer came back, so it isn't known whether ${name()} did it. ${read ? "The list was read again, but it can't prove that, and nothing is sent again by itself. Look here and in the chat before you go on." : `The list couldn't be read after that, and nothing is sent again by itself. Look on ${name()} before you go on.`}`;
   /** None of that queue may stay on screen. That desktop answers 404 for a chat this phone may not queue in. */
   const shut = (p: ControlProblem) => shutOut(p) || p.kind === "not_found" || p.kind === "unavailable";
 
@@ -61,12 +62,14 @@ export function createRows(o: QueueOptions & { port: RowsPort }, store: Store<Qu
       if (all.value.seq === own.value.seq || n === 1) return { ok: true, value: merge(all.value, own.value) }; // changed in between: once more
     }
   }
-  async function fetch(): Promise<void> {
+  /** True when this very reading came through. */
+  async function fetch(): Promise<boolean> {
     const mine = ++reads, age = life;
     put({ reading: true });
     const got = await both();
-    if (mine !== reads || age !== life) return;
+    if (mine !== reads || age !== life) return false;
     put(got.ok ? { reading: false, list: got.value, problem: null } : { reading: false, problem: sayControl(got.problem, name()), ...(shut(got.problem) ? { list: null } : {}) });
+    return got.ok;
   }
 
   async function ask(to: Pick<Chat, "id">): Promise<Shown & { target?: SendTarget }> {
@@ -105,9 +108,9 @@ export function createRows(o: QueueOptions & { port: RowsPort }, store: Store<Qu
     if (age !== life) return "over";
     const p = got.ok ? null : got.problem;
     if (p && shut(p)) { put({ busy: null, list: null, problem: sayControl(p, name()) }); return p; }
-    await fetch();
+    const read = await fetch();
     if (age !== life) return "over";
-    const text = got.ok ? done(got.value) : p!.kind === "uncertain" ? lost() : sayControl(p!, name());
+    const text = got.ok ? done(got.value) : p!.kind === "uncertain" ? lost(read) : sayControl(p!, name());
     put({ busy: null, note: text === null ? null : { tone: got.ok ? "plain" : "warn", text } });
     return p;
   }

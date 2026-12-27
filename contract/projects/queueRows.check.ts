@@ -305,6 +305,25 @@ test("Q11 again: only for one that surely never started, and only on the person'
   await q.read(); assert.ok(!only(q).can!.includes("retry")); await q.again(only(q), { withoutFiles: false }); assert.deepEqual([d.ways(), (await d.ran()).length], [["send/queue", "send/queue/retry"], 1], "one that ran isn't sent again");
 });
 
+test("Q17 Run again, refused and in doubt: a plain no, or not known, and either way one write, no other route and no word of a reading that failed", rows, async (t) => {
+  const failed = async () => {
+    const d = await desk(t), { chat, s, q } = await d.busy({ at: "tidy" }); s.setDraft("Go on"); assert.ok(await d.tap(s)); await d.change("branch"); await d.tell("ends", { chat }); assert.deepEqual(await d.quiet(chat), []);
+    await d.change("branch back"); await q.read(); const item = only(q); assert.ok(item.can!.includes("retry")); return { d, chat, q, item };
+  };
+  const once = ["send/queue", "send/queue/retry"], at = "/send/queue/retry";
+  // The write itself is refused: nothing was done, and that is known.
+  let { d, chat, q, item } = await failed(); d.net.before = { at, go: () => d.change("phone lowered") }; await q.again(item, { withoutFiles: false });
+  assert.deepEqual([d.ways(), await d.quiet(chat), await statuses(d, chat), q.get().list], [once, [], [["failed", "Go on"]], null]);
+  assert.ok(q.get().problem); assert.doesNotMatch(`${note(q)} ${q.get().problem}`, /isn't known|read again|No answer/);
+  // It was taken, its answer is lost, and then this phone may not read the queue: that no is about the reading, never about the write.
+  ({ d, chat, q, item } = await failed()); d.net.lose = at; d.net.after = { at, go: () => d.change("phone lowered") }; await q.again(item, { withoutFiles: false });
+  assert.match(note(q), /isn't known whether Hub did it\. The list couldn't be read after that/); assert.doesNotMatch(note(q), /was read again|Nothing was|Not sent/); assert.equal(q.get().list, null);
+  await q.again(item, { withoutFiles: false }); const more = (await d.quiet(chat)).length; assert.ok(more <= 1, `${more} runs`); assert.deepEqual(d.ways(), once, "a second tap has no row to go by");
+  // The same, and the list does come: then it says so, and still proves nothing.
+  ({ d, chat, q, item } = await failed()); d.net.lose = at; await q.again(item, { withoutFiles: false });
+  assert.match(note(q), /isn't known whether Hub did it\. The list was read again, but it can't prove that/); assert.deepEqual([(await d.quiet(chat)).length, d.ways()], [1, once]);
+});
+
 test("Q12 an idle chat: Send goes by `send` as before, once, and touches no queue", rows, async (t) => {
   const d = await desk(t), chat: string = await d.tell("chat", { at: "tidy" }), s = await d.sessions.session(HUB, chat); await until("its place", () => s.getSnapshot().place?.state === "known");
   s.setDraft("Go on"); const { mode, place } = s.getSnapshot(); assert.equal(await s.send({ shown: mode.key, place: place?.state === "known" ? place.key : null }), true, notice(s));
