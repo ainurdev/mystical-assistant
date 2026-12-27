@@ -3,6 +3,7 @@ export * from "./wire.ts";
 export * from "./client.ts";
 export * from "./access.ts";
 export * from "./board.ts";
+export { briefOf } from "./brief.ts";
 export * from "./words.ts";
 export * from "./pins.ts";
 export * from "./desk.ts";

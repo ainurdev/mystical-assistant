@@ -6,6 +6,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Chat } from "../../../shared/node/index.ts";
+import type { Part } from "../../../shared/eventRows/index.ts";
 import { boardLine, dueLine, openRecs, readOnlyWord, sayTrouble, taskChat } from "../../../shared/butler/index.ts";
 import { Button, CoveredCtx, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
 import { Buttons, Hint, Notice, Panel, Row, Sure, TAP, Trouble, usePanel, when, type PanelCtx } from "./bits";
@@ -26,16 +27,18 @@ export interface ButlerPanelProps {
   rowOf?: (chatId: string) => Pick<Chat, "id" | "origin" | "mirror"> | null | undefined;
   /** How the app draws an agent's Markdown. Without it the text is shown as it was written. */
   markdown?: (text: string) => ReactNode;
+  /** How the app draws what was said to an agent, to read only: #168's SentText. Without it that is shown as it was written. */
+  drawSent?: (part: Part) => ReactNode;
 }
 type View_ = { k: "home" } | { k: "task"; id: string } | { k: "updates" | "followups" | "recs" | "retro" | "limits" };
 const TITLES = { updates: "Updates", followups: "Follow-ups", recs: "Recommended", retro: "Retro", limits: "Limits and overlaps" } as const;
 
-export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, rowOf, markdown }: ButlerPanelProps) {
+export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, rowOf, markdown, drawSent }: ButlerPanelProps) {
   const { c } = useLook(), butlers = useButlers(), at = useButler(nodeId, chatId, 4000);
   const [view, setView] = useState<View_>({ k: "home" });
   const now = at?.now, desk = at?.desk, card = now?.card ?? null, name = now?.desktop?.info.name ?? machineName ?? "the desktop";
   const ctx = useMemo<PanelCtx | null>(() => (!now || !desk ? null : {
-    desk, now, name, markdown,
+    desk, now, name, markdown, drawSent,
     chatOf: (id) => taskChat(now, id, rowOf?.(id)),
     openChat: !now.access.openTasks ? null : (t) => {
       const is = taskChat(now, t.id, rowOf?.(t.id));
@@ -45,7 +48,7 @@ export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, rowOf, ma
         // Its folder and the places in it are the other machine's own.
         ...(is === "own" && t.project ? { project: t.project } : {}), ...(is === "own" && t.target ? { target: t.target } : {}) });
     },
-  }), [now, desk, name, markdown, butlers, nodeId, chatId, onOpenChat, rowOf]);
+  }), [now, desk, name, markdown, drawSent, butlers, nodeId, chatId, onOpenChat, rowOf]);
 
   // A card isn't left open behind a closed panel.
   useEffect(() => () => desk?.closeCard(), [desk]);

@@ -30,6 +30,7 @@ export type ButlerResult<T> = { ok: true; value: T } | { ok: false; problem: But
 
 /** What the phone leaves to the desktop, in words for the person. */
 export const UNSUPPORTED = {
+  wholeBrief: "The rest isn't on this phone. The desktop has all of it.",
   tell: "To message a task, open its chat. Sent from the board, your words could answer a question you haven't seen.",
   clear: "Clear finished tasks on the desktop. From here it could also hide one that has just finished.",
   submitRetro: "Your answers are kept on the desktop as a draft, and nothing is sent. Send or drop the Retro there.",

@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { TextInput, View } from "react-native";
 import type { ButlerDesk, ButlerProblem, DeskSnapshot, Look as TaskLook, TaskChat } from "../../../shared/butler/index.ts";
 import { sayTrouble } from "../../../shared/butler/index.ts";
+import type { Part } from "../../../shared/eventRows/index.ts";
 import { mix } from "../../../shared/themes";
 import { Button, Icon, IconButton, Tap, Txt, useLook, type IconName } from "../sidebar";
 
@@ -19,6 +20,7 @@ export interface PanelCtx {
   /** What such a chat is on this desktop. Null: nothing this phone can open, so no button leads there. */
   chatOf: (id: string) => TaskChat;
   markdown?: (text: string) => ReactNode;
+  drawSent?: (part: Part) => ReactNode;
 }
 export const Panel = createContext<PanelCtx | null>(null);
 export function usePanel(): PanelCtx {

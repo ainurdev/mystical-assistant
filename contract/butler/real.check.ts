@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
-import { createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, mayStart, mayTask, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
+import { briefOf, createButlers, createButlerClient, createButlerDesk, findButlers, historyOf, mayStart, mayTask, nameOf, pictureWords, planWord, sendWords, storedButler, taskChat, waitOf, type ButlerDesk, type RetroDraft, type Starting, type Task } from "../../shared/butler/index.ts";
 import { asRoleBoard, createButlerSetup } from "../../shared/butlerSetup/index.ts";
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);
@@ -954,6 +954,18 @@ test("Role: a real change, a real refusal, an error after the change and a lost 
     assert.equal(p.writes().length, 1, what);
     assert.equal(await at("is_butler", { butler_id: id }), (how === "refused" || how === "late") === (to === "chat"), what);
   }
+});
+
+test("Brief: the board has the words a task was filed with, cut, and none of what Mystical tells the agent", async () => {
+  const id = await harbor({}, []), p = phone(), d = p.desk(id), brief = "## Paint\n\nUse **two** coats, says `KEEPER`.", long = `${brief} ${"word ".repeat(100)}NEVER-SENT`;
+  await at("lock", { butler_id: id, name: "shop-paint", note: "LOCK-WORD" });
+  await at("add", { butler_id: id, tasks: [{ title: "Quay", brief }, { title: "Pier", brief: long }] });
+  const whole = await at<string>("prompt", { butler_id: id, seq: 1 });
+  assert.ok(whole.includes(brief) && /\[mystical\] A Butler chat started/.test(whole) && /LOCK-WORD/.test(whole));
+  await d.open();
+  assert.deepEqual([briefOf(row(d, 1)), briefOf(row(d, 2))], [{ text: brief }, { text: long.slice(0, 400).trimEnd(), cut: true }]);
+  assert.doesNotMatch(JSON.stringify(d.getSnapshot().board!.tasks), /\[mystical\]|LOCK-WORD|NEVER-SENT/);
+  assert.deepEqual(p.writes(), []);
 });
 
 test("Pin, copy: at full access a confirmed one is pinned on this desktop only, and nothing else of it can be done", async () => {

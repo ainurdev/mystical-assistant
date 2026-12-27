@@ -53,6 +53,10 @@ What follows is how it was planned, for a branch that has these folders and not 
    `rowOf={(id) => placed.row(at.ref.machine, id) as Chat | null}`, the desktop's own list row, is for a Butler that runs on
    another machine: only that row can say that its task's chat has a copy here. Without it no copy is offered. Not in the app yet.
 
+   `drawSent={(part) => <SentText part={part} />}`, with `SentText` from `../butlerActivity`, draws "What was asked" on a task's page as a
+   task's own chat has it: Markdown to read, **Original** for the same text, nothing in it to press. `ButlerTab` passes it on. Without it the
+   brief is shown as it was written. The board has its first 400 characters, and the page says when that isn't all.
+
    `markdown` is optional: without it an agent's text shows as it was written. Import `Markdown`
    from `../sessions/Markdown` (its index doesn't export it).
 7. **Pins.** Where a desktop's lists are read: `const f = await butlers.find(id)`, then
@@ -153,6 +157,8 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 31. **Pin at run.** A Butler this phone made: Pin names the desktop's sidebar, and the note says "Pinned, on Studio." Another's: no button.
 32. **A role change that breaks off.** Send the chat to another machine as the change leaves, and let that machine refuse: the page says that Studio
     answered with an error, that it isn't known, and that part may have been made. Never "Nothing was changed". One write.
+33. **What was asked.** `studio.seed.tasks[0].brief = "## Paint\n\nUse **two** coats, says `KEEPER`. [Notes](https://example.com)"`, open #1: no `**`,
+    `##` or backticks, the link is words. Original and back. Then 500 characters: the last line says the rest isn't here. Largest text at 320 dp, and TalkBack.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,

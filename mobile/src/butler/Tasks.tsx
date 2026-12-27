@@ -1,6 +1,7 @@
 /* The task board and one task. */
+import { Fragment } from "react";
 import { Linking, View } from "react-native";
-import { answerThere, cardLine, checksWord, COPY_HERE, finished, furtherWord, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, mayTask, NO_CHAT_HERE, overlapsOf, placeOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
+import { answerThere, briefOf, cardLine, checksWord, COPY_HERE, finished, furtherWord, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, mayTask, NO_CHAT_HERE, overlapsOf, placeOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
 import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
 import { TaskDesigns } from "../designBoards";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
@@ -30,10 +31,10 @@ export function TaskList({ onTask }: { onTask: (id: string) => void }) {
 }
 
 export function TaskView({ id }: { id: string }) {
-  const { c } = useLook(), { desk, now, name, openChat, chatOf } = usePanel(), dead = useDead();
+  const { c } = useLook(), { desk, now, name, openChat, chatOf, drawSent } = usePanel(), dead = useDead();
   const t = now.board?.tasks.find((x) => x.id === id);
   if (!t) return <Hint>This task isn't on the board any more.</Hint>;
-  const chat = chatOf(t.session ?? "");
+  const chat = chatOf(t.session ?? ""), asked = briefOf(t);
   const look = lookOf(t), wait = waitOf(t), after = t.after ? now.board?.tasks.find((x) => x.id === t.after) : undefined, clash = overlapsOf(now.overlap.value, t.id);
   const facts: [string, string][] = [
     ["Project", t.project_name || t.project], ["Runs on", placeOf(now, t.node_name, name).replace(/^the /, "The ")], ["Branch", t.branch], ["Waits for", after ? `#${after.seq} ${after.title}` : ""], ["Changed", t.updated ? when(t.updated) : ""],
@@ -61,7 +62,13 @@ export function TaskView({ id }: { id: string }) {
       {!!t.session && openChat && !!chat && <Buttons><Button label={chat === "copy" ? "Read the copy of its chat" : "Open its chat"} grow onPress={() => openChat({ id: t.session!, title: t.session_title || t.title, seq: t.seq, project: t.project })} /></Buttons>}
       {!!t.session && openChat && chat === "copy" && <Hint>{COPY_HERE}</Hint>}
       {!!t.session && !openChat && <Hint icon="lock">{`This phone's access on ${name} doesn't include reading its chat.`}</Hint>}
-      {!!t.brief && <View><Label>What was asked</Label><Txt selectable lead={1.45}>{t.brief}</Txt></View>}
+      {asked && (
+        <View>
+          <Label>What was asked</Label>
+          {drawSent ? <Fragment key={t.id}>{drawSent(asked)}</Fragment> : <Txt selectable lead={1.45}>{asked.text}</Txt>}
+          {!drawSent && asked.cut && <Hint>{UNSUPPORTED.wholeBrief}</Hint>}
+        </View>
+      )}
       {!!(t.note || t.line) && <View><Label>Last word</Label><Prose text={[t.note, t.line].filter(Boolean).join("\n\n")} /></View>}
       {t.plan && t.plan.steps.length > 0 && (
         <View>

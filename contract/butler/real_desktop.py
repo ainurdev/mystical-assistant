@@ -444,6 +444,18 @@ def is_butler(butler_id):
     return butler.is_butler(store.get_session(butler_id))
 
 
+def lock(butler_id, name, note):
+    """A limit somebody sets."""
+    from bridge import butler_locks
+    butler_locks.set_limit(butler_id, name, 1, note, by="you")
+
+
+def prompt(butler_id, seq):
+    """All that its agent was started with."""
+    with contextlib.closing(store._connect()) as c:
+        return c.execute("SELECT prompt FROM turns WHERE session_id=? ORDER BY started LIMIT 1", (_task(butler_id, seq)["session"],)).fetchone()[0]
+
+
 def role(butler_id, to):
     """What the chat's own row here says, without a word to anybody else."""
     store.set_session_field(butler_id, "butler", json.dumps({"since": 1.0, "by": "you"}) if to == "butler" else None)
@@ -465,7 +477,7 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, over_there, passed_on)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, lock, prompt, over_there, passed_on)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:
