@@ -2282,9 +2282,20 @@ def attachment_paths(turn: str, filenames: str) -> list[str]:
     return [os.path.join(config.UPLOAD_DIR, turn, os.path.basename(n)) for n in json.loads(filenames)]
 
 
+def session_start_preamble(ev: dict) -> bool:
+    """A SessionStart hook that ran clean: a plugin's preamble (superpowers, Postman, a
+    bare `{}`), the same in every chat and already in the model's context. The runner
+    doesn't journal one (runner._hook_log) and transcript() leaves out those stored
+    before it stopped: as rows, every chat opened on three of them. One that failed
+    is not a preamble and still shows."""
+    return (ev.get("type") == "log" and ev.get("src") == "hook" and not ev.get("error")
+            and str(ev.get("label") or "").startswith("SessionStart"))
+
+
 def transcript(session_id: str, cursor: int = 0) -> dict:
     """Session + its turns + events with seq >= cursor. `next_cursor` is the seq
-    to pass next time to get only newer events."""
+    to pass next time to get only newer events. SessionStart preambles are left
+    out (session_start_preamble); the cursor still moves past them."""
     with closing(_connect()) as c:
         s = _row(c.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone())
         turns = [dict(r) for r in c.execute(
@@ -2300,6 +2311,8 @@ def transcript(session_id: str, cursor: int = 0) -> dict:
     events = []
     for r in evrows:
         d = json.loads(r["payload"])
+        if session_start_preamble(d):
+            continue
         d["seq"] = r["seq"]
         d["turn_id"] = r["turn_id"]
         # When it landed, so a surface can show a turn-relative clock against
@@ -2311,7 +2324,9 @@ def transcript(session_id: str, cursor: int = 0) -> dict:
         t["attachments"] = attachment_paths(t["id"], t["attachments"])
         if t["id"] in signals:
             t["outcome"] = outcomes.outcome(t, signals[t["id"]])
-    next_cursor = (events[-1]["seq"] + 1) if events else cursor
+    # From the rows read, not the events kept: a poll whose newest row was left out
+    # would otherwise read it again on every poll.
+    next_cursor = (evrows[-1]["seq"] + 1) if evrows else cursor
     return {"session": s, "turns": turns, "events": events, "next_cursor": next_cursor}
 
 
