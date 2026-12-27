@@ -393,6 +393,7 @@ def start(chat: dict, plan: list) -> list:
     """Start the planned helpers. Returns one line per helper for the calling agent."""
     from bridge import runner
     lines = []
+    turn = run_target.held_by(store.running_turn_id(chat["id"]))       # a paired device's: held in the helper too
     for t in plan:
         name = _unique_name(chat, t["name"], t["agent"])
         short = uuid.uuid4().hex[:8]
@@ -410,22 +411,28 @@ def start(chat: dict, plan: list) -> list:
         mode = _helper_mode(chat, t["agent"], (t["profile"] or {}).get("mode"), t["write"])
         member = {"name": name, "write": t["write"], "brief": t["brief"], "state": "running",
                   "agent": t["agent"], "account": t["account"], "started": time.time(),
-                  "copy": copy, "short": short, "cause": run_target.held_by(store.running_turn_id(chat["id"]))}
+                  "copy": copy, "short": short, "cause": turn}
         s = store.create_member(chat, name=name, cwd=cwd, profile_id=pid or chat.get("profile_id"),
                                 permission_mode=mode, member=member)
+        try:
+            held = {"cause": run_target.pass_on(turn, s, helper=True)} if turn else {}
+        except run_target.Refused as e:
+            _set_state(s["id"], "failed")
+            lines.append(f"{name}: not started. {e}")
+            continue
         if t["agent"] == profiles.CLAUDE:
             store.set_fallback_policy(s["id"], "auto")   # a limit moves it to another login if one has room
         post(chat, MAIN, name, "brief", t["brief"], deliver=False,
              meta={"profile": (t["profile"] or {}).get("name"), "write": t["write"]})
         job = runner.start_streaming_job(chat["chat_id"], _brief_prompt(chat, name, t["brief"], t["write"]), [],
                                          project=cwd, session_id=s["id"], origin="helper",
-                                         permission_mode=mode)
+                                         permission_mode=mode, **held)
         _journal(chat, {"type": "delegation", "session_id": s["id"], "name": name,
                         "brief": t["brief"][:2000], "agent": handoff.label(t["agent"]),
                         "profile": (t["profile"] or {}).get("name"), "write": t["write"]})
-        if job is None:
+        if job is None or held and job.refusal:
             _set_state(s["id"], "failed")
-            lines.append(f"{name}: could not start.")
+            lines.append(f"{name}: could not start." + (f" {job.refusal}" if job else ""))
             continue
         where = "its own copy of the code" if copy else "this folder, read only"
         lines.append(f"{name} started on {handoff.label(t['agent'])}, in {where}.")
@@ -505,14 +512,41 @@ def post(chat: dict, sender: str, to: str, kind: str, body: str, *, deliver: boo
             msg["state"] = "delivered"
         elif msg["state"] == "queued" and cfg.get("held") and sender != USER:
             msg["state"] = "held"
+        if sender == MAIN and msg["state"] != "dropped":
+            _pass_on(chat, msg, deliver)
         store.add_channel_message(msg)
-    if sender == MAIN and (cause := run_target.held_by(store.running_turn_id(chat["id"]))) and (t := _target(chat, to)):
-        # What this helper reports from here on may come of a held message: it stays that way.
-        _set_state(t["id"], (store.parse_member(t.get("member")) or {}).get("state") or "running", cause=cause)
     _publish(chat["id"], msg)
     if msg["state"] == "queued":
         deliver_message(chat, msg)
     return msg
+
+
+def _pass_on(chat: dict, msg: dict, deliver: bool) -> None:
+    """The main agent's words to its helpers, from a turn of a paired device's held message: held in each
+    helper's chat too (run_target.pass_on), and so is what it reports from here on. Dropped, with why, when
+    one of them couldn't be held."""
+    turn = run_target.held_by(store.running_turn_id(chat["id"]))
+    to = [m for m in (store.members_of(chat["id"]) if msg["recipient"] == "all" else [_target(chat, msg["recipient"])])
+          if turn and m and m["id"] != chat["id"]]
+    try:
+        causes = {m["id"]: run_target.pass_on(turn, m, helper=True) for m in to} if deliver else {}
+    except run_target.Refused as e:
+        msg.update(state="dropped", meta={**msg["meta"], "why": str(e)})
+        return
+    if causes:
+        msg["meta"] = {**msg["meta"], "causes": causes}
+    for m in to:
+        _set_state(m["id"], (store.parse_member(m.get("member")) or {}).get("state") or "running", cause=turn)
+
+
+_unread: set = set()        # messages whose turn was refused, which deliver_message may only hear of after
+
+
+def unread(run_id: str) -> None:
+    """The turn a message was to start (_reach's `run_job_id`) was refused (run_target.Kept): no agent read it."""
+    mid = run_id[:32]
+    _unread.add(mid)
+    store.set_channel_state(mid, "dropped")
 
 
 def _publish(chat_id: str, msg: dict) -> None:
@@ -523,9 +557,25 @@ def _publish(chat_id: str, msg: dict) -> None:
         pass
 
 
+_going: set = set()         # messages on their way to an agent now
+
+
 def deliver_message(chat: dict, msg: dict) -> bool:
     """Hand a queued message to its agent, or leave it queued for that agent's next
-    turn end. `all` is one delivery per agent, each marked on this same row."""
+    turn end. `all` is one delivery per agent, each marked on this same row. Once: post() has
+    it stored before it goes, and a turn that ends just then flushes what it finds stored."""
+    with _lock:
+        if msg["id"] in _going or store.channel_state(msg["id"]) not in ("queued", None):
+            return False
+        _going.add(msg["id"])
+    try:
+        return _deliver(chat, msg)
+    finally:
+        with _lock:
+            _going.discard(msg["id"])
+
+
+def _deliver(chat: dict, msg: dict) -> bool:
     names = [MAIN, *[m["title"] for m in store.members_of(chat["id"])]] if msg["recipient"] == "all" \
         else [msg["recipient"]]
     from bridge import wakes
@@ -541,9 +591,11 @@ def deliver_message(chat: dict, msg: dict) -> bool:
         if report and wakes.deaf(chat["id"], msg["at"]):
             quiet = True
             continue                    # kept in the channel's log, and wakes nobody (bridge/wakes.py)
+        cause = _caused(chat, msg["sender"]) if t["id"] == chat["id"] \
+            else ((msg.get("meta") or {}).get("causes") or {}).get(t["id"])
+        held = {"cause": cause, "mid": msg["id"] if msg["recipient"] != "all" else None} if cause else {}
         ok = _reach(chat, t, _frame(msg["sender"], msg["kind"], msg["body"]),
-                    USER if msg["sender"] == USER else senders.AGENT_BY,
-                    _caused(chat, msg["sender"]) if t["id"] == chat["id"] else "") and ok
+                    USER if msg["sender"] == USER else senders.AGENT_BY, **held) and ok
         if report and wakes.deaf(chat["id"], msg["at"]):
             wakes.clear(chat["id"])     # cancelled while it went out
         told = True
@@ -552,6 +604,8 @@ def deliver_message(chat: dict, msg: dict) -> bool:
         _publish(chat["id"], {**msg, "state": "dropped"})
     elif ok:
         store.set_channel_state(msg["id"], "delivered", time.time())
+        if msg["id"] in _unread:
+            store.set_channel_state(msg["id"], "dropped")
         _publish(chat["id"], {**msg, "state": "delivered"})
     return ok
 
@@ -562,16 +616,18 @@ def _caused(chat: dict, name: str) -> str:
     return (store.parse_member((m or {}).get("member")) or {}).get("cause") or ""
 
 
-def _reach(chat: dict, target: dict, text: str, sent_by: str, cause: str = "") -> bool:
-    """A steer if it's busy; a turn on its queue if not. `sent_by` (bridge/sender.py) is required:
+def _reach(chat: dict, target: dict, text: str, sent_by: str, cause: str = "", mid: "str | None" = None) -> bool:
+    """A steer if it's busy; a turn on its queue if not, or if a held `cause` may not go into the turn it is
+    in (run_target.enters). `mid`: the message, which leads the id of that turn, so unread() can mark it
+    when the turn is refused, also after a restart. `sent_by` (bridge/sender.py) is required:
     unnamed, an automatic message reads as yours in history."""
     from bridge import queue_manager, runner
-    if runner.live_job(target["id"]) is not None:
+    if (live := runner.live_job(target["id"])) is not None and run_target.enters(cause, live):
         return runner.steer(target["id"], text, sent_by=sent_by)
     queue_manager.enqueue(target["id"], text=text, prompt=text, images=[], model=None, effort=None,
                           permission_mode=None, width=None, sel=[], surface="channel",
                           chat_id=chat["chat_id"], project=target.get("cwd") or target.get("project") or "",
-                          sent_by=sent_by, cause=cause)
+                          sent_by=sent_by, cause=cause, **({"run_job_id": mid + uuid.uuid4().hex} if cause and mid else {}))
     return True
 
 

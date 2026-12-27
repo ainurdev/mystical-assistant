@@ -59,8 +59,17 @@ finished one counts (store.held_cut): unclear is held.
 Not carried on at all, as nobody could ask again: what a machine starts by itself for a message
 another one passed on (`relayed`), since only that one knows the device; and a flow's steps that open
 chats or a branch of their own (paths._go), which wait for a person.
-shortcut: a chat a held turn opens itself (a helper, a Butler's task) resumes as any other. Hold those
-to their own place once that matters. A child that still runs isn't stopped by a move either.
+
+Into another chat (pass_on). A helper a held turn starts, what it says to a helper, and a message it
+sends to another chat get a cause of their own: the same target, plus the place of that chat (`own`) and
+the turn it comes from (`turn`). Both places are compared, and that chat's turns are held in the same
+way, so its resumes and checks are too. While `turn` is at work this is that turn's own doing: only its
+device is asked about, not its place. The record belongs to the chat that gets the work, so it outlasts
+the turn; with the first chat gone, nothing can be compared and it is refused. What can't be held is
+refused in the tool's answer, before it leaves: work for a chat on another machine, whose own later
+starts this one can't hold, and a message to another chat when nobody here can ask about the device.
+shortcut: a Butler's tasks and its words to them carry no cause yet; that is its filing's to do
+(pass_on, enqueue's and start_streaming_job's `cause`). A child that still runs isn't stopped by a move.
 
 No grant is added: who may send is what _via_owns and the node port's level say for `run`, asked
 again at each check. A request another machine passed on (`relayed`) goes no further: one hop.
@@ -72,6 +81,7 @@ import hashlib
 import json
 import os
 import time
+import uuid
 from contextlib import closing
 
 from bridge import browser, config, git, node_client, node_trust, state, store, transcript_jsonl
@@ -367,6 +377,7 @@ def same_settings(body: dict, session: dict) -> None:
 class Bound:
     """A message held to one target, from its request to the start of its turn."""
     by_itself = False
+    own, turn = None, ""        # Kept's, for work passed on to another chat
 
     def __init__(self, chat: int, sid: str, target, via: "str | None", owns, relayed: bool = False):
         t = target if isinstance(target, dict) else {}
@@ -449,16 +460,25 @@ class Kept(Bound):
         via = hold.get("via")
         super().__init__(hold["chat"], hold["sid"], {"v": V, "stamp": hold["stamp"], "there": hold.get("there")}, via,
                          lambda s: server._via_owns(via, s), hold.get("relayed") is True)  # noqa: SLF001
-        self.asker = hold.get("asker")
-        self.elsewhere = sid != hold["sid"] or hold.get("v") != V
+        self.asker, self.own, self.turn = hold.get("asker"), hold.get("own"), hold.get("turn") or ""
+        self.elsewhere = sid != (self.own[0] if self.own else hold["sid"]) or hold.get("v") != V
 
     def check(self, cwd: "str | None" = None) -> _Look:
         try:
-            if self.relayed:
+            at, on = None, _at_work(self.turn) if self.turn else None
+            if on is None and self.relayed:
                 raise Refused("held", "The message came through another machine, and only that one knows if its device may still ask.")
             if self.elsewhere:
                 raise _changed()
-            return super().check(cwd)
+            if on is None:
+                at = super().check(None if self.own else cwd)
+            elif not on.may_still_ask():
+                raise _denied()
+            if self.own:
+                s = store.get_session(self.own[0])
+                if not s or _place_of(s) != self.own[1] or (cwd is not None and os.path.realpath(cwd) != _folder_of(s)):
+                    raise _changed()
+            return at
         except Refused as e:
             raise _held(e) from e
 
@@ -490,7 +510,58 @@ def keep(sid: str, turn: str, target: Bound) -> None:
     one that was cut can't be found without it."""
     store.set_held_turn(turn, sid, {"v": V, "chat": target.chat, "sid": target.sid, "via": target.via,
                                     "relayed": target.relayed, "stamp": target.stamp, "there": target.there,
-                                    "asker": target.asker})
+                                    "asker": target.asker,
+                                    **({"own": target.own, "turn": target.turn} if target.own else {})})
+
+
+def _denied() -> Refused:
+    return Refused("denied", "This device may not send here any more. Nothing was sent.", 403)
+
+
+def _at_work(turn: str) -> "Bound | None":
+    """What holds that turn, while it is at work and hasn't answered yet."""
+    from bridge import runner
+    job = runner.get_job(turn)
+    if job is None or job.status != "running" or getattr(job, "answered_at", None):
+        return None
+    return getattr(job, "target", None)
+
+
+def _folder_of(s: dict) -> str:
+    return os.path.realpath(s.get("cwd") or _project_dir(str(s.get("project") or "")))
+
+
+THERE = ("A paired device's message set this going, and work on another machine can't be held to where that message "
+         "was shown to run. Nothing was sent there. Do it here, or tell the user to start it from the desktop.")
+
+
+def _place_of(s: dict) -> str:
+    """Where another chat of this machine runs, to compare. Raises Refused."""
+    if _node_of(s):
+        raise Refused("held", THERE)
+    folder = _folder_of(s)
+    if not os.path.isdir(folder):
+        raise Refused("gone", "That chat's folder is gone. Nothing was sent.", 410)
+    return hashlib.sha256(json.dumps([s["id"], s.get("created"), checkout(folder)], sort_keys=True).encode()).hexdigest()
+
+
+def pass_on(turn: str, s: dict, helper: bool = False) -> str:
+    """The cause for work the held turn `turn`, at work now, gives to chat `s`; "" when that turn isn't held.
+    Raises Refused, for the tool's answer, when `s` couldn't be held to it. `helper`: a chat under this one,
+    whose work is this turn's own while it lasts."""
+    hold = store.held_turn(turn)
+    if not hold:
+        return ""
+    from bridge import runner
+    on = getattr(runner.get_job(turn), "target", None)
+    if on is None or not on.may_still_ask():
+        raise Refused("held", "The paired device whose message started this turn may not ask for this any more. Nothing was sent.")
+    if hold.get("relayed") and not helper:
+        raise Refused("held", "The message that started this turn came through another machine, so nobody here can ask later if "
+                      "its device may still send. Nothing was sent. Tell the user to send it to that chat themselves.")
+    cause = "to-" + uuid.uuid4().hex
+    store.set_held_turn(cause, s["id"], {**hold, "own": [s["id"], _place_of(s)], "turn": turn})
+    return cause
 
 
 def held_by(*turns: "str | None") -> str:
@@ -529,11 +600,14 @@ def no_start(job) -> str:
 
 def enters(cause: "str | None", job) -> bool:
     """Whether what `cause` left may go into the turn `job`, which is at work: any that isn't held, else only
-    into `cause` itself, before it answered (then its process may be at somebody else's words)."""
-    if not store.held_turn(cause):
+    into `cause` itself, before it answered (then its process may be at somebody else's words). A word passed
+    on to a helper: into the turn that the same turn gave it."""
+    hold = store.held_turn(cause)
+    if not hold:
         return True
     on = getattr(job, "target", None)
-    return (on is not None and job.id == cause and job.status == "running" and not getattr(job, "answered_at", None)
+    same = on is not None and (job.id == cause or cause.startswith("to-") and on.turn == hold["turn"])
+    return (same and job.status == "running" and not getattr(job, "answered_at", None)
             and on.may_still_ask())
 
 
@@ -544,6 +618,8 @@ def joins(cause: str, job_id: str) -> bool:
     hold = store.held_turn(cause)
     if not hold:
         return True
+    if hold.get("own"):
+        return False
     job = runner.get_job(job_id)
     on = getattr(job, "target", None)
     return on is not None and on.stamp == hold["stamp"] and Kept(hold, hold["sid"]).why(getattr(job, "cwd", None)) is None

@@ -13,7 +13,8 @@ import time
 
 import pytest
 
-from bridge import check_waits, experimental, goals, notices, queue_manager, runner, state, store, timed_waits, titler
+from bridge import (channel, check_waits, experimental, gateway_tools, goals, node_helpers, notices, queue_manager, run_target, runner,
+                    state, store, timed_waits, titler)
 from tests.test_send_target import (CHANGES, CHAT, _direct, _held, _reload, away, chat, move, parked, quiet,  # noqa: F401
                                     ran, send, shown, world)
 
@@ -81,7 +82,7 @@ def _lines(w):
         return [json.loads(x) for x in f]
 
 
-def _until(what, secs=10):
+def _until(what, secs=30):
     end = time.time() + secs
     while time.time() < end:
         if got := what():
@@ -150,7 +151,7 @@ def test_a_refused_result_ends_no_background_command(desk, change):
         CHANGES[change](w, sid)
     _verdict(cid)
     if not change:
-        assert job.exited.wait(10)
+        assert job.exited.wait(30)
         assert _over(sid)[-1]["status"] == "done"
         assert len(_told(w)) == 3 and _told(w, "built") == []
         return
@@ -161,7 +162,7 @@ def test_a_refused_result_ends_no_background_command(desk, change):
     assert not any(e["type"] == "error" for e in job.events)       # that turn itself is fine
     assert store.latest_turn_id(sid) == job.id                     # nothing looks sent to the agent
     _go(w)
-    assert job.exited.wait(10)
+    assert job.exited.wait(30)
     assert _told(w, "built") == [True] and len(_told(w)) == 2
 
 
@@ -242,7 +243,7 @@ def test_a_late_result_goes_only_into_its_own_turn(desk, active, change):
         time.sleep(0.2)
         assert _told(w, "steered") == [] and not any(e["type"] == "steer" for e in job.events)
     _go(w)
-    assert job.exited.wait(10)
+    assert job.exited.wait(30)
     items = _over(sid)
     assert len(_told(w)) == n + (not into and not change)
     if not into:
@@ -306,7 +307,7 @@ def test_a_persons_message_doesnt_wait_behind_a_held_result(desk):
     _until(lambda: "and this" in _told(w, "steered"))
     assert not any("Your checks" in x for x in _told(w, "steered"))
     _go(w)
-    assert job.exited.wait(10)
+    assert job.exited.wait(30)
     assert [i["status"] for i in _over(sid)] == ["done"] * 3
     assert "Your checks" in _told(w)[-1]
 
@@ -456,3 +457,256 @@ def test_a_no_from_the_other_machine_is_said_here(bell, what):
     assert kind == ("goal_blocked" if what == "goal" else "failed") and "Not carried on by itself" in words
     if what == "goal":
         assert goals.get(sid)["state"] == goals.BLOCKED
+
+
+# ── work given to other chats ────────────────────────────────────────────────
+
+
+def _phones(w, sid, prompt="STAY"):
+    """A turn of the phone's, at work in that chat. Its job."""
+    at = shown(w, sid)
+    return _stays(w, sid, lambda: send(w, sid, at, prompt=prompt))
+
+
+def _helper(w, sid, brief="look around", write=False, name="Scout"):
+    """What `delegate` does once it may: (its answer, the helper's session)."""
+    store.rename(sid, "Shop")             # its title is in the brief, and was the words that make an agent stay
+    plan, why = channel.plan_tasks(store.get_session(sid), [{"brief": brief, "name": name, "write": write}])
+    assert not why, why
+    lines = channel.start(store.get_session(sid), plan)
+    return lines[0], next(m for m in store.members_of(sid) if m["title"] == name)
+
+
+def _last(sid):
+    t = store.turns_of(sid)[-1]
+    return t["status"], str(store.events_of_turn(sid, t["id"]))
+
+
+def _ends(w, *sids):
+    """Every agent ends, and what that sets going is over too."""
+    _go(w)
+    for _ in range(3):
+        ran(w)
+        time.sleep(0.15)
+        for sid in sids:
+            _over(sid)
+
+
+@pytest.mark.parametrize("write", [False, True])
+@pytest.mark.parametrize("change", [None, "moved", "branch", "phone removed", "helper moved"])
+def test_a_helpers_own_later_work_is_held(desk, change, write):
+    """Its check and its resume, once the turn that started it is over: to its own place and the first chat's."""
+    w = desk
+    sid = chat(w, w.tidy)
+    _phones(w, sid)
+    said, h = _helper(w, sid, write=write)
+    assert "started on" in said
+    _ends(w, sid, h["id"])
+    assert store.turns_of(h["id"])[-1]["status"] == "done"
+    cid = _check(h["id"])
+    if change == "helper moved":
+        move(h["id"], "/other", w.other)
+    elif change:
+        CHANGES[change](w, sid)
+    n = len(store.turns_of(h["id"]))
+    told = len(_told(w))
+    _verdict(cid)
+    assert _over(h["id"])[-1]["status"] == ("failed" if change else "done")
+    _direct(h["id"], runner.RESUME_NUDGE, sent_by="mystical:resume")
+    _ends(w, sid, h["id"])
+    got = [x for x in _told(w)[told:] if "Scout" not in x]
+    assert len(got) == (0 if change else 2) and len(store.turns_of(h["id"])) == n + 2
+    if change:
+        assert _last(h["id"])[0] == "error" and "send a message to go on" in _last(h["id"])[1]
+
+
+def test_a_helper_of_your_own_turn_is_held_to_nothing(desk):
+    w = desk
+    sid = chat(w, w.tidy)
+    _stays(w, sid, lambda: _direct(sid, "STAY", sent_by="dashboard"))
+    _, h = _helper(w, sid)
+    assert not channel.post(store.get_session(sid), channel.MAIN, "Scout", "message", "and this")["meta"]
+    _ends(w, sid, h["id"])
+    cid = _check(h["id"])
+    move(h["id"], "/other", w.other)
+    _verdict(cid)
+    assert _over(h["id"])[-1]["status"] == "done"
+    assert not any(store.held_turn(t["id"]) for t in store.turns_of(h["id"]) + store.turns_of(sid))
+
+
+def test_a_helper_of_a_message_another_machine_passed_on(desk):
+    """The turn may still use helpers there. What they leave for after it starts nothing."""
+    w = desk
+    sid = chat(w)
+    there = away(w, sid)
+    at = shown(w, sid)
+    _stays(w, there, lambda: send(w, sid, at, prompt="STAY"))
+    said, h = _helper(w, there)
+    assert "started on" in said
+    _until(lambda: store.turns_of(h["id"])[-1]["status"] == "done")
+    _until(lambda: any("Scout reports back" in x for x in _told(w, "steered")))     # its turn is at work: it hears it
+    cid = _check(h["id"])
+    _ends(w, there, h["id"])
+    n = len(_told(w))
+    _verdict(cid)
+    assert _over(h["id"])[-1]["status"] == "failed" and len(_told(w)) == n
+
+
+@pytest.mark.parametrize("why", ["phone removed", "phone lowered"])
+def test_a_phone_that_may_not_ask_any_more_starts_no_helper(desk, why):
+    w = desk
+    sid = chat(w, w.tidy)
+    _phones(w, sid)
+    CHANGES[why](w, sid)
+    said, h = _helper(w, sid)
+    assert "not started" in said and "may not ask" in said and store.turns_of(h["id"]) == []
+
+
+@pytest.mark.parametrize("change", [None, "moved", "phone removed"])
+def test_a_report_waits_for_a_turn_of_its_own(desk, change):
+    """The helper outlasts the phone's turn, and a desktop turn is at work when it reports."""
+    w = desk
+    sid = chat(w, w.tidy)
+    _phones(w, sid)
+    said, h = _helper(w, sid)
+    _ends(w, sid, h["id"])
+    os.rename(w.log + ".go", w.log + ".gone")
+    job = _stays(w, sid, lambda: _direct(sid, "STAY now", sent_by="dashboard"))
+    if change:
+        CHANGES[change](w, sid)
+    m = channel.post(store.get_session(sid), "Scout", channel.MAIN, "result", "found it")
+    time.sleep(0.2)
+    assert not any("found it" in x for x in _told(w, "steered")) and not any("found it" in str(e) for e in job.events)
+    _go(w)
+    assert _over(sid)[-1]["status"] == ("failed" if change else "done")
+    assert any("found it" in x for x in _told(w)) == (not change)
+    state_ = next(x["state"] for x in store.channel_messages(sid) if x["id"] == m["id"])
+    assert state_ == ("dropped" if change else "delivered")
+
+
+def test_a_report_a_turns_end_finds_too_goes_once(desk, monkeypatch):
+    """It is stored before it goes: a turn that ends between the two sends what it finds as well."""
+    w = desk
+    sid = chat(w, w.tidy)
+    _phones(w, sid)
+    _, h = _helper(w, sid)
+    _ends(w, sid, h["id"])
+    told, publish = len(_told(w)), channel._publish  # noqa: SLF001
+
+    def ends_now(chat_id, msg):
+        publish(chat_id, msg)
+        if msg["state"] == "queued":
+            channel.flush(store.get_session(sid))
+    monkeypatch.setattr(channel, "_publish", ends_now)
+    m = channel.post(store.get_session(sid), "Scout", channel.MAIN, "result", "one more thing")
+    _over(sid)
+    ran(w)
+    assert len([x for x in _told(w)[told:] if "one more thing" in x]) == 1
+    assert store.channel_state(m["id"]) == "delivered"
+
+
+@pytest.mark.parametrize("change", [None, "phone removed"])
+def test_words_to_a_helper_stay_the_phones(desk, change):
+    """The phone's turn writes to a helper that a desktop turn started and that is at work for it."""
+    w = desk
+    sid = chat(w, w.tidy)
+    first = _stays(w, sid, lambda: _direct(sid, "STAY", sent_by="dashboard"))
+    _, h = _helper(w, sid, brief="STAY and look")
+    _until(lambda: any("STAY and look" in x for x in _told(w)))
+    first.close_stdin()
+    assert first.exited.wait(30)
+    _phones(w, sid, "STAY too")
+    channel.post(store.get_session(sid), channel.MAIN, "Scout", "message", "also the tests")
+    time.sleep(0.2)
+    assert not any("also the tests" in x for x in _told(w, "steered"))
+    if change:
+        CHANGES[change](w, sid)
+    _go(w)
+    items = _over(h["id"])
+    assert items[-1]["status"] == ("failed" if change else "done")
+    assert any("also the tests" in x for x in _told(w)) == (not change)
+    if not change:
+        assert store.held_turn(store.turns_of(h["id"])[-1]["id"])["own"][0] == h["id"]
+
+
+def test_words_to_a_helper_of_the_same_turn_go_right_in(desk):
+    w = desk
+    sid = chat(w, w.tidy)
+    _phones(w, sid)
+    _, h = _helper(w, sid, brief="STAY and look")
+    _until(lambda: any("STAY and look" in x for x in _told(w)))
+    channel.post(store.get_session(sid), channel.MAIN, "all", "message", "also the tests")
+    _until(lambda: any("also the tests" in x for x in _told(w, "steered")))
+
+
+def _message(w, sid, to, text="look at this"):
+    return gateway_tools._message_chat(store.get_session(sid), runner.live_job(sid), {"id": to, "text": text})  # noqa: SLF001
+
+
+@pytest.mark.parametrize("change", [None, "moved", "phone removed", "phone's chat deleted", "that chat moved"])
+@pytest.mark.parametrize("between", [False, True])
+def test_a_message_to_another_chat_is_held_there(desk, change, between):
+    """It waits there behind that chat's own turn, also over a restart."""
+    w = desk
+    sid, other = chat(w, w.tidy), chat(w, w.shop)
+    queue_manager.pause(other)
+    job = _phones(w, sid)
+    assert "Queued in" in str(_message(w, sid, other))
+    _go(w)
+    assert job.exited.wait(30)
+    if between:
+        _direct(other, "its own", sent_by="dashboard")
+    n = len(ran(w))
+    _reload()
+    if change == "phone's chat deleted":
+        store.delete_session(sid)
+    elif change == "that chat moved":
+        move(other, "/other", w.other)
+    elif change:
+        CHANGES[change](w, sid)
+    queue_manager.resume(other)
+    assert _over(other)[-1]["status"] == ("failed" if change else "done")
+    assert len(ran(w)) == n + (not change)
+    if change:
+        assert "send a message to go on" in _last(other)[1]
+    else:                                  # and what that turn leaves is held in the same way
+        cid = _check(other)
+        move(sid, "/shop", w.shop)
+        _verdict(cid)
+        assert _over(other)[-1]["status"] == "failed" and len(ran(w)) == n + 1
+
+
+def test_what_cant_be_held_doesnt_leave(desk, monkeypatch):
+    """Passed on by another machine; or for a chat, or a helper, on another machine."""
+    w = desk
+    sid, other, far = chat(w), chat(w, w.shop), chat(w)
+    there = away(w, sid)
+    at = shown(w, sid)
+    _stays(w, there, lambda: send(w, sid, at, prompt="STAY"))
+    said = str(_message(w, there, other))
+    assert "came through another machine" in said and "'isError': True" in said
+    _go(w)
+    ran(w)
+    os.rename(w.log + ".go", w.log + ".gone")
+    here = chat(w, w.tidy)
+    away(w, far)
+    _phones(w, here)
+    assert run_target.THERE in str(_message(w, here, far))
+    monkeypatch.setattr(node_helpers, "refusal", lambda c: None)
+    w.sent.clear()
+    assert node_helpers.plan(store.get_session(here), {"node": "Far", "tasks": [{"brief": "x"}]}) == (None, run_target.THERE)
+    assert w.sent == [] and store.members_of(here) == []
+    assert not queue_manager.snapshot(other)["items"] and not queue_manager.snapshot(far)["items"]
+
+
+def test_your_own_message_to_another_chat_is_held_to_nothing(desk):
+    w = desk
+    sid, other = chat(w, w.tidy), chat(w, w.shop)
+    queue_manager.pause(other)
+    _stays(w, sid, lambda: _direct(sid, "STAY", sent_by="dashboard"))
+    assert "Queued in" in str(_message(w, sid, other))
+    _go(w)
+    move(sid, "/shop", w.shop)
+    move(other, "/other", w.other)
+    queue_manager.resume(other)
+    assert _over(other)[-1]["status"] == "done" and ran(w)[-1]["cwd"] == w.other

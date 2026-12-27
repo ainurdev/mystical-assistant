@@ -2469,6 +2469,12 @@ def set_channel_state(mid: str, state: str, delivered_at: "float | None" = None)
                   "WHERE id=?", (state, delivered_at, mid))
 
 
+def channel_state(mid: str) -> "str | None":
+    with closing(_connect()) as c:
+        row = c.execute("SELECT state FROM channel_messages WHERE id=?", (mid,)).fetchone()
+    return row["state"] if row else None
+
+
 def set_channel_body(mid: str, body: str) -> None:
     with closing(_connect()) as c:
         c.execute("UPDATE channel_messages SET body=? WHERE id=?", (body, mid))

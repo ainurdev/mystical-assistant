@@ -85,6 +85,9 @@ Example setup this was built for:
   access changed. The machine at the far end starts nothing by itself for it, as it can't ask about the
   device. A refused one ends no background command or wait of another turn, enters no other turn at work,
   and isn't called received: the reason is in the chat, on its queue row and on that machine's bell.
+  Work it gives to other chats is held the same way, to that chat's place too: a helper, what is said
+  to one and what it reports, a message to another chat. What can't be held (work for a chat on another machine,
+  or for another chat when nobody here can ask about the device) is refused in the tool's answer.
   What a person starts afterwards is theirs and held to nothing.
 - **Body before auth**: only a request naming a paired device with a fresh
   timestamp may send a large body; anything else is capped at 16 KB before the

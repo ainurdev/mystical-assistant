@@ -357,6 +357,9 @@ class PreviewQueue:
             if str(it.sent_by or "").startswith("mystical:checks-"):
                 from bridge import check_waits
                 check_waits.heard(it.id, job_id, unsent)
+            elif unsent and it.surface == "channel":
+                from bridge import channel
+                channel.unread(job_id)
 
     def adopt(self, sid: str, turn_id: str, job_id: str) -> bool:
         """Boot recovery carried on `turn_id`, the turn a restart cut, as `job_id`.
