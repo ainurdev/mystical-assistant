@@ -38,7 +38,7 @@ function ago(at: number, now: number): string {
   return at - now >= 2_000 ? "at a time this phone's clock can't place" : min < 1 ? "less than a minute ago" : min < 60 ? `${min} min ago` : min < 2880 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} days ago`;
 }
 
-const EXTRA: Record<Feature, string> = { run_key: "Knows a message it already got", run_wait: "Sends progress as it happens", gzip: "Compresses its answers", run_target: "Can keep a message to one place" };
+const EXTRA: Record<Feature, string> = { run_key: "Knows a message it already got", run_wait: "Sends progress as it happens", gzip: "Compresses its answers", run_target: "Can keep a message to one place", send_only_if: "Can check that what you reviewed is still so" };
 const SERVICE: Record<Service, string> = { runs: "Running", down: "Not answering", silent: "No whole answer", fault: "Answers with an error" };
 
 export function desktopReport(m: Paired, e: Evidence = {}, here: Here): Report {

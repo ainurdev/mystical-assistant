@@ -30,6 +30,12 @@ export function sayUnsent(why: UnsentWhy | undefined, desktop: string): string {
     case "settings_changed": return `This chat's profile or Git level was changed on ${desktop}, and isn't in force yet on the machine it runs on. Send its next message from ${desktop}.`;
     case "not_started": case "stopped": return "The turn didn't start.";
     case "unverified": return `${desktop} can't say for sure where this chat runs.`;
+    case "turn_changed": return "Something else happened in this chat since you looked.";
+    case "run_changed": return `This chat's mode, model, profile, login or tools changed since you looked, or Mystical was restarted on ${desktop}.`;
+    case "page_changed": return "The design, or a page of it, changed since you looked.";
+    case "elsewhere": return `This chat runs on another machine, which can't check what you reviewed. Do it on ${desktop}.`;
+    case "unverifiable": return `${desktop} can't check everything you reviewed here: this chat's agent, its login, where it was started or a page at an address rules that out. Do it on ${desktop}.`;
+    case "unchecked": return `${desktop} can't check yet that what you reviewed is still so when it starts. Do it on ${desktop}.`;
     default: return `${desktop} didn't take it.`;
   }
 }

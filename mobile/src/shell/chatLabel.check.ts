@@ -33,7 +33,7 @@ function setup(job: object) {
   addProjects(world, demoProjects()); addBoards(world); addSendTargets(world);
   const storage = memory(), gate = feedbackGate(quietLink(world.link)), placed = withholdReceived(gate.link), link = ruleless(pinWorktrees(placed, storage).link);
   const controls = createPhoneControls({ app: createMystical({ link, pairing: world.pairing }), queueTarget: () => ({ state: "exact" }), lists: placed.rows }), { app } = controls;
-  const sessions = createSessions({ app, storage, jobOf: jobChat }), boards = createBoards({ verifies: () => true, link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
+  const sessions = createSessions({ app, storage, jobOf: jobChat }), boards = createBoards({ link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
   /** As a tab gets it: the chat's page, its row and the sidebar's record. */
   const label = async (node: string, id: string) => {
     const s = await sessions.session(node, id), list = await sessions.chats(node);

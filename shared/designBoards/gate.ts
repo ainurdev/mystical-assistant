@@ -7,13 +7,12 @@
  * message, and this link, which has to stand under all the others, lets the message through once, and only
  * if it is exactly the reviewed one and the guard still agrees at that moment. Nothing waits in between.
  *
- * A new turn also gets the reviewed permission mode, with `pick_once`: the desktop then runs this turn in
- * it whatever the chat was switched to meanwhile, and saves it nowhere (server.py _run, runner.py
- * _finalize_run_context). It goes by `send`, held to the reviewed place (shared/node/target.ts), and never by `run`. A steer and an answer take no mode there.
+ * A new turn has to carry the reviewed permission mode, for itself alone (`pick_once`), and that desktop's own word for the
+ * turn, settings and pages that were reviewed (`only_if`): it runs only if they still are so. It goes by `send`, held to the reviewed place (shared/node/target.ts), and never by `run`. A steer and an answer take no mode there.
  *
  * Everything else passes as it came, also words a person copied out of a chat with an old reference.
  */
-import type { NodeLink, SendTarget } from "../node/index.ts";
+import type { Condition, NodeLink, SendTarget } from "../node/index.ts";
 import { isObject } from "./wire.ts";
 
 export type GuardWhy = "held" | "files" | "guard";
@@ -42,7 +41,7 @@ export function askGuard(g: SendGuard, nodeId: string, chatId: string): { why: G
 
 export interface Slip {
   nodeId: string; chatId: string; ref: string; text: string;
-  way: { k: "turn"; mode: string; target: SendTarget } | { k: "steer"; jobId: string } | { k: "answer"; jobId: string; requestId: string };
+  way: { k: "turn"; mode: string; target: SendTarget; onlyIf: Condition } | { k: "steer"; jobId: string } | { k: "answer"; jobId: string; requestId: string };
   /** Asked as it leaves. */
   may(): { why: string; message: string } | null;
   /** What became of it. `off`: it was stopped here, so the desktop never saw it. */
@@ -57,6 +56,7 @@ export interface FeedbackGate {
   hand(slip: Slip): () => void;
 }
 
+const TURN = new Set(["session_id", "target", "prompt", "permission_mode", "pick_once", "only_if", "force"]);
 const LAST = /\(Feedback reference ([A-Za-z0-9_-]{8,64})\)\s*$/;
 /** The words of a request that can carry a message, by its route. */
 function wordsOf(path: string, body: Record<string, unknown>): { k: "turn" | "steer" | "answer"; jobId: string; text: string } | null {
@@ -78,7 +78,7 @@ export function feedbackGate(link: NodeLink): FeedbackGate {
     const { way } = slip, held = /\/api\/send(?:\?|$)/.test(req.path);
     const files = Array.isArray(body.images) ? body.images.length > 0 : body.images !== undefined;
     const same = !slip.used && req.nodeId === slip.nodeId && said.k === way.k && said.text.trim() === slip.text
-      && (way.k === "turn" ? held && JSON.stringify(body.target) === JSON.stringify(way.target) && body.session_id === slip.chatId && body.pick_once === true && !["profile_id", "permission_mode", "model", "effort", "agent", "cwd"].some((k) => k in body)
+      && (way.k === "turn" ? held && JSON.stringify(body.target) === JSON.stringify(way.target) && body.session_id === slip.chatId && body.pick_once === true && body.permission_mode === way.mode && JSON.stringify(body.only_if) === JSON.stringify(way.onlyIf) && Object.keys(body).every((k) => TURN.has(k))
         : said.jobId === way.jobId && (way.k === "steer" || body.request_id === way.requestId));
     // Order: a file or another request is wrong whatever the guard says.
     const off = files ? { why: "files", message: "" } : same ? slip.may() : { why: "guard", message: "" };
@@ -87,7 +87,7 @@ export function feedbackGate(link: NodeLink): FeedbackGate {
       return Promise.resolve({ status: 410, body: { error: off.message || "Stopped on this phone. Nothing was sent." } });
     }
     slip.used = true;
-    return link.request(way.k === "turn" ? { ...req, body: { ...body, permission_mode: way.mode } } : req);
+    return link.request(req);
   };
   // Native's object can be of any kind, so what else it has is read off it each time.
   const read = (key: PropertyKey): unknown => {

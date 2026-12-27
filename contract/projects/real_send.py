@@ -27,6 +27,15 @@ assert os.listdir(home) == []
 base, bin_, STATE, LOG = (os.path.join(home, n) for n in ("work", "bin", "state", "ran"))
 for d in (base, bin_, STATE):
     os.makedirs(d)
+
+
+def login(email):
+    """An invented one: the address a desktop knows its login by."""
+    with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
+        json.dump({"oauthAccount": {"emailAddress": email}} if email else {}, f)
+
+
+login("one@example.com")
 os.symlink(shutil.which("git"), os.path.join(bin_, "git"))
 for k in [k for k in os.environ if k not in ("LANG", "LC_ALL", "TZ")]:
     del os.environ[k]
@@ -70,7 +79,7 @@ def repo(path):
 from bridge import config  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
-from bridge import aifeatures, check_waits, cmdexplain, design_board, experimental, gateway_tools, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler  # noqa: E402
+from bridge import aifeatures, check_waits, cmdexplain, design_board, design_proxy, experimental, gateway_tools, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 try:
@@ -106,6 +115,7 @@ cmdexplain.claim = lambda job, card: card
 models.get_models = lambda: [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]
 store.default_disabled_tools = lambda: []
 runner._announce_end = runner._notify = runner.notify_awaiting = lambda *a, **k: None
+design_proxy.check = lambda url: url     # it would look the name up
 runner._ensure_mystical = lambda *a, **k: None
 build = runner._base_cmd
 node_run.BUSY_RETRY_S = 1
@@ -269,6 +279,11 @@ def change(c):
         "profile": lambda: (store.set_session_field(sid, "permission_mode", None), store.set_session_field(sid, "profile_id", profiles.create({"name": "Loose", "mode": "bypassPermissions"})["id"])),
         "model": lambda: store.set_session_field(sid, "model", "opus"),
         "page": lambda: design_board.put(design_board.root_for(store.get_session(sid)), shop, {"board": "till", "pages": [{"name": "Start", "html": "<p>Another till</p>"}]}, sid),
+        "login": lambda: login(c.get("email", "two@example.com")),
+        "role": lambda: store.set_session_field(sid, "butler", json.dumps({"since": 1})),
+        "background": lambda: works({"chat": sid}),
+        "comment": lambda: design_board.edit_comments(shop, {"board": "till", "put": {"id": "c1", "page": "Start", "text": "Make it smaller"}}),
+        "picture": lambda: picture("other"),
         "another turn": lambda: (types({"chat": sid, "text": "Something else"}), ran({})),
         "slow": lambda: time.sleep(2.5),
         "slow, then branch": lambda: (time.sleep(2.5), git(tidy, "checkout", "-qb", "another")),
@@ -312,13 +327,22 @@ def offer(c):
     return job.events[-1]["prompt"]
 
 
+def picture(what):
+    """A file that the page only points to."""
+    page = next(p for p in design_board.load(shop, "till")["pages"] if p["name"] == "Start")
+    with open(os.path.join(os.path.dirname(page["file"]), "till.png"), "wb") as f:
+        f.write(what.encode())
+
+
 def board(c):
     """A design board of this chat's project with one comment on it."""
     experimental.set_enabled(True)
     s = store.get_session(c["chat"])
     at = design_board.root_for(s)
-    made = design_board.put(at, s["cwd"], {"title": "Till", "pages": [{"name": "Start", "html": "<p>Till</p>"}]}, c["chat"])
-    design_board.edit_comments(at, {"board": made["id"], "put": {"id": "c1", "page": "Start", "text": "Make it bigger"}})
+    made = design_board.put(at, s["cwd"], {"title": "Till", "pages": [{"name": "Start", **({"url": c["url"]} if c.get("url") else {"html": '<p>Till</p><img src="till.png">'})}]}, c["chat"])
+    if not c.get("url"):
+        picture("till")
+    design_board.edit_comments(at, {"board": made["id"], "put": {"id": "c1", "page": "Start", **({"kind": "draw", "points": [[1, 1], [9, 9]], "text": ""} if c.get("draw") else {"text": "Make it bigger"})}})
     return made["id"]
 
 

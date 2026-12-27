@@ -11,14 +11,14 @@
  * went quiet after it had passed the request on (bridge/node_peer.py _forward).
  */
 import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
-import { createControls, profileNeedsWord, type ControlProblem, type Profile, type SessionControls } from "./controls.ts";
+import { ASKS_NOTHING, createControls, profileNeedsWord, type ControlProblem, type Profile, type SessionControls } from "./controls.ts";
 import { flowFields, flowStopped, isOpenFlow, refuseFlow, type FlowStart, type OpenFlow } from "./flow.ts";
 import { areCards, helperCard, PAST_ALL } from "./helpers.ts";
 import { linkCode, type DialAddress, type NodeLink, type NodePairing, type PairedNode, type Method } from "./link.ts";
 import { MAX_WAIT_S, readProposed, type Feature, type ProposedInfo, type ProposedKeyLookup, type ProposedRunMark } from "./proposed.ts";
 import { sameCard } from "./recover.ts";
 import { rights, type Rights } from "./rights.ts";
-import { heldRefusal, isHeldAnswer, readDestination, type Destination, type HeldAnswer, type SendTarget, type UnsentWhy } from "./target.ts";
+import { heldRefusal, isHeldAnswer, readDestination, readOnlyIf, type Condition, type Destination, type HeldAnswer, type SendTarget, type UnsentWhy } from "./target.ts";
 import type { Answered, AllowScope, Card, Chat, ChatPage, Chats, ErrorBody, NodeInfo, Projects, QuestionAnswer, RefusalWhy, Run, RunAnswer, Running } from "./wire.ts";
 
 export type Problem =
@@ -103,11 +103,16 @@ export interface SendInput {
   force?: boolean;
   /**
    * From `sendTarget`, as it came: the message runs there or nowhere. It never goes as a plain `run` then, whatever the answer.
-   * Not with `flow` or `profile`, and `key` stays here: that route takes none of them. `permissionMode` only as "plan": the
-   * desktop runs this one turn in it, over whatever the chat is in by then, and saves nothing. So any other mode would undo a
-   * tighter one set there meanwhile, and no desktop takes "only if the chat is still in it".
+   * Not with `flow` or `profile`, and `key` stays here: that route takes none of them. `permissionMode` only with `onlyIf`:
+   * alone it would run this turn over a tighter mode that was set there meanwhile.
    */
   target?: SendTarget;
+  /**
+   * With `target`: it runs only if the chat still is what its person reviewed. The first `sendTarget(…, { onlyIf: true })`'s word,
+   * from before what they read was read, with the design's pages for feedback. Needs `permissionMode`, the mode they saw, which has to
+   * be the chat's own and is saved nowhere. No files go along: that desktop takes none with it.
+   */
+  onlyIf?: Condition;
   /**
    * The draft's own id, made once when its text was written and kept while the text is
    * unchanged ([A-Za-z0-9_-], 8 to 64). It goes to a desktop that offers C4, else nowhere.
@@ -140,7 +145,8 @@ export interface DesktopClient {
   running(): Promise<Result<Running>>;
   createChat(req: { project: string; title?: string }): Promise<Result<Chat>>;
   /** Where a plain message to this chat would run now. Asks only. `why` "outdated": that desktop can't say, "unsupported": the machine behind it can't. */
-  sendTarget(chatId: string): Promise<Result<Destination> & { why?: UnsentWhy }>;
+  /** `onlyIf`: with the word for what a person is about to review. `why` "unchecked": that desktop has none, so a reviewed message can't go. */
+  sendTarget(chatId: string, how?: { onlyIf?: boolean }): Promise<Result<Destination> & { why?: UnsentWhy }>;
   /** Starts or continues. The desktop may ask a model first whether the prompt fits: seconds, not milliseconds. */
   send(input: SendInput): Promise<SendResult>;
   /** `waitS` is used only when the desktop offers C6. */
@@ -282,8 +288,18 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       const got = await api<{ session: Chat }>("POST", "sessions", (b) => isObject(b.session), { project, ...(title ? { title } : {}) });
       return got.ok ? { ok: true, value: got.value.session } : got;
     },
-    async sendTarget(chatId) {
+    async sendTarget(chatId, how) {
       if (!isId(chatId)) return bad("not a chat id");
+      if (how?.onlyIf) {
+        const none = (why: UnsentWhy, message: string) => ({ ok: false, why, problem: { kind: "conflict", message } }) as const, unchecked = none("unchecked", "that desktop doesn't check what was reviewed");
+        if (!features.has("run_target") || !features.has("send_only_if")) return unchecked;
+        const got = await call<Record<string, unknown>>("GET", `/node/api/send-target${query({ session_id: chatId, only_if: 1 })}`, (b) => readDestination(b) !== null);
+        if (!got.ok) return { ok: false, ...heldRefusal(got, true) };
+        const to = readDestination(got.value)!, onlyIf = readOnlyIf(got.value.only_if);
+        if (!to.where.machine.here) return none("elsewhere", "this chat runs on another machine");
+        if (!onlyIf) return unchecked;
+        return to.busy ? none("busy", "this chat is in a turn") : { ok: true, value: { ...to, onlyIf } };
+      }
       const got = await call<Record<string, unknown>>("GET", `/node/api/send-target${query({ session_id: chatId })}`, (b) => readDestination(b) !== null);
       return got.ok ? { ok: true, value: readDestination(got.value)! } : { ok: false, ...heldRefusal(got, features.has("run_target")) };
     },
@@ -298,13 +314,20 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
         : input.profile ? (isId(input.profile.id) ? profileNeedsWord({ mode: mode ?? "" }, input.confirmed) : "not a profile")
         : mode !== undefined && !input.target ? "a mode goes along with a profile only: pick it with choose" : null;
       if (off) return bad(off);
-      const { target } = input;
+      const { target, onlyIf } = input;
+      if (onlyIf && !target) return bad("what a message depends on goes with its target only");
       if (target) {
-        if (flow || input.profile || (mode !== undefined && mode !== "plan")) return bad("a message held to one place goes without a flow, a profile or a mode other than plan");
-        const held = { session_id: input.chatId, target, prompt: input.prompt, pick_once: true, ...(mode ? { permission_mode: mode } : {}), ...(input.force ? { force: true } : {}) }, big = refuseFiles(images, held);
+        if (flow || input.profile || !mode !== !onlyIf) return bad("a message held to one place goes without a flow or a profile, and with a mode only when it depends on it");
+        if (onlyIf && images.length) return bad("no files go with a reviewed message");
+        if (mode && ASKS_NOTHING.has(mode) && input.confirmed !== true) return bad("commands run without asking in this mode: the person has to say yes to that");
+        const held = { session_id: input.chatId, target, prompt: input.prompt, pick_once: true, ...(onlyIf ? { permission_mode: mode, only_if: onlyIf } : {}), ...(input.force ? { force: true } : {}) }, big = refuseFiles(images, held);
         if (big) return bad(big);
         const got = await call<HeldAnswer>("POST", "/node/api/send", isHeldAnswer(input.chatId), { ...held, ...(images.length ? { images } : {}) });
-        if (!got.ok) return { ok: false, ...heldRefusal(got, features.has("run_target")) };
+        if (!got.ok) {
+          const no = heldRefusal(got, features.has("run_target"));
+          // An older one by now: it takes no such field, or not this one.
+          return { ok: false, ...no, ...(onlyIf && (no.why === "not_plain" || no.why === "unsupported" || no.why === "outdated") ? { why: "unchecked" as const } : {}) };
+        }
         return { ok: true, value: "suggest_new" in got.value ? { state: "held", reason: got.value.reason, suggestedTitle: got.value.suggested_title }
           : { state: "started", jobId: got.value.job_id, chatId: got.value.session_id, ...(got.value.started ? {} : { unconfirmed: true as const }) } };
       }

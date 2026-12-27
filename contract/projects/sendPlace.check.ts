@@ -1,5 +1,5 @@
 /**
- * MYSTICAL_DESKTOP=<a checkout with bridge/run_target.py> node --import ./shared/themes/extless.mjs --test contract/projects/sendPlace.check.ts
+ * MYSTICAL_DESKTOP=<a checkout with bridge/only_if.py> MYSTICAL_DESKTOP_BEFORE=<one with run_target.py alone> node --import ./shared/themes/extless.mjs --test contract/projects/sendPlace.check.ts
  *
  * A typed message to a chat that is there already: it runs once where the phone said it would, or nowhere. The app's own
  * clients, put together as App.tsx does, against real_send.py: two invented desktops made of the desktop's own code, whose
@@ -25,6 +25,9 @@ import { createSessions, sayPlace, type ChatSession, type KeyValue } from "../..
 type Said = Record<string, any>;
 const HUB = "a1".repeat(16), FAR = "b2".repeat(16), PHONE = "f0".repeat(16), HERE = fileURLToPath(new URL("../..", import.meta.url));
 const NEW = process.env["MYSTICAL_DESKTOP"] ?? HERE, able = existsSync(`${NEW}/bridge/run_target.py`), OLD = existsSync(`${HERE}/bridge/run_target.py`) ? null : HERE;
+/** One that holds a message to its place and to nothing else that was reviewed. */
+const BEFORE = process.env["MYSTICAL_DESKTOP_BEFORE"] ?? "", before = { skip: existsSync(`${BEFORE}/bridge/run_target.py`) && !existsSync(`${BEFORE}/bridge/only_if.py`) ? false : "MYSTICAL_DESKTOP_BEFORE names no desktop from before only_if" };
+const reviewed = { skip: existsSync(`${NEW}/bridge/only_if.py`) ? false : "MYSTICAL_DESKTOP names no desktop with only_if" };
 const held = { skip: able ? false : "MYSTICAL_DESKTOP names no desktop with run_target" };
 const nap = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 async function until(what: string, f: () => unknown, ms = 12000): Promise<void> {
@@ -42,9 +45,10 @@ async function desk(t: TestContext, root = NEW) {
     wait.set(k, (m) => (m["error"] ? no(new Error(`${what}: ${m["error"]}`)) : ok(m["ok"])));
     p.stdin.write(`${JSON.stringify({ n: k, do: what, ...x })}\n`);
   });
-  const sent: { path: string; body: any }[] = [], net: { lose: string; /** Right before a prompt gets there. */ before?: (() => Promise<unknown>) | undefined; edit?: (path: string, got: { status: number; body: any }) => void } = { lose: "" };
+  const asks: string[] = [], sent: { path: string; body: any }[] = [], net: { lose: string; /** Right before a prompt gets there. */ before?: (() => Promise<unknown>) | undefined; edit?: (path: string, got: { status: number; body: any }) => void } = { lose: "" };
   const wire = { async request(r: { method: string; path: string; body?: unknown }) {
     if (r.method === "POST" && !/session\/(settings|choices)$|\/chat\/design/.test(r.path)) sent.push({ path: r.path.replace("/node/api/", ""), body: r.body });
+    asks.push(r.path);
     if (net.before && r.method === "POST" && /\/(run|send)$/.test(r.path)) { const go = net.before; net.before = undefined; await go(); }
     const got = await tell("request", { method: r.method, path: r.path, body: r.body });
     if (net.lose && r.method === "POST" && r.path.endsWith(net.lose)) { net.lose = ""; throw Object.assign(new Error("no_reply"), { code: "no_reply" }); }
@@ -61,19 +65,16 @@ async function desk(t: TestContext, root = NEW) {
   t.after(async () => { await sessions.suspend(); p.stdin.end(); setTimeout(() => p.kill(), 1500).unref(); });
   const open = async (chat: string) => { const s = await sessions.session(HUB, chat); await until("the chat", () => s.getSnapshot().link === "online"); return s; };
   const known = async (s: ChatSession) => { await until("where it runs", () => s.getSnapshot().place?.state === "known"); return s.getSnapshot().place as Extract<NonNullable<ReturnType<ChatSession["getSnapshot"]>["place"]>, { state: "known" }>; };
-  /**
-   * Flows, offered reviews and design feedback, put together as App.tsx does. `verifies`: as if this desktop held a reviewed
-   * message to all that was reviewed. It doesn't, and the app sends none of the two there (P25). With it, P18 to P24 show the way itself, and what such a desktop would have to hold.
-   */
-  const work = async (verifies = true) => {
+  /** Flows, offered reviews and design feedback, put together as App.tsx does. */
+  const work = async () => {
     const got = await controls.app.desktop(HUB).connect(); assert.ok(got.ok);
     const contact: Contact = { desktop: got.value, problem: null, readAt: 1 }, link = ruleless(pins.link);
-    const how = verifies ? { verifies: () => true } : {}, hub = createFlows({ ...how, link, over: (l) => createMystical({ link: l, pairing }).desktop(HUB), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(HUB);
-    return { flows: hub.on(HUB), hub, boards: createBoards({ ...how, link, gate, desktop: (id) => controls.app.desktop(id), keep: storage as never, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } }) };
+    const hub = createFlows({ link, over: (l) => createMystical({ link: l, pairing }).desktop(HUB), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(HUB);
+    return { flows: hub.on(HUB), hub, boards: createBoards({ link, gate, desktop: (id) => controls.app.desktop(id), keep: storage as never, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } }) };
   };
   /** The tap on Send, with what is on screen. */
   const tap = (s: ChatSession, o: { force?: boolean } = {}) => { const now = s.getSnapshot(); return s.send({ ...o, shown: now.mode.key, place: now.place?.state === "known" ? now.place.key : null }); };
-  return { tell, sent, net, sessions, controls, pins, open, known, tap, work, kept, change: (what: string, x: Said = {}) => tell("change", { what, ...x }), ran: () => tell("ran") as Promise<{ cwd: string; branch: string; mode: string; model: string; told: unknown }[]>, ways: () => sent.map((x) => x.path) };
+  return { tell, asks, sent, net, sessions, controls, pins, open, known, tap, work, kept, change: (what: string, x: Said = {}) => tell("change", { what, ...x }), ran: () => tell("ran") as Promise<{ cwd: string; branch: string; mode: string; model: string; told: unknown }[]>, ways: () => sent.map((x) => x.path) };
 }
 const text = (s: ChatSession) => s.getSnapshot().draft.text, notice = (s: ChatSession) => s.getSnapshot().notice?.text ?? "", place = (s: ChatSession) => s.getSnapshot().place;
 const refused = (s: ChatSession) => { const p = place(s); return p?.state === "refused" ? p.words : ""; };
@@ -295,37 +296,34 @@ test("P17 a Butler on another machine: that it may wait is said before, and once
 
 /** The two prompts that aren't typed: what an agent offered, and comments on a design. `shown`: where, by the page that asks for the yes. */
 const PROMPTS = ["review", "feedback"] as const;
-/** A review goes only from a chat in Plan (P22). */
-const modeOf = (what: (typeof PROMPTS)[number]) => (what === "review" ? "plan" : "default");
 type Got = { ok: boolean; value?: any; problem?: any };
 const value = (r: Got) => { assert.ok(r.ok, JSON.stringify(r.problem)); return r.value; };
-async function asked(d: Awaited<ReturnType<typeof desk>>, what: (typeof PROMPTS)[number], chat: string, verifies = true) {
+async function asked(d: Awaited<ReturnType<typeof desk>>, what: (typeof PROMPTS)[number], chat: string, more: Said = {}) {
   if (what === "review") {
-    const words: string = await d.tell("offer", { chat }), { flows } = await d.work(verifies), seen = value(value(await flows.open({ chatId: chat })).offer);
-    const look = () => flows.prepare({ chatId: chat }, { do: "offer", seen }) as Promise<Got>, yes = (p: any): Promise<Got> => flows.commit(p, { confirmed: true });
+    const words: string = await d.tell("offer", { chat }), { flows } = await d.work(), seen = value(value(await flows.open({ chatId: chat })).offer);
+    assert.ok(seen, `no offer shows in ${JSON.stringify(more)}`); const look = () => flows.prepare({ chatId: chat }, { do: "offer", seen }) as Promise<Got>, yes = (p: any): Promise<Got> => flows.commit(p, { confirmed: true, free: true });
     return { words, look, yes, flows, book: null, where: (p: any): string => p.cares.join(" ") };
   }
-  const id = await d.tell("board", { chat }), { boards } = await d.work(verifies), book = boards.open(HUB, chat, id); await book.refresh();
+  const id = await d.tell("board", { chat, ...more }), { boards } = await d.work(), book = boards.open(HUB, chat, id); await book.refresh();
   return { words: "Make it bigger", look: () => book.review(["c1"], "") as Promise<Got>, yes: (r: any, how = {}): Promise<Got> => book.confirm(r, how), flows: null, book, where: (r: any): string => `Runs on ${r.target.desktop}, in ${r.target.project} on ${r.target.branch}. Folder: ${r.target.folder}` };
 }
 
-test("P18 an offered review and design feedback go where their page says, once, with exactly those words", held, async (t) => {
+test("P18 an offered review and design feedback go where their page says, once, with exactly those words", reviewed, async (t) => {
   for (const what of PROMPTS) for (const [at, cwd, branch] of [["shop", "shop", "main"], ["tidy", ".worktrees/shop/tidy", "wt/tidy"], ["till", "shop/packages/till", "main"]] as const) {
-    const d = await desk(t), chat = await d.tell("chat", { at, mode: modeOf(what) }), a = await asked(d, what, chat), shown = value(await a.look()), name = `${what}, ${at}`;
+    const d = await desk(t), chat = await d.tell("chat", { at }), a = await asked(d, what, chat), shown = value(await a.look()), name = `${what}, ${at}`;
     assert.match(a.where(shown), new RegExp(`Runs on Hub, in /shop on ${branch}\\. Folder: .*/work/${cwd}$`), name);
-    if (a.book) await d.change("mode", { chat, when: "waiting" });
     value(await a.yes(shown)); const ran = await d.ran();
     assert.deepEqual([ran.map((r) => [r.cwd, r.branch]), d.ways()], [[[cwd, branch]], ["send"]], name); assert.ok(JSON.stringify(ran[0]!.told).includes(JSON.stringify(a.words).slice(1, -1)), name);
-    const { body } = d.sent[0]!; assert.deepEqual(Object.keys(body).sort(), ["permission_mode", "pick_once", "prompt", "session_id", "target"], name);
-    if (a.book) assert.deepEqual([body.prompt, await d.tell("marked"), (await d.tell("modes", { chat })).at(-1), (await d.tell("row", { chat })).permission_mode], [shown.text, ["sent"], "default", "acceptEdits"], "the mode that was on the page, and the chat keeps its own");
+    const { body } = d.sent[0]!; assert.deepEqual(Object.keys(body).sort(), ["only_if", "permission_mode", "pick_once", "prompt", "session_id", "target"], name);
+    if (a.book) assert.deepEqual([body.prompt, await d.tell("marked")], [shown.text, ["sent"]], name);
     assert.equal((await a.yes(shown)).ok, false); assert.deepEqual([d.ways().length, (await d.ran()).length], [1, 1], `${name}: one yes is one message`);
   }
 });
 
-test("P19 changed while an offered review or design feedback is on its way: it runs nowhere, isn't tried again, and is still there to send", held, async (t) => {
+test("P19 changed while an offered review or design feedback is on its way: it runs nowhere, isn't tried again, and is still there to send", reviewed, async (t) => {
   const wrong: string[] = [];
   for (const what of PROMPTS) for (const change of ["sent out", "moved", "branch", "worktree gone", "deleted", "phone lowered", "phone removed"]) for (const when of ["looked at", "underway", "waiting"]) {
-    const d = await desk(t), chat = await d.tell("chat", { at: "tidy", mode: modeOf(what) }), a = await asked(d, what, chat), shown = value(await a.look());
+    const d = await desk(t), chat = await d.tell("chat", { at: "tidy" }), a = await asked(d, what, chat), shown = value(await a.look());
     if (when === "looked at") await d.change(change, { chat }); else if (when === "waiting") await d.change(change, { chat, when }); else d.net.before = () => d.change(change, { chat });
     const got = await a.yes(shown), ran = await d.ran(), ways = d.ways(), marked = a.book ? await d.tell("marked") : [];
     if (got.ok || ran.length || ways.length > 1 || ways.some((w) => w !== "send") || marked.includes("sent")) wrong.push(`${what}, ${change}, ${when}: ${got.ok ? "ok" : got.problem.kind}, ${ways}, ran ${ran.map((r) => `${r.cwd}@${r.branch}`)} ${marked}`);
@@ -344,9 +342,9 @@ test("P20 a flow's start still goes by run, which no place holds: this is that g
   assert.equal(seen.join("\n"), ["sent out: ok, run, far@main", "moved: ok, run, other@main", "branch: ok, run, .worktrees/shop/tidy@another", "worktree gone: ok, run, shop@main", "phone removed: ok, run, .worktrees/shop/tidy@wt/tidy"].join("\n"));
 });
 
-test("P21 no answer, no place, no start yet, or another turn there: said, never sent twice, and never called done when it wasn't", held, async (t) => {
+test("P21 no answer, no place, no start yet, or another turn there: said, never sent twice, and never called done when it wasn't", reviewed, async (t) => {
   for (const what of PROMPTS) {
-    const make = async (at = "tidy", root = NEW) => { const d = await desk(t, root), chat = await d.tell("chat", { at, mode: modeOf(what) }); return { d, chat, a: await asked(d, what, chat) }; };
+    const make = async (at = "tidy", root = NEW) => { const d = await desk(t, root), chat = await d.tell("chat", { at }); return { d, chat, a: await asked(d, what, chat) }; };
     const again = async ({ a }: Awaited<ReturnType<typeof make>>, shown: any) => { if (a.book) { await a.book.check(); return a.book.get().outcome?.k; } const f = await a.flows!.find(shown); return f.state; };
     // The phone never hears: looked up, not repeated.
     let k = await make(), shown = value(await k.a.look()); k.d.net.lose = "/send";
@@ -371,85 +369,124 @@ test("P21 no answer, no place, no start yet, or another turn there: said, never 
       shown = value(await k.a.look()); value(await k.a.yes(shown)); assert.deepEqual(k.d.ways(), [`run/${job}/steer`]);
       k = await make(); job = await k.d.tell("works", { chat: k.chat, asks: true }); shown = value(await k.a.look()); value(await k.a.yes(shown)); assert.deepEqual([k.d.ways(), (await k.d.tell("said_to", { chat: k.chat })).pending], [[`run/${job}/respond`], 0]);
     }
-    if (OLD) { k = await make("shop", OLD); const no = await k.a.look(); assert.equal(no.ok, false); assert.match(no.problem.message, /Update Mystical on Hub/, what); assert.deepEqual([k.d.ways(), await k.d.ran()], [[], []]); }
+    if (OLD) { k = await make("shop", OLD); const no = await k.a.look(); assert.equal(no.ok, false); assert.match(no.problem.message, /^Hub can't check yet/, what); assert.deepEqual([k.d.ways(), await k.d.ran()], [[], []]); }
   }
 });
 
-/** Modes by what they let an agent do unasked. What isn't here can't be compared. */
-const LOOSE = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"];
-test("P22 an offered review runs in the mode its page shows or not at all: a looser one never takes its place, and a tighter one set meanwhile is never overridden", held, async (t) => {
-  const wrong: string[] = [], change = (d: Awaited<ReturnType<typeof desk>>, chat: string, to: string | null, when?: string) => (to === "a profile" ? d.change("profile", { chat, when }) : d.change("mode", { chat, mode: to, when }));
-  for (const [is, to] of [["default", "bypassPermissions"], ["default", "a profile"], ["default", "plan"], ["acceptEdits", "default"], ["auto", "plan"], ["dontAsk", "bypassPermissions"], ["bypassPermissions", "plan"], [null, "bypassPermissions"], [null, "plan"],
-    ["plan", "default"], ["plan", "bypassPermissions"], ["plan", "a profile"], ["plan", null]] as const) for (const when of ["underway", "waiting"]) {
-    const name = `${is} -> ${to}, ${when}`, d = await desk(t), chat = await d.tell("chat", { at: "tidy", mode: is }), s = await d.open(chat); s.setDraft("My own words");
-    const a = await asked(d, "review", chat), p = await a.look(), shown = p.ok ? p.value.runs.mode : "nothing";
-    let got: Got = p;
-    if (p.ok) { if (when === "waiting") await change(d, chat, to, when); else d.net.before = () => change(d, chat, to); got = await a.yes(p.value); } else await change(d, chat, to);
-    const ran = await d.ran(), row = await d.tell("row", { chat }), now = to === "a profile" ? "bypassPermissions" : to ?? "default";
-    if (text(s) !== "My own words" || row.permission_mode !== (to === "a profile" ? null : to)) wrong.push(`${name}: the draft or the chat's own settings changed`);
-    if (d.ways().length > 1 || d.sent.some((x) => x.body.pick_once !== true)) wrong.push(`${name}: sent ${d.ways()}`);
-    if (is === "plan" ? !got.ok || ran.length !== 1 : got.ok || d.ways().length) wrong.push(`${name}: ${got.ok ? "went" : got.problem.kind}`);
-    for (const r of ran) if (r.mode !== shown || LOOSE.indexOf(r.mode) > LOOSE.indexOf(now)) wrong.push(`${name}: its page said ${shown}, it ran in ${r.mode}, the chat was in ${now}`);
-  }
-  assert.equal(wrong.join("\n"), "");
-});
 
-test("P23 a mode that goes along with `send`: for that turn alone, over whatever the chat is in by then, and no way to ask for a turn only if it still is", held, async (t) => {
+// ── Comparison only ──────────────────────────────────────────────────────────
+// What the phone sent before (e120235c and earlier), as it is on a desktop that checks nothing but the place. Its own clients don't send this any more.
+
+test("P23 before: a mode that goes along with `send` is for that turn alone, over whatever the chat is in by then, and nothing can ask for a turn only if it still is", before, async (t) => {
   const seen: string[] = [];
   for (const [is, along, to] of [["default", undefined, "bypassPermissions"], ["acceptEdits", undefined, "plan"], ["default", "default", "bypassPermissions"], ["acceptEdits", "acceptEdits", "plan"], ["plan", "plan", "bypassPermissions"], ["default", "wrong", null]] as const) {
-    const d = await desk(t), chat = await d.tell("chat", { mode: is }), { body: { target } } = await d.tell("request", { method: "GET", path: `/node/api/send-target?session_id=${chat}` });
+    const d = await desk(t, BEFORE), chat = await d.tell("chat", { mode: is }), { body: { target } } = await d.tell("request", { method: "GET", path: `/node/api/send-target?session_id=${chat}` });
     await d.change("mode", { chat, mode: to, when: "waiting" });
     const got = await d.tell("request", { method: "POST", path: "/node/api/send", body: { session_id: chat, target, prompt: "Go on", pick_once: true, ...(along ? { permission_mode: along } : {}) } });
     seen.push(`${is}, ${along ?? "none"} along, then ${to}: ${got.status}, ran in ${(await d.ran()).map((r) => r.mode)}, chat in ${(await d.tell("row", { chat })).permission_mode}`);
   }
-  const d = await desk(t), chat = await d.tell("chat"), { body: { target } } = await d.tell("request", { method: "GET", path: `/node/api/send-target?session_id=${chat}` });
-  for (const more of [{ expect: { permission_mode: "default" } }, { after_turn: "x" }, { profile_id: "x" }]) { const got = await d.tell("request", { method: "POST", path: "/node/api/send", body: { session_id: chat, target, prompt: "Go on", pick_once: true, ...more } }); seen.push(`${Object.keys(more)}: ${got.status} ${got.body.why}, ran ${(await d.ran()).length}`); }
+  const d = await desk(t, BEFORE), chat = await d.tell("chat"), { body: { target, only_if } } = await d.tell("request", { method: "GET", path: `/node/api/send-target?session_id=${chat}&only_if=1` });
+  assert.equal(only_if, undefined, "asked for more, it answers as before");
+  const got = await d.tell("request", { method: "POST", path: "/node/api/send", body: { session_id: chat, target, prompt: "Go on", pick_once: true, permission_mode: "default", only_if: { v: 1, turn: null, at: "a", runs: "r" } } }); seen.push(`only_if: ${got.status} ${got.body.why}, ran ${(await d.ran()).length}`);
   assert.equal(seen.join("\n"), ["default, none along, then bypassPermissions: 200, ran in bypassPermissions, chat in bypassPermissions", "acceptEdits, none along, then plan: 200, ran in plan, chat in plan", "default, default along, then bypassPermissions: 200, ran in default, chat in bypassPermissions",
-    "acceptEdits, acceptEdits along, then plan: 200, ran in acceptEdits, chat in plan", "plan, plan along, then bypassPermissions: 200, ran in plan, chat in bypassPermissions", "default, wrong along, then null: 400, ran in , chat in default",
-    "expect: 400 not_plain, ran 0", "after_turn: 400 not_plain, ran 0", "profile_id: 400 not_plain, ran 0"].join("\n"));
+    "acceptEdits, acceptEdits along, then plan: 200, ran in acceptEdits, chat in plan", "plan, plan along, then bypassPermissions: 200, ran in plan, chat in bypassPermissions", "default, wrong along, then null: 400, ran in , chat in default", "only_if: 400 not_plain, ran 0"].join("\n"));
 });
 
-test("P24 what only the desktop can hold: another turn that came and went, and a chat's or a page's change after the last look. This is that gap, as it is", held, async (t) => {
-  const seen: string[] = [];
-  for (const what of PROMPTS) for (const change of what === "review" ? ["another turn", "model"] : ["another turn", "model", "page", "tighter", "looser"]) for (const when of ["looked at", "underway", "waiting"]) {
-    const d = await desk(t), chat = await d.tell("chat", { mode: modeOf(what) }), a = await asked(d, what, chat), shown = value(await a.look());
-    const x = change === "tighter" ? { chat, mode: "plan" } : change === "looser" ? { chat, mode: "bypassPermissions" } : { chat }, name = change === "tighter" || change === "looser" ? "mode" : change;
-    if (when === "looked at") await d.change(name, x); else if (when === "waiting") await d.change(name, { ...x, when }); else d.net.before = () => d.change(name, x);
-    const got = await a.yes(shown), ran = (await d.ran()).filter((r) => !JSON.stringify(r.told).includes("Something else"));
-    seen.push(`${what}, ${change}, ${when}: ${got.ok ? "ran" : `${got.problem.kind} ${got.problem.why ?? ""}`.trim()}${ran.map((r) => ` ${r.mode} ${r.model || "no model"}`)}, sent ${d.ways().length}`);
-    if (change === "page") assert.deepEqual([JSON.stringify(d.sent[0]?.body.prompt ?? "").includes(", version 1 when this was sent"), ran.length], when === "looked at" ? [false, 0] : [true, 1], "the words name the page that was read, and it is another by then");
+test("P24 before: a turn that came and went, another model and another page aren't noticed", before, async (t) => {
+  for (const change of ["another turn", "model", "page"]) {
+    const d = await desk(t, BEFORE), chat = await d.tell("chat"); await d.tell("offer", { chat }); await d.tell("board", { chat });
+    const { body: { target } } = await d.tell("request", { method: "GET", path: `/node/api/send-target?session_id=${chat}` }); await d.change(change, { chat, when: "waiting" });
+    const got = await d.tell("request", { method: "POST", path: "/node/api/send", body: { session_id: chat, target, prompt: "Reviewed", pick_once: true, permission_mode: "default" } });
+    assert.deepEqual([got.status, (await d.ran()).filter((r) => JSON.stringify(r.told).includes("Reviewed")).map((r) => r.model)], [200, [change === "model" ? "opus" : ""]], change);
   }
-  assert.equal(seen.join("\n"), ["review, another turn, looked at: changed, sent 0", "review, another turn, underway: ran plan no model, sent 1", "review, another turn, waiting: ran plan no model, sent 1",
-    "review, model, looked at: ran plan opus, sent 1", "review, model, underway: ran plan opus, sent 1", "review, model, waiting: ran plan opus, sent 1",
-    "feedback, another turn, looked at: ran default no model, sent 1", "feedback, another turn, underway: ran default no model, sent 1", "feedback, another turn, waiting: ran default no model, sent 1",
-    "feedback, model, looked at: not_done changed, sent 0", "feedback, model, underway: ran default opus, sent 1", "feedback, model, waiting: ran default opus, sent 1",
-    "feedback, page, looked at: not_done changed, sent 0", "feedback, page, underway: ran default no model, sent 1", "feedback, page, waiting: ran default no model, sent 1",
-    "feedback, tighter, looked at: not_done changed, sent 0", "feedback, tighter, underway: ran default no model, sent 1", "feedback, tighter, waiting: ran default no model, sent 1",
-    "feedback, looser, looked at: not_done changed, sent 0", "feedback, looser, underway: ran default no model, sent 1", "feedback, looser, waiting: ran default no model, sent 1"].join("\n"));
 });
 
-test("P25 no desktop checks all that was reviewed as it takes the message: the app starts neither there, in Plan too, says where it can be done, and changes nothing", held, async (t) => {
+// ── As the app is ────────────────────────────────────────────────────────────
+
+test("P25 a desktop that doesn't check what was reviewed: the app starts neither there, says where it can be done, and changes nothing", before, async (t) => {
   const says = /^Hub can't check yet, as (it starts a review|a message starts a turn there), that .* Nothing was sent\. .*(Start it|Send the feedback) on Hub\.$/, wrong: string[] = [];
-  for (const root of OLD ? [NEW, OLD] : [NEW]) for (const [what, mode] of [["review", "plan"], ["review", "default"], ["review", null], ["feedback", "plan"], ["feedback", "default"], ["feedback", "bypassPermissions"]] as const) {
-    const name = `${what}, ${mode}, ${root === NEW ? "new" : "older"}`, d = await desk(t, root), chat = await d.tell("chat", { mode }), s = await d.open(chat); s.setDraft("My own words");
-    const a = await asked(d, what, chat, false); await nap(700); // the draft is stored a moment later
+  for (const root of OLD ? [BEFORE, OLD] : [BEFORE]) for (const [what, mode] of [["review", "plan"], ["review", "default"], ["review", null], ["feedback", "plan"], ["feedback", "default"], ["feedback", "bypassPermissions"]] as const) {
+    const name = `${what}, ${mode}, ${root === BEFORE ? "before" : "older"}`, d = await desk(t, root), chat = await d.tell("chat", { mode }), s = await d.open(chat); s.setDraft("My own words");
+    const a = await asked(d, what, chat); await nap(700); // the draft is stored a moment later
     const tray = d.controls.trays.of(HUB, chat); if (what === "review") await d.controls.trays.add(HUB, chat, [{ name: "a.txt", mime: "text/plain", size: 2, read: async () => "aGk=" }]);
-    const before = JSON.stringify([[...d.kept], tray.get().files, a.book?.get().comments, await d.tell("row", { chat }), await d.tell("turns", { chat })]), got = await a.look();
+    const all = async () => JSON.stringify([[...d.kept], tray.get().files, a.book?.get().comments, await d.tell("row", { chat }), await d.tell("turns", { chat })]), was = await all(), got = await a.look();
     if (got.ok || !says.test(got.problem.message)) wrong.push(`${name}: ${got.ok ? "shown" : got.problem.message}`);
-    const after = JSON.stringify([[...d.kept], tray.get().files, a.book?.get().comments, await d.tell("row", { chat }), await d.tell("turns", { chat })]);
-    if (after !== before || text(s) !== "My own words" || a.book?.get().outcome) wrong.push(`${name}: ${before} -> ${after}`);
-    if (d.sent.length || (await d.ran()).length || d.controls.blocked(HUB, chat) !== null || (what === "feedback" && (await d.tell("marked"))[0] !== "open")) wrong.push(`${name}: sent ${d.ways()}, held ${d.controls.blocked(HUB, chat)}`);
-    if (root === NEW && what === "feedback" && mode === "default") { await d.known(s); assert.equal(await d.tap(s), true, notice(s)); assert.deepEqual([d.ways(), (await d.ran()).length], [["send"], 1], "a typed message goes as before"); }
+    const now = await all();
+    if (now !== was || text(s) !== "My own words" || a.book?.get().outcome) wrong.push(`${name}: ${was} -> ${now}`);
+    if (d.sent.length || (await d.ran()).length || d.asks.some((p) => p.includes("only_if")) || d.controls.blocked(HUB, chat) !== null || (what === "feedback" && (await d.tell("marked"))[0] !== "open")) wrong.push(`${name}: sent ${d.ways()}, held ${d.controls.blocked(HUB, chat)}`);
+    if (a.book) { const noted = await a.book.review(["c1"], "And calmer"); if (noted.ok || !/only on this phone, so type it again there\. Send/.test((noted.problem as Said).message)) wrong.push(`${name}: the note`); }
+    if (root === BEFORE && what === "feedback" && mode === "default") { await d.known(s); assert.equal(await d.tap(s), true, notice(s)); assert.deepEqual([d.ways(), (await d.ran()).length], [["send"], 1], "a typed message goes as before"); }
   }
   assert.equal(wrong.join("\n"), "");
   // To a turn that runs, or its question, feedback goes as before. One that has ended by the yes starts no new one.
   for (const how of ["runs", "asks", "ended"]) {
-    const d = await desk(t), chat = await d.tell("chat"), a = await asked(d, "feedback", chat, false), job = await d.tell("works", { chat, asks: how === "asks" }), shown = value(await a.look());
+    const d = await desk(t, BEFORE), chat = await d.tell("chat"), a = await asked(d, "feedback", chat), job = await d.tell("works", { chat, asks: how === "asks" }), shown = value(await a.look());
     if (how === "ended") await d.tell("over", { chat });
     const got = await a.yes(shown); assert.equal(got.ok, how !== "ended", how); assert.deepEqual(d.ways(), how === "ended" ? [] : [`run/${job}/${how === "asks" ? "respond" : "steer"}`], how);
     if (how === "ended") { assert.equal(got.problem.why, "unchecked"); assert.deepEqual([a.book!.get().review?.text, await d.tell("marked")], [shown.text, ["open"]], "what was reviewed is still there"); }
     assert.deepEqual(await d.ran(), [], how);
   }
-  // On another machine both are refused as before, by the words from before.
-  for (const what of PROMPTS) { const d = await desk(t), chat = await d.tell("chat"), a = await asked(d, what, chat, false); await d.change("sent out", { chat }); const got = await a.look(); assert.ok(!got.ok); assert.ok(what === "review" ? /turns run on another machine/.test(got.problem.message) : got.problem.why === "elsewhere", what); assert.deepEqual([d.ways(), await d.ran()], [[], []]); }
+  // On another machine both are refused as before, by the words from before, on either desktop.
+  for (const root of able ? [BEFORE, NEW] : [BEFORE]) for (const what of PROMPTS) { const d = await desk(t, root), chat = await d.tell("chat"), a = await asked(d, what, chat); await d.change("sent out", { chat }); const got = await a.look(); assert.ok(!got.ok); assert.ok(what === "review" ? /turns run on another machine/.test(got.problem.message) : got.problem.why === "elsewhere", what); assert.deepEqual([d.ways(), await d.ran()], [[], []]); }
+});
+
+test("P26 on a desktop that checks, both run once in the chat's own mode, any of them, with that desktop's first word, and nothing stays on the chat", reviewed, async (t) => {
+  // A chat without a mode of its own runs in that desktop's default, which is auto.
+  for (const what of PROMPTS) for (const mode of ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions", null]) {
+    const name = `${what}, ${mode}`, d = await desk(t), chat = await d.tell("chat", { mode }), a = await asked(d, what, chat), was = await d.tell("row", { chat }); d.asks.length = 0;
+    const words: any[] = []; d.net.edit = (path, got) => { if (path.includes("only_if")) words.push(got.body.only_if); };
+    const shown = value(await a.look()), first = d.asks.findIndex((p) => p === `/node/api/send-target?session_id=${chat}&only_if=1`), read = d.asks.findIndex((p) => p.startsWith(`/node/api/sessions/${chat}`) || p.includes("session/brief") || p.includes("session/settings") || p.endsWith("chat/design"));
+    assert.ok(first >= 0 && read > first, `${name}: its word comes before all that is shown: ${d.asks}`);
+    assert.equal(a.book ? shown.target.mode : shown.runs.mode, mode ?? "auto", name);
+    value(await a.yes(shown)); const ran = await d.ran(), { body, path } = d.sent[0]!, { design, ...word } = body.only_if;
+    assert.deepEqual([ran.map((r) => r.mode), d.ways(), path, body.permission_mode, body.pick_once, word], [[mode ?? "auto"], ["send"], "send", mode ?? "auto", true, words[0]], name);
+    if (a.book) { assert.deepEqual([design.board, design.pages.map((p: Said) => [p["name"], p["version"], typeof p["hash"]])], ["till", [["Start", 1, "string"]]], name); assert.equal(word.turn, null, "no turn yet, and that is said"); } else assert.deepEqual([design, word.turn], [undefined, shown.ask.seen.turnId], name);
+    assert.deepEqual(await d.tell("row", { chat }), was, `${name}: the chat's own settings stay`);
+    assert.equal((await a.yes(shown)).ok, false); assert.equal((await d.ran()).length, 1, name);
+  }
+});
+
+test("P27 anything reviewed that is different by then: nothing runs, nothing is tried again, and what was changed stays as somebody set it", reviewed, async (t) => {
+  const wrong: string[] = [];
+  for (const what of PROMPTS) for (const [change, more] of [["another turn", {}], ["background", {}], ["mode", { mode: "plan" }], ["mode", { mode: "bypassPermissions" }], ["model", {}], ["login", {}], ["profile", {}], ["role", {}], ["git level", {}], ...(what === "feedback" ? [["page", {}] as const] : [])] as const) for (const when of ["looked at", "waiting", "last"]) {
+    if (when === "last" && ["another turn", "background"].includes(change)) continue; // its slot is taken by then
+    const name = `${what}, ${change} ${JSON.stringify(more)}, ${when}`, d = await desk(t), chat = await d.tell("chat", { mode: "acceptEdits" }), a = await asked(d, what, chat), s = await d.open(chat); s.setDraft("My own words");
+    const shown = value(await a.look()); await d.change(change, { chat, ...more, ...(when === "looked at" ? {} : { when }) });
+    const got = await a.yes(shown), ran = (await d.ran()).filter((r) => !JSON.stringify(r.told).includes("Something else")), row = await d.tell("row", { chat });
+    // Taken and refused at the last moment, the phone may not know yet. It never says that it ran.
+    const sure = got.ok ? got.value?.k === "unsure" : true;
+    if (!sure || ran.length || d.ways().length !== (when === "looked at" ? 0 : 1) || d.ways().some((w) => w !== "send")) wrong.push(`${name}: ${JSON.stringify(got).slice(0, 200)}, ran ${ran.map((r) => r.mode)}, ${d.ways()}`);
+    if (change === "mode" && row.permission_mode !== (more as Said)["mode"] || change === "model" && row.model !== "opus") wrong.push(`${name}: the chat lost its new setting`);
+    if (text(s) !== "My own words" || (a.book && (await d.tell("marked"))[0] !== "open")) wrong.push(`${name}: the draft or a comment`);
+  }
+  assert.equal(wrong.join("\n"), "");
+});
+
+test("P28 an answer that isn't exactly that word, or none: nothing is sent", reviewed, async (t) => {
+  const edits: [string, (b: any) => void][] = [["none", (b) => { delete b.only_if; }], ["null", (b) => { b.only_if = null; }], ["another version", (b) => { b.only_if.v = 2; }], ["no turn said", (b) => { delete b.only_if.turn; }], ["an empty turn", (b) => { b.only_if.turn = ""; }], ["another turn", (b) => { b.only_if.turn = "f".repeat(32); }], ["no seal", (b) => { b.only_if.at = ""; }], ["a number", (b) => { b.only_if.runs = 5; }], ["more than this app knows", (b) => { b.only_if.also = "x"; }], ["busy all the same", (b) => { b.busy = true; }], ["another machine", (b) => { b.where.machine.here = false; b.target.there = "x"; }]];
+  for (const what of PROMPTS) for (const [name, edit] of [...edits, ["not listed", null] as const]) {
+    const d = await desk(t); d.net.edit = (path, got) => { if (edit === null) { if (path === "/node/info") got.body.features = ["run_target"]; } else if (path.includes("only_if=1")) edit(got.body); };
+    const chat = await d.tell("chat"), a = await asked(d, what, chat), got = await a.look();
+    assert.equal(got.ok, false, `${what}, ${name}`); assert.deepEqual([d.ways(), await d.ran()], [[], []], `${what}, ${name}`);
+  }
+  // Chats nobody can answer for.
+  for (const what of PROMPTS) for (const kind of ["an editor's", "no login"]) {
+    if (what === "review" && kind === "an editor's") continue; // the phone shows no offer there
+    const d = await desk(t), chat = await d.tell("chat", kind === "an editor's" ? { origin: "vscode" } : {}); if (kind === "no login") await d.change("login", { email: "" });
+    const a = await asked(d, what, chat), got = await a.look(); assert.equal(got.ok, false, kind); assert.match(got.problem.message, /can't check everything you reviewed.*Do it on Hub/, kind); assert.deepEqual([d.ways(), await d.ran()], [[], []]);
+  }
+});
+
+test("P29 what is frozen in the words and what they only point to", reviewed, async (t) => {
+  // A comment changed after the last look: the reviewed words go, and the changed one stays open.
+  let d = await desk(t), chat = await d.tell("chat"), a = await asked(d, "feedback", chat), shown = value(await a.look()); d.net.before = () => d.change("comment", { chat });
+  const got = value(await a.yes(shown)); assert.deepEqual([(await d.ran()).length, got.marks, await d.tell("marked")], [1, "some", ["open"]]); assert.ok(JSON.stringify((await d.ran())[0]!.told).includes("Make it bigger"));
+  // Changed before it: stopped on the phone.
+  d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat); shown = value(await a.look()); await d.change("comment", { chat }); assert.equal((await a.yes(shown)).ok, false); assert.deepEqual([d.ways(), a.book!.get().review?.changed], [[], ["a comment"]]);
+  // This is a gap, as it is: a picture that the page points to is in neither the version nor the hash.
+  d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat); shown = value(await a.look()); d.net.before = () => d.change("picture", { chat }); value(await a.yes(shown)); assert.equal((await d.ran()).length, 1);
+  // Marks without words, and a page at an address, are only pointed to: neither goes.
+  for (const [more, says] of [[{ draw: true }, /has no words/], [{ url: "http://localhost:3000/" }, /is at an address/]] as const) { d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat, more); const no = await a.look(); assert.equal(no.ok, false); assert.match(no.problem.message, says); assert.deepEqual([d.ways(), await d.ran()], [[], []]); }
+  // Something added, and no comment: the page on screen is what it is about.
+  d = await desk(t); chat = await d.tell("chat"); a = await asked(d, "feedback", chat); shown = value(await a.book!.review([], "Calmer")); value(await a.yes(shown)); assert.deepEqual([d.sent[0]!.body.only_if.design.pages.map((p: Said) => p["name"]), (await d.ran()).length], [["Start"], 1]);
 });

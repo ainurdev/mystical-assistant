@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { SendTarget } from "../../shared/node/index.ts";
+import type { Condition, SendTarget } from "../../shared/node/index.ts";
 import { addSendTargets } from "../projects/sendMock.ts";
 import { createDesk, createFlowsClient, fallbackWords, flowBody, FLOW_ROUTES, flowThrough, promptThrough, settingBlock, type Ask, type FlowResult, type FlowsClient, type FlowSendInput, type Plan, type SettingChange, type StartCheck, type StartGuard, type Task, type Yes } from "../../shared/flows/index.ts";
 import { createMystical, problemOf, type NodeLink, type SendResult } from "../../shared/node/index.ts";
@@ -22,8 +22,8 @@ const said = (name: string): Said => { const a = answers.find((x) => x.name === 
 const val = <T>(r: FlowResult<T>): T => { assert.ok(r.ok, r.ok ? "" : `${r.problem.kind}: ${r.problem.message}`); return r.value; };
 const kind = (r: FlowResult<unknown>): string => (r.ok ? "ok" : r.problem.kind);
 
-function setup(o: { flowPort?: boolean; guard?: StartGuard; verifies?: boolean } = {}) {
-  const clock = manualClock(), world = createFlowsWorld({ clock, latencyMs: 0 }), app = createMystical(world), desktop = app.desktop(IDS.studio), sent: FlowSendInput[] = [], held = new Map<string, SendTarget>();
+function setup(o: { flowPort?: boolean; guard?: StartGuard } = {}) {
+  const clock = manualClock(), world = createFlowsWorld({ clock, latencyMs: 0 }), app = createMystical(world), desktop = app.desktop(IDS.studio), sent: FlowSendInput[] = [], held = new Map<string, { target: SendTarget; onlyIf: Condition }>();
   addSendTargets(world);
   let n = 0;
   // In place of shared/node's own send with a flow, which this branch's shared/node hasn't got.
@@ -34,7 +34,7 @@ function setup(o: { flowPort?: boolean; guard?: StartGuard; verifies?: boolean }
       return r.status === 200 ? { ok: true, value: { state: "started", chatId: b.session_id, jobId: b.job_id } } : { ok: false, problem: { kind: "invalid", message: b.error } };
     } catch (e) { return { ok: false, problem: problemOf(e, true) }; }
   }, flow = flowThrough(desktop, send, () => null, () => `flow-${++n}-key`);
-  const client = createFlowsClient({ link: world.link, desktop, guard: o.guard ?? (() => null), verifies: () => o.verifies !== false, session: { prompt: promptThrough(desktop, () => null, () => `draft-${++n}-key`, (id) => held.get(id) ?? null), ...(o.flowPort === false ? {} : { flow }) } });
+  const client = createFlowsClient({ link: world.link, desktop, guard: o.guard ?? (() => null), session: { prompt: promptThrough(desktop, () => null, () => `draft-${++n}-key`, (id) => held.get(id) ?? null), ...(o.flowPort === false ? {} : { flow }) } });
   return { clock, world, app, desktop, client, sent, held, there: world.flows(IDS.studio), posts: () => world.traffic.filter((r) => r.method === "POST").map((r) => r.path.replace("/node/api/", "")) };
 }
 const bodyOf = (s: FlowSendInput) => flowBody({ nodeId: IDS.studio, chatId: s.chatId, project: s.project, prompt: s.prompt, mode: null, flow: s.flow.id, by: s.flow.by, ...(s.flow.bold ? { bold: true } : {}), run: s.flow.run });
@@ -237,13 +237,13 @@ test("a flow that is open goes on instead of ending, and a preset says what it h
 test("an offered review goes out as an ordinary prompt, and a later turn takes it away", async () => {
   const t = setup(), seen = val(val(await t.client.open(short)).offer)!, chat = t.world.desktop(IDS.studio)["chats"].get(short.chatId)!.chat;
   assert.equal(seen.rounds, 3);
-  { const app = setup({ verifies: false }), offer = val(val(await app.client.open(short)).offer)!; for (const mode of ["plan", "default"]) { app.world.desktop(IDS.studio)["chats"].get(short.chatId)!.chat.permission_mode = mode; assert.equal(kind(await app.client.prepare(short, { do: "offer", seen: offer })), "desktop_only", "as the app is now"); } assert.deepEqual(app.posts(), []); }
-  for (const mode of ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "later-mode", null]) { chat.permission_mode = mode; assert.equal(kind(await t.client.prepare(short, { do: "offer", seen })), "desktop_only", `${mode}`); }
-  chat.permission_mode = "plan"; const there = t.world.desktop(IDS.studio).spec.profiles!, other = { ...there[0]!, id: "p_other", agent: "codex", mode: "" }; there.push(other); chat.profile_id = other.id; assert.equal(kind(await t.client.prepare(short, { do: "offer", seen })), "desktop_only", "another agent's plan"); chat.profile_id = null; there.pop();
+  // A mode without a limit takes a yes of its own, and without it nothing goes.
+  chat.permission_mode = "bypassPermissions"; const loose = val(await t.client.prepare(short, { do: "offer", seen })); assert.equal(loose.needsFree, true); assert.equal(kind(await t.client.commit(loose, { confirmed: true })), "invalid");
+  chat.permission_mode = "default";
   const p = val(await t.client.prepare(short, { do: "offer", seen }));
   assert.equal(p.needsFree, false);
   assert.equal(kind(await t.client.commit(p, { confirmed: true })), "invalid", "nobody said where"); assert.deepEqual(t.posts(), []);
-  const to = await t.desktop.sendTarget(short.chatId); assert.ok(to.ok); t.held.set(short.chatId, to.value.target);
+  const to = await t.desktop.sendTarget(short.chatId, { onlyIf: true }); assert.ok(to.ok); t.held.set(short.chatId, { target: to.value.target, onlyIf: to.value.onlyIf! });
   val(await t.client.commit(val(await t.client.prepare(short, { do: "offer", seen })), { confirmed: true }));
   assert.deepEqual(t.posts(), ["send"]);
   t.clock.step(60_000);

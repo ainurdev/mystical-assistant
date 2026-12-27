@@ -64,7 +64,7 @@ async function phone() {
   const placed = withholdReceived(quietLink(wire)), pins = pinWorktrees(placed, store), link = ruleless(pins.link), base = createMystical({ link, pairing: world.pairing });
   const controls = createPhoneControls({ app: base, queueTarget: queueTargetFrom(pins), lists: placed.rows, now: clock.now });
   const got = await controls.app.desktop(S).connect(), contact: Contact = { desktop: got.ok ? got.value : null, problem: null, readAt: 1 };
-  const hub = createFlows({ verifies: () => true, link, over: (l, id) => createMystical({ link: l, pairing: world.pairing }).desktop(id), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(S);
+  const hub = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: world.pairing }).desktop(id), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(S);
   const agents = createTeamClient({ link: pins.link, desktop: controls.app.desktop(S), guard: controls.blocked, folder: folderCheck(pins, S), carry: (ids, act) => controls.carrying(S, ids, act) });
   const limit = createLimits({ link, locked: () => null, barred: () => null, folder: pins.mayRun, held: () => null, store, now: clock.now }).at(S);
   const autos = createAutos({ link, contact: () => contact, onLost() {}, mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting });
@@ -108,10 +108,10 @@ test("S02 a flow starts where it could, and in a chat that came back or works in
 
 test("S03 an offered review is one prompt, so it goes", async () => {
   for (const where of ["main", ...HELD] as const) {
-    const k = await phone(); k.put(NOTES, "/notes", where); k.desk["chats"].get(NOTES)!.chat.permission_mode = "plan";
+    const k = await phone(); k.put(NOTES, "/notes", where);
     const seen = val(val(await k.flows.open({ chatId: NOTES })).offer as never) as never;
     assert.equal(said(await k.flows.commit(val(await k.flows.prepare({ chatId: NOTES }, { do: "offer", seen })), YES)), "ok", where);
-    assert.deepEqual([k.sent(), (k.out[0]!.body as Obj).flow, (k.out[0]!.body as Obj).permission_mode], [["send"], undefined, "plan"], where);
+    assert.deepEqual([k.sent(), (k.out[0]!.body as Obj).flow, (k.out[0]!.body as Obj).only_if.turn], [["send"], undefined, k.desk.turnsOf(NOTES).at(-2)!.id], where);
   }
 });
 

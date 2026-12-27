@@ -2,7 +2,7 @@
  * `send-target` and `send` for the mock desktops of contract/mock: a message held to where its chat runs.
  *
  * DEVELOPMENT AND TESTS ONLY. `addSendTargets(world)` stands in front of each desktop's `handle`, as mock.ts does, so nothing
- * in contract/mock changes. The answers have the shape and the refusals of bridge/run_target.py at 5d0e1c4c, which
+ * in contract/mock changes. The answers have the shape and the refusals of bridge/run_target.py and only_if.py at 60aacdac, which
  * sendPlace.check.ts asks for real. A message that passes goes on as the mock's own `run`, once. Without `addSendTargets`
  * the mock answers 501, which no desktop does: for one from before the two routes set `older` to "paired".
  */
@@ -11,7 +11,8 @@ import type { MockWorld } from "../mock/world.ts";
 
 export interface SendDesk {
   /** "paired": this desktop is from before the routes, "behind": the machine behind it is. */
-  older: null | "paired" | "behind";
+  /** "condition": it has the two routes and checks nothing that was reviewed, as 5d0e1c4c. */
+  older: null | "paired" | "behind" | "condition";
   /** Another place than the chat's row says, by chat. A change here is a move: an earlier target is refused. */
   at: Map<string, { folder?: string; branch?: string; machine?: string }>;
   /** Refuse the next `send` with this. `settings_changed` (409) comes from the machine behind it. */
@@ -23,7 +24,7 @@ export interface SendDesk {
 }
 type Body = Record<string, unknown>;
 const no = (status: number, error: string, why?: string): Reply => ({ status, body: { error, ...(why ? { why } : {}) } });
-const PLAIN = new Set(["session_id", "target", "prompt", "images", "pick_once", "force", "permission_mode"]);
+const PLAIN = new Set(["session_id", "target", "prompt", "images", "pick_once", "force", "permission_mode"]), REVIEWED = new Set(["session_id", "target", "prompt", "pick_once", "force", "permission_mode", "only_if"]);
 
 export function addSendTargets(world: MockWorld): Map<string, SendDesk> {
   const all = new Map<string, SendDesk>();
@@ -34,7 +35,7 @@ export function addSendTargets(world: MockWorld): Map<string, SendDesk> {
       const [bare = "", search = ""] = path.split("?", 2), asks = method === "GET" && bare === "/node/api/send-target", sends = method === "POST" && bare === "/node/api/send";
       const got = !asks && !sends ? real(from, method, path, sent) : null;
       if (got) {
-        if (bare === "/node/info" && got.status === 200 && s.older !== "paired") { const b = got.body as Body; b["features"] = [...((b["features"] as string[] | undefined) ?? []), "run_target"]; }
+        if (bare === "/node/info" && got.status === 200 && s.older !== "paired") { const b = got.body as Body; b["features"] = [...((b["features"] as string[] | undefined) ?? []), "run_target", ...(s.older === "condition" ? [] : ["send_only_if"])]; }
         return got;
       }
       const who = real(from, "GET", "/node/info", undefined);
@@ -55,15 +56,32 @@ export function addSendTargets(world: MockWorld): Map<string, SendDesk> {
       const where = { machine: { id: away || id, name: away ? set.machine ?? "Far" : desk.spec.name, here: !away }, project: row.project, folder, branch, butler: !!seen.butler };
       const stamp = JSON.stringify([chat, where, level]), target = { v: 1, stamp, ...(away ? { there: `there ${folder} ${branch}` } : {}) };
       const busy = desk.turnsOf(chat).at(-1)?.status === "running";
+      const brief = () => (desk as unknown as { brief(c: unknown): Body }).brief(row), newest = desk.turnsOf(chat).at(-1);
+      const runs = () => { const b = brief(); return { mode: b["permission_mode"], is: `runs ${JSON.stringify(["profile_id", "agent", "account", "model", "permission_mode", "effort"].map((k) => b[k] ?? null))}` }; };
+      const word = () => ({ v: 1, turn: newest?.id ?? null, at: `at ${newest?.id} ${newest?.status}`, runs: runs().is });
+      const asked = asks && s.older !== "condition" && /(?:^|&)only_if=1(?:&|$)/.test(search);
+      if (asked && away) return no(409, "This chat runs on another machine, which can't check what you read. Nothing was sent.", "elsewhere");
+      if (asked && busy) return no(409, "This chat's last turn isn't over. Nothing was sent or put in line.", "busy");
       // A phone at "run" isn't told folders, and a project outside the projects folder only by its name.
-      if (asks) return { status: 200, body: { target, where: level === "run" ? { ...where, folder: null, project: where.project.startsWith("~") ? where.project.split("/").pop()! : where.project } : where, busy } };
-      if (Object.keys(body).some((k) => !PLAIN.has(k))) return no(400, "Only a plain message can be sent this way. Nothing was sent.", "not_plain");
+      if (asks) return { status: 200, body: { target, where: level === "run" ? { ...where, folder: null, project: where.project.startsWith("~") ? where.project.split("/").pop()! : where.project } : where, busy, ...(asked ? { only_if: word() } : {}) } };
+      const c = body["only_if"] as Body | undefined, known = c && s.older !== "condition" ? REVIEWED : PLAIN;
+      if (Object.keys(body).some((k) => !known.has(k))) return no(400, "Only a plain message can be sent this way. Nothing was sent.", "not_plain");
       const t = body["target"] as Body | undefined;
       if (t?.["v"] !== 1 || typeof t["stamp"] !== "string") return no(400, "The message doesn't say where it is for. Nothing was sent.", "bad_target");
       if (s.refuse) { const { status, error, why } = s.refuse; s.refuse = null; return no(status, error, why); }
       if (JSON.stringify(t) !== JSON.stringify(target)) return no(409, "Where this chat runs has changed. Nothing was sent. Look at where it runs now, then send again.", "target_changed");
       if (busy) return no(409, "This chat is in a turn. Nothing was sent or put in line.", "busy");
-      const { target: _, ...plain } = body, ran = real(from, "POST", "/node/api/run", { ...plain, project: row.project });
+      if (c) {
+        const now = word(), design = c["design"] as { board: string; pages: { name: string; version: number | null; hash: string }[] } | undefined;
+        if (!("turn" in c) || typeof body["permission_mode"] !== "string" || body["pick_once"] !== true || (c["turn"] === null && !design)) return no(400, "The message doesn't say what it depends on. Nothing was sent.", "bad_condition");
+        if (c["turn"] !== now.turn || c["at"] !== now.at) return no(409, "Something else happened in this chat since you looked. Nothing was sent. Look at it, then send again.", "turn_changed");
+        if (c["runs"] !== now.runs || body["permission_mode"] !== runs().mode) return no(409, "This chat's mode, model, profile, login or tools changed since you looked. Nothing was sent.", "run_changed");
+        for (const p of design?.pages ?? []) {
+          const page = real(from, "POST", "/node/api/chat/design", { session_id: chat, board: design!.board, page: p.name }), is = page.body as Body;
+          if (page.status !== 200 || is["hash"] !== p.hash || (p.version !== null && is["version"] !== p.version)) return no(409, "This design, or a page of it, changed since you looked. Nothing was sent.", "page_changed");
+        }
+      }
+      const { target: _, only_if: _c, ...plain } = body, ran = real(from, "POST", "/node/api/run", { ...plain, project: row.project });
       if (ran.status !== 200 || !(ran.body as Body)["job_id"]) return ran;
       s.took.push({ chat, prompt: String(body["prompt"]) });
       const started = !s.slow; s.slow = false;

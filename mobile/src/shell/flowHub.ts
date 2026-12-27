@@ -9,10 +9,12 @@
  *   nobody here can name for it. So it goes through `controls.starting`: under the chat's holds, and only in the main checkout.
  * - The chat's checkout is asked for before the review and again before the yes counts. The link does it once more.
  * - An offered review is held to that place as a typed message is, up to the start of its turn. A flow can't be: `send` takes none.
+ *   It is also held to the turn that offered it and to how the chat runs, by that desktop's own word (`onlyIf`), asked for before
+ *   anything on its page is read. The yes sends that first word. What is asked again then can only stop it.
  */
 import { createDesk, createFlowsClient, flowThrough, promptThrough, type Ask, type Desk, type FlowProblem, type FlowResult, type FlowsClient, type Plan, type StartGuard } from "../../../shared/flows/index.ts";
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
-import { linkCode, type DesktopClient, type NodeLink, type Problem, type Received, type SendInput, type SendResult, type SendTarget } from "../../../shared/node/index.ts";
+import { linkCode, type DesktopClient, type NodeLink, type Problem, type Received, type Destination, type OnlyIf, type SendInput, type SendResult } from "../../../shared/node/index.ts";
 import { LATER, type Pins } from "../../../shared/projects/index.ts";
 import { sayPlace, sayUnsent } from "../../../shared/sessions/place.ts";
 import { accessGone, createLatch, type Latch } from "./latch.ts";
@@ -44,11 +46,6 @@ export interface FlowsOptions {
   blocked(nodeId: string, chatId?: string): string | null;
   /** How many files are staged beside that chat's draft. They stay there. */
   staged(nodeId: string, chatId: string): number;
-  /**
-   * Whether that desktop checks for itself, as it takes a message, that the reviewed turn, offer and settings are still the same.
-   * No desktop says so yet, so the app leaves this out and no offered review starts from here. Only checks pass it, for the way a yes takes after that.
-   */
-  verifies?(nodeId: string): boolean;
 }
 
 const newKey = (): string => Date.now().toString(36) + Array.from({ length: 3 }, () => Math.floor(Math.random() * 2 ** 32).toString(36)).join("");
@@ -84,16 +81,29 @@ export function createFlows(o: FlowsOptions): Flows {
       return got;
     } };
     const desktop = o.over(guarded, nodeId), why = (chatId: string) => (off() ? SHUT : o.blocked(nodeId, chatId)), begin = (i: SendInput) => o.begin(nodeId, i);
-    /** Where an offered review may run, by chat, only while its yes is carried out. */
-    const bound = new Map<string, SendTarget>();
+    /** What an offered review is held to, by chat, only while its yes is carried out. */
+    type Held = Destination & { onlyIf: OnlyIf };
+    const bound = new Map<string, Held>();
     // New chats take nothing of this one: only what holds the whole desktop holds them.
     const guard: StartGuard = (s) => (s.nodeId !== nodeId || off() ? SHUT : s.where === "new" ? o.blocked(nodeId) : o.blocked(nodeId, s.chatId));
-    const c = createFlowsClient({ link: guarded, desktop, guard, verifies: () => o.verifies?.(nodeId) === true, session: { prompt: promptThrough({ nodeId, send: begin }, why, newKey, (chatId) => bound.get(chatId) ?? null), flow: flowThrough(desktop, (i) => begin(i), why, newKey) } });
+    const c = createFlowsClient({ link: guarded, desktop, guard, session: { prompt: promptThrough({ nodeId, send: begin }, why, newKey, (chatId) => bound.get(chatId) ?? null), flow: flowThrough(desktop, (i) => begin(i), why, newKey) } });
     /** What a person was shown, and what it stands for. */
-    const plans = new WeakMap<Plan, { plan: Plan; age: number; place: string }>(), nameOf = () => o.contact(nodeId).desktop?.info.name ?? "that desktop";
+    const plans = new WeakMap<Plan, { plan: Plan; age: number; place: string; held: Held | null }>(), nameOf = () => o.contact(nodeId).desktop?.info.name ?? "that desktop";
 
+    /** Before anything a person is shown of an offered review is read. */
+    async function heldFor(chatId: string, ask: Ask): Promise<FlowResult<Held | null>> {
+      if (ask.do !== "offer") return { ok: true, value: null };
+      const who = await desktop.connect();
+      if (!who.ok) return no(who.problem);
+      const to = await desktop.sendTarget(chatId, { onlyIf: true }), name = who.value.info.name;
+      if (!to.ok) return to.why === "unchecked" ? no({ kind: "desktop_only", message: `${name} can't check yet, as it starts a review, that the offer and the chat's settings are still what you see here. Nothing was sent. Start it on ${name}.` })
+        : to.why ? no({ kind: "conflict", message: `${sayUnsent(to.why, name)} Nothing was sent.` }) : no(to.problem);
+      const { onlyIf } = to.value;
+      if (!onlyIf || onlyIf.turn !== ask.seen.turnId) return no({ kind: "changed", message: "The agent's offer isn't open any more. Nothing was started." });
+      return { ok: true, value: { ...to.value, onlyIf } };
+    }
     /** Where a prompt from here would work, as that desktop says now, and what has to be known of it. */
-    async function placeOf(chatId: string, ask: Ask): Promise<FlowResult<{ is: string; cares: string[]; target?: SendTarget }>> {
+    async function placeOf(chatId: string, ask: Ask, held: Held | null): Promise<FlowResult<{ is: string; cares: string[] }>> {
       if (!isPrompt(ask)) return { ok: true, value: { is: "", cares: [] } };
       if (off()) return no({ kind: "unreachable", message: SHUT });
       const at = await o.pins.mayRun(nodeId, chatId);
@@ -102,29 +112,29 @@ export function createFlows(o: FlowsOptions): Flows {
       // An offered review is one prompt. A flow goes on by itself after its first.
       if (ask.do === "flow" && at.later) return no({ kind: "conflict", message: `${LATER[at.later]} So no flow was started. Write in the chat instead, or start it on that desktop.` });
       const files = o.staged(nodeId, chatId), cares: string[] = [];
-      let held: SendTarget | undefined, seen: unknown = null;
+      let seen: unknown = null;
       if (ask.do === "offer") {
-        const to = await desktop.sendTarget(chatId);
-        if (!to.ok) return to.why ? no({ kind: "conflict", message: `${sayUnsent(to.why, nameOf())} Nothing was sent.` }) : no(to.problem);
-        const { where, target } = to.value;
+        if (!held) return no({ kind: "conflict", message: "It isn't known what this review depends on, so nothing was sent." });
+        const { where, target } = held;
         if (!where.machine.here || where.folder === null) return no({ kind: "conflict", message: `${sayUnsent("unverified", nameOf())} Nothing was sent.` });
-        held = target; seen = [target, where];
+        seen = [target, where];
         cares.push(sayPlace({ state: "known", key: "", where, busy: false }, nameOf()));
       } else if (at.folder !== null) cares.push(`It works in this chat's own worktree${at.branch ? `, on ${at.branch}` : ""}. The desktop starts the later steps by itself. If that folder is gone by then, they run in the project's main checkout, so keep it until the flow has ended.`);
       if (files) cares.push(`${files === 1 ? "The file" : `The ${files} files`} beside your message ${files === 1 ? "stays" : "stay"} there and ${files === 1 ? "doesn't" : "don't"} go along.`);
-      return { ok: true, value: { is: JSON.stringify([at.folder, at.branch, files, seen]), cares, ...(held ? { target: held } : {}) } };
+      return { ok: true, value: { is: JSON.stringify([at.folder, at.branch, files, seen]), cares } };
     }
     const heard = <T>(r: FlowResult<T>): FlowResult<T> => { if (!r.ok) hear(r.problem); return r; };
     mine.client = {
       ...c,
       open: async (at) => heard(await c.open(at)),
       async prepare(at, ask) {
-        const age = ageOf(nodeId), got = heard(await c.prepare(at, ask));
+        const age = ageOf(nodeId), held = heard(await heldFor(at.chatId, ask)), got = heard(await c.prepare(at, ask));
         if (!got.ok) return got;
-        const place = await placeOf(at.chatId, ask);
+        if (!held.ok) return held;
+        const place = await placeOf(at.chatId, ask, held.value);
         if (!place.ok) return place;
         const plan: Plan = Object.freeze({ ...got.value, cares: [...got.value.cares, ...place.value.cares], seal: JSON.stringify([got.value.seal, place.value.is]) });
-        plans.set(plan, { plan: got.value, age, place: place.value.is });
+        plans.set(plan, { plan: got.value, age, place: place.value.is, held: held.value });
         return { ok: true, value: plan };
       },
       async commit(shown, yes) {
@@ -132,12 +142,16 @@ export function createFlows(o: FlowsOptions): Flows {
         if (!p) return c.commit(shown, yes); // not one of this desktop's: it says so
         const old = () => (off() || p.age !== ageOf(nodeId) ? no({ kind: "changed", message: "This phone was shut out there since you looked. Nothing was sent. Look at it again." }) : null);
         if (old()) return old()!;
-        const place = await placeOf(chatId, p.plan.ask);
+        // Asked again only to say no sooner. What goes is the word from before the page.
+        const again = heard(await heldFor(chatId, p.plan.ask));
+        if (!again.ok) return again;
+        if (JSON.stringify(again.value?.onlyIf) !== JSON.stringify(p.held?.onlyIf)) return no({ kind: "changed", message: "This chat's last turn or its settings changed since you looked, or Mystical was restarted there. Nothing was sent. Look at it again." });
+        const place = await placeOf(chatId, p.plan.ask, again.value);
         if (!place.ok) return place;
         if (place.value.is !== p.place) return no({ kind: "changed", message: "The folder it works in, or the files beside your message, changed since you looked. Nothing was sent. Look at it again." });
-        const { target } = place.value, go = async () => {
-          if (target) bound.set(chatId, target);
-          try { return old() ?? heard(await c.commit(p.plan, yes)); } finally { if (target && bound.get(chatId) === target) bound.delete(chatId); }
+        const { held } = p, go = async () => {
+          if (held) bound.set(chatId, held);
+          try { return old() ?? heard(await c.commit(p.plan, yes)); } finally { if (held && bound.get(chatId) === held) bound.delete(chatId); }
         };
         if (isPrompt(p.plan.ask) || p.plan.runs?.where !== "chat") return go();
         const got = await o.starting(nodeId, chatId, go);

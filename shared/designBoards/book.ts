@@ -32,7 +32,7 @@
  * A critique is reviewed and confirmed in the same way, for every request: each can start a run (critique.ts).
  * What came of it stays with the desktop here, so a reply that comes after the screen closed isn't lost.
  */
-import { ASKS_NOTHING, continuedName, resume, type CardRef, type Chat, type DesktopClient, type Level, type NodeLink, type Question, type SendTarget, type UnsentWhy } from "../node/index.ts";
+import { ASKS_NOTHING, continuedName, resume, type CardRef, type Chat, type Condition, type DesktopClient, type Level, type NodeLink, type Question, type SendTarget, type UnsentWhy } from "../node/index.ts";
 import { sayUnsent } from "../sessions/place.ts";
 import { WORK } from "../sessions/session.ts";
 import { createBoardsClient, endsAccess, no, stop, type BoardProblem, type BoardResult, type BoardsClient } from "./client.ts";
@@ -64,7 +64,7 @@ export interface Review {
   otherMaker: boolean;
   way: Way;
   comments: Comment[];
-  /** Pages with comments in it, and the version looked at. Null: a page at an address, a missing one, or one whose versions are mixed up with another's. */
+  /** Pages with comments in it, or on screen when something was added, and the version looked at. Null: a page at an address, a missing one, or one whose versions are mixed up with another's. */
   pages: { name: string; version: number | null; twins: string[]; /** Other pages of the board that are the same file: changing one changes them. */ sameFile: string[] }[];
   note: string;
   /** Exactly what leaves. */
@@ -189,11 +189,6 @@ export interface BoardsOptions {
   guard: SendGuard;
   /** Keeps the warning about a lost reply over a restart. */
   keep: UnsureStore;
-  /**
-   * Whether that desktop checks for itself, as it takes a message, that the reviewed turn, page and settings are still the same.
-   * No desktop says so yet, so the app leaves this out and feedback starts no new turn. What goes to a turn that runs, or answers its question, does as before. Only checks pass it, for the way a yes takes after that.
-   */
-  verifies?(nodeId: string): boolean;
   newId?(): string;
   now?(): number;
 }
@@ -275,8 +270,8 @@ export function createBoards(o: BoardsOptions): Boards {
   }
   const live = (nodeId: string, d: Desk) => desks.get(nodeId) === d;
   /** Who answers there, and whether this phone may do anything here. */
-  async function who(nodeId: string): Promise<BoardResult<string>> {
-    const got = await o.desktop(nodeId).connect();
+  async function who(nodeId: string, app = o.desktop(nodeId)): Promise<BoardResult<string>> {
+    const got = await app.connect();
     if (!got.ok) return got;
     return got.value.info.level === "admin" ? { ok: true, value: got.value.info.name } : no({ kind: "access", message: got.value.info.level });
   }
@@ -391,15 +386,17 @@ export function createBoards(o: BoardsOptions): Boards {
 
     // ── Feedback ───────────────────────────────────────────────────────────────
 
-    type Gathered = { review: Review; /** For a new turn: where it may run. */ to: SendTarget | null; known: string[]; parts: Record<string, string> };
+    type Gathered = { review: Review; /** For a new turn: where it may run, and what it depends on. Asked for before anything else here is read. */ to: { target: SendTarget; onlyIf: Condition } | null; known: string[]; parts: Record<string, string> };
     async function gather(then: Desk, ids: readonly string[], note: string, ref: string): Promise<BoardResult<Gathered>> {
       await ready;
       if (broken) return stop("store");
       const first_ = askGuard(o.guard, nodeId, chatId);
       if (first_) return stop(first_.why, first_.message);
-      const app = o.desktop(nodeId), before = o.gate.passed(nodeId), at = await who(nodeId);
+      const app = o.desktop(nodeId), before = o.gate.passed(nodeId), at = await who(nodeId, app); // the very client that is asked for the word below: it goes by what that desktop lists
       if (!at.ok) return at;
       if (o.gate.passed(nodeId) === before) return stop("guard");
+      // First: a change after this word is a refusal, there or here. Only a new turn needs it.
+      const to = await app.sendTarget(chatId, { onlyIf: true }), there = `Nothing was sent. Your comments stay on the board.${note ? " What you added here is only on this phone, so type it again there." : ""} Send the feedback on ${at.value}.`;
       const [seen, rows, set] = [await resume(app, chatId, { tail: 1 }), await app.chats(), await app.controls.settings(chatId)];
       if (!seen.ok) return seen.problem.kind === "not_found" ? no({ kind: "unavailable", why: "missing", message: seen.problem.message }) : seen;
       if (!rows.ok) return rows;
@@ -412,7 +409,7 @@ export function createBoards(o: BoardsOptions): Boards {
       // One that only waits for background work takes a new message as its next turn, as the composer does it.
       const way: Way = ask && run && seen.value.turn ? { k: "answer", ref: { chatId, jobId: seen.value.turn.id, card: ask } }
         : run && !run.exited && run.status === "running" && seen.value.turn ? { k: "steer", jobId: seen.value.turn.id, cards: run.pending.length } : { k: "turn" };
-      if (way.k === "turn" && o.verifies?.(nodeId) !== true) return stop("unchecked", `${at.value} can't check yet, as a message starts a turn there, that the page, the chat and its settings are still what you reviewed. Nothing was sent. Your comments stay on the board. Send the feedback on ${at.value}.`);
+      if (way.k === "turn" && !to.ok && to.why === "unchecked") return stop("unchecked", `${at.value} can't check yet, as a message starts a turn there, that the page, the chat and its settings are still what you reviewed. ${there}`);
 
       let board: Board | null = null, all: Comment[] = [];
       const first = await then.client.read(chatId, boardId, v.page || undefined, hash || undefined);
@@ -420,14 +417,20 @@ export function createBoards(o: BoardsOptions): Boards {
       board = first.value.board; all = first.value.comments;
       const chosen = ids.map((id) => all.find((c) => c.id === id)).filter((c) => c !== undefined && board!.pages.some((x) => x.name === c.page)) as Comment[];
       const pages: Review["pages"] = [], versions = new Map<string, number>(), hashes: string[] = [];
+      // What is added is about the page on screen too, though the message doesn't name it.
+      const about = (name: string) => chosen.some((c) => c.page === name) || (way.k === "turn" && (!!note || !chosen.length) && name === first.value.page);
+      const held: { name: string; version: number | null; hash: string }[] = [];
       for (const x of board.pages) {
-        if (!chosen.some((c) => c.page === x.name)) continue;
-        const twins = twinsOf(board, x.name).names, sameFile = x.url ? [] : board.pages.filter((y) => y !== x && !y.url && y.file === x.file).map((y) => y.name), got = x.url || twins.length ? null : x.name === first.value.page ? first : await then.client.read(chatId, boardId, x.name, x.name === v.page ? hash || undefined : undefined);
+        if (!about(x.name)) continue;
+        const twins = twinsOf(board, x.name).names, sameFile = x.url ? [] : board.pages.filter((y) => y !== x && !y.url && y.file === x.file).map((y) => y.name), got = x.url || (twins.length && way.k !== "turn") ? null : x.name === first.value.page ? first : await then.client.read(chatId, boardId, x.name, x.name === v.page ? hash || undefined : undefined);
         if (got && !got.ok) return got;
-        const version = got && !got.value.missing ? got.value.version : null;
+        const version = got && !got.value.missing && !twins.length ? got.value.version : null;
         if (version !== null) versions.set(x.name, version);
         hashes.push(`${x.name}\n${x.file}\n${got?.value.hash ?? ""}\n${version}`);
         pages.push({ name: x.name, version, twins, sameFile });
+        if (way.k !== "turn") continue;
+        if (!got || got.value.missing || !got.value.hash) return stop("unchecked", `${x.url ? `The page “${x.name}” is at an address, so nobody can check that it still is what you saw.` : `The page “${x.name}” can't be read there now.`} ${there}`);
+        held.push({ name: x.name, version, hash: got.value.hash });
       }
       // The desktop trims what it takes, and the words are what a lost reply is looked up by.
       const text = feedbackText(board, chosen, note, versions, ref).trim(), next = EDITORS.has(chat.origin ?? "") ? textOf(p.session.permission_mode) : set.value.permissionMode ?? null;
@@ -436,27 +439,31 @@ export function createBoards(o: BoardsOptions): Boards {
       const mode = way.k === "turn" ? next : modeOf(seen.value.turn) === next && next !== "plan" ? next : null, place = (k: "cwd" | "branch") => textOf((row as Record<string, unknown> | undefined)?.[k]) ?? textOf((p.session as unknown as Record<string, unknown>)[k]);
       if (way.k === "turn" && chat.missing) return stop("folder");
       if (mode === null) return stop("mode");
-      const to = way.k === "turn" ? await app.sendTarget(chatId) : null, where = to?.ok ? to.value.where : null;
-      if (to && !to.ok) return to.why && to.why !== "denied" ? stop("place", `Nothing was sent. ${sayUnsent(to.why, at.value)}`) : no(to.problem);
+      const drawn = way.k === "turn" ? chosen.find((c) => c.kind === "draw" && !c.text.trim()) : undefined;
+      if (drawn) return stop("unchecked", `A drawing on “${drawn.page}” has no words, so the message would only point to the marks on the board, which can change. Add words to it, or send it on ${at.value}. Nothing was sent.`);
+      const held_ = way.k === "turn" && to.ok ? to.value : null, where = held_?.where ?? null, onlyIf = held_?.onlyIf ?? null;
+      if (way.k === "turn" && !to.ok) return to.why && to.why !== "denied" ? stop("place", `Nothing was sent. ${sayUnsent(to.why, at.value)}`) : no(to.problem);
       if (where && (!where.machine.here || where.folder === null)) return stop("place", `Nothing was sent. ${sayUnsent("unverified", at.value)}`);
+      if (way.k === "turn" && (!onlyIf || onlyIf.turn !== (seen.value.turn?.id ?? null))) return stop("changed", "Something else happened in this chat just now. Nothing was sent. Look at it, then review again.");
       const target: Target = { nodeId, desktop: at.value, chatId, title: nameOf(chat), project: chat.project, archived: !!p.session.archived, agent: chat.agent ?? "", mode, profile: chat.profile_id ?? null, account: typeof chat.account === "string" ? chat.account : null, folder: where ? where.folder : place("cwd"), branch: where ? textOf(where.branch) : place("branch"), free: ASKS_NOTHING.has(mode) };
       const last = askGuard(o.guard, nodeId, chatId);
       if (last) return stop(last.why, last.message);
       return { ok: true, value: {
-        known: p.turns.map((t) => t.id), to: to?.ok ? to.value.target : null,
+        known: p.turns.map((t) => t.id), to: held_ && onlyIf ? { target: held_.target, onlyIf: { ...onlyIf, design: { board: board.id, pages: held } } } : null,
         review: { target, board, otherMaker: !!board.maker && board.maker !== chatId, way, comments: chosen, pages, note, text, ref, changed: [], held: null, again: open_().length > 0 },
         parts: {
           "the chat": JSON.stringify([target.desktop, target.title, chat.title, target.project, target.archived]),
-          "the folder or branch it works in": JSON.stringify([place("cwd"), place("branch"), target.folder, target.branch, to?.ok ? to.value.target : null]), // the list's word too
-          "the agent, account, profile, model or permission mode": JSON.stringify([target.agent, target.account, target.profile, p.session.profile_id ?? null, set.value.model, target.mode]),
+          "the folder or branch it works in": JSON.stringify([place("cwd"), place("branch"), target.folder, target.branch, held_?.target ?? null]), // the list's word too
+          "the agent, account, profile, model or permission mode": JSON.stringify([target.agent, target.account, target.profile, p.session.profile_id ?? null, set.value.model, target.mode, onlyIf?.runs ?? null]),
+          "the chat's last turn": JSON.stringify(onlyIf && [onlyIf.turn, onlyIf.at]),
           "what the chat is doing": way.k === "answer" ? JSON.stringify([way.k, way.ref.jobId, way.ref.card.request_id, way.ref.card.questions]) : way.k === "steer" ? JSON.stringify([way.k, way.jobId, way.cards]) : way.k,
           "the board": JSON.stringify([board.id, board.title, board.maker]),
           "a page": JSON.stringify(hashes),
           "a comment": JSON.stringify([ids.length, chosen.map((c) => [same(c), c.marked])]),
         } } };
     }
-    let base: { of: Review; parts: Record<string, string>; ids: readonly string[] } | null = null;
-    const show = (g: Gathered, ids: readonly string[], changed: string[], held: string | null) => { const review = { ...g.review, changed, held }; base = { of: review, parts: g.parts, ids }; put({ review }); return review; };
+    let base: { of: Review; parts: Record<string, string>; ids: readonly string[]; to: Gathered["to"] } | null = null;
+    const show = (g: Gathered, ids: readonly string[], changed: string[], held: string | null) => { const review = { ...g.review, changed, held }; base = { of: review, parts: g.parts, ids, to: g.to }; put({ review }); return review; };
 
     const review: BoardDesk["review"] = (ids, note) => alone("review", async (then, still) => {
       const got = await gather(then, ids, words(note).trim(), newId());
@@ -483,7 +490,9 @@ export function createBoards(o: BoardsOptions): Boards {
         if (left) show(got.value, from.ids, changed, null); else put({ review: null });
         return stop("changed");
       }
-      const { way, text, ref } = r;
+      // What was read just now could only stop it. What goes is what the person read.
+      const { way, text, ref } = r, to = from.to;
+      if (way.k === "turn" && !to) return stop("unchecked");
       const x: Doubt = { nodeId, chatId, at: now(), ref, flying: true, sent: { way, text, known: got.value.known, ids: r.comments.map((c) => ({ id: c.id, is: same(c) })), board: boardId, title: r.target.title, mode: r.target.mode } };
       // Noted before it leaves: a phone that dies on the way still knows that something may have gone.
       doubts.push(x);
@@ -491,16 +500,16 @@ export function createBoards(o: BoardsOptions): Boards {
       const off = may() ?? (noted ? null : { why: "store", message: "" } as const);
       if (off) { settled(x); return stop(off.why, off.message); }
       const slip: Slip = { nodeId, chatId, ref, text, used: false, off: null, may,
-        way: way.k === "turn" ? { k: "turn", mode: r.target.mode, target: got.value.to! } : way.k === "steer" ? { k: "steer", jobId: way.jobId } : { k: "answer", jobId: way.ref.jobId, requestId: way.ref.card.request_id } };
+        way: way.k === "turn" ? { k: "turn", mode: r.target.mode, ...to! } : way.k === "steer" ? { k: "steer", jobId: way.jobId } : { k: "answer", jobId: way.ref.jobId, requestId: way.ref.card.request_id } };
       const back = o.gate.hand(slip);
-      try { return await dispatch(then, still, x, slip, got.value, from.ids, r, !!how.force); } finally { back(); }
+      try { return await dispatch(then, still, x, slip, { ...got.value, to }, from.ids, r, !!how.force); } finally { back(); }
     });
     async function dispatch(then: Desk, still: () => boolean, x: Doubt, slip: Slip, got: Gathered, ids: readonly string[], r: Review, force: boolean): Promise<BoardResult<Outcome>> {
       const app = o.desktop(nodeId), { way, text, ref } = r;
       base = null;                                // whatever comes now, this review sends nothing more
       const refused = (problem: BoardProblem, why?: UnsentWhy) => { settled(x); if (here(then)) put({ review: null }); return slip.off ? stop(slip.off.why as "guard", slip.off.message) : why && why !== "denied" ? stop("place", `Nothing was sent. ${sayUnsent(why, r.target.desktop)}`) : no(problem); };
       if (way.k === "turn") {
-        const a = await app.send({ chatId, project: r.target.project, prompt: text, key: ref, target: got.to!, ...(force ? { force: true } : {}) });
+        const a = await app.send({ chatId, project: r.target.project, prompt: text, key: ref, ...got.to!, permissionMode: r.target.mode, confirmed: r.target.free, ...(force ? { force: true } : {}) });
         if (a.ok && a.value.state === "held") {
           settled(x);
           if (still()) show(got, ids, [], a.value.reason || "It looks like another subject.");

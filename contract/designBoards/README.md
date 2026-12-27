@@ -77,7 +77,7 @@ Wanted later, not now: `maxBytes` on `NodeLink.request`. An answer with a page c
 
 - **Inert.** No web view. `parse` and `draw` make boxes, words and pictures from a bounded subset of HTML and CSS, and React Native's own views draw them. Scripts, handlers, links, forms, frames, imports, fonts and addresses are dropped. Only numbers, percentages, `rgba()` and fixed words reach a style. No request is made for anything in a page.
 - **It is a likeness**, and the screen says so and what is missing. It isn't a check of the design's last pixel.
-- **Feedback starts no new turn for now:** no desktop checks as it takes a message that all of the review still holds, so the review is refused and names the desktop (`unchecked`, see `verifies` in book.ts). To a running turn, or as the answer to its question, it goes as before.
+- **Feedback that starts a turn** depends on all of its review, by the desktop's own check (`contract/projects/README.md`, P26 to P29). Where that can't be had it is refused and names the desktop. To a running turn, or as the answer to its question, it goes as before.
 - **Feedback** has a review with the desktop, project, chat, turn state, permission mode, versions and the exact words. The confirm reads all of it again; anything different sends nothing and shows a new review that names it. It goes out once, by the one way shown: a new turn, into the running turn, or as the answer to a waiting question.
 - **A lost reply** is looked up, never repeated (next section). Sending again takes its own review and button.
 - **Comments** carry an id made here, so trying again can't double one. A comment changed at the desk meanwhile isn't overwritten.
