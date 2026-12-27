@@ -14,13 +14,26 @@ What the paired desktop's sidebar makes of the same answers (`lib/lanes.ts` `row
 
 A copy of another machine's chat is no task here, whatever its row says, and its state isn't known: through the node port `running` leaves out what copies do (`dashboard/server.py`, `if not _via(self)`). It read "idle" before.
 
+## A name that is no name
+
+A chat nobody named is called by the first 60 letters of its first message (`store.py` `start_turn`). In an empty chat made a Butler that is Mystical's check-in, with its tasks' names, and after a device run its report, with the device's name. The step "named by a first message" has them, and the list says the same at `cc07d702` and at `425b5740`: only a paired search was corrected there.
+
+`plainTitle` (`shared/node/titles.ts`) is the one place that decides. Row, screen reader, search, pin, a task's "of the Butler" and the tabs' labels all get what it says: "Chat, name not shown (id …)". `echoes` in it is the rule of `shared/automaticPrompts` for search hits, word for word. A short name given to a Butler and a task's name from its Butler never pass through it.
+
+The row has no word on who named the chat, so two things stay:
+
+- A name a person gave that begins just as Mystical does ("[mystical] notes") is held back too.
+- A name that a model made of such a message can't be told from another.
+
+The desktop's `title_source` alone wouldn't settle it: a copy of a chat (`store.duplicate`) and a share's (`team.py`) file the same words as given by hand. The list needs the title already cut to what a person may read, as `chat_search._Visible.title` does at `425b5740`, and a mark that it was.
+
 ## Against the desktop itself
 
 `real.json` is what the node port and the routes at `cc07d702` answered over invented Butlers, at each access level. `mobile/src/data/butlerRows.check.ts` gives it to the phone on two desktops at once, so every id and number is there twice.
 
 ```sh
 mkdir -p .mystical/scratch/pin && git archive cc07d702 bridge | tar -x -C .mystical/scratch/pin
-python3 -B contract/butlerRows/real_rows.py .mystical/scratch/pin            # compare; --write records
+python3 -B contract/butlerRows/real_rows.py .mystical/scratch/pin            # compare; --write records. 425b5740 answers the same
 ```
 
 ## To wire: `mobile/src/shell/App.tsx`
