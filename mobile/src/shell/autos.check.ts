@@ -112,6 +112,23 @@ test("the lists hear of it first: between the yes and the request nothing leaves
   assert.deepEqual([a.phase === "unsure" && a.fate!.state, k.writes(), k.there.started.length], ["looks_done", ["automations/run"], 1]);
 });
 
+test("a yes from before a lost access goes on with nothing once all is as it was, whichever read of the chat's folder it waited on, the last one too", async () => {
+  const PLACE = (path: string) => /sessions\/\w+\?tail=1$/.test(path), turn = () => new Promise((r) => setImmediate(r));
+  const ready = async () => { const k = await setup(); k.there.waitOn(IDS.shortChat, IDS.longChat, "Split the basket rules"); const wait = val(await k.autos.on(S).waits()).find((w) => w.chatId === IDS.shortChat)!; return { ...k, ask: { do: "wake", wait } as Ask }; };
+  const FREE = { confirmed: true, free: true } as const; let reads = 0; const u = await ready(), p = await plan(u, u.ask); u.hold((path) => { if (PLACE(path)) reads++; return false; });
+  assert.equal(kind(await u.autos.on(S).commit(p, FREE)), "ok"); const one = u.writes(); assert.deepEqual([one.length, reads > 1], [1, true]);
+  for (const how of ["less access", "another machine", "nothing"]) for (let n = how === "nothing" ? reads : 1; n <= reads; n++) {
+    const k = await ready(), q = await plan(k, k.ask); let i = 0; k.hold((path) => PLACE(path) && ++i === n);
+    const sent = k.autos.on(S).commit(q, FREE); for (let x = 0; x < 200 && !k.gates.length; x++) await turn();
+    assert.equal(k.gates.length, 1, `${how}, read ${n}`); assert.deepEqual(k.writes(), []); k.hold(null);
+    if (how === "less access") k.world.desktop(S).setLevel("work"); else if (how === "another machine") k.world.impostors.add(S);
+    if (how !== "nothing") { await k.read(S); k.autos.saw(S); k.world.desktop(S).setLevel("admin"); k.world.impostors.delete(S); await k.read(S); k.autos.saw(S); assert.equal(k.autos.shut("Studio", S, null), null); }
+    k.gates.shift()!(); const got = await sent;
+    assert.deepEqual([got.ok, k.writes()], how === "nothing" ? [true, one] : [false, []], `${how}, read ${n}`);
+    if (how !== "nothing") { assert.equal(kind(await k.autos.on(S).commit(await plan(k, k.ask), FREE)), "ok", "a new one goes"); assert.deepEqual(k.writes(), one); }
+  }
+});
+
 test("one id on two desktops stays two, and unpairing one ends what it had on its way", async () => {
   const k = await setup(), a = await plan(k, { do: "pause", seen: await k.seen(LOOK) }), b = await plan(k, { do: "pause", seen: await k.seen(LOOK, L) }, L);
   assert.equal(kind(await k.autos.on(L).commit(a, YES)), "invalid", "one's plan isn't the other's");

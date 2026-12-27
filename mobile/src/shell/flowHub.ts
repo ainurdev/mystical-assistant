@@ -80,7 +80,9 @@ export function createFlows(o: FlowsOptions): Flows {
       if (off() || age !== ageOf(nodeId)) throw fail("no_reply");
       return got;
     } };
-    const desktop = o.over(guarded, nodeId), why = (chatId: string) => (off() ? SHUT : o.blocked(nodeId, chatId)), begin = (i: SendInput) => o.begin(nodeId, i);
+    const desktop = o.over(guarded, nodeId), why = (chatId: string) => (off() ? SHUT : o.blocked(nodeId, chatId)), begin = (i: SendInput) => { const still = taps.get(i.chatId); return o.begin(nodeId, still ? { ...i, still } : i); };
+    /** By chat, while a yes is carried out: whether it still counts. */
+    const taps = new Map<string, () => boolean>();
     /** What an offered review is held to, by chat, only while its yes is carried out. */
     type Held = Destination & { onlyIf: OnlyIf };
     const bound = new Map<string, Held>();
@@ -150,8 +152,10 @@ export function createFlows(o: FlowsOptions): Flows {
         if (!place.ok) return place;
         if (place.value.is !== p.place) return no({ kind: "changed", message: "The folder it works in, or the files beside your message, changed since you looked. Nothing was sent. Look at it again." });
         const { held } = p, go = async () => {
+          const still = () => !old();
           if (held) bound.set(chatId, held);
-          try { return old() ?? heard(await c.commit(p.plan, yes)); } finally { if (held && bound.get(chatId) === held) bound.delete(chatId); }
+          taps.set(chatId, still);
+          try { return old() ?? heard(await c.commit(p.plan, yes)); } finally { if (taps.get(chatId) === still) taps.delete(chatId); if (held && bound.get(chatId) === held) bound.delete(chatId); }
         };
         if (isPrompt(p.plan.ask) || p.plan.runs?.where !== "chat") return go();
         const got = await o.starting(nodeId, chatId, go);

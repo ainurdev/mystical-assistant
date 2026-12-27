@@ -183,6 +183,25 @@ test("lost access shuts it at once and for good: silence isn't recovery, and eve
   }
 });
 
+/** A lost access, or another machine for a while, and then all as it was before. */
+const GONE = { "less access": (k: Kit) => k.world.desktop(S).setLevel("work"), "another machine": (k: Kit) => { k.world.impostors.add(S); } }, BACK = (k: Kit) => { k.world.desktop(S).setLevel("admin"); k.world.impostors.delete(S); };
+const PLACE = (path: string) => /sessions\/\w+\?tail=1$/.test(path);
+
+test("a yes from before a lost access starts nothing once all is as it was, whichever read of the chat's folder it waited on, the last one too", async () => {
+  // How many of those reads a start waits on, and that it goes once when nothing happens while the last of them is out.
+  let reads = 0; const u = await setup(), p = await plan(u, NOTES, start()); u.hold((path) => { if (PLACE(path)) reads++; return false; });
+  assert.equal(kind(await u.flows.on(S).commit(p, YES)), "ok"); assert.deepEqual(u.writes(), ["run"]); assert.ok(reads > 1, String(reads));
+  for (const [how, go] of [...Object.entries(GONE), ["nothing", null] as const]) for (let n = go ? 1 : reads; n <= reads; n++) {
+    const k = await setup(), q = await plan(k, NOTES, start()); let i = 0; k.hold((path) => PLACE(path) && ++i === n);
+    const sent = k.flows.on(S).commit(q, YES); for (let x = 0; x < 200 && !k.gates.length; x++) await turnsOf();
+    assert.equal(k.gates.length, 1, `${how}, read ${n}`); assert.deepEqual(k.writes(), []);
+    k.hold(null); if (go) { go(k); await k.read(S); BACK(k); await k.read(S); assert.ok(k.flows.enter(S)); }
+    k.gates.shift()!(); const got = await sent;
+    assert.deepEqual([got.ok, k.writes()], go ? [false, []] : [true, ["run"]], `${how}, read ${n}`);
+    if (go) { assert.equal(kind(await k.flows.on(S).commit(await plan(k, NOTES, start()), YES)), "ok", "a new one goes"); assert.deepEqual(k.writes(), ["run"]); }
+  }
+});
+
 test("one id on two desktops stays two, and unpairing one ends what it had", async () => {
   const k = await setup(), p = await plan(k, NOTES, start());
   assert.equal(kind(await k.flows.on(L).commit(p, YES)), "invalid"); assert.deepEqual(k.writes(), []);

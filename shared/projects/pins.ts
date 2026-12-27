@@ -31,6 +31,9 @@
  * gets no prompt. A refusal is a 410 for `run` and a 409 with `why` for the queue, never a
  * lost reply, so the words stay a draft. It repeats nothing and changes no chat.
  *
+ * Those reads take time, and this phone's access can go meanwhile and come back as it was. So a write that brings `still` along
+ * (LinkRequest) is asked for again after the last of them, right before it leaves: whoever tapped says whether that tap counts yet.
+ *
  * What it can't close: between the desktop's own 410 check and the start of the turn the
  * folder can still go. With that desktop's relevance check on, that is up to 25 seconds.
  * contract/projects/README.md, P5, has what would.
@@ -310,16 +313,16 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     return Array.isArray(has) && has.includes("run_target") && has.includes("queue_rows");
   };
 
-  const request: NodeLink["request"] = async (req) => {
+  const request: NodeLink["request"] = async ({ still, ...req }) => {
     await ready;
     const { nodeId } = req, sub = req.path.split("?", 1)[0]!.replace("/node/api/", ""), body = isObject(req.body) ? req.body : null, post = req.method === "POST";
-    let out = req;
+    let out: typeof req = req;
     try {
       if (post && sub === "git/worktree/remove") {
         return { status: 409, body: { error: "That desktop always removes a worktree with force, so this app doesn't ask it to.", why: "forced" } };
       }
       if (post && sub === "run" && body?.session_id) {
-        const t = await run(nodeId, String(body.session_id).trim());
+        const t = await run(nodeId, String(body.session_id).trim(), still);
         if (!t.ok) return { status: 410, body: { error: t.message, why: t.why } };
         // The first prompt of a flow. Its other steps are the desktop's own to start, through its queue.
         if (t.later && (body.flow || body.bold)) return { status: 410, body: { error: `${LATER[t.later]} No flow was started.`, why: t.later } };
@@ -328,7 +331,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
         if (at) out = { ...req, body: { ...body, cwd: at } };
       }
       if (post && (sub === "send" || sub === "send/queue")) { // both name their place themselves: this is only the phone's own agreement to a move
-        const t = await run(nodeId, String(body?.session_id ?? "").trim());
+        const t = await run(nodeId, String(body?.session_id ?? "").trim(), still);
         if (!t.ok && t !== AWAY) return { status: 410, body: { error: t.message, why: t.why } };
       }
       // New words are a message of this phone's, and that row starts by itself wherever its chat is by then. `send/queue/rewrite` holds them.
@@ -344,6 +347,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
       if (e instanceof Shut) return e.reply;
       throw e;
     }
+    if (still && !still()) throw Object.assign(new Error("this phone's access there changed before it left"), { code: "not_sent" });
     const age = ageOf(nodeId), got = await link.request(out);
     if (got.status === 200 && isObject(got.body) && age === ageOf(nodeId)) {
       if (sub === "projects" && typeof got.body.base === "string") bases.set(nodeId, got.body.base);

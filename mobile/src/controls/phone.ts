@@ -442,7 +442,7 @@ export function createPhoneControls(o: {
         const since = gone() ?? modes.blocked(nodeId, chatId);
         if (since) { end("unchanged"); return no(since); }
         let got: SendResult;
-        try { got = await o.app.desktop(nodeId).send(input); } catch (e) { end("unsure"); throw e; }
+        try { got = await o.app.desktop(nodeId).send({ ...input, still: () => !gone() && input.still?.() !== false }); } catch (e) { end("unsure"); throw e; }
         end(!got.ok && got.problem.kind === "uncertain" ? "unsure" : "unchanged");
         if (got.ok && got.value.state === "started" && !gone()) client(nodeId).turnOf(got.value.jobId, got.value.chatId);
         return got;

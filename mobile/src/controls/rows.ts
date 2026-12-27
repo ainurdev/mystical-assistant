@@ -213,12 +213,12 @@ export function createRows(o: QueueOptions & { port: RowsPort }, store: Store<Qu
       const age = life;
       reads++;
       put({ busy: "new", note: null, reading: false });
-      const got = await controls.lineAdd(chat, { text, target: at.target, requestId: port.newId(), ...(files.length ? { files } : {}) });
+      const got = await controls.lineAdd(chat, { text, target: at.target, requestId: port.newId(), ...(files.length ? { files } : {}), ...(still ? { still } : {}) });
       const p = got.ok ? null : got.problem;
       // It may have arrived all the same, so that is said also after this phone was shut out. Nothing else is.
       const out: QueueOutcome = !p ? { state: "queued" } : p.kind === "uncertain"
         ? { state: "unsure", message: `No answer came back, so it isn't known whether ${name()} queued this. Your text stays here, and nothing is sent again by itself. Look at the queue and at the chat. The same words there don't prove that they are this message.` }
-        : no(sayControl(p, name()));
+        : no(still?.() === false ? `This phone's access on ${name()} changed first. Your text is kept.` : sayControl(p, name()));
       if (age !== life) return out;
       if (p && shut(p)) { put({ busy: null, list: null, problem: sayControl(p, name()) }); return out; }
       put({ busy: null });

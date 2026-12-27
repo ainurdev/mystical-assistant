@@ -229,7 +229,7 @@ export interface SessionControls {
    */
   line(chat: QueueChat): Promise<ControlResult<QueueSnapshot>>;
   /** Waits for the place `target` names (sendTarget) and starts there or nowhere. `requestId`: new for each message, 16 to 64 of A-Za-z0-9_-. */
-  lineAdd(chat: QueueChat, req: { text: string; target: SendTarget; requestId: string; files?: Attachment[] }): Promise<ControlResult<{ itemId: string }>>;
+  lineAdd(chat: QueueChat, req: { text: string; target: SendTarget; requestId: string; files?: Attachment[]; /** LinkRequest.still */ still?: () => boolean }): Promise<ControlResult<{ itemId: string }>>;
   lineEdit(chat: QueueChat, item: QueueItem, text: string): Promise<ControlResult<null>>;
   lineRemove(chat: QueueChat, item: QueueItem): Promise<ControlResult<null>>;
   /** Only one that surely never reached an agent has `retry` in `can`. */
@@ -331,7 +331,7 @@ const asSettings = (v: SettingsWire, applied: boolean): Settings =>
 export interface ControlWire {
   nodeId: string;
   /** `status` and `body` as they came for a refusal, so a route's own words can be read. */
-  ask<T>(method: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown):
+  ask<T>(method: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown, still?: () => boolean):
     Promise<{ ok: true; value: T } | { ok: false; problem: Problem; status?: number; body?: unknown }>;
   /** Whether that desktop listed it. */
   has?(feature: Feature): boolean;
@@ -390,9 +390,9 @@ export function createControls(wire: ControlWire): SessionControls {
     return got.ok ? { ok: true, value: asQueue(got.value) } : got;
   };
   /** `send/queue` and what is under it. */
-  async function row<T extends object>(method: Method, sub: string, chat: QueueChat, check: (b: Record<string, unknown>) => boolean, body?: object): Promise<ControlResult<T>> {
+  async function row<T extends object>(method: Method, sub: string, chat: QueueChat, check: (b: Record<string, unknown>) => boolean, body?: object, still?: () => boolean): Promise<ControlResult<T>> {
     if (!wire.has?.("run_target") || !wire.has("queue_rows")) return no({ kind: "unavailable", why: "desktop", message: "that desktop can't hold a waiting prompt to one place" });
-    const got = await wire.ask<T>(method, `send/queue${sub}`, (b) => isLine(chat.id)(b) && check(b), body && { session_id: chat.id, ...body });
+    const got = await wire.ask<T>(method, `send/queue${sub}`, (b) => isLine(chat.id)(b) && check(b), body && { session_id: chat.id, ...body }, still);
     if (got.ok) return got;
     const b = (typeof got.body === "object" && got.body !== null ? got.body : {}) as ErrorBody & { why?: unknown }, { status = 0, problem } = got;
     if (problem.kind === "refused" || problem.kind === "access" || status === 0) return no(problem);
@@ -488,14 +488,14 @@ export function createControls(wire: ControlWire): SessionControls {
       const got = refuseChat(chat) ?? await row<QueueSnapshot>("GET", `?session_id=${chat.id}`, chat, any);
       return got.ok ? { ok: true, value: { ...asQueue(got.value), turn: got.value.turn } } : got;
     },
-    async lineAdd(chat, { text, target, requestId, files = [] }) {
+    async lineAdd(chat, { text, target, requestId, files = [], still }) {
       const off = refuseChat(chat);
       if (off) return off;
       if (!text.trim()) return bad("a queued prompt needs words, files alone won't do");
       if (!/^[A-Za-z0-9_-]{16,64}$/.test(requestId)) return bad("a queued prompt needs an id of its own");
       const images = files.map(toDataUrl), body = { target, prompt: text.trim(), request_id: requestId }, why = refuseFiles(images, { session_id: chat.id, ...body });
       if (why) return bad(why);
-      const got = await row<{ item_id: string }>("POST", "", chat, (b) => typeof b.item_id === "string" && !!b.item_id, { ...body, ...(images.length ? { images } : {}) });
+      const got = await row<{ item_id: string }>("POST", "", chat, (b) => typeof b.item_id === "string" && !!b.item_id, { ...body, ...(images.length ? { images } : {}) }, still);
       return got.ok ? { ok: true, value: { itemId: got.value.item_id } } : got;
     },
     async lineEdit(chat, item, text) { return text.trim() ? change("rewrite", "rewrite", chat, item, { text: text.trim(), was: item.text }) : bad("empty prompt"); },

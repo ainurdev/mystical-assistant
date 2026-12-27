@@ -42,7 +42,7 @@ async function desk(t: TestContext, root = NEW) {
     p.stdin.write(`${JSON.stringify({ n: k, do: what, ...x })}\n`);
   });
   const asks: string[] = [], sent: { path: string; body: any }[] = [];
-  const net: { lose: string; /** Right before a write under `at` gets there, once. */ before?: { at: string; go: () => Promise<unknown> } | undefined; /** Once it was taken, before the phone hears. */ after?: { at: string; go: () => Promise<unknown> } | undefined; edit?: (path: string, got: { status: number; body: any }) => void } = { lose: "" };
+  const net: { lose: string; /** Right before a write under `at` gets there, once. */ before?: { at: string; go: () => Promise<unknown> } | undefined; /** Once it was taken, before the phone hears. */ after?: { at: string; go: () => Promise<unknown> } | undefined; edit?: (path: string, got: { status: number; body: any }) => void; /** Holds an answer that is there already. */ late?: ((path: string) => Promise<void> | undefined) | undefined } = { lose: "" };
   const wire = { async request(r: { method: string; path: string; body?: unknown }) {
     asks.push(r.path);
     if (r.method === "POST" && !/session\/(settings|choices)$/.test(r.path)) sent.push({ path: r.path.replace("/node/api/", ""), body: r.body });
@@ -50,7 +50,7 @@ async function desk(t: TestContext, root = NEW) {
     const got = await tell("request", { method: r.method, path: r.path, body: r.body });
     if (net.after && r.method === "POST" && r.path.endsWith(net.after.at)) { const { go } = net.after; net.after = undefined; await go(); }
     if (net.lose && r.method === "POST" && r.path.endsWith(net.lose)) { net.lose = ""; throw Object.assign(new Error("no_reply"), { code: "no_reply" }); }
-    net.edit?.(r.path, got);
+    net.edit?.(r.path, got); await net.late?.(r.path);
     return got;
   } } as unknown as NodeLink;
   const kept = new Map<string, string>(), storage: KeyValue = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
@@ -322,6 +322,25 @@ test("Q17 Run again, refused and in doubt: a plain no, or not known, and either 
   // The same, and the list does come: then it says so, and still proves nothing.
   ({ d, chat, q, item } = await failed()); d.net.lose = at; await q.again(item, { withoutFiles: false });
   assert.match(note(q), /isn't known whether Hub did it\. The list was read again, but it can't prove that/); assert.deepEqual([(await d.quiet(chat)).length, d.ways()], [1, once]);
+});
+
+test("Q20 tapped, and then this phone's access goes and comes back while the last look at the chat's folder is out: no message, turn or row. A new tap goes once. Nor does an old Move", rows, async (t) => {
+  for (const what of ["queue", "send"] as const) for (const gone of [true, false]) {
+    const d = await desk(t), name = `${what}, ${gone ? "gone and back" : "nothing happened"}`; const { chat, s, q } = what === "queue" ? await d.busy() : await (async () => { const chat: string = await d.tell("chat"); return { chat, ...(await d.open(chat)) }; })();
+    const press = async () => { await until("the place", () => what === "queue" || s.getSnapshot().place?.state === "known"); const n = s.getSnapshot(); return what === "queue" ? d.tap(s) : s.send({ shown: n.mode.key, place: n.place?.state === "known" ? n.place.key : null }); };
+    s.setDraft("Go on"); await until("the place", () => what === "queue" || s.getSnapshot().place?.state === "known"); const held: (() => void)[] = []; d.net.late = (path) => (/tail=1$/.test(path) ? new Promise<void>((ok) => { held.push(ok); }) : undefined);
+    const sent = press(); await until("the last look", () => held.length); await nap(100); assert.deepEqual(d.ways(), [], name);
+    if (gone) { await d.change("phone lowered"); d.sessions.heardAccess(HUB, null, true); await d.change("phone at admin"); d.sessions.heardAccess(HUB, null, false, true); }
+    d.net.late = undefined; for (const go of held) go(); const went = await sent, there = async () => [(await d.lines(chat)).length, what === "send" ? (await d.ran()).length : 0], one = what === "queue" ? [1, 0] : [0, 1];
+    if (!gone) { assert.deepEqual([went, d.ways().length, await there()], [true, 1, one], name); continue; }
+    assert.deepEqual([went, d.ways(), await there(), text(s)], [false, [], [0, 0], "Go on"], name); assert.match(notice(s), /access on Hub changed first/);
+    await until("the chat", () => s.getSnapshot().link === "online" && s.getSnapshot().access === "drive" && !s.getSnapshot().busy); await d.draw(q);
+    assert.deepEqual([await press(), d.ways().length, await there()], [true, 1, one], `${name}, a new tap: ${notice(s)}`);
+  }
+  const d = await desk(t), { chat, s, q } = await d.busy(), there: string = await d.tell("chat", { title: "There" }); s.setDraft("Go on"); assert.ok(await d.tap(s)); await q.read();
+  const got = await d.controls.app.desktop(HUB).chats("/shop"); assert.ok(got.ok); const to = got.value.sessions.find((c) => c.id === there)!, item = only(q), at = (await q.placeFor(to))!; assert.ok(at.ok); const n = d.ways().length;
+  await d.change("phone lowered"); await d.controls.app.desktop(HUB).connect(); await d.change("phone at admin"); await d.controls.app.desktop(HUB).connect();
+  await q.toChat(item, to, at.key); assert.deepEqual([d.ways().length, await statuses(d, chat), await d.lines(there)], [n, [["queued", "Go on"]], []], note(q));
 });
 
 test("Q12 an idle chat: Send goes by `send` as before, once, and touches no queue", rows, async (t) => {

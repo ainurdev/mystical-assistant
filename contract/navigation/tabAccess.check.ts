@@ -13,6 +13,7 @@ import type { DesktopSpec, MockChat } from "../mock/desktop.ts";
 import { DEMO_PAIRING, IDS } from "../mock/index.ts";
 import { SCRIPTS } from "../mock/scripts.ts";
 import { addDocs } from "../projectDocs/mock.ts";
+import { addQueueRows } from "../projects/sendMock.ts";
 import { addViews } from "../views/mock.ts";
 import { SAMPLES } from "../views/samples.gen.ts";
 import { createAppHarness, twinWorld } from "./app.ts";
@@ -21,7 +22,7 @@ const S = IDS.studio, L = IDS.laptop, READING = IDS.shortChat;
 const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 type Change = "work" | "run" | "removed" | "another machine" | "network";
 
-async function setup(t: TestContext, o: { butler?: boolean; background?: boolean; mine?: boolean } = {}) {
+async function setup(t: TestContext, o: { butler?: boolean; background?: boolean; mine?: boolean; queue?: boolean } = {}) {
   const world = twinWorld(), chats = (id: string) => world.desktop(id)["chats"] as Map<string, MockChat>, kept = SAMPLES.costs as unknown as Record<string, unknown>;
   for (const id of [S, L]) world.desktop(id).experimental = true;
   addGallery(world); addReports(world); addBoards(world); addDocs(world);
@@ -32,6 +33,7 @@ async function setup(t: TestContext, o: { butler?: boolean; background?: boolean
   if (o.mine) chats(S).get(READING)!.chat.origin = `node:${world.desktop(S).device!.id}`;
   const held: { of: RegExp | null; go: (() => void)[] } = { of: null, go: [] }, real = world.link.request.bind(world.link);
   Object.assign(world.link, { request: async (r: LinkRequest) => { const got = await real(r); if (r.nodeId === S && held.of?.test(`${r.method} ${r.path}`)) await new Promise<void>((ok) => { held.go.push(ok); }); return got; } });
+  if (o.queue) addQueueRows(world);
   const x = createAppHarness(world); t.after(() => x.end());
   await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(/^Tidy the reading list/), "the lists");
   const chat = async (name: RegExp) => { await x.tap(name); await x.until(() => x.has("About this chat"), "the chat"); await wait(30); await x.settle(); };
@@ -119,7 +121,7 @@ test("a background command's page goes when its chat may no longer be steered, a
 const DRAFT = "invented words, kept here";
 /** Only this carries a person's words, or changes how a chat runs. */
 const leaves = (x: Awaited<ReturnType<typeof setup>>) => x.writes().length + x.picks().length;
-async function written(t: TestContext, o: { mine?: boolean } = {}) {
+async function written(t: TestContext, o: { mine?: boolean; queue?: boolean } = {}) {
   const x = await setup(t, o); await x.chat(/^Tidy the reading list, .*Studio/); await x.type("composer", DRAFT); await x.until(() => !!x.grab(/^Send to Studio/), "Send");
   return { ...x, send: x.grab(/^Send to Studio/)!, draft: () => x.field("composer")?.props["text"] ?? x.field("composer")?.props["value"] };
 }
@@ -154,6 +156,29 @@ for (const to of ["work", "another machine"] as const) test(`the message box: a 
   await x.refresh(); await wait(50); await x.settle(); await x.release(); await wait(100); await x.settle(); assert.equal(leaves(x), before);
 });
 
+/** The link reads the chat's folder once more right before a message leaves, after all that the chat itself asked (shared/projects/pins.ts). */
+const LAST = /sessions\/\w+\?tail=1$/;
+for (const how of ["Work", "another machine", "a new pairing", "nothing"] as const) for (const what of ["Send", "Queue"] as const) test(`${what}: tapped before ${how}, with that last read still out: ${how === "nothing" ? "it leaves once" : "nothing leaves, starts or waits there, the words stay, and a new tap goes once"}`, async (t) => {
+  const x = await written(t, { queue: true }), d = x.world.desktop(S), press = what === "Send" ? /^Send to Studio/ : /^Queue$/;
+  if (what === "Queue") { await x.type("composer", "long"); await x.tap(/^Send to Studio/); await x.until(() => x.has(/^Add to the work/), "the live turn"); await x.type("composer", DRAFT); }
+  const can = async () => { for (let i = 0; i < 60 && !(x.has(press) && x.grab(press)); i++) { await wait(50); await x.settle(); } assert.ok(x.grab(press), "it can be pressed"); };
+  await can(); await wait(100); await x.settle();
+  const turns = d.turnsOf(READING).length, rows = d.queue.snapshot(READING).items.length, was = x.world.traffic.length;
+  const sent = () => x.world.traffic.slice(was).filter((r) => r.method === "POST" && /api\/(send|send\/queue|run|queue\/enqueue)$/.test(r.path)).length, there = () => [d.turnsOf(READING).length - turns, d.queue.snapshot(READING).items.length - rows];
+  x.held.of = LAST; x.grab(press)!(); await x.until(() => x.held.go.length > 0, "the last read"); await wait(150); await x.settle(); assert.equal(sent(), 0, "it waits for that read");
+  if (how !== "nothing") {
+    await x.change(how === "Work" ? "work" : how === "another machine" ? how : "removed"); x.held.of = null;
+    if (how === "Work") d.setLevel("admin"); else if (how === "another machine") x.world.impostors.delete(S); else x.world.pairNow(S, DEMO_PAIRING.studio.grant);
+    await x.refresh(); await wait(50); await x.settle();
+  }
+  await x.release(); await wait(250); await x.settle(); const one = what === "Send" ? [1, 0] : [0, 1];
+  if (how === "nothing") { await wait(200); assert.deepEqual([sent(), there()], [1, one]); return; }
+  assert.deepEqual([sent(), there()], [0, [0, 0]], "the old tap");
+  if (how === "Work") for (let i = 0; i < 2; i++) { await x.appState("background"); await x.appState("active"); await wait(100); await x.settle(); }
+  if (x.draft() !== DRAFT) { assert.notEqual(how, "Work", "its words stay"); await x.until(() => !!x.field("composer"), "the box"); if (x.draft() !== DRAFT) await x.type("composer", DRAFT); }
+  await can(); await x.tap(press); await wait(400); await x.settle(); assert.deepEqual([sent(), there()], [1, one], "a new tap");
+});
+
 test("the message box: at Work a refresh of the lists doesn't cut off a Send in this phone's own chat", async (t) => {
   const x = await written(t, { mine: true }), before = leaves(x); await x.change("work"); await x.until(() => !!x.grab(/^Send to Studio/), "Send");
   x.held.of = /session\/settings/; await x.tap(/^Send to Studio/); await x.until(() => x.held.go.length > 0, "the last look"); await x.refresh(); await wait(50); await x.settle(); await x.release();
@@ -177,13 +202,14 @@ for (const to of ["work", "another machine"] as const) test(`the message box: a 
 SCRIPTS["ledger"] = { about: "One command of Mystical's own card", steps: () => [{ after: 200, ask: { request_id: "gw-00000000c0de", kind: "permission", tool_name: "Bash", summary: "npm test", input: { command: "npm test" }, cmd: { complete: true, digest: "mock-ledger" }, scopes: ["turn", "chat"] }, allow: [], deny: [] }, { after: 60_000, end: "done" }] };
 const CROSSED = { // `held`: the read that the write waits for
   "add to the turn, at its last look": { prompt: "long", press: /^Add to the work on Studio/, held: /session\/settings/, writes: /\/steer$/ },
-  "queued message, at its last look": { prompt: "long", press: /^Queue$/, held: /session\/settings/, writes: /queue\/enqueue$/ },
-  "queued message, at the queue's own read": { prompt: "long", press: /^Queue$/, held: /api\/queue\?/, writes: /queue\/enqueue$/ },
+  "queued message, at its last look": { prompt: "long", press: /^Queue$/, held: /session\/settings/, writes: /send\/queue$/, queue: true },
+  "queued message, at the read of its agent": { prompt: "long", press: /^Queue$/, held: /GET \/node\/api\/sessions(\?|$)/, writes: /send\/queue$/, queue: true },
+  "queued message, at the last read of its folder": { prompt: "long", press: /^Queue$/, held: /sessions\/\w+\?tail=1$/, writes: /send\/queue$/, queue: true }, // the link's own, right before the write (shared/projects/pins.ts)
   "card answer, at its last look": { prompt: "approve", press: /^Allow once$/, held: /run\/\w+\?cursor=\d{1,3}(&|$)/, writes: /\/respond$/ },
   "card answer, at the second read": { prompt: "ledger", press: /^Allow once$/, held: /run\/\w+\?cursor=1000000000/, writes: /\/respond$/ },
 };
 for (const [what, c] of Object.entries(CROSSED)) for (const how of ["Work", "another machine", "a new pairing"] as const) test(`${what}: tapped before ${how}, it never leaves once full access is back, and a new tap still does`, async (t) => {
-  const x = await written(t), sent = () => x.world.traffic.filter((r) => r.method === "POST" && c.writes.test(r.path)).length;
+  const x = await written(t, { queue: "queue" in c }), sent = () => x.world.traffic.filter((r) => r.method === "POST" && c.writes.test(r.path)).length;
   await x.type("composer", c.prompt); await x.tap(/^Send to Studio/);
   const ready = async () => {
     if (c.prompt === "long") { if (!x.has(c.press)) await x.until(() => x.has(/^Add to the work/), "the live turn"); if (x.draft() !== DRAFT) await x.type("composer", DRAFT); }
@@ -200,6 +226,11 @@ for (const [what, c] of Object.entries(CROSSED)) for (const how of ["Work", "ano
   assert.equal(sent(), 0, "the old tap");
   if (how === "Work") for (let i = 0; i < 2; i++) { await x.appState("background"); await x.appState("active"); await wait(100); await x.settle(); } // or it learns of the raise at its own next look
   await ready(); await x.tap(c.press); await wait(300); await x.settle(); assert.equal(sent(), 1, "the new tap");
+});
+
+test("a desktop whose queue can't hold a place offers no Queue and says so, and nothing is queued there", async (t) => {
+  const x = await written(t); await x.type("composer", "long"); await x.tap(/^Send to Studio/); await x.until(() => x.has(/^Add to the work|^Stop the work/), "the live turn"); await x.type("composer", DRAFT); await x.until(() => x.says(/^No Queue here\./), "why not");
+  assert.equal(x.has(/^Queue$/), false); assert.equal(x.asked(/queue\/enqueue|send\/queue/), 0); assert.equal(x.draft(), DRAFT);
 });
 
 for (const to of ["work", "another machine"] as const) test(`a Butler's change already sent when access is ${to}: said to be unknown, for the right reason, and not sent again`, async (t) => {

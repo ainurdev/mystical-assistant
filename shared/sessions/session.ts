@@ -963,7 +963,7 @@ export function createSession(o: SessionDeps): HeldSession {
       changed();
       return false;
     }
-    const got = await client.send({ chatId, project: chat?.project ?? "", prompt: text, key: draft.key, ...(how.force ? { force: true } : {}), ...(bound ? { target: target! } : {}) });
+    const got = await client.send({ chatId, project: chat?.project ?? "", prompt: text, key: draft.key, ...(how.force ? { force: true } : {}), ...(bound ? { target: target! } : {}), still: mayLeave });
     if (got.refetchChat) forgetChoice(); // nothing shown before counts now
     if (got.ok && got.value.state === "started" && got.value.unconfirmed) {
       putDraft({ ...draft, unsure: { ...draft.unsure!, job: got.value.jobId } });
@@ -991,6 +991,7 @@ export function createSession(o: SessionDeps): HeldSession {
     const p = got.problem;
     if (p.kind !== "uncertain") {
       unmark(was);
+      if (tapped !== told) return cutShort();
       say("warn", got.why && got.why !== "busy" ? `${sayRefused(got.why, "Not sent.")} ${sayUnsent(got.why, name())} Your text is kept.`
         : p.kind === "conflict" ? `Not sent: ${name()} is still busy in this chat. Your text is kept.` : `Not sent. ${sayProblem(p, name())}`);
       after(p);

@@ -54,6 +54,8 @@ export function createAutos({ link, contact, onLost, starting, locked = () => nu
   /** What was known of a desktop when one of these requests heard a refusal. It counts until something newer is known. */
   const lost = new Map<string, Contact>();
   const subs = new Set<() => void>();
+  /** Goes up with each lost access and each other machine at its address: a yes from before counts no more, also once all is as it was. */
+  const ages = new Map<string, number>(), ageOf = (id: string) => ages.get(id) ?? 0;
   let version = 0;
   const shut = (name: string, id: string, received: Received | null = null) => (lost.get(id) === contact(id) || locked(id) ? turned(name) : autosShut(name, contact(id), received));
   const fail = (code: string) => Object.assign(new Error("this phone may not see that desktop's automations now"), { code });
@@ -65,13 +67,16 @@ export function createAutos({ link, contact, onLost, starting, locked = () => nu
     const heard = (out: boolean) => {
       if (mine.gone) return;
       lost.set(nodeId, contact(nodeId));
+      ages.set(nodeId, ageOf(nodeId) + 1);
       if (out) desk.withdraw(nodeId);
       version++;
       for (const f of [...subs]) f();
       onLost?.(nodeId);
     };
+    /** One for each yes that is being carried out: the reads before its write take time, and this phone can be shut out and let in again meanwhile. */
+    const taps = new Set<() => boolean>();
     const guarded: NodeLink = { async request(r) {
-      if (off()) throw fail("not_sent");
+      if (off() || (r.method === "POST" && [...taps].some((still) => !still()))) throw fail("not_sent");
       let got;
       try { got = await link.request(r); } catch (e) {
         const code = linkCode(e);
@@ -84,9 +89,13 @@ export function createAutos({ link, contact, onLost, starting, locked = () => nu
     } };
     const c = createAutomationsClient(guarded, nodeId, gates);
     mine.client = { ...c, async commit(p, yes) {
-      if (p.nodeId !== nodeId || p.ask.do !== "wake") return c.commit(p, yes);
-      const got = await starting(nodeId, p.ask.wait.chatId, () => c.commit(p, yes));
-      return "did" in got ? got.did : { ok: false, problem: { kind: "held", message: got.held } };
+      const age = ageOf(nodeId), still = () => !off() && age === ageOf(nodeId);
+      taps.add(still);
+      try {
+        if (p.nodeId !== nodeId || p.ask.do !== "wake") return await c.commit(p, yes);
+        const got = await starting(nodeId, p.ask.wait.chatId, () => c.commit(p, yes));
+        return "did" in got ? got.did : { ok: false, problem: { kind: "held", message: got.held } };
+      } finally { taps.delete(still); }
     } };
     return mine;
   }
@@ -98,6 +107,7 @@ export function createAutos({ link, contact, onLost, starting, locked = () => nu
     on(id) { let c = clients.get(id); if (!c) clients.set(id, c = clientOf(id)); return c.client; },
     saw(id) {
       const { desktop, problem } = contact(id), less = !!desktop && desktop.rights.level !== "admin", out = problem?.kind === "access" || problem?.kind === "not_paired" || (problem?.kind === "refused" && problem.why === "unpaired");
+      if (less || (problem && endsAccess(problem))) ages.set(id, ageOf(id) + 1);
       if (less || out) desk.withdraw(id);
     },
     forget(id) { const c = clients.get(id); if (c) c.gone = true; clients.delete(id); lost.delete(id); desk.forget(id); },

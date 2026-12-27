@@ -99,6 +99,8 @@ export interface SendInput {
   flow?: FlowStart;
   /** The person said yes to commands running without a card, for the mode, the profile or the flow's run here. */
   confirmed?: boolean;
+  /** Whether the tap still counts: LinkRequest.still. */
+  still?(): boolean;
   /** After "held": the person said it belongs here. */
   force?: boolean;
   /**
@@ -219,11 +221,11 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
   let features: ReadonlySet<Feature> = new Set(); // what the last connect() said; a client never connected uses none
 
   /** `check`: the fields the caller will read. A 200 without them isn't an answer. */
-  async function call<T>(method: Method, path: string, check: (b: Record<string, unknown>) => boolean, body?: unknown): Promise<Answer<T>> {
+  async function call<T>(method: Method, path: string, check: (b: Record<string, unknown>) => boolean, body?: unknown, still?: () => boolean): Promise<Answer<T>> {
     const write = method === "POST";
     let got;
     try {
-      got = await link.request({ nodeId, method, path, ...(body === undefined ? {} : { body }) });
+      got = await link.request({ nodeId, method, path, ...(body === undefined ? {} : { body }), ...(still ? { still } : {}) });
     } catch (e) {
       return { ok: false, problem: problemOf(e, write) };
     }
@@ -233,7 +235,7 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
     }
     return { ok: true, value: got.body as T };
   }
-  const api = async <T>(m: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown) => result(await call<T>(m, `/node/api/${sub}`, check, body));
+  const api = async <T>(m: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown, still?: () => boolean) => result(await call<T>(m, `/node/api/${sub}`, check, body, still));
   const bytes = link.bytes?.bind(link);
   const LATE = "this phone's access there changed first";
   /**
@@ -252,7 +254,7 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
   }
   const controls = createControls({
     nodeId,
-    ask: (m, sub, check, body) => call(m, `/node/api/${sub}`, check, body), has: (f) => features.has(f),
+    ask: (m, sub, check, body, still) => call(m, `/node/api/${sub}`, check, body, still), has: (f) => features.has(f),
     ...(bytes ? { async bytes(sub, maxBytes) {
       try {
         const got = await bytes({ nodeId, path: `/node/api/${sub}`, maxBytes });
@@ -337,7 +339,7 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
         if (mode && ASKS_NOTHING.has(mode) && input.confirmed !== true) return bad("commands run without asking in this mode: the person has to say yes to that");
         const held = { session_id: input.chatId, target, prompt: input.prompt, pick_once: true, ...(onlyIf ? { permission_mode: mode, only_if: onlyIf } : {}), ...(input.force ? { force: true } : {}) }, big = refuseFiles(images, held);
         if (big) return bad(big);
-        const got = await call<HeldAnswer>("POST", "/node/api/send", isHeldAnswer(input.chatId), { ...held, ...(images.length ? { images } : {}) });
+        const got = await call<HeldAnswer>("POST", "/node/api/send", isHeldAnswer(input.chatId), { ...held, ...(images.length ? { images } : {}) }, input.still);
         if (!got.ok) {
           const no = heldRefusal(got, features.has("run_target"));
           // An older one by now: it takes no such field, or not this one.
@@ -362,7 +364,7 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
         if (stop) return { ok: false, problem: { kind: "conflict", message: stop } };
       }
       const got = await api<RunAnswer>("POST", "run", (b) => b.suggest_new === true || (typeof b.job_id === "string" && typeof b.session_id === "string"),
-        { ...body, ...(images.length ? { images } : {}) });
+        { ...body, ...(images.length ? { images } : {}) }, input.still);
       // These never got as far as the profile: nothing was sent, or the desktop turned this phone away first.
       const untouched = !got.ok && ["unreachable", "wrong_machine", "address", "not_paired", "refused", "access"].includes(got.problem.kind);
       const refetch = input.profile && !untouched ? { refetchChat: true as const } : {};

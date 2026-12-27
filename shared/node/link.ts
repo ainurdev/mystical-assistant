@@ -28,6 +28,11 @@ export interface LinkRequest {
   path: string;
   /** A JSON value. Native serialises it once and signs those bytes. */
   body?: unknown;
+  /**
+   * For a write: whether the tap it comes from still counts, with the access and the pairing it was made with. Asked on this phone alone, by the
+   * last link that reads anything before it lets a write go (shared/projects/pins.ts), after those reads. A no is "not_sent". It never gets to native.
+   */
+  still?(): boolean;
 }
 
 export interface LinkResponse {
