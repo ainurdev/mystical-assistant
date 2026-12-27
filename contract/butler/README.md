@@ -148,6 +148,8 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 28. **Turned down.** With "Cancel the task" open, lower the phone to work and confirm: not done, the board stays and its buttons go. To run: the
     whole Butler goes. Step down instead and confirm "Pin it": not pinned, read only.
 29. **Layout.** 320 dp and the largest text: the send question whole above its buttons, TalkBack through both taps, Back out of it.
+30. **A role change that breaks off.** Send the chat to another machine as the change leaves, and let that machine refuse: the page says that Studio
+    answered with an error, that it isn't known, and that part may have been made. Never "Nothing was changed". One write.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -184,6 +186,8 @@ can't be run, ended or started; ending a task that has no chat yet, and dismissi
 it is there, what the chat is and the board, and the buttons follow. When it can't, or may not read the chat any more, all of the Butler goes
 from the screen. A pin is said only when the board shows it, since a desktop from before #180 also says yes for a chat that just stopped
 being a Butler. A role change that is turned down is looked up too: for a chat sent to another machine meanwhile, half of it can be done.
+What proves a role is a board under this chat's own id, or an empty board together with the chat's own row, read after it, that says it is an ordinary chat of this desktop.
+Anything else is said to be unknown, and an error that did come is not called a lost answer.
 
 **Before anything is fetched or shown**, and again before each write: the desktop is asked who it is
 and what this phone's level is, then for the chat's own row. At `run` there is no row to

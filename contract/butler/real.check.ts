@@ -863,11 +863,11 @@ test("Board, access: a role change that broke off halfway isn't called undone", 
   const seen = await s.reviewRole(id, "butler");
   assert.ok(seen.ok, JSON.stringify(seen));
   // Its turns go to another machine as the change leaves. The desktop changes its own row, and that machine then says no.
-  between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id }); await at("attic", { refusing: true }); });
+  between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id }); await at("attic", { refusing: 400 }); });
   const got = await s.change(seen.value, { confirmed: true });
-  await at("attic", { refusing: false });
+  await at("attic", { refusing: null });
   assert.equal(await at("is_butler", { butler_id: id }), true, "its row here did change");
-  assert.deepEqual(got, { ok: true, value: { state: "unsure", now: null } });
+  assert.deepEqual(got, { ok: true, value: { state: "unsure", now: null, answer: "error" } });
   assert.deepEqual(p.writes(), ["butler/elevate"]);
 
   // The change was made and the answer to it is an error.
@@ -877,6 +877,75 @@ test("Board, access: a role change that broke off halfway isn't called undone", 
   for (let i = 0; i < 100 && !look.ok; i++) { await new Promise((ok) => setTimeout(ok, 100)); look = await t.reviewRole(two, "chat"); }
   assert.ok(look.ok, JSON.stringify(look));
   q.after(async (r) => (r.path.endsWith("butler/step-down") ? { status: 400, body: { error: "broke off" } } : undefined));
-  assert.deepEqual(await t.change(look.value, { confirmed: true }), { ok: true, value: { state: "done", heard: false, now: "chat", open: 0 } });
+  assert.deepEqual(await t.change(look.value, { confirmed: true }), { ok: true, value: { state: "done", heard: false, now: "chat", open: 0, answer: "error" } });
   assert.deepEqual(q.writes(), ["butler/step-down"]);
+});
+
+/** A look at that chat's role, once the desktop's list, which it keeps for two seconds, has come round. */
+async function looked(s: ReturnType<ReturnType<typeof phone>["setup"]>, id: string, to: "butler" | "chat") {
+  let look = await s.reviewRole(id, to);
+  for (let i = 0; i < 100 && !look.ok; i++) { await new Promise((ok) => setTimeout(ok, 100)); look = await s.reviewRole(id, to); }
+  assert.ok(look.ok, JSON.stringify(look));
+  return look.value;
+}
+const YES = { confirmed: true } as const;
+
+test("Role: moved to an ordinary chat elsewhere before it lands, nothing is called unchanged or done, either way", async () => {
+  for (const to of ["butler", "chat"] as const) for (const how of ["refused", "offline", "lost", "taken"] as const) {
+    const id = await harbor({ plain: to === "butler" }, []), p = phone(), s = p.setup(), look = await looked(s, id, to), what = `${to} ${how}`;
+    between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id, plain: true }); await at("attic", { refusing: how === "offline" ? 0 : how === "taken" ? null : 400 }); });
+    if (how === "lost") p.losing((r) => r.method === "POST");
+    const got = await s.change(look, YES);
+    await at("attic", { refusing: null });
+    assert.equal(await at("is_butler", { butler_id: id }), to === "butler", `${what}: its row here did change`);
+    if (how !== "taken") assert.equal(await p.role(id), "none", `${what}: and the board, that machine's, is empty and names no chat`);
+    assert.ok(got.ok, what);
+    assert.deepEqual([got.value.state, got.value.now, got.value.answer], ["unsure", null, how === "lost" ? undefined : how === "taken" ? "unclear" : "error"], what);
+    assert.equal(p.writes().length, 1, what);
+  }
+});
+
+test("Role: a Butler elsewhere, another chat's board or row, and a row that can't be read prove nothing", async () => {
+  const id = await harbor({}, []), p = phone(), s = p.setup(), look = await looked(s, id, "chat");
+  between(p, "automations", async () => { await at("send_away", { butler_id: id }); await at("begin", { butler_id: id }); await at("attic", { refusing: 409 }); });
+  const got = await s.change(look, YES);
+  await at("attic", { refusing: null });
+  assert.deepEqual(got, { ok: true, value: { state: "unsure", now: null, answer: "error" } });
+
+  type B = { session: object };
+  for (const [what, path, body] of [
+    ["another chat's row", "sessions/", (b: unknown) => ({ ...(b as B), session: { ...(b as B).session, id: "other" } })], ["a row that is elsewhere now", "sessions/", (b: unknown) => ({ ...(b as B), session: { ...(b as B).session, node: `{"id": "${OTHER}"}` } })],
+    ["a row that doesn't say", "sessions/", (b: unknown) => ({ ...(b as B), session: { ...(b as B).session, butler: undefined } })], ["a row that says it is one", "sessions/", (b: unknown) => ({ ...(b as B), session: { ...(b as B).session, butler: '{"since": 1}' } })],
+    ["another chat's board", "butler?", () => ({ butler: { id: "other", since: null }, tasks: [] })],
+  ] as const) {
+    const x = await harbor({ plain: true }, []), q = phone(), t = q.setup(), seen = await looked(t, x, "butler");
+    let sent = false;
+    // Turned down before anything changed, which a proven row would let the phone say.
+    q.after(async (r, b) => {
+      if (r.method === "POST") { sent = true; await at("step_down", { butler_id: x }); return { status: 400, body: { error: "no" } }; }
+      return sent && r.path.startsWith(`/node/api/${path}`) ? { body: body(b) } : undefined;
+    });
+    assert.deepEqual(await t.change(seen, YES), { ok: true, value: { state: "unsure", now: null, answer: "error" } }, what);
+    assert.deepEqual(q.writes(), ["butler/elevate"], what);
+  }
+});
+
+test("Role: a real change, a real refusal, an error after the change and a lost reply each say what they are", async () => {
+  for (const to of ["butler", "chat"] as const) for (const how of ["done", "refused", "error", "lost", "late"] as const) {
+    const id = await harbor({ plain: to === "butler" }, []), p = phone(), s = p.setup(), look = await looked(s, id, to), what = `${to} ${how}`, was = to === "butler" ? "chat" : "butler";
+    if (how === "lost") p.losing((r) => r.method === "POST");
+    if (how === "error" || how === "refused") p.after(async (r) => {
+      if (r.method !== "POST") return;
+      if (how === "refused") await at("role", { butler_id: id, to: was });
+      return { status: how === "error" ? 500 : 400, body: { error: "no" } };
+    });
+    if (how === "late") between(p, "automations", () => at("level", { to: "work" }));
+    const got = await s.change(look, YES);
+    await at("level", { to: "admin" });
+    if (how === "refused") assert.deepEqual([!got.ok && got.problem.kind, !got.ok && got.problem.kind === "invalid" && got.problem.message], ["invalid", "That desktop doesn't take this change for this chat. Nothing was changed."], what);
+    else if (how === "late") assert.ok(!got.ok && ["access", "not_found"].includes(got.problem.kind), JSON.stringify(got));
+    else assert.deepEqual(got, { ok: true, value: { state: "done", heard: how === "done", now: to, open: 0, ...(how === "error" ? { answer: "error" } : {}) } }, what);
+    assert.equal(p.writes().length, 1, what);
+    assert.equal(await at("is_butler", { butler_id: id }), (how === "refused" || how === "late") === (to === "chat"), what);
+  }
 });

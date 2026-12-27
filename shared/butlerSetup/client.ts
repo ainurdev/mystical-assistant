@@ -22,6 +22,7 @@
  * few milliseconds, isn't seen, since neither route takes a version.
  */
 import { problemOf, type Chat, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Problem, type Profile, type RefusalWhy } from "../node/index.ts";
+import { storedButler } from "../butler/pins.ts";
 import { asRoleBoard, isId, isObject, type RoleBoard, type RoleRow } from "./wire.ts";
 import { newNotes, roleNotes } from "./words.ts";
 
@@ -80,9 +81,11 @@ export type NewOutcome =
   /** Nobody knows whether one was made, or still will be. It was not sent again. */
   | { state: "unsure" };
 export type RoleOutcome =
-  /** `now`: as read after it. Null: it couldn't be. `open`: tasks that are open on its board now. */
-  | { state: "done"; heard: boolean; now: Role | null; open: number }
-  | { state: "unsure"; now: Role | null };
+  /** `now`: as read after it. Null: it couldn't be, or not of this chat for certain. `open`: tasks that are open on its board now. */
+  | { state: "done"; heard: boolean; now: Role | null; open: number; answer?: OddAnswer }
+  | { state: "unsure"; now: Role | null; answer?: OddAnswer };
+/** An answer that did come and doesn't settle it: an error, or one that isn't clearly about this chat. Absent where it was heard, or none came. */
+export type OddAnswer = "error" | "unclear";
 
 /** What only this phone knows of a chat. */
 export interface LocalChat {
@@ -126,6 +129,15 @@ const TALKED_IN = /^(?:dashboard|telegram|bot|miniapp|browser|vscode|terminal|wo
 /** Statuses of a chat with nothing going on or coming. Any other word, a new one too, counts as busy. */
 const QUIET = new Set(["idle", "asking"]);
 
+/** Past every event: a chat's row without its transcript. */
+const NO_EVENTS = 1_000_000_000;
+/** Whether a chat's own row says that its turns run on that desktop. `node` is JSON text there, with id "" for a chat that came back. */
+function hereOnly({ node, mirror, origin }: RoleRow): boolean {
+  if (mirror || origin?.startsWith("mirror:")) return false;
+  if (!node) return true;
+  try { return (JSON.parse(node) as { id?: unknown } | null)?.id === ""; } catch { return false; }
+}
+
 const no = (problem: SetupProblem): { ok: false; problem: SetupProblem } => ({ ok: false, problem });
 const bad = (message: string) => no({ kind: "invalid", message });
 const stale = (message: string) => no({ kind: "stale", message });
@@ -155,11 +167,12 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
   let era = 0, closed = false;
   const ended = () => stale("This phone's pairing with that desktop ended. Nothing more was sent.");
 
-  async function ask(method: Method, sub: string, body?: unknown): Promise<SetupResult<unknown> & { status?: number }> {
+  /** `status`: the desktop did answer. `away`: with what another machine said, which it had passed this on to. */
+  async function ask(method: Method, sub: string, body?: unknown): Promise<SetupResult<unknown> & { status?: number; away?: boolean }> {
     const write = method === "POST";
     try {
       const got = await link.request({ nodeId, method, path: `/node/api/${sub}`, ...(body === undefined ? {} : { body }) });
-      return got.status === 200 ? { ok: true, value: got.body } : { ...no(refusal(got.status, got.body, write)), status: got.status };
+      return got.status === 200 ? { ok: true, value: got.body } : { ...no(refusal(got.status, got.body, write)), status: got.status, away: isObject(got.body) && (!!got.body.node || got.body.offline === true) };
     } catch (e) { return no(problemOf(e, write)); }
   }
   /** Whether that desktop knows Butlers and has them switched on. It names no chat, so it reads nothing of one. */
@@ -177,6 +190,23 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
     return board && (board.state === "none" || board.id === chatId) ? { ok: true, value: board } : no({ kind: "desktop", message: "an answer this app can't read" });
   }
   const roleOf = (b: SetupResult<RoleBoard>): Role | null => (b.ok && b.value.state !== "unstarted" ? (b.value.state === "butler" ? "butler" : "chat") : null);
+
+  /**
+   * What this very chat is there after a change. For a chat whose turns were sent elsewhere since the look, the desktop
+   * changes its own row and then asks that machine, so a change can stop halfway, and its board is that machine's.
+   * A board counts only under this chat's id. An empty one names no chat: then the chat's own row, read after it, has
+   * to say that it is an ordinary chat of this desktop. `moved`: what came back says that it isn't, or is another's.
+   */
+  async function standing(chatId: string): Promise<{ role: Role | null; open: number; moved: boolean }> {
+    const got = await ask("GET", `butler?session=${chatId}`), board = got.ok ? asRoleBoard(got.value) : null, none = { role: null, open: 0 };
+    if (!board) return { ...none, moved: !!got.away };
+    if (board.state !== "none") return board.id !== chatId || board.state === "unstarted" ? { ...none, moved: true } : { role: board.state === "butler" ? "butler" : "chat", open: board.open, moved: false };
+    const page = await desktop.chat(chatId, { tail: 1, cursor: NO_EVENTS });
+    if (!page.ok) return { ...none, moved: false };
+    const row = page.value.session as RoleRow & { butler?: unknown };
+    if (row.id !== chatId || !hereOnly(row) || storedButler(row)) return { ...none, moved: true };
+    return { role: row.butler === null ? "chat" : null, open: 0, moved: false };
+  }
 
   // ── A new one ──────────────────────────────────────────────────────────────
 
@@ -371,18 +401,17 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
       const { chatId, to } = review;
       const sent = await ask("POST", to === "butler" ? "butler/elevate" : "butler/step-down", { session_id: chatId });
       if (closed) return ended();
-      // For a chat whose turns were sent elsewhere since, the desktop changes its own row first and then asks that machine: a refusal can come after half of it.
-      const denied = !sent.ok && ["invalid", "conflict", "not_found"].includes(sent.problem.kind) ? roleOf(await boardOf(chatId)) : undefined;
-      if (closed) return ended();
-      if (denied === null) return { ok: true, value: { state: "unsure", now: null } };
-      // In this app's words: the chat was fit a moment ago, so what the desktop minds is news.
-      if (!sent.ok && sent.problem.kind !== "uncertain" && denied !== to) return sent.problem.kind === "invalid" || sent.problem.kind === "conflict" ? no({ kind: sent.problem.kind, message: "That desktop doesn't take this change for this chat. Nothing was changed." }) : sent;
+      const refused = !sent.ok && sent.problem.kind !== "uncertain";
+      // Never sent, or turned away at the door: nothing there was touched.
+      if (refused && !sent.away && !["invalid", "conflict", "not_found"].includes(sent.problem.kind)) return sent;
       const said = sent.ok ? (to === "butler" ? asRoleBoard(sent.value) : isObject(sent.value) && sent.value.ok === true ? { state: "none" as const } : null) : null;
       const heard = !!said && (to === "chat" || (said.state === "butler" && said.id === chatId));
-      const board = await boardOf(chatId);
+      const { role, open, moved } = await standing(chatId);
       if (closed) return ended();
-      const role = roleOf(board), open = board.ok && board.value.state !== "none" ? board.value.open : 0;
-      return { ok: true, value: heard || role === to ? { state: "done", heard, now: role, open } : { state: "unsure", now: role } };
+      // In this app's words: the chat was fit a moment ago, so what the desktop minds is news.
+      if (refused && !sent.away && role && role !== to) return sent.problem.kind === "invalid" || sent.problem.kind === "conflict" ? no({ kind: sent.problem.kind, message: "That desktop doesn't take this change for this chat. Nothing was changed." }) : sent;
+      const answer = heard || (!sent.ok && sent.status === undefined) ? {} : { answer: sent.ok ? "unclear" as const : "error" as const };
+      return { ok: true, value: (heard && !moved) || role === to ? { state: "done", heard, now: role, open, ...answer } : { state: "unsure", now: role, ...(heard ? { answer: "unclear" as const } : answer) } };
     }),
     suspend() { era++; },
     close() { closed = true; era++; },
