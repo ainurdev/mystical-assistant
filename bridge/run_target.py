@@ -5,7 +5,7 @@ desktop's own page, and wrong for a phone: between what it showed and the start 
 relevance check of up to 25 seconds, the end of a background wait and a second machine. Moved in
 between, a message meant for another machine ran on this one, one whose worktree was removed ran in
 the main checkout, and one for a deleted chat went into another chat of that project. Every one
-answered 200 (2026-12-27, tests/test_send_target.py).
+answered 200 (2026-12-27, tests/test_send_target.py). The last is refused on `run` too now (not_here).
 
 So, two routes of their own (dashboard/server.py _send_target, _send):
 
@@ -121,6 +121,12 @@ CHANGED = "Where this chat runs has changed. Nothing was sent. Look at where it 
 
 def _changed() -> Refused:
     return Refused("target_changed", CHANGED)
+
+
+def not_here() -> Refused:
+    """A paired device's `run` for a chat it can't have, or that isn't there: the same answer. 403, as a
+    machine that passes its own chat's turn on makes a new session here on that (node_run._run)."""
+    return Refused("no_chat", "run in a session this device made here", 403)
 
 
 def _busy() -> Refused:

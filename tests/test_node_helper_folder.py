@@ -287,7 +287,7 @@ def test_a_helper_whose_folder_went_isnt_run_in_another(pair, monkeypatch):
         node_run._new_remote_session(job, kid["id"], rel)  # noqa: SLF001
     monkeypatch.setattr(dash, "_via_owns", lambda via, sid: True)
     with pytest.raises(node_client.NodeError, match="is gone there"):
-        node_client.api(GONDOR["id"], "POST", "/local/run", {"prompt": "x", "session_id": "r", "cwd": cwd})
+        node_client.api(GONDOR["id"], "POST", "/local/run", {"prompt": "x", "session_id": s["id"], "cwd": cwd})
     # An older machine opens its own pick instead of saying so: caught by what it opened.
     monkeypatch.setattr(node_client, "api", lambda *a, **k: {"session": {"id": "r1", "cwd": pair.blu}})
     with pytest.raises(node_client.NodeError, match="so nothing ran"):

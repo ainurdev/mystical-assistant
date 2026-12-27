@@ -198,6 +198,20 @@ def _via_owns(via: "str | None", session_id: "str | None") -> bool:
             and not str(s.get("origin") or "").startswith("mirror:"))
 
 
+def _via_run_refusal(chat: int, via: str, sid: str):
+    """Why a paired device's `run` may not go into that chat, or None: it is one of this dashboard's
+    owner (`_via_owns` says nothing about that: an admin device passes for another owner's chat),
+    the device may run in it, and no teammate's. One answer for a chat that isn't there and one it
+    may not have, so it doesn't tell which."""
+    from bridge import run_target, team
+    s = store.get_session(sid) if sid else None
+    if not s or s["chat_id"] != chat or not _via_owns(via, sid):
+        return run_target.not_here()
+    why = team.refusal(s.get("origin"))
+    # Not 403: a machine that passes its chat's turn on would make a new session here on that.
+    return run_target.Refused("read_only", why, 400) if why else None
+
+
 def _mark_locks(via: str, sid: str, body: dict) -> None:
     """A task of the hub's Butler: its locks are asked of the hub. Only for a chat that device made here."""
     from bridge import butler_locks_node
@@ -3322,11 +3336,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._run(chat, body, target)
 
     def _run(self, chat, body, target=None):
-        if (via := _via(self)) and not _via_owns(via, (body.get("session_id") or "").strip()):
+        if (via := _via(self)) and (no := _via_run_refusal(chat, via, (body.get("session_id") or "").strip())):
             # Through the node port a turn runs in a session that device made here
             # (POST /local/sessions first), never a fresh one with this machine's
-            # origin, nor one of this machine's own chats.
-            return self._json({"error": "run in a session this device made here"}, 403)
+            # origin, nor one of this machine's own chats. Before anything below is written.
+            return self._json(no.body(), no.code)
         if via and (there := str(body.get("cwd") or "")) and not _abs_within(there):
             # A helper whose folder here is gone (its worktree removed): a turn would fall back
             # to the project's own checkout (runner._finalize_run_context).
@@ -3400,6 +3414,8 @@ class Handler(BaseHTTPRequestHandler):
             self._t0 += time.monotonic() - t
         if held:
             return self._json(held)
+        if via and target is None and (no := _via_run_refusal(chat, via, session_id or "")):
+            return self._json(no.body(), no.code)      # gone or taken back while the guard was asked
         job_id = uuid.uuid4().hex
         try:
             paths = _save_images(job_id, images) if images else []
@@ -3427,7 +3443,8 @@ class Handler(BaseHTTPRequestHandler):
                                              ponytail=ponytail, account_slot=account_slot,
                                              runtime=runtime, flow=flow, bold=bold,
                                              flow_by=body.get("by") if flow else None, style=style,
-                                             **({"target": target} if target else {"cause": ""}))
+                                             **({"target": target} if target else {"cause": ""}),
+                                             **({"only_session": True} if via and not target else {}))
             if job and target:
                 t = time.monotonic()
                 try:

@@ -187,7 +187,8 @@ def move(sid, project, cwd):
 
 @pytest.mark.parametrize("what", ["moved back", "sent out", "worktree gone", "branch", "revoked", "deleted"])
 def test_plain_run_goes_wherever_the_chat_points_after_the_wait(world, what):
-    """`POST run` keeps its rule for the desktop's own pages: all of these answer 200."""
+    """`POST run` keeps its rule for the desktop's own pages: a chat that moved answers 200. Only a chat
+    that is gone is refused, never swapped for another (tests/test_run_owner.py)."""
     w = world
     sid, sub = chat(w, w.tidy), "wt/tidy"
     body = {"session_id": sid, "project": "/shop", "prompt": "go on"}
@@ -208,10 +209,10 @@ def test_plain_run_goes_wherever_the_chat_points_after_the_wait(world, what):
         w.waiting, sub = lambda: roots.remove(w.outside), "../elsewhere/notes"
     else:
         other = chat(w, w.shop)
-        w.waiting, sub = lambda: store.delete_session(sid), "shop"
+        w.waiting, sub = lambda: store.delete_session(sid), None
         assert other
-    assert phone(w, "POST", "run", body)[0] == 200
-    assert [p for p, _ in places(w)] == [sub]
+    assert phone(w, "POST", "run", body)[0] == (200 if sub else 403)
+    assert [p for p, _ in places(w)] == ([sub] if sub else [])
     if what == "branch":
         assert places(w)[0][1] == "another"
 

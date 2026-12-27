@@ -73,6 +73,9 @@ Example setup this was built for:
   (origin `node:<device id>`), never the node owner's own chats
   (`dashboard/server.py` `_via_owns`). The other way too: the owner's bot, or a run
   sent with no session, never lands in one of those chats (`store.latest_session`).
+  Only this dashboard's own chats, at admin too: `/local/run` for another owner's chat is refused as one
+  that isn't there, before its login, git level or anything else is written, and a chat that goes in
+  between is refused too, never swapped for the project's latest (`_via_run_refusal`, `only_session`).
 - **Where a message runs**: `/local/run` starts a turn wherever the chat points by then. A device
   that shows a chat's machine, folder and branch asks `GET /local/send-target?session_id=` and sends
   the `target` back with `POST /local/send`: it runs there or is refused, on each machine by what that
