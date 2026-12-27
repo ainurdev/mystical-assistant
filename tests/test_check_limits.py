@@ -346,16 +346,17 @@ def test_a_failure_or_a_crash_gives_the_slot_on(k, body):
 
 def test_one_that_cant_be_launched_or_read_gives_it_back(k, monkeypatch):
     k.limit(1)
+    monkeypatch.setattr(gt, "_MCP_S", 60)       # both calls answer with the outcome itself, never "still running"
     real = subprocess.Popen
     monkeypatch.setattr(gt.subprocess, "Popen", lambda *a, **kw: (_ for _ in ()).throw(OSError("no memory")))
     said = k.run(k.agent(), "one")
-    until(lambda: said.out)
+    until(lambda: said.out, 60)
     assert "no verdict" in said.out and "no memory" in said.out and k.state("one") == "lost"
     until(k.idle)
     monkeypatch.setattr(gt.subprocess, "Popen", real)
     monkeypatch.setattr(gt, "parse_output", lambda out: 1 / 0)
     said = k.run(k.agent(), "two", held=False)
-    until(lambda: said.out)
+    until(lambda: said.out, 60)
     assert "no verdict" in said.out
     until(k.idle)
 

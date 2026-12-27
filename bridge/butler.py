@@ -8,8 +8,8 @@ paired machine, follows them, and passes their questions and permission cards on
 no development and no watching, so it is always free for your next message.
 
 What makes it a Butler (a chat's `butler` column, JSON {since, by}):
-  - Its tools. Edit, Write, MultiEdit and NotebookEdit are switched off (runner adds BUTLER_DENIED
-    to its run's deny list), and its appended prompt carries BUTLER_NOTE. Bash stays: it reads git,
+  - Its tools. Edit, Write, MultiEdit, NotebookEdit and Claude's session cron are switched off (runner adds
+    BUTLER_DENIED to its run's deny list), and its appended prompt carries BUTLER_NOTE. Bash stays: it reads git,
     gh and logs to answer you, but its note says it doesn't build, fix or watch.
   - It is always reachable. Its turns are short, a message of yours folds into a running turn
     (queue_manager: prefer_steer), and a queued message of yours goes ahead of the turns the
@@ -69,7 +69,10 @@ from contextlib import closing
 from bridge import askcmd, cmdexplain, config, store
 from bridge.butler_quiet import FOLLOW_SENT_BY, QUIET, follow_ids, strip
 
-DENIED = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+# Claude's session cron (CronCreate and its list and delete) is off too: it lives in the process of one turn, and
+# a turn's process exits when the turn ends, so "I'll check at 16:34" never ran. The Ranker Butler set
+# seventeen checks that way in a week and no trace of one firing was found (2026-12-27). A check for later is a task (see NOTE).
+DENIED = ("Edit", "Write", "MultiEdit", "NotebookEdit", "CronCreate", "CronDelete", "CronList")
 SENT_BY = "mystical:butler"                 # a task's first prompt, and what the Butler tells a child
 DEBOUNCE_S = 5.0         # tasks that stop together make one check-in; 20 s made every one of them late (2026-12-27)
 NODE_LOOK_S = 30.0       # a task waiting for checks on another machine is looked at again this often
@@ -117,6 +120,9 @@ cite the task (from_task) and its public finding (from_source and an exact quote
 butler_history). Recommend only what is worth their time, and never again what they dismissed. If they \
 tell you in words to do one, use butler_start with its recommendation id and their message as source.
 - Work found for another project: spin_off, with the same why and origin. Never for this project.
+- Something to look at later (a rollout, a deploy, a time): start a task whose brief says to wait_for \
+that and report, and tell the user you did. Never CronCreate or ScheduleWakeup: they die when your turn \
+ends, so a check you promise that way never happens.
 - More context for work underway: butler_tell, never a new task. A task waiting on its question card gets your \
 tell as that question's answer, so put every answer it asked for in one tell.
 - How things stand: prefer butler_status which=attention or since. Group by user outcome. \

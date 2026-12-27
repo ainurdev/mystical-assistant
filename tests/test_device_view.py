@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -201,15 +202,22 @@ def test_feed_sanitises_ids_and_media(tmp_path, monkeypatch):
     assert named["name"] == "tool" and SAFE_ID.fullmatch(named["id"])
 
 
-def test_display_text_swaps_the_report_for_its_summary_and_request_text_takes_the_verbatim_block():
+def test_display_text_swaps_the_report_for_its_summary_and_request_text_takes_the_verbatim_block(monkeypatch):
     assert device_view.display_text('All good.\n{"summary": "Built and ran.", "screens": []}') == "All good.\nBuilt and ran."
     assert device_view.display_text('{"summary": "Only this."}') == "Only this."
     assert device_view.display_text('Said {"a": 1} midway.') == 'Said {"a": 1} midway.'      # not trailing
     assert device_view.display_text('{"summary": 3}') == '{"summary": 3}'                   # not a string
     hostile = '{"a":' * 800_000 + "}"                     # 4 MB of starts that each parse a long way
-    t0 = time.monotonic()
-    assert device_view.display_text(hostile) == hostile
-    assert time.monotonic() - t0 < 5
+    parse, seen = device_view._JSON.raw_decode, []
+
+    def spy(s, i):
+        assert len(s) <= device_view._REPORT_MAX          # each parse gets the tail alone, never the whole line
+        seen.append(i)
+        return parse(s, i)
+    with monkeypatch.context() as m:
+        m.setattr(device_view, "_JSON", SimpleNamespace(raw_decode=spy))
+        assert device_view.display_text(hostile) == hostile
+    assert 0 < len(seen) == len(set(seen)) <= device_view._REPORT_MAX     # and starts once per "{" in it
     assert device_view.request_text(_claim()["prompt"]) == "Build and run the iOS app\nthen screenshot it"
     assert device_view.request_text(_claim("Check the menu\n---\nand the footer")["prompt"]) == \
         "Check the menu\n---\nand the footer"                 # a "---" line of the asker's stays theirs

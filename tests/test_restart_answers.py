@@ -347,15 +347,14 @@ def test_a_missing_or_garbled_saved_meter_reads_as_today(meters, monkeypatch, co
 # --- the update check ---------------------------------------------------------
 
 def test_the_update_check_never_waits_on_a_fetch(monkeypatch):
-    hung = threading.Event()
-    monkeypatch.setattr(git, "fetch", lambda *a, **k: hung.wait(10))
+    hung, waited = threading.Event(), []
+    monkeypatch.setattr(git, "fetch", lambda *a, **k: waited.append(hung.wait(10)))
     monkeypatch.setattr(whatsnew, "preview", lambda info: None)
-    t0 = time.time()
     try:
         got = _get("/local/update")
+        assert waited == []        # answered with no fetch behind it, however slow the machine
     finally:
         hung.set()
-    assert time.time() - t0 < 1.0
     assert "behind" in got
 
 

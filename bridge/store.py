@@ -2229,6 +2229,12 @@ def turn_session(turn_id: str) -> "str | None":
     return row["session_id"] if row else None
 
 
+def set_turn_done(turn_id: str) -> None:
+    """A claimed orphan that had answered (recovery.py): its cost and time stay as they are."""
+    with closing(_connect()) as c:
+        c.execute("UPDATE turns SET status='done' WHERE id=?", (turn_id,))
+
+
 def set_turn_running(turn_id: str) -> None:
     """A copied turn another machine still runs, followed live from here (node_run.adopt)."""
     with closing(_connect()) as c:

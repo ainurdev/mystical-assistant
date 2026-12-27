@@ -33,7 +33,7 @@ deselect="--deselect tests/test_rivendell_channel.py::test_a_question_nobody_ans
 [ "$(uname)" = Darwin ] && deselect="$deselect --deselect
   tests/test_device_setup.py::test_a_wall_the_hidden_user_gets_through_comes_down_and_set_up_fails_closed[8787]"
 workers=""
-python3 -c "import xdist" 2>/dev/null && workers="-n 6"
+python3 -c "import xdist" 2>/dev/null && workers="-n 8"
 for sha in $shas; do
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/mystical-prepush.XXXXXX") || exit 1
   trap 'rm -rf "$tmp"' EXIT

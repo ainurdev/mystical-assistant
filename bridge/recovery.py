@@ -15,6 +15,12 @@ leaves it 'running' too (runner.AcpJob.add), and its run reopens that session
 with session/resume or session/load. No cooldown: every boot-resume traces to a human restarting the
 bridge, so it cannot self-loop — the crash-loop cap for resumes that keep dying
 lives in the runner's mid-run auto-resume (runner.AUTO_RESUME_MAX).
+
+A turn that had answered and only waited for a background command (runner.cut_wait)
+has nothing to carry on, and its command died with the bridge. It is put back to
+'done' and its chat gets a turn that says so (STOPPED). Before, it ended as done
+with nobody told, and a Butler's task that had said "a background check wakes me"
+never woke (2026-12-27).
 """
 
 import sys
@@ -29,6 +35,21 @@ NUDGE = (
 # The turn row's prompt for a native resume. Nothing is sent: the dashboard
 # matches this exact text (lib/checkpoints.ts CONTINUED) to draw the seam.
 CONTINUED = "⏮ Claude Code carried on the turn a bridge restart cut."
+# A turn that had answered and waited on background work the restart stopped: its chat's next prompt.
+STOPPED = (
+    "⏮ Mystical restarted while you waited on background work, and the restart stopped it, so it won't "
+    "wake you:\n{lines}\nCheck where things stand. If you still need it, start it again; if not, carry on "
+    "without it. If nothing depended on it, say so in one line.")
+# Only where wait_for exists: it is a Mystical tool behind the EXPERIMENTAL switch.
+WAIT_FOR = " To wait only for time to pass, use wait_for kind=time: it survives a restart, a background command doesn't."
+
+
+def _stopped(tasks: list) -> str:
+    from bridge import experimental
+    lines = "\n".join(f"- {t.get('text') or 'background command'}: `{(t.get('command') or '')[:400]}`"
+                      + (" (it finished as Mystical went down: read its output first)"
+                         if t.get("state") == "completed" else "") for t in tasks)
+    return STOPPED.format(lines=lines) + (WAIT_FOR if experimental.enabled() else "")
 
 
 def recover(*, run=None, notify=None) -> int:
@@ -54,6 +75,13 @@ def recover(*, run=None, notify=None) -> int:
                     queue_manager.adopt(t["session_id"], t["turn_id"], t["turn_id"])
             except Exception as e:  # noqa: BLE001
                 print(f"[recovery] reattach failed for {t['session_id']}: {e!r}", file=sys.stderr)
+    waited = {}                                      # turn id -> the background work it had answered to wait for
+    for t in orphaned:
+        if not (t["runtime"] or "").startswith("node:"):
+            tasks = runner.cut_wait(store.events_of_turn(t["session_id"], t["turn_id"]))
+            if tasks:
+                waited[t["turn_id"]] = tasks
+                store.set_turn_done(t["turn_id"])
     from bridge import butler_locks
     if not config.AUTO_RESUME:
         butler_locks.boot()
@@ -100,11 +128,14 @@ def recover(*, run=None, notify=None) -> int:
                 store.get_session(sid), *ladder.same_agent(t["runtime"]))
             # model=None: the session's own, read when the run starts, so a pick
             # made while the turn ran (a live switch) survives the restart.
-            # A Claude turn carries itself on (no prompt); an agent's gets the nudge.
-            job = run(t["chat_id"], NUDGE if agent else CONTINUED, [], project=t["cwd"],
+            # A Claude turn carries itself on (no prompt); an agent's gets the nudge; one
+            # that had answered and only waited hears what the restart stopped.
+            cut = waited.get(t["turn_id"])
+            job = run(t["chat_id"], _stopped(cut) if cut else NUDGE if agent else CONTINUED, [], project=t["cwd"],
                       session_id=sid, model=None,
                       account_slot=slot, runtime=runtime,
-                      **({} if agent else {"native_resume": True}))
+                      **({"sent_by": "mystical:wait", "sent_why": "a restart stopped its background work"} if cut
+                         else {} if agent else {"native_resume": True}))
         except Exception as e:  # noqa: BLE001
             print(f"[recovery] resume failed for {sid}: {e}", file=sys.stderr)
             continue
@@ -113,11 +144,12 @@ def recover(*, run=None, notify=None) -> int:
         # A queued prompt sent the cut turn: it follows this run, or the queue would send it again.
         queue_manager.adopt(sid, t["turn_id"], getattr(job, "id", job))
         count += 1
-        notices.emit("resumed", sid, body="A restart interrupted it. Resuming where it left off.")
+        notices.emit("resumed", sid, body="A restart stopped what it waited on. It has been told." if cut
+                     else "A restart interrupted it. Resuming where it left off.")
         try:
             if notices.telegram_ok("resumed"):
-                notify(t["chat_id"],
-                       "🔄 A restart interrupted this session — resuming where it left off.", silent=True)
+                notify(t["chat_id"], "🔄 A restart stopped what this session waited on — it has been told." if cut
+                       else "🔄 A restart interrupted this session — resuming where it left off.", silent=True)
         except Exception:  # noqa: BLE001
             pass
     butler_locks.boot()   # after the resumes: a turn carried on here keeps its slots, the rest go back

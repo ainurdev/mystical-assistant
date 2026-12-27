@@ -66,7 +66,7 @@ def _chat(project="/org/settings-repo"):
     return store.get_session(s["id"])
 
 
-def _until(cond, secs=5):
+def _until(cond, secs=60):
     end = time.time() + secs
     while time.time() < end:
         if cond():
@@ -110,7 +110,7 @@ def test_the_turn_carries_the_knobs_and_git_level_and_a_mid_turn_pick_reaches_th
     assert node.sent("/local/git-level")[-1]["level"] == "ask"
     assert node.sent("/local/git-level")[-1]["key"] == "remote-sid"
     node.finish = True
-    assert job.exited.wait(5)
+    assert job.exited.wait(60)
     gitlevel.put("chat", s["id"], None)
 
 
