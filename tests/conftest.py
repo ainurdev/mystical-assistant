@@ -10,6 +10,7 @@ allow-list. We hard-assign (not setdefault) so a shell value can never leak in.
 """
 
 import fcntl
+import functools
 import ipaddress
 import json
 import os
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 from urllib.error import URLError
 
 import pytest
@@ -209,9 +211,33 @@ def _no_bot_api(*a, **k):
 
 telegram.urlopen = _no_bot_api
 
+# A session parked on a limit is resumed by a timer (limits._arm_locked), a second later when its
+# reset has passed. A test that parked one left it to fire into a later test, where it rewrote that
+# test's parks and could start a real turn (test_limits, 1 run in 150 on 2026-12-27). Armed but never
+# started here: a test that wants the resume calls limits._fire itself, and all of them do.
+from bridge import limits  # noqa: E402
+
+
+class _NeverFires(threading.Timer):
+    def start(self):
+        pass
+
+
+limits.threading = types.SimpleNamespace(Timer=_NeverFires)      # its lock is made already
+
+
 def _ends_a_turn(t) -> bool:
     return (t.name.startswith(("node-run-", "node-follow-", "node-adopt-"))
             or t.name.endswith(("(on_turn_end)", "(turn_ended)", "(_announce_end)")))
+
+
+def _runs_a_turn(t) -> bool:
+    return t.name.endswith("(_run_streaming)")      # the real one: a test's stub names its thread otherwise
+
+
+from bridge import runner  # noqa: E402
+
+_TURN_HUNG_S = 60       # only for a turn that never ends: a real one here ends at once, there is no CLI
 
 
 @pytest.fixture(autouse=True)
@@ -219,12 +245,40 @@ def _turn_ends_stay_in_their_test(monkeypatch):
     """A turn sets `exited`, which tests wait for, and then tells its Butler, its channel and you
     from threads of their own. Waited for here, before the test's stubs are undone: one that
     outlived its test ran the real ping, and on a worker's last test it did so against a database
-    the session had already deleted (2026-12-24)."""
+    the session had already deleted (2026-12-24).
+
+    The turns themselves are waited for too, and one that resumed itself fails this test. With no CLI
+    a turn started by accident dies and resumes itself, six turns in all, and those used to run into
+    later tests' fakes: test_limits failed for a goal test_acp_runner had set (2026-12-27). The resume
+    is the sign, not a turn still running when the test ends: that one depends on how busy the machine is."""
     before = set(threading.enumerate())
+    resumed = []
+    start = runner.start_streaming_job
+
+    @functools.wraps(start)
+    def started(*a, **k):
+        job = start(*a, **k)
+        if job is not None and k.get("sent_by") == "mystical:resume" and _runs_a_turn(threading.current_thread()):
+            resumed.append(job.store_session_id)
+        return job
+
+    monkeypatch.setattr(runner, "start_streaming_job", started)
     yield
+    # A turn that resumes itself starts the next one before its own thread ends, so none slips between two looks.
+    hung = time.monotonic() + _TURN_HUNG_S
+    while turns := [t for t in set(threading.enumerate()) - before if _runs_a_turn(t)]:
+        if time.monotonic() > hung:
+            break
+        turns[0].join(0.5)
     deadline = time.monotonic() + 2       # a follow a test means to leave running is left
     while time.monotonic() < deadline and any(_ends_a_turn(t) for t in set(threading.enumerate()) - before):
         time.sleep(0.005)
+    how = ("Stub what starts it (goals.kick, queue_manager.enqueue, runner.start_streaming_job), "
+           "or runner._run_streaming if the test needs the start")
+    assert not resumed, (f"this test started a real turn, which died and resumed itself {len(resumed)} times "
+                         f"(session {resumed[0]}); left alone it runs into later tests. {how}.")
+    assert not turns, (f"this test left a turn running that did not end in {_TURN_HUNG_S} s "
+                       f"({', '.join(t.name for t in turns)}). End it in the test. {how}.")
 
 
 # A profiles.json one test leaves behind would bind every later test's new
