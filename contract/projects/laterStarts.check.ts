@@ -64,7 +64,7 @@ async function phone() {
   const placed = withholdReceived(quietLink(wire)), pins = pinWorktrees(placed, store), link = ruleless(pins.link), base = createMystical({ link, pairing: world.pairing });
   const controls = createPhoneControls({ app: base, queueTarget: queueTargetFrom(pins), lists: placed.rows, now: clock.now });
   const got = await controls.app.desktop(S).connect(), contact: Contact = { desktop: got.ok ? got.value : null, problem: null, readAt: 1 };
-  const hub = createFlows({ link, over: (l, id) => createMystical({ link: l, pairing: world.pairing }).desktop(id), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(S);
+  const hub = createFlows({ verifies: () => true, link, over: (l, id) => createMystical({ link: l, pairing: world.pairing }).desktop(id), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(S);
   const agents = createTeamClient({ link: pins.link, desktop: controls.app.desktop(S), guard: controls.blocked, folder: folderCheck(pins, S), carry: (ids, act) => controls.carrying(S, ids, act) });
   const limit = createLimits({ link, locked: () => null, barred: () => null, folder: pins.mayRun, held: () => null, store, now: clock.now }).at(S);
   const autos = createAutos({ link, contact: () => contact, onLost() {}, mayQueue: pins.mayQueue, mayRun: pins.mayRun, blocked: controls.blocked, starting: controls.starting });

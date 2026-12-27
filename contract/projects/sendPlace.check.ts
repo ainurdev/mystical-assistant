@@ -61,12 +61,15 @@ async function desk(t: TestContext, root = NEW) {
   t.after(async () => { await sessions.suspend(); p.stdin.end(); setTimeout(() => p.kill(), 1500).unref(); });
   const open = async (chat: string) => { const s = await sessions.session(HUB, chat); await until("the chat", () => s.getSnapshot().link === "online"); return s; };
   const known = async (s: ChatSession) => { await until("where it runs", () => s.getSnapshot().place?.state === "known"); return s.getSnapshot().place as Extract<NonNullable<ReturnType<ChatSession["getSnapshot"]>["place"]>, { state: "known" }>; };
-  /** Flows, offered reviews and design feedback, put together as App.tsx does. */
-  const work = async () => {
+  /**
+   * Flows, offered reviews and design feedback, put together as App.tsx does. `verifies`: as if this desktop held a reviewed
+   * message to all that was reviewed. It doesn't, and the app sends none of the two there (P25). With it, P18 to P24 show the way itself, and what such a desktop would have to hold.
+   */
+  const work = async (verifies = true) => {
     const got = await controls.app.desktop(HUB).connect(); assert.ok(got.ok);
     const contact: Contact = { desktop: got.value, problem: null, readAt: 1 }, link = ruleless(pins.link);
-    const hub = createFlows({ link, over: (l) => createMystical({ link: l, pairing }).desktop(HUB), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(HUB);
-    return { flows: hub.on(HUB), hub, boards: createBoards({ link, gate, desktop: (id) => controls.app.desktop(id), keep: storage as never, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } }) };
+    const how = verifies ? { verifies: () => true } : {}, hub = createFlows({ ...how, link, over: (l) => createMystical({ link: l, pairing }).desktop(HUB), contact: () => contact, pins, begin: controls.begin, starting: controls.starting, blocked: controls.blocked, staged: () => 0 }); hub.saw(HUB);
+    return { flows: hub.on(HUB), hub, boards: createBoards({ ...how, link, gate, desktop: (id) => controls.app.desktop(id), keep: storage as never, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } }) };
   };
   /** The tap on Send, with what is on screen. */
   const tap = (s: ChatSession, o: { force?: boolean } = {}) => { const now = s.getSnapshot(); return s.send({ ...o, shown: now.mode.key, place: now.place?.state === "known" ? now.place.key : null }); };
@@ -296,13 +299,13 @@ const PROMPTS = ["review", "feedback"] as const;
 const modeOf = (what: (typeof PROMPTS)[number]) => (what === "review" ? "plan" : "default");
 type Got = { ok: boolean; value?: any; problem?: any };
 const value = (r: Got) => { assert.ok(r.ok, JSON.stringify(r.problem)); return r.value; };
-async function asked(d: Awaited<ReturnType<typeof desk>>, what: (typeof PROMPTS)[number], chat: string) {
+async function asked(d: Awaited<ReturnType<typeof desk>>, what: (typeof PROMPTS)[number], chat: string, verifies = true) {
   if (what === "review") {
-    const words: string = await d.tell("offer", { chat }), { flows } = await d.work(), seen = value(value(await flows.open({ chatId: chat })).offer);
+    const words: string = await d.tell("offer", { chat }), { flows } = await d.work(verifies), seen = value(value(await flows.open({ chatId: chat })).offer);
     const look = () => flows.prepare({ chatId: chat }, { do: "offer", seen }) as Promise<Got>, yes = (p: any): Promise<Got> => flows.commit(p, { confirmed: true });
     return { words, look, yes, flows, book: null, where: (p: any): string => p.cares.join(" ") };
   }
-  const id = await d.tell("board", { chat }), { boards } = await d.work(), book = boards.open(HUB, chat, id); await book.refresh();
+  const id = await d.tell("board", { chat }), { boards } = await d.work(verifies), book = boards.open(HUB, chat, id); await book.refresh();
   return { words: "Make it bigger", look: () => book.review(["c1"], "") as Promise<Got>, yes: (r: any, how = {}): Promise<Got> => book.confirm(r, how), flows: null, book, where: (r: any): string => `Runs on ${r.target.desktop}, in ${r.target.project} on ${r.target.branch}. Folder: ${r.target.folder}` };
 }
 
@@ -423,4 +426,30 @@ test("P24 what only the desktop can hold: another turn that came and went, and a
     "feedback, page, looked at: not_done changed, sent 0", "feedback, page, underway: ran default no model, sent 1", "feedback, page, waiting: ran default no model, sent 1",
     "feedback, tighter, looked at: not_done changed, sent 0", "feedback, tighter, underway: ran default no model, sent 1", "feedback, tighter, waiting: ran default no model, sent 1",
     "feedback, looser, looked at: not_done changed, sent 0", "feedback, looser, underway: ran default no model, sent 1", "feedback, looser, waiting: ran default no model, sent 1"].join("\n"));
+});
+
+test("P25 no desktop checks all that was reviewed as it takes the message: the app starts neither there, in Plan too, says where it can be done, and changes nothing", held, async (t) => {
+  const says = /^Hub can't check yet, as (it starts a review|a message starts a turn there), that .* Nothing was sent\. .*(Start it|Send the feedback) on Hub\.$/, wrong: string[] = [];
+  for (const root of OLD ? [NEW, OLD] : [NEW]) for (const [what, mode] of [["review", "plan"], ["review", "default"], ["review", null], ["feedback", "plan"], ["feedback", "default"], ["feedback", "bypassPermissions"]] as const) {
+    const name = `${what}, ${mode}, ${root === NEW ? "new" : "older"}`, d = await desk(t, root), chat = await d.tell("chat", { mode }), s = await d.open(chat); s.setDraft("My own words");
+    const a = await asked(d, what, chat, false); await nap(700); // the draft is stored a moment later
+    const tray = d.controls.trays.of(HUB, chat); if (what === "review") await d.controls.trays.add(HUB, chat, [{ name: "a.txt", mime: "text/plain", size: 2, read: async () => "aGk=" }]);
+    const before = JSON.stringify([[...d.kept], tray.get().files, a.book?.get().comments, await d.tell("row", { chat }), await d.tell("turns", { chat })]), got = await a.look();
+    if (got.ok || !says.test(got.problem.message)) wrong.push(`${name}: ${got.ok ? "shown" : got.problem.message}`);
+    const after = JSON.stringify([[...d.kept], tray.get().files, a.book?.get().comments, await d.tell("row", { chat }), await d.tell("turns", { chat })]);
+    if (after !== before || text(s) !== "My own words" || a.book?.get().outcome) wrong.push(`${name}: ${before} -> ${after}`);
+    if (d.sent.length || (await d.ran()).length || d.controls.blocked(HUB, chat) !== null || (what === "feedback" && (await d.tell("marked"))[0] !== "open")) wrong.push(`${name}: sent ${d.ways()}, held ${d.controls.blocked(HUB, chat)}`);
+    if (root === NEW && what === "feedback" && mode === "default") { await d.known(s); assert.equal(await d.tap(s), true, notice(s)); assert.deepEqual([d.ways(), (await d.ran()).length], [["send"], 1], "a typed message goes as before"); }
+  }
+  assert.equal(wrong.join("\n"), "");
+  // To a turn that runs, or its question, feedback goes as before. One that has ended by the yes starts no new one.
+  for (const how of ["runs", "asks", "ended"]) {
+    const d = await desk(t), chat = await d.tell("chat"), a = await asked(d, "feedback", chat, false), job = await d.tell("works", { chat, asks: how === "asks" }), shown = value(await a.look());
+    if (how === "ended") await d.tell("over", { chat });
+    const got = await a.yes(shown); assert.equal(got.ok, how !== "ended", how); assert.deepEqual(d.ways(), how === "ended" ? [] : [`run/${job}/${how === "asks" ? "respond" : "steer"}`], how);
+    if (how === "ended") { assert.equal(got.problem.why, "unchecked"); assert.deepEqual([a.book!.get().review?.text, await d.tell("marked")], [shown.text, ["open"]], "what was reviewed is still there"); }
+    assert.deepEqual(await d.ran(), [], how);
+  }
+  // On another machine both are refused as before, by the words from before.
+  for (const what of PROMPTS) { const d = await desk(t), chat = await d.tell("chat"), a = await asked(d, what, chat, false); await d.change("sent out", { chat }); const got = await a.look(); assert.ok(!got.ok); assert.ok(what === "review" ? /turns run on another machine/.test(got.problem.message) : got.problem.why === "elsewhere", what); assert.deepEqual([d.ways(), await d.ran()], [[], []]); }
 });

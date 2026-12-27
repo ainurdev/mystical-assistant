@@ -189,6 +189,11 @@ export interface BoardsOptions {
   guard: SendGuard;
   /** Keeps the warning about a lost reply over a restart. */
   keep: UnsureStore;
+  /**
+   * Whether that desktop checks for itself, as it takes a message, that the reviewed turn, page and settings are still the same.
+   * No desktop says so yet, so the app leaves this out and feedback starts no new turn. What goes to a turn that runs, or answers its question, does as before. Only checks pass it, for the way a yes takes after that.
+   */
+  verifies?(nodeId: string): boolean;
   newId?(): string;
   now?(): number;
 }
@@ -407,6 +412,7 @@ export function createBoards(o: BoardsOptions): Boards {
       // One that only waits for background work takes a new message as its next turn, as the composer does it.
       const way: Way = ask && run && seen.value.turn ? { k: "answer", ref: { chatId, jobId: seen.value.turn.id, card: ask } }
         : run && !run.exited && run.status === "running" && seen.value.turn ? { k: "steer", jobId: seen.value.turn.id, cards: run.pending.length } : { k: "turn" };
+      if (way.k === "turn" && o.verifies?.(nodeId) !== true) return stop("unchecked", `${at.value} can't check yet, as a message starts a turn there, that the page, the chat and its settings are still what you reviewed. Nothing was sent. Your comments stay on the board. Send the feedback on ${at.value}.`);
 
       let board: Board | null = null, all: Comment[] = [];
       const first = await then.client.read(chatId, boardId, v.page || undefined, hash || undefined);

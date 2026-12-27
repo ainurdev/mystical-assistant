@@ -44,6 +44,11 @@ export interface FlowsOptions {
   blocked(nodeId: string, chatId?: string): string | null;
   /** How many files are staged beside that chat's draft. They stay there. */
   staged(nodeId: string, chatId: string): number;
+  /**
+   * Whether that desktop checks for itself, as it takes a message, that the reviewed turn, offer and settings are still the same.
+   * No desktop says so yet, so the app leaves this out and no offered review starts from here. Only checks pass it, for the way a yes takes after that.
+   */
+  verifies?(nodeId: string): boolean;
 }
 
 const newKey = (): string => Date.now().toString(36) + Array.from({ length: 3 }, () => Math.floor(Math.random() * 2 ** 32).toString(36)).join("");
@@ -83,7 +88,7 @@ export function createFlows(o: FlowsOptions): Flows {
     const bound = new Map<string, SendTarget>();
     // New chats take nothing of this one: only what holds the whole desktop holds them.
     const guard: StartGuard = (s) => (s.nodeId !== nodeId || off() ? SHUT : s.where === "new" ? o.blocked(nodeId) : o.blocked(nodeId, s.chatId));
-    const c = createFlowsClient({ link: guarded, desktop, guard, session: { prompt: promptThrough({ nodeId, send: begin }, why, newKey, (chatId) => bound.get(chatId) ?? null), flow: flowThrough(desktop, (i) => begin(i), why, newKey) } });
+    const c = createFlowsClient({ link: guarded, desktop, guard, verifies: () => o.verifies?.(nodeId) === true, session: { prompt: promptThrough({ nodeId, send: begin }, why, newKey, (chatId) => bound.get(chatId) ?? null), flow: flowThrough(desktop, (i) => begin(i), why, newKey) } });
     /** What a person was shown, and what it stands for. */
     const plans = new WeakMap<Plan, { plan: Plan; age: number; place: string }>(), nameOf = () => o.contact(nodeId).desktop?.info.name ?? "that desktop";
 

@@ -145,7 +145,7 @@ async function open(chat: string = BOARD_CHATS.maker, board: string = BOARDS.sho
   let n = 0;
   addSendTargets(world);
   const gate = feedbackGate(world.link);
-  const book: Boards = createBoards({ link: gate.link, gate, guard: FREE, keep: disk(), desktop: (nodeId) => createDesktopClient(gate.link, nodeId), newId: () => `phone-key-${++n}`, now: () => clock.now(), ...more });
+  const book: Boards = createBoards({ verifies: () => true, link: gate.link, gate, guard: FREE, keep: disk(), desktop: (nodeId) => createDesktopClient(gate.link, nodeId), newId: () => `phone-key-${++n}`, now: () => clock.now(), ...more });
   const desk: BoardDesk = book.open(IDS.studio, chat, board);
   await desk.refresh();
   const comment = async (text: string, page = "Basket"): Promise<Comment> => {
@@ -468,7 +468,7 @@ test("another board or page never stands in for the one that was shown", async (
 });
 
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((go) => setTimeout(go, 0)); };
-const anew = (o: Open, keep: UnsureStore) => { const gate = feedbackGate(o.world.link); return createBoards({ link: gate.link, gate, guard: FREE, keep, desktop: (id) => createDesktopClient(gate.link, id), now: () => o.clock.now() }); };
+const anew = (o: Open, keep: UnsureStore) => { const gate = feedbackGate(o.world.link); return createBoards({ verifies: () => true, link: gate.link, gate, guard: FREE, keep, desktop: (id) => createDesktopClient(gate.link, id), now: () => o.clock.now() }); };
 
 test("the warning outlives the app, and holds nothing of the feedback", async () => {
   for (const lost of ["reply", "request"] as const) {
@@ -572,7 +572,7 @@ test("every way out is guarded: at the review, after its reads, after the note, 
     const { world, boards } = createBoardsDemo({ clock, latencyMs: 0 }), gate = (addSendTargets(world), feedbackGate(world.link)), d = world.desktop(IDS.studio);
     // As #62's link that keeps chats in their folders: it reads once more before the message goes on.
     const slow = { ...gate.link, request: async (q: LinkRequest) => { if (armed && q.path.endsWith("/chat/design") && when === "reads") turn_(); if (q.path.endsWith(end)) { calls++; await settle(); if (when === "wire") turn_(); } return gate.link.request(q); } };
-    const book = createBoards({ link: slow, gate, guard: f.guard, keep, desktop: (id) => createDesktopClient(slow, id), now: () => clock.now() }), desk = book.open(IDS.studio, BOARD_CHATS.maker, BOARDS.shop);
+    const book = createBoards({ verifies: () => true, link: slow, gate, guard: f.guard, keep, desktop: (id) => createDesktopClient(slow, id), now: () => clock.now() }), desk = book.open(IDS.studio, BOARD_CHATS.maker, BOARDS.shop);
     if (script) { d.sendThere(BOARD_CHATS.maker, script); clock.step(5000); }
     const had = d.turnsOf(BOARD_CHATS.maker).length, name = `${way}, ${what}, ${when}`;
     if (when === "review") { turn_(); assert.equal(why(await desk.review([], "Note")), `not_done ${want}`, name); }

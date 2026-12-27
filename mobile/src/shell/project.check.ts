@@ -42,7 +42,7 @@ function setup(specs = withBoards(demoDesktops())) {
   addProjects(world, demoProjects()); addAppearance(world); addDesignSystems(world); const drawn = addBoards(world); addNextSteps(world); addSendTargets(world);
   const storage = memory(), gate = feedbackGate(quietLink(world.link)), placed = withholdReceived(gate.link), pins = pinWorktrees(placed, storage), marks = createAppearanceBook(pins.link), editor = createAppearanceEditor(marks), link = ruleless(marks.link);
   const base = createMystical({ link, pairing: world.pairing }), controls = createPhoneControls({ app: base, queueTarget: () => ({ state: "exact" }), lists: placed.rows }), { app } = controls;
-  const boards = createBoards({ link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
+  const boards = createBoards({ verifies: () => true, link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
   const read = async (id: string) => { await app.desktop(id).connect(); await link.request({ nodeId: id, method: "GET", path: "/node/api/projects" }); };
   const posts = () => world.traffic.filter((r) => r.method === "POST").map((r) => r.path);
   return { world, marks, editor, link, app, controls, boards, drawn, storage, read, posts };

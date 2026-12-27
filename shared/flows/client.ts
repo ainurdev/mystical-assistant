@@ -129,7 +129,7 @@ interface Parts {
   landed(): Promise<FlowResult<{ yes: boolean; chatId?: string; unknown?: string; notes?: string[] }>>;
 }
 
-export function createFlowsClient({ link, desktop, session = {}, guard }: { link: NodeLink; desktop: DesktopClient; session?: SessionPort; /** Asked before anything here starts an agent. */ guard: StartGuard }): FlowsClient {
+export function createFlowsClient({ link, desktop, session = {}, guard, verifies }: { link: NodeLink; desktop: DesktopClient; session?: SessionPort; /** Asked before anything here starts an agent. */ guard: StartGuard; /** See FlowsOptions: without it no offered review starts. */ verifies?: (() => boolean) | undefined }): FlowsClient {
   const nodeId = desktop.nodeId;
   const inside = new WeakMap<Plan, Parts>(), used = new WeakSet<Plan | SuggestReview>();
 
@@ -259,6 +259,7 @@ export function createFlowsClient({ link, desktop, session = {}, guard }: { link
         let began = async (): Promise<string | null> => null;
         if (ask.do === "offer") {
           if (!last.value.offer || !same(last.value.offer, ask.seen)) return moved("The agent's offer isn't open any more. Nothing was started.");
+          if (verifies?.() !== true) return there(`${b.name} can't check yet, as it starts a review, that the offer and the chat's settings are still what you see here. Nothing was sent. Start it on ${b.name}.`);
           if (!claude || !keeps(mode)) return there(`${b.name} can't hold this review to the mode you see here if somebody changes the chat's mode meanwhile. So from here it starts only in a Claude chat in Plan. Nothing was sent. Start it on ${b.name}.`);
           const port = session.prompt;
           if (!port) return no({ kind: "unavailable", why: "app", message: "this build has no way to send it" });
