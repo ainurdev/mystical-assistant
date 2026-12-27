@@ -192,7 +192,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     if (had) { had.users++; return had.session; }
     const session = createSession({
       client: app.desktop(nodeId), deviceId, chatId, shelf, clock, newKey, received: theirs.get(key), elsewhere: () => { const x = elsewhere.get(nodeId); return x && clock.now() - x.at < FRESH_MS ? x.by.get(chatId) ?? null : null; }, everyMs: o.everyMs,
-      mayRead: () => o.mayRead?.(nodeId) ?? true, isJob: (chat) => !!o.jobOf?.(chat),
+      mayRead: () => o.mayRead?.(nodeId) ?? true, isJob: (chat) => !!o.jobOf?.(chat), machines: () => app.machines(),
       onLink: (state, problem) => o.onLink?.(nodeId, problem && removedThere(problem) ? "removed" : state, problem),
     });
     open.set(key, { session, users: 1 });
@@ -311,6 +311,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     removed(nodeId, why) { between.lost(nodeId, true); for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },
     async forget(nodeId) {
       era++; elsewhere.delete(nodeId); between.lost(nodeId, true);
+      for (const { session } of open.values()) if (session.nodeId !== nodeId) session.paired(nodeId);
       for (const key of [...theirs.keys()]) if (key.startsWith(`${nodeId}/`)) theirs.delete(key);
       for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); tell(); await x.session.close(); }
       const s = shelves.get(nodeId) ?? shelfOf(nodeId);

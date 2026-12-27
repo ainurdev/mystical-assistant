@@ -17,7 +17,7 @@
  *  - Three kinds wait: permission, question, secret. Computer use comes as a question with a
  *    `computer` field, and a server's sign-in as a permission for its tool.
  */
-import type { Card, CardRef, QuestionAnswer } from "../node/index.ts";
+import { onPlace, placeName, UNKNOWN_PLACE, type Card, type CardRef, type Place, type QuestionAnswer } from "../node/index.ts";
 import { commandOf, isUnclear, type Command } from "./shell.ts";
 
 /** Fields the desktop sends that shared/node's Card doesn't name. Read one by one: nothing here trusts their shape. */
@@ -114,8 +114,8 @@ export function besidePlan(card: Card): string | null {
 }
 
 /** For a card this phone must not answer with a yes. Null: an ordinary permission or question. */
-export function guidanceOf(card: Card, desktop: string): Guidance | null {
-  const open = `Open this chat in Mystical on ${desktop}.`;
+export function guidanceOf(card: Card, desktop: string, place: Place = UNKNOWN_PLACE): Guidance | null {
+  const open = `Open this chat in Mystical on ${desktop}.`, machine = placeName(place, desktop), here = place.at === "here";
   if (card.kind === "secret") {
     const name = str(raw(card).name), known = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name);
     return {
@@ -127,16 +127,16 @@ export function guidanceOf(card: Card, desktop: string): Guidance | null {
   const computer = computerIn(card);
   if (computer) {
     return {
-      kind: "computer", title: `The agent wants to control apps on ${desktop}`, why: computer.why,
-      steps: [open, "Check which apps it names, and choose Allow apps or Deny there.", "Stay near it: Esc on that computer stops it at any time."],
+      kind: "computer", title: `The agent wants to control apps${onPlace(place, desktop)}`, why: computer.why,
+      steps: [open, "Check which apps it names, and choose Allow apps or Deny there.", `Stay near ${here ? "it" : machine}: Esc on that computer stops it at any time.`],
       care: "This phone can't show or stop what it does there, so it can only deny it.",
     };
   }
   if (card.kind === "permission" && SIGN_IN.test(card.tool_name ?? "")) {
     return {
       kind: "sign_in", title: `The agent wants to sign in to ${card.tool_name!.split("__")[1]}`, why: "",
-      steps: [open, "Allow it there. The sign-in page opens in that computer's browser, and has to finish there."],
-      care: "Signing in stays on the desktop, so this phone can only deny it.",
+      steps: [open, `Allow it there. The sign-in page opens in the browser of ${here ? "that computer" : machine}, and has to finish there.`],
+      care: "Signing in stays on the computer, so this phone can only deny it.",
     };
   }
   if (card.kind === "question" && !readable(card)) {
@@ -174,8 +174,8 @@ export function refuseWords(card: Card): string | null {
   return !gateway(card) && /^(cx|acp)-/.test(card.request_id) ? "This agent takes only yes or no. Deny it, then tell it in the chat what to do instead." : null;
 }
 
-export const detailsOf = (card: Card, desktop: string, waited = false): CardDetails => ({
-  command: commandIn(card), explanation: explanationOf(card, waited), refuse: refuseAllow(card, desktop), helpers: isHelpers(card), noWords: refuseWords(card), guidance: guidanceOf(card, desktop),
+export const detailsOf = (card: Card, desktop: string, waited = false, place: Place = UNKNOWN_PLACE): CardDetails => ({
+  command: commandIn(card), explanation: explanationOf(card, waited), refuse: refuseAllow(card, desktop), helpers: isHelpers(card), noWords: refuseWords(card), guidance: guidanceOf(card, desktop, place),
 });
 
 /** Known prints of keys and tokens. It misses a password: that is what the words beside the field are for. */

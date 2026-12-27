@@ -11,9 +11,11 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import { quietLink, ruleless } from "../../mobile/src/data/quiet.ts";
-import { createMystical, withholdReceived, type NodeLink } from "../../shared/node/index.ts";
+import { createButlerClient, createButlerDesk } from "../../shared/butler/index.ts";
+import { detailsOf, guidanceOf } from "../../shared/cardDetails/index.ts";
+import { createMystical, onPlace, placeName, placeNote, placeOfTurn, withholdReceived, type Card, type NodeLink } from "../../shared/node/index.ts";
 import { askBack } from "../../shared/sessions/asked.ts";
-import { createSessions, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
+import { asking, createSessions, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
 
 type Said = Record<string, any>;
 /** As the app's native link fails (shared/node/link.ts). */
@@ -36,16 +38,19 @@ async function desk(t: TestContext, level = "admin") {
     wait.set(k, (m) => (m["error"] ? no(new Error(m["error"])) : ok(m["ok"])));
     p.stdin.write(`${JSON.stringify({ n: k, do: what, ...x })}\n`);
   });
-  const net = { loseReplyTo: "" }, sent: { path: string; body: any }[] = [];
+  const others: { id: string; name: string }[] = [], net: { loseReplyTo: string; late?: (path: string) => Promise<void> | undefined; edit?: (path: string, body: any) => void } = { loseReplyTo: "" }, sent: { path: string; body: any }[] = [];
   const NODE = (await tell("request", { method: "GET", path: "/node/info" })).body.id as string;
   const wire = { async request(r: { method: string; path: string; body?: unknown }) {
     if (r.method === "POST") sent.push({ path: r.path, body: r.body });
     const got = await tell("request", { method: r.method, path: r.path, body: r.body });
     if (net.loseReplyTo && r.path.endsWith(net.loseReplyTo)) { net.loseReplyTo = ""; throw failed("no_reply"); }
+    net.edit?.(r.path, got.body);
+    await net.late?.(r.path);
     return got;
   } } as unknown as NodeLink;
-  const pairing = { self: async () => ({ deviceId: "f0".repeat(16), name: "Phone" }), list: async () => [{ id: NODE, name: "Studio", endpoint: { transport: "lan", host: "x", port: 1 } }] };
-  const app = createMystical({ link: ruleless(withholdReceived(quietLink(wire))), pairing } as unknown as Parameters<typeof createMystical>[0]);
+  const pairing = { self: async () => ({ deviceId: "f0".repeat(16), name: "Phone" }), list: async () => [{ id: NODE, name: "Pantry" }, ...others].map((m) => ({ ...m, endpoint: { transport: "lan", host: "x", port: 1 } })) };
+  const link = ruleless(withholdReceived(quietLink(wire)));
+  const app = createMystical({ link, pairing } as unknown as Parameters<typeof createMystical>[0]);
   const data = new Map<string, string>();
   const storage: KeyValue = { getItem: async (k) => data.get(k) ?? null, setItem: async (k, v) => { data.set(k, v); }, removeItem: async (k) => { data.delete(k); }, getAllKeys: async () => [...data.keys()] };
   let key = 0;
@@ -60,7 +65,14 @@ async function desk(t: TestContext, level = "admin") {
     assert.ok(got.ok && got.sent);
     return open(got.chatId);
   }
-  return { tell, net, posts, sessions, open, lane, made, NODE };
+  const board = async (chatId: string) => {
+    const b = createButlerDesk({ desktop: app.desktop(NODE), butler: createButlerClient(link, NODE), deviceId: "f0".repeat(16), chatId, madeHere: () => false, clock: { now: Date.now, sleep: (ms) => nap(ms) as Promise<void> } });
+    await b.open();
+    return b;
+  };
+  /** Nothing went out but the read that is a POST: what a chat is set to. */
+  const quiet = () => assert.deepEqual(sent.filter((x) => !x.path.endsWith("/session/settings") || Object.keys(x.body).join() !== "session_id"), []);
+  return { tell, net, posts, sessions, open, lane, made, NODE, others, quiet, board };
 }
 type Desk = Awaited<ReturnType<typeof desk>>;
 const COLOUR = { question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cool" }] };
@@ -247,4 +259,303 @@ test("the phone reads such a question as the dashboard does", async () => {
   const at = "../../bridge/dashboard/web/src/lib/askback.ts"; // by a name tsc doesn't follow: the dashboard is typed by its own, looser rules
   const { askBack: theirs } = (await import(at)) as { askBack: typeof askBack };
   for (const x of [WAYS, "Done. Want me to push it, or leave it?", "Commit it now?", "Is it?\nNo.", "What should it be called?", `${"word ".repeat(60)}?`, "**A · One**: x\n**B · Two**: y\nWhich?", "", "- 1. Red (warm)\n- 2. Blue\n\nWhich?"]) assert.deepEqual(askBack(x), theirs(x), x);
+});
+
+// ── Which machine a card is for. "Pantry" is paired; the others only exist in rows. ──
+
+const CELLAR = "ce".repeat(16), SHED = "5e".repeat(16);
+/** The title and the line under it, as the card's screen makes them (mobile/src/sessions/Cards.tsx). */
+const reads = (v: { ref: { card: Card }; place?: Parameters<typeof asking>[2] }) => { const a = asking(v.ref.card, "Pantry", v.place); return { title: a.title, where: a.where ?? "", body: a.body }; };
+
+test("a command's card names the machine its own turn runs on, and only when that is known", async (t) => {
+  const d = await desk(t), at = async (runtime: string | null, id: string) => {
+    const { task } = await d.tell("butler_chat");
+    await d.tell("runs_on", { runtime });
+    await d.tell("turn", { chat: task, prompt: "Tidy" });
+    await wants(d, id, "rm basket.tmp && ls -la", task);
+    const s = await d.open(task);
+    await until("the card", () => now(s).cards.length);
+    return s;
+  };
+  for (const [i, runtime] of [null, "claude:2", "acp:codex"].entries()) assert.deepEqual(reads(card(await at(runtime, `h-${i}`))), { title: "Run this command on Pantry?", where: "", body: "rm basket.tmp && ls -la" }, String(runtime));
+
+  const far = await at(`node:${CELLAR}`, "f-1");
+  await nap(100);
+  assert.equal(reads(card(far)).title, "Run this command via another machine?");
+  assert.match(reads(card(far)).where, /Pantry got this from another machine, which this phone has no name for/);
+  assert.equal(reads(card(far)).body, "rm basket.tmp && ls -la", "the whole command stays");
+
+  // Paired with this phone too: then it has a name of its own for that very id. Two machines stay two.
+  d.others.push({ id: CELLAR, name: "Cellar" }, { id: SHED, name: "Pantry" });
+  const cellar = await at(`node:${CELLAR}`, "f-2"), twin = await at(`node:${SHED}`, "f-3");
+  await until("the names", () => /Cellar/.test(reads(card(cellar)).title) && /called/.test(reads(card(twin)).title));
+  assert.equal(reads(card(cellar)).title, "Run this command via Cellar?");
+  assert.equal(reads(card(twin)).title, "Run this command via another machine called Pantry?");
+
+  for (const [i, odd] of ["node:", "node:a b", `node:${d.NODE}`, "cloud:7", ""].entries()) {
+    const r = reads(card(await at(odd, `u-${i}`)));
+    assert.equal(r.title, "Run this command?", odd);
+    assert.match(r.where, /hasn't said which machine/);
+  }
+  d.quiet();
+});
+
+test("it is the asking turn's machine and not the one before it, and a chat set to another machine makes a turn of the desktop's own doubtful", async (t) => {
+  const d = await desk(t), { task } = await d.tell("butler_chat");
+  d.others.push({ id: CELLAR, name: "Cellar" });
+  await d.tell("runs_on", { runtime: `node:${CELLAR}` });
+  await d.tell("turn", { chat: task, prompt: "One" });
+  await says(d, "Done.", task);
+  await d.tell("runs_on", { runtime: null });
+  await d.tell("turn", { chat: task, prompt: "Two" });
+  await wants(d, "s-1", "ls", task);
+  const s = await d.open(task);
+  await until("the card", () => now(s).cards.length);
+  await nap(100);
+  assert.equal(reads(card(s)).title, "Run this command on Pantry?");
+  await d.sessions.suspend();
+  await d.tell("moves", { chat: task, node: CELLAR }); // the desktop refuses it under a turn, so together they can't be right
+  await d.sessions.resume();
+  await until("the card", () => now(s).cards.length);
+  assert.equal(reads(card(s)).title, "Run this command?");
+  d.quiet();
+});
+
+test("a turn begun on this phone: its row is looked up once it asks, and at run it stays not known", async (t) => {
+  const d = await desk(t);
+  d.others.push({ id: CELLAR, name: "Cellar" });
+  await d.tell("runs_on", { runtime: `node:${CELLAR}` });
+  const s = await d.made();
+  await wants(d, "o-1", "ls");
+  await until("the machine", () => now(s).cards.length && /Cellar/.test(reads(card(s)).title));
+
+  const low = await desk(t, "run");
+  await low.tell("runs_on", { runtime: `node:${CELLAR}` });
+  const own = await low.made();
+  await wants(low, "o-2", "ls");
+  await until("the card", () => now(own).cards.length);
+  await nap(100);
+  assert.equal(reads(card(own)).title, "Run this command?");
+  assert.match(reads(card(own)).where, /It may not be Pantry/);
+});
+
+test("the same card opened from a Butler's board", async (t) => {
+  const d = await desk(t);
+  await d.tell("knows", { machines: [{ id: CELLAR, name: "Cel\u202elar" }] });
+  const open = async (node: string, runtime: string | null, id: string) => {
+    const { butler, task } = await d.tell("butler_chat", { node });
+    await d.tell("runs_on", { runtime });
+    await d.tell("turn", { chat: task, prompt: "Tidy" });
+    await wants(d, id, "rm basket.tmp", task);
+    const b = await d.board(butler), seen = b.getSnapshot(), row = seen.board?.tasks[0];
+    assert.ok(row, `${seen.link} ${JSON.stringify(seen.problem)} ${seen.notice?.text}`);
+    await b.openCard(row, row.cards[0]!);
+    const c = b.getSnapshot().card;
+    assert.ok(c, b.getSnapshot().notice?.text);
+    return reads(c);
+  };
+  assert.equal((await open("", null, "b-1")).title, "Run this command on Pantry?");
+  assert.equal((await open(CELLAR, `node:${CELLAR}`, "b-2")).title, "Run this command via Cel lar?", "nothing in a name can turn the line around");
+  // The board's name is for its own machine only, and it says nothing of a turn that runs elsewhere.
+  assert.equal((await open(CELLAR, `node:${SHED}`, "b-3")).title, "Run this command via another machine?");
+  assert.equal((await open(CELLAR, null, "b-4")).title, "Run this command on Pantry?");
+  assert.equal((await open(SHED, `node:${SHED}`, "b-5")).title, "Run this command via another machine?", "the start of an id is no name");
+  d.quiet();
+});
+
+test("the other words on a card follow the same machine, and what must be done on Pantry still says Pantry", () => {
+  const far = placeOfTurn({ runtime: `node:${CELLAR}` }, "aa", () => "Cellar"), lost = placeOfTurn({}, "aa"), here = placeOfTurn({ runtime: null }, "aa");
+  assert.deepEqual([here, far, lost].map((p) => [onPlace(p, "Pantry"), placeName(p, "Pantry"), placeNote(p, "Pantry") === null]),
+    [[" on Pantry", "Pantry", true], [" via Cellar", "the machine this turn runs on", false], ["", "the machine this turn runs on", false]]);
+  const base = { request_id: "r", kind: "permission", tool_name: "Edit", summary: "a.ts", input: { file_path: "a.ts" } } as Card;
+  assert.deepEqual([here, far, lost].map((p) => asking(base, "Pantry", p).title), ["Allow Edit on Pantry?", "Allow Edit via Cellar?", "Allow Edit?"]);
+  assert.equal(asking(base, "Pantry").title, "Allow Edit?", "left out, it isn't known");
+  const part = { ...base, tool_name: "Bash", input: { command: "ls" }, cmd: { complete: false, digest: "d" } } as Card;
+  assert.match(asking(part, "Pantry", far).warn ?? "", /Read it on Pantry/);
+  for (const p of [here, far, lost]) assert.match(detailsOf(part, "Pantry", false, p).refuse ?? "", /Only part of this command.*decide on Pantry/, "no guard depends on the machine");
+  const apps = { request_id: "c", kind: "question", questions: [{ header: "Computer", question: "Let it?", options: [{ label: "Allow apps" }, { label: "Deny" }], computer: { apps: [{ name: "Notes", tier: "full" }], why: "" } }] } as unknown as Card;
+  const g = guidanceOf(apps, "Pantry", far)!;
+  assert.match(g.title, /control apps via Cellar$/);
+  assert.match(g.steps.join(" "), /in Mystical on Pantry.*Stay near the machine this turn runs on/);
+  assert.doesNotMatch(guidanceOf(apps, "Pantry", lost)!.title, /Pantry/);
+});
+
+/** Holds back what the phone looks up about a card's turn until the check lets it in, one by one. */
+function lookups(d: Desk) {
+  const held: (() => void)[] = [];
+  d.net.late = (path) => (/\/sessions\/[^/]+\?cursor=1000000000/.test(path) ? new Promise<void>((go) => { held.push(go); }) : undefined);
+  return held;
+}
+const title = (s: ChatSession) => reads(card(s)).title;
+/** A chat of this phone's whose turn runs elsewhere and asks, with the look for its machine still out. */
+async function asksFar(d: Desk) {
+  d.others.push({ id: CELLAR, name: "Cellar" });
+  await d.tell("runs_on", { runtime: `node:${CELLAR}` });
+  const held = lookups(d), s = await d.made();
+  await wants(d, "l-1", "ls");
+  await until("the look", () => held.length === 1 && now(s).cards.length);
+  assert.equal(title(s), "Run this command?");
+  return { held, s };
+}
+
+test("a machine that comes in late is for the card it was looked up for, and no other", async (t) => {
+  await t.test("lowered to run meanwhile: the same turn's row and card are made anew, and stay not known", async (t) => {
+    const d = await desk(t), { held, s } = await asksFar(d), key = card(s).key;
+    await d.tell("level", { level: "run" });
+    await d.sessions.chats(d.NODE);
+    await until("the card again", () => now(s).history === "last_turn" && now(s).cards.length && card(s).key !== key);
+    held.shift()!();
+    await nap(150);
+    assert.equal(title(s), "Run this command?");
+    assert.equal(d.posts("/respond").length, 0);
+  });
+  await t.test("another request of the same turn has a look of its own", async (t) => {
+    const d = await desk(t), { held, s } = await asksFar(d);
+    await d.tell("there", { method: "POST", path: `/local/run/${card(s).ref.jobId}/respond`, body: { request_id: "l-1", behavior: "deny" } });
+    await wants(d, "l-2", "ls -la");
+    await until("its look", () => held.length === 2 && card(s)?.ref.card.request_id === "l-2");
+    held.shift()!();
+    await nap(150);
+    assert.equal(title(s), "Run this command?");
+    held.shift()!();
+    await until("its machine", () => title(s) === "Run this command via Cellar?");
+    assert.equal(d.posts("/respond").length, 0);
+  });
+  await t.test("the turn ended and another one asks", async (t) => {
+    const d = await desk(t), { held, s } = await asksFar(d);
+    await says(d, "Done.", s.chatId);
+    await d.tell("runs_on", { runtime: null });
+    await d.tell("turn", { chat: s.chatId, prompt: "Two" });
+    await wants(d, "l-1", "ls", s.chatId);
+    await d.sessions.suspend(); await d.sessions.resume();
+    await until("the other turn's card", () => now(s).cards.length && title(s) === "Run this command on Pantry?");
+    for (const go of held.splice(0)) go();
+    await nap(150);
+    assert.equal(title(s), "Run this command on Pantry?");
+    assert.equal(d.posts("/respond").length, 0);
+  });
+  await t.test("the app was away, or this desktop's pairing ended", async (t) => {
+    const d = await desk(t), { held, s } = await asksFar(d);
+    await d.sessions.suspend();
+    held.shift()!();
+    await nap(100);
+    assert.equal(now(s).cards.length, 0);
+    const e = await desk(t), far = await asksFar(e);
+    await e.sessions.forget(e.NODE);
+    const was = JSON.stringify(now(far.s).cards.map((c) => reads(c)));
+    far.held.shift()!();
+    await nap(100);
+    assert.equal(JSON.stringify(now(far.s).cards.map((c) => reads(c))), was);
+    assert.equal(d.posts("/respond").length + e.posts("/respond").length, 0);
+  });
+});
+
+test("a look that names another chat, lacks the turn or lacks the key says nothing; an empty value is the desktop itself", async (t) => {
+  const cases: [string, (b: Said) => void, string][] = [
+    ["another chat", (b) => { b["session"].id = "0".repeat(32); }, "Run this command?"],
+    ["no such turn", (b) => { b["turns"] = []; }, "Run this command?"],
+    ["no key", (b) => { for (const x of b["turns"]) delete x.runtime; }, "Run this command?"],
+    ["null", (b) => { for (const x of b["turns"]) x.runtime = null; }, "Run this command on Pantry?"],
+  ];
+  for (const [what, edit, title_] of cases) {
+    const d = await desk(t);
+    d.net.edit = (path, b) => { if (path.includes("cursor=1000000000") && path.includes("/sessions/")) edit(b); };
+    const s = await d.made();
+    await wants(d, "e-1", "ls");
+    await until("the card", () => now(s).cards.length);
+    await nap(150);
+    assert.equal(title(s), title_, what);
+    assert.equal(d.posts("/respond").length, 0);
+  }
+});
+
+test("a yes given before the machine was known doesn't count for the card that names it", async (t) => {
+  const d = await desk(t), { held, s } = await asksFar(d), before = card(s).key;
+  // Tapped, and its machine comes in while the desktop is asked a last time.
+  let last: (() => void) | undefined;
+  const late = d.net.late;
+  d.net.late = (path) => (!last && /\/run\/[^/]+\?/.test(path) && now(s).busy === "answer" ? new Promise<void>((go) => { last = go; }) : late?.(path));
+  const tap = s.answerPermission(before, "allow");
+  await until("the last look", () => last);
+  held.shift()!();
+  await until("the machine", () => title(s) === "Run this command via Cellar?");
+  last!();
+  await tap;
+  assert.match(now(s).notice?.text ?? "", /changed or went away before your answer\. Nothing was sent/);
+  assert.equal(d.posts("/respond").length, 0);
+  // And a tap that comes after it, on the card before.
+  await s.answerPermission(before, "allow");
+  assert.equal(d.posts("/respond").length, 0);
+});
+
+test("a name goes with this phone's pairing, and a new pairing brings its own", async (t) => {
+  const d = await desk(t), { held, s } = await asksFar(d);
+  held.shift()!();
+  await until("the name", () => title(s) === "Run this command via Cellar?");
+  const key = card(s).key;
+  d.others.length = 0;
+  await d.sessions.forget(CELLAR);
+  await nap(50);
+  assert.equal(title(s), "Run this command via another machine?");
+  await s.answerPermission(key, "allow");
+  assert.equal(d.posts("/respond").length, 0);
+  d.others.push({ id: CELLAR, name: "Wine cellar" });
+  await d.sessions.forget(CELLAR); // as the app does before it uses a new pairing
+  await until("the new name", () => title(s) === "Run this command via Wine cellar?");
+});
+
+test("a Butler's card whose machine reads otherwise now is dropped, and a yes to it isn't sent", async (t) => {
+  const d = await desk(t);
+  await d.tell("knows", { machines: [{ id: CELLAR, name: "Cellar" }] });
+  const { butler, task } = await d.tell("butler_chat", { node: CELLAR });
+  await d.tell("runs_on", { runtime: `node:${CELLAR}` });
+  await d.tell("turn", { chat: task, prompt: "Tidy" });
+  await wants(d, "r-1", "rm basket.tmp", task);
+  // `runtime`: as the page says it. Its command is still being explained, so an open card is read again.
+  let runtime: unknown;
+  d.net.edit = (path, b) => {
+    if (path.includes(`/sessions/${task}?`)) for (const x of b.turns) { if (runtime === "gone") delete x.runtime; else x.runtime = runtime; }
+    if (path.includes("/run/")) for (const x of b.pending ?? []) { x.cmd.explain = true; x.explain = { state: "loading", digest: x.cmd.digest }; }
+  };
+  const b = await d.board(butler), open = async (as: unknown) => {
+    runtime = as;
+    const row = b.getSnapshot().board!.tasks[0]!;
+    await b.openCard(row, row.cards[0]!);
+    const c = b.getSnapshot().card;
+    assert.ok(c, b.getSnapshot().notice?.text);
+    return c;
+  };
+  for (const [was, is, title_] of [["gone", `node:${CELLAR}`, "Run this command?"], [`node:${CELLAR}`, `node:${SHED}`, "Run this command via Cellar?"], [`node:${CELLAR}`, "gone", "Run this command via Cellar?"], [null, "gone", "Run this command on Pantry?"]] as const) {
+    const c = await open(was);
+    assert.equal(reads(c).title, title_);
+    runtime = is;
+    assert.equal(await b.answerPermission(c.key, "allow"), false);
+    assert.match(b.getSnapshot().notice?.text ?? "", /Nothing was sent\. .*about the machine it is for\. Read it again/);
+    assert.equal(b.getSnapshot().card, null);
+  }
+  const c = await open(`node:${CELLAR}`), stop = b.watch(40);
+  t.after(stop);
+  await nap(300);
+  assert.equal(b.getSnapshot().card?.key, c.key, "the same machine, the same card");
+  runtime = "gone";
+  await until("it to go", () => !b.getSnapshot().card);
+  assert.match(b.getSnapshot().notice?.text ?? "", /about the machine it is for/);
+  stop();
+  // No row for that turn: nothing opens.
+  d.net.edit = (path, x) => { if (path.includes(`/sessions/${task}?`)) x.turns = []; };
+  const row = b.getSnapshot().board!.tasks[0]!;
+  await b.openCard(row, row.cards[0]!);
+  assert.equal(b.getSnapshot().card, null);
+  assert.equal(d.posts("/respond").length, 0);
+});
+
+test("what the bridge itself writes: one hop on the row, which its owner can make two", async (t) => {
+  const d = await desk(t);
+  await d.tell("knows", { machines: [{ id: CELLAR, name: "Cellar" }] });
+  assert.deepEqual(await d.tell("relayed", { node: CELLAR }), {
+    sent: `node:${CELLAR}`, came: `node:${CELLAR}`, adopted: true,
+    had: null, // a row that was there without a machine keeps none. Its chat is set to that machine, so the phone calls it not known:
+    peer_and_owner: [403, 200], went_on_to: [CELLAR],
+  });
+  assert.equal(placeOfTurn({ runtime: null, node: JSON.stringify({ id: CELLAR }) }, d.NODE).at, "unknown");
 });

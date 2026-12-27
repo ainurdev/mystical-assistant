@@ -17,14 +17,14 @@
  */
 import { automatic, senderOf, type Sender } from "../automaticPrompts/index.ts";
 import {
-  checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
-  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
+  checkCard, checkSend, follow, madeHere, mergeEvents, placeOfTurn, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
+  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Place, type Problem, type QuestionAnswer, type Ran, type Received,
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
 import { saidIn } from "../chatAside/said.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
-import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
+import { explainMark, guidanceOf, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
 import { cameBack, turnsOn } from "../projects/pins.ts";
 import { withoutRunCommands } from "../eventRows/index.ts";
@@ -52,10 +52,14 @@ export interface CardView {
   /** New whenever the card is shown anew: a button must start over with it. */
   key: string;
   ref: CardRef;
+  /** Where the turn that asks runs. Left out, it isn't known: never the desktop then. */
+  place?: Place;
   state: "open" | "sending" | "checking";
   /** Why it is here again after an answer. */
   note?: string;
 }
+/** What was looked up for this one request: how its turn's row stood, and what this phone calls the machine in it. */
+interface AskedCard extends Omit<CardView, "place"> { sought?: true; ran?: Ran; called?: { id: string; name: string } }
 export interface TurnView {
   id: string | null;
   /** unclear: the desktop's own reads disagree, as right after its restart. */
@@ -229,6 +233,8 @@ export interface HeldSession extends ChatSession {
    * at every look. Not one that was refused, that this phone may not see, or that is closed, in the background or in the middle of a write.
    */
   recovery(): (answered: boolean) => void;
+  /** This phone's pairing with another machine ended or was made anew: what a card calls it goes, and is asked of the pairings again. */
+  paired(other: string): void;
 }
 
 export interface SessionDeps {
@@ -246,6 +252,8 @@ export interface SessionDeps {
   mayRead?(): boolean;
   /** A plugin's job: its answer is drawn as what it made, so the desktop docks no question from it. Without it none is one. */
   isJob?(chat: Chat): boolean;
+  /** What this phone is paired with: a machine a turn runs on may be one of them. Only for its name. */
+  machines?(): Promise<readonly { id: string; name: string }[]>;
   /** What a read or a write said about the connection, for the list of machines. */
   onLink?(state: LinkState, problem: Problem | null): void;
   /** Milliseconds between reads of a live turn on a desktop without waiting reads. */
@@ -253,6 +261,8 @@ export interface SessionDeps {
 }
 
 const FIRST_TURNS = 12, OLDER_TURNS = 20;
+/** Past every event: a turn's row without its transcript. */
+const NO_EVENTS = 1_000_000_000;
 /** Two quiet tries and no more: over Cloudflare a fourth refusal locks the address. */
 const RETRIES_MS = [1500, 5000];
 const UNCLEAR_MS = [700, 1500, 3000, 6000];
@@ -285,13 +295,15 @@ export function createSession(o: SessionDeps): HeldSession {
   let toldWho: Who | null = null;
   /** What the chat's own row said of it when `choice` was read. */
   let rowThen = "";
-  let turn: TurnView = IDLE, cards: CardView[] = [], shown = 0;
+  let turn: TurnView = IDLE, cards: AskedCard[] = [], shown = 0;
   let busy: Snapshot["busy"] = null, held: Snapshot["held"] = null, notice: Notice | null = null;
   let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
   let senders: readonly Sender[] = [];
   let rows: Row[] = [], pictures: readonly Picture[] = [];
   const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null; pictures: readonly Picture[] }>();
   let asked: Asked | null = null;
+  /** How often this phone's pairings with other machines changed: a name read before that isn't used. */
+  let pairs = 0;
   /** Turns whose question was dropped here. */
   const dropped = new Set<string>();
   let runs: readonly TurnRead[] = [], readAt: number | null = null;
@@ -386,7 +398,60 @@ export function createSession(o: SessionDeps): HeldSession {
       const had = cards.find((c) => sameCard(c.ref, ref));
       return had ? { ...had, ref } : { key: `${jobId}/${card.request_id}/${++shown}`, ref, state: "open" };
     });
+    const fresh = cards.filter((c) => !c.sought && placed(c.ref));
+    if (!fresh.length) return;
+    cards = cards.map((c) => ({ ...c, sought: true }));
+    for (const c of fresh) void seek(c);
   }
+
+  /** By the chat as this picture read it. A turn begun here has no row from the desktop in it, and then what was looked up for this very card. */
+  const placeOf = (c: AskedCard): Place => {
+    const row = turns.find((t) => t.id === c.ref.jobId);
+    return placeOfTurn(row?.runtime === undefined ? c.ran : { runtime: row.runtime, node: chat?.node }, client.nodeId, (id) => (c.called?.id === id ? c.called.name : null));
+  };
+  const viewOf = (c: AskedCard): CardView => { const { sought, ran, called, ...view } = c; return { ...view, place: placeOf(c) }; };
+  /** What is known of its machine changed: it is another card to read, so it gets a new key, its buttons start over, and a tap on the one before it sends nothing. */
+  function learn(key: string, more: Pick<AskedCard, "ran" | "called">): void {
+    cards = cards.map((c) => {
+      if (c.key !== key) return c;
+      const next = { ...c, ...more };
+      return JSON.stringify(placeOf(next)) === JSON.stringify(placeOf(c)) ? next : { ...next, key: `${c.ref.jobId}/${c.ref.card.request_id}/${++shown}` };
+    });
+    changed();
+  }
+  /**
+   * Whether a look for `c` still counts when it comes back: the same picture, access and turn, and that very request still waits. What it
+   * found is kept on the card and nowhere else, so it goes with the card, and a row or a card made anew never has it.
+   */
+  function lookFor(c: AskedCard): () => boolean {
+    const g = gen, heard = told;
+    return () => {
+      const at = cards.find((x) => x.key === c.key);
+      return g === gen && heard === told && !closed && !sealed && !halted && turn.id === c.ref.jobId && turn.state === "live" && !!at && sameCard(at.ref, c.ref) && sameAsk(at.ref.card, c.ref.card);
+    };
+  }
+  /** Reads once for a card, and holds nothing up. At "run" the desktop refuses the chat, so there it stays not known. */
+  async function seek(c: AskedCard): Promise<void> {
+    const still = lookFor(c), may = () => access === "drive" && readsChats() && (o.mayRead?.() ?? true);
+    let { ran } = c;
+    if (turns.find((t) => t.id === c.ref.jobId)?.runtime === undefined) {
+      if (!may()) return;
+      const page = await client.chat(chatId, { tail: 1, cursor: NO_EVENTS });
+      if (!still() || !may() || !page.ok || page.value.session.id !== chatId || receivedChat(page.value.session)) return;
+      const row = page.value.turns.find((t) => t.id === c.ref.jobId);
+      if (row?.runtime === undefined) return;
+      ran = { runtime: row.runtime, node: page.value.session.node };
+    }
+    const place = placeOf({ ...c, ran }), called = place.at === "elsewhere" ? await nameOf(place.id) : undefined;
+    if (still()) learn(c.key, { ran, called });
+  }
+  /** What this phone's own pairing calls that machine. Nothing when the pairings changed meanwhile. */
+  async function nameOf(id: string): Promise<AskedCard["called"]> {
+    const of = pairs, name = (await o.machines?.().catch(() => []))?.find((m) => m.id === id)?.name;
+    return name === undefined || of !== pairs ? undefined : { id, name };
+  }
+  /** Only these cards say where they would act. */
+  const placed = ({ card }: CardRef) => card.kind === "permission" || guidanceOf(card, "")?.kind === "computer";
 
   /** Whether a row says it is a teammate's. Then all but its name goes, a draft too, and stays gone. One that can't be
    *  placed may yet turn out to be this person's: it closes the same way, and what is stored of it stays, unseen. */
@@ -982,6 +1047,8 @@ export function createSession(o: SessionDeps): HeldSession {
     await load(true);
   }
 
+  /** Whether the card a tap was on is the one that is shown yet. */
+  const shows = (key: string) => cards.some((c) => c.key === key);
   /** `refuse`: why this answer can't go. `worded`: it carries a reason, so say when nobody confirms that. */
   async function answer(key: string, act: (ref: CardRef) => ReturnType<DesktopClient["answerQuestion"]>, refuse: (ref: CardRef) => string | null, worded = false): Promise<void> {
     const view = cards.find((c) => c.key === key);
@@ -1001,7 +1068,7 @@ export function createSession(o: SessionDeps): HeldSession {
     // The same picture still, so nothing else would open this card again.
     if (tapped !== told) { busy = null; say("warn", `Nothing was sent: this phone's access on ${name()} changed first.`); return show("open"); }
     const now = look.value.pending.filter((card) => isCard(card) && card.request_id === ref.card.request_id); // two under one id: which one is meant can't be told
-    if (look.value.exited || now.length !== 1 || !sameCard({ ...ref, card: now[0]! }, ref) || !sameAsk(now[0]!, ref.card)) {
+    if (!shows(key) || look.value.exited || now.length !== 1 || !sameCard({ ...ref, card: now[0]! }, ref) || !sameAsk(now[0]!, ref.card)) {
       say("warn", "The card changed or went away before your answer. Nothing was sent.");
       return after(null);
     }
@@ -1014,7 +1081,7 @@ export function createSession(o: SessionDeps): HeldSession {
     }
     const p = got.problem;
     if (p.kind !== "conflict" && p.kind !== "uncertain") {
-      say("warn", `Nothing was sent. ${sayProblem(p, name())}`);
+      say("warn", shows(key) ? `Nothing was sent. ${sayProblem(p, name())}` : "The card changed or went away before your answer. Nothing was sent.");
       return after(p);
     }
     if (g !== gen) { busy = null; return changed(); }
@@ -1053,7 +1120,7 @@ export function createSession(o: SessionDeps): HeldSession {
       nodeId: client.nodeId, chatId, senders, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? (access === "none" ? null : shelf.own(chatId)?.title) ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
-      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, asked: cards.length ? null : asked, draft, busy, held, notice,
+      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards: cards.map(viewOf), asked: cards.length ? null : asked, draft, busy, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, elsewhere, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
@@ -1087,6 +1154,13 @@ export function createSession(o: SessionDeps): HeldSession {
       if (closed || sealed || link === "away" || why || !(lowered || (link === "offline" && (o.mayRead?.() ?? true)))) return changed();
       link = "opening"; problem = null; // not told to the lists: they are who said it
       void load(true);
+    },
+    paired(other) {
+      pairs++;
+      const by = (c: AskedCard) => { const p = placeOf(c); return p.at === "elsewhere" && p.id === other; };
+      for (const { key } of cards.filter(by)) learn(key, { called: undefined });
+      // The pairings say it by now: a new one has its name, and without one there is none.
+      for (const c of cards.filter(by)) { const still = lookFor(c); void nameOf(other).then((called) => { if (called && still()) learn(c.key, { called }); }); }
     },
     theirs(row) { if (!closed && !sealed && seal(row)) changed(); },
     recovery() {
@@ -1136,7 +1210,7 @@ export function createSession(o: SessionDeps): HeldSession {
       changed();
     },
     setDraft, send, reply, dropAsked, add, queue, stop, recheck,
-    answerPermission: (key, choice, scope, words) => answer(key, (ref) => client.answerPermission(ref, choice, { still: mayLeave, ...(scope ? { scope } : {}), ...(words?.trim() ? { say: words.trim() } : {}) }),
+    answerPermission: (key, choice, scope, words) => answer(key, (ref) => client.answerPermission(ref, choice, { still: () => mayLeave() && shows(key), ...(scope ? { scope } : {}), ...(words?.trim() ? { say: words.trim() } : {}) }),
       ({ card }) => (choice !== "deny" ? refuseAllow(card, name()) : words?.trim() ? refuseWords(card) ?? refuseText(words) : null), !!words?.trim()),
     answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers, undefined, mayLeave), ({ card }) => refuseAnswer(card, answers, name())),
     dismissHeld() { held = null; changed(); },
