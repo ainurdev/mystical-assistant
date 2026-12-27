@@ -166,17 +166,17 @@ test("Find with such a desktop: whose it is, only as far as that is known", asyn
 });
 
 /** One chat as 425b5740 serializes it: its row, its page with the desktop's own fields, and both searches. `other`: the same id on Laptop, with other words. */
-function copyWorld(key: string, other = false) {
-  const base = twinWorld(), id = later.ids[key]!, page = later.answers.find((a) => a.name === `harbour: ${key}`)!.body as unknown as { session: object; turns: Turn[]; events: StoredEvent[]; next_cursor: number };
-  const row = (later.answers.find((a) => a.name === "harbour: the chats")!.body as unknown as { sessions: { id: string }[] }).sessions.find((r) => r.id === id)!, title = `Copy ${key}`;
+function copyWorld(key: string, other: boolean | string = false, from = later) {
+  const base = twinWorld(), id = from.ids[key]!, page = from.answers.find((a) => a.name === `harbour: ${key}`)!.body as unknown as { session: object; turns: Turn[]; events: StoredEvent[]; next_cursor: number };
+  const row = (from.answers.find((a) => a.name === "harbour: the chats")!.body as unknown as { sessions: { id: string }[] }).sessions.find((r) => r.id === id)!, title = `Copy ${key}`;
   const c = chatOf(id, title, [], 60); c.turns.push(...structuredClone(page.turns)); c.events.push(...structuredClone(page.events));
   Object.assign(c.chat, row, { title: key === "nameless" ? (row as unknown as { title: string }).title : title, project: c.chat.project, updated: c.chat.updated, asked: null });
   base.desktop(IDS.studio)["chats"].set(id, c);
-  if (other) { const o = chatOf(id, "Another quay", [{ prompt: "Paint it KEEPER-green.", events: [{ type: "text", text: "Yes." }] }], 50); base.desktop(IDS.laptop)["chats"].set(id, o); }
+  if (other) { const o = chatOf(id, "Another quay", [{ prompt: typeof other === "string" ? other : "Paint it KEEPER-green.", events: [{ type: "text", text: "Yes." }] }], 50); base.desktop(IDS.laptop)["chats"].set(id, o); }
   const link = { ...base.link, async request(r: Parameters<typeof base.link.request>[0]) {
     const back = await base.link.request(r), q = /\/chats?-search\?(session=\w+&)?q=([^&]*)/.exec(r.path);
     if (r.nodeId !== IDS.studio || back.status !== 200) return back;
-    if (q) { const got = later.answers.find((a) => a.name === `${q[1] ? `find in ${key}` : "search"}: ${decodeURIComponent(q[2]!)}`)?.body as unknown as { hits: { session_id?: string }[] } | undefined; return got ? { status: 200, body: { ...structuredClone(got), hits: structuredClone(got.hits).filter((h) => !h.session_id || h.session_id === id) } } : back; }
+    if (q) { const got = from.answers.find((a) => a.name === `${q[1] ? `find in ${key}` : "search"}: ${decodeURIComponent(q[2]!)}`)?.body as unknown as { hits: { session_id?: string }[] } | undefined; return got ? { status: 200, body: { ...structuredClone(got), hits: structuredClone(got.hits).filter((h) => !h.session_id || h.session_id === id) } } : back; }
     if (r.method !== "GET" || !new RegExp(`/sessions/${id}(\\?|$)`).test(r.path)) return back;
     const after = Number(/[?&]cursor=(\d+)/.exec(r.path)?.[1] ?? -1);
     return { status: 200, body: structuredClone({ ...page, session: { ...page.session, title: c.chat.title, project: c.chat.project, updated: c.chat.updated }, events: /[?&]before=/.test(r.path) ? page.events : page.events.filter((e) => e.seq > after) }) };
@@ -257,4 +257,24 @@ test("the same chat id on two desktops: each hit opens its own desktop's message
   await back(); const then = world.traffic.length; await x.tap(/^Copy mirror.*says: /); await x.until(() => x.has("Show it in the chat"), "Studio's message");
   assert.match(x.words(x.field("found-message")!), /two\*{0,2} coats/); assert.doesNotMatch(x.words(x.field("found-message")!) + chat(), /KEEPER-green/); assert.deepEqual([...new Set(reads(then))], [IDS.studio], "read on Studio only");
   assert.equal(x.writes().length, 0);
+});
+
+for (const desk of ["cc07d702", "56632e26"]) test(`${desk}: a copy of a Butler's chat, found but never opened: in the sidebar, in Find and in its message a check-in is neither drawn nor read out`, async (t) => {
+  const from = JSON.parse(readFileSync(new URL(`copies-${desk}.json`, import.meta.url), "utf8")) as typeof real, BAD = /of yours moved|\[stopped\]|Hidden brief|Treat task output|butler:quiet/, ON = "Mine is SHARED-WORD on Laptop.";
+  const { world, id } = copyWorld("oldtwin", ON, from), x = createAppHarness(world); t.after(() => x.end());
+  const out = () => [...x.texts(), ...x.said, ...x.nodes().flatMap((n) => ["accessibilityLabel", "accessibilityHint", "accessibilityValue"].map((k) => n.props[k]))].filter(Boolean).map((v) => (typeof v === "string" ? v : JSON.stringify(v))).filter((v) => BAD.test(v)), all = () => x.texts().join("");
+  await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.settle();
+  const n = x.nodes().findLast((k) => typeof k.props["onChangeText"] === "function")!; (n.props["onChangeText"] as (s: string) => void)("SHARED-WORD"); await wait(700); await x.settle();
+  assert.deepEqual(out(), [], "in the sidebar"); assert.ok(all().includes(ON), "the other desktop's, with the same id"); assert.ok(x.has(/^Copy oldtwin.*says: /)); assert.ok(!world.traffic.some((r) => r.path.includes(`sessions/${id}`)), "nothing is read for it");
+  if (desk === "56632e26") assert.ok(all().includes("Where is my SHARED-WORD?"));
+  await x.tap(/^Copy oldtwin.*says: /); await x.until(() => !!x.field("found-message") || x.sees(/isn't in the chat any more/), "its message"); await x.settle(); assert.deepEqual(out(), [], "its message");
+  // Find, with the chat's row and nothing of its turns.
+  const h = (x.React as unknown as { createElement(t: unknown, p?: object | null, ...k: unknown[]): unknown }).createElement, { FindInChat } = x.use<{ FindInChat: unknown }>("../../mobile/src/controls/index.ts");
+  const { LookProvider } = x.use<{ LookProvider: unknown }>("../../mobile/src/sidebar/look.tsx"), { themeOf } = x.use<{ themeOf(id: string): object }>("../../shared/themes/index.ts");
+  const row = (from.answers.find((a) => a.name === "harbour: the chats")!.body as unknown as { sessions: { id: string }[] }).sessions.find((r) => r.id === id)!, app = createMystical({ link: world.link, pairing: world.pairing });
+  const now = { nodeId: IDS.studio, chatId: id, title: "T", chat: row, desktop: { rights: { level: "admin", readChats: true } }, rows: [], senders: [], link: "online", problem: null, access: "drive" } as unknown as Snapshot;
+  world.desktop(IDS.studio).experimental = true;
+  await x.show(h(LookProvider, { theme: themeOf("aqua") }, h(FindInChat, { controls: { lists: () => [row], app }, now, desktop: "Studio" }))); await x.settle();
+  (x.nodes().findLast((k) => typeof k.props["onChangeText"] === "function")!.props["onChangeText"] as (s: string) => void)("SHARED-WORD"); await wait(500); await x.until(() => all().includes("Where is my SHARED-WORD?"), "a person's own words");
+  assert.deepEqual(out(), [], "in Find");
 });

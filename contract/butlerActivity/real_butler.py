@@ -7,6 +7,9 @@ With `--visible` and a checkout at 425b5740, whose search says which words a per
 ../automaticPrompts/visible.json: the harbour's chats with more in them, copies of them as another machine and this one make them,
 messages from before senders were kept, and what both searches answer.
 
+With `--copies` as well, and a checkout at cc07d702 or 56632e26 (replaced since, a historical sample), it is about ../automaticPrompts/copies-<that>.json: only the
+chats that are copies or have nobody on record, among them a copy of a Butler's chat with a person's words beside a check-in's.
+
 The samples of mock.ts were typed by the hand that wrote the phone's side, with check-ins whose
 prompt is a few words. So nobody saw that the phone drew the real one: every brief again, orders to
 the model, and the quiet marker itself. This runs what makes them.
@@ -29,8 +32,9 @@ import tempfile
 import time
 from contextlib import closing
 
-VISIBLE = "--visible" in sys.argv
-args = [a for a in sys.argv[1:] if a not in ("--write", "--visible")]
+COPIES = "--copies" in sys.argv
+VISIBLE = COPIES or "--visible" in sys.argv
+args = [a for a in sys.argv[1:] if a not in ("--write", "--visible", "--copies")]
 if not args:
     sys.exit("which checkout?")
 root, here = os.path.abspath(args[0]), os.path.dirname(os.path.abspath(__file__))
@@ -355,7 +359,7 @@ if VISIBLE:
         start(CHAT, WALK + word, [], session_id=kids["bare"], sent_by=by)
         finish(kids["bare"], "Fine.")
     # What is on record only as words: copies, and messages from before senders were kept.
-    from bridge import node_client, node_mirror, prompt_visible, store as st
+    from bridge import node_client, node_mirror, store as st
 
     def unnamed(sid):
         with closing(st._connect()) as c:
@@ -387,6 +391,16 @@ if VISIBLE:
     said_before(extra["oldbutler"], "Watch the OLDBUTLER-WORDS.", MOVED, REPORT)
     said_before(extra["nameless"], MOVED, "Is it in NAMED-LATER?")
     said_before(extra["pasted"], f"What does this mean?\n{butler.CHILD_NOTE.strip()}\nI mean the PASTED-QUESTION.")
+    if COPIES:
+        # A person's words and a check-in's that are the same, in both orders; a copy of it on this machine; the other beginnings.
+        CHECK = butler.follow_prompt([{"seq": 2, "title": "SHARED-WORD", "live": "stopped", "state": "running", "brief": "Hidden brief."}])
+        said_before(extra["oldbutler"], "Where is my SHARED-WORD?", CHECK)
+        extra["oldtwin"] = st.duplicate(extra["oldbutler"])["id"]
+        extra["later"] = fresh("Later quay")
+        said_before(extra["later"], CHECK, "Is this my SHARED-WORD?")
+        extra["begins"] = fresh("Beginnings")
+        said_before(extra["begins"], "[mystical] A task of yours moved: SHARED-WORD, what is that?", recovery.NUDGE,
+                    "This chat also ran on another machine. What happened there since you last saw it:\n\nA walk.\n\n---\n\n" + CHECK)
     # And another machine's: its own answers to a list and a page, under other ids, through the code that copies them here.
     FAR = "b7" * 16
     far = {kids["far"]: "0a" * 16, extra["oldbutler"]: "0b" * 16}
@@ -414,13 +428,21 @@ if VISIBLE:
     for sid in far.values():
         node_mirror.sync(st.get_session(sid), force=True)
     extra.update(mirror="0a" * 16, mirrorbutler="0b" * 16)
-    log_nudges = sorted(prompt_visible._nudges())
+    try:
+        from bridge import prompt_visible
+        log_nudges = sorted(prompt_visible._nudges())
+    except ImportError:             # cc07d702
+        log_nudges = []
     kids.update(extra)
     WORDS += ["RELAYED-WORDS", "OLDBUTLER-WORDS", "MOVED-BRIEF", "OLD-REPORT", "NAMED-LATER", "PASTED-QUESTION", "the user reads its board"]
     WORDS += ["STEER-WORDS", "AFTER-QUOTE", "PRIVATE-REPORT", "PASTE-WORDS", "PAIRED-WORDS", "NAMELESS-WORDS", "CHECK-WORDS", "Both coats are on"]
     log.clear()
     log.append({"name": "what goes on by itself", "body": log_nudges})
     ask("harbour: the Butler", f"sessions/{b3['id']}?tail=12")
+    if COPIES:
+        WORDS = ["SHARED-WORD", "of yours moved", "mystical", "MOVED-BRIEF", "Hidden brief", "interrupted mid-task", "also ran on another", "Treat task output as evidence", "user message that arrived", "LOCK-WORD", "VISIBLE-EDGE"]
+        kids = {k: v for k, v in extra.items() if k != "pasted"}
+        log.clear()
     for name, kid_ in kids.items():
         ask(f"harbour: {name}", f"sessions/{kid_}?tail=40")
     dash._sessions_cache.clear()
@@ -428,7 +450,7 @@ if VISIBLE:
 for words in WORDS:
     from urllib.parse import quote
     ask(f"search: {words}", f"chats-search?limit=40&q={quote(words)}")
-    for name, kid_ in (("butler", b3["id"]), *kids.items()):
+    for name, kid_ in (*(() if COPIES else (("butler", b3["id"]),)), *kids.items()):
         ask(f"find in {name}: {words}", f"chat-search?session={kid_}&q={quote(words)}")
 
 # ── fixed ids, times and folders ─────────────────────────────────────────────
@@ -458,10 +480,11 @@ got = [plain(e) for e in log]
 names["long"] = plain(b2["id"])
 names["harbour"] = plain(b3["id"])
 names.update(plain(kids))
-target = os.path.join(here, "..", "automaticPrompts", "visible.json") if VISIBLE else os.path.join(here, "real.json")
+of = "cc07d702" if not VISIBLE or not os.path.exists(os.path.join(root, "bridge", "prompt_visible.py")) else "56632e26" if os.path.exists(os.path.join(root, "bridge", "paired_titles.py")) else "425b5740"
+target = os.path.join(here, "..", "automaticPrompts", f"copies-{of}.json" if COPIES else "visible.json") if VISIBLE else os.path.join(here, "real.json")
 if "--write" in sys.argv:
     with open(target, "w", encoding="utf-8") as f:
-        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at %s. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % ("425b5740, a provisional contract" if VISIBLE else "cc07d702", json.dumps(names)))
+        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at %s. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % (of + (", a provisional contract" if of != "cc07d702" else ""), json.dumps(names)))
         f.write(",\n".join(json.dumps(e, ensure_ascii=False) for e in got) + "\n]\n}\n")
     print(f"wrote {len(got)} answers")
 else:

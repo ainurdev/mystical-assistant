@@ -42,7 +42,11 @@ A desktop at 425b5740 (provisional) looks only through what a person may read. B
 | `unknown`, and it begins as only Mystical writes (a check-in that names a task, a spin-off that stopped, a nudge) or is a check-in's end | No result, in any chat |
 | `agent` | An answer: shared/turnOutcomes decides, since a hit doesn't say how its turn ended |
 
-An older desktop's hit has no sender and no place in the prompt. There `sift` goes by the chat's own row and the 80 letters round the words. What that can't settle:
+An older desktop's hit has no sender and no place in the prompt. There `sift` goes by the chat's own row and the 80 letters round the words. A copy's row doesn't say that it is a Butler's. So a hit that begins as only Mystical writes, or with what a moved chat brought along, is listed without its words in any chat, and the message settles it once it is opened. A person's own message that begins that way waits too.
+
+`copies-cc07d702.json` and `copies-56632e26.json` have such chats, with a person's words beside a check-in's. Both desktops answer a search over all chats with one hit for each chat, its newest that they may name. Where cc07d702's is a check-in, a person's older words in that chat aren't in its answer: Find in that chat has them. 56632e26 is a historical sample: cf0b8565 took its place, and nothing here was checked against that one. It also sends `title_visible`, which this phone doesn't read: it gives no leave to show anything.
+
+What the row and the letters can't settle:
 
 - Words in the middle of a check-in, such as a task's brief, still list the Butler's chat, with the words held back.
 - The desktop sends one hit for a chat, the newest. When that one is hidden, an older one that could be shown never comes.
@@ -50,4 +54,4 @@ An older desktop's hit has no sender and no place in the prompt. There `sift` go
 
 A chat without a name gets the first 60 letters of its first message. `safeTitle` holds such a name back beside a hit when it starts as Mystical's own text does. A name that a model made of a hidden message can't be told from another: that needs the desktop.
 
-`python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702>` compares the samples with that desktop, and `... <a checkout at 425b5740> --visible` compares `visible.json`.
+`python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702>` compares the samples with that desktop, and `... <a checkout at 425b5740> --visible` compares `visible.json`. With `--copies` and a checkout at cc07d702 or 56632e26 it compares `copies-*.json`.

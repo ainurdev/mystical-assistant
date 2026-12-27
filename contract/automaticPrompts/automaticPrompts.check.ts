@@ -268,3 +268,64 @@ test("every hit of 425b5740 in such a chat, opened or not: no word of the orders
   const [m] = (await both("MOVED-BRIEF", "nameless")).flat(); assert.equal(seen(m!, "MOVED-BRIEF", { by: null, held: "all" }), null);
   const [n] = (await both("NAMED-LATER", "nameless"))[0]!; assert.equal(n!.title!.startsWith("[mystical]"), true, "the desktop knows no better"); assert.match(seen(n!, "NAMED-LATER", undefined, rowNow("nameless"))!.title!, /^Chat, name not shown/);
 });
+
+/* The same kind of chats, and a copy of a Butler's chat with a person's words beside a check-in's, as each desktop answers: cc07d702, which says
+   nobody's name with a hit, and 56632e26, a historical sample that cf0b8565 has replaced. By the same script, with --copies. */
+const COPIED = ["cc07d702", "56632e26"].map((of) => ({ of, ...JSON.parse(readFileSync(new URL(`copies-${of}.json`, import.meta.url), "utf8")) as { ids: Record<string, string>; answers: { name: string; body: never }[] } }));
+const MINE = "[mystical] A task of yours moved: SHARED-WORD, what is that?";
+const ORDERED = /the user reads its board|LOCK-WORD|Treat task output|of yours moved|MOVED-BRIEF|Hidden brief|\[stopped\]|interrupted mid-task|also ran on another|butler:quiet|message that arrive/;
+for (const d of COPIED) {
+  const body = <T>(name: string): T => { const a = d.answers.find((x) => x.name === name); assert.ok(a, name); return a.body as T; }, keyOf = (id: string) => Object.keys(d.ids).find((k) => d.ids[k] === id);
+  const from = client((path) => { const q = decodeURIComponent(/[?&]q=([^&]*)/.exec(path)![1]!), one = /session=([^&]*)/.exec(path)?.[1]; return body(one ? `find in ${keyOf(one)}: ${q}` : `search: ${q}`); });
+  const rows = body<{ sessions: Raw[] }>("harbour: the chats").sessions, kinds = Object.keys(d.ids).filter((k) => d.answers.some((a) => a.name === `harbour: ${k}`)), words = d.answers.flatMap((a) => (a.name.startsWith("search: ") ? [a.name.slice(8)] : []));
+  /** What a hit is on the phone: its words, "withheld", or null. `row`: what the phone knows of the chat. */
+  const drawn = (h: SearchHit, q: string, row: Raw | undefined) => { const own = sift(h, q, row), s = own && safeHit(own.hit, () => (row ? [row] : []), own.from); return s && { text: s.withheld ? "withheld" : s.snippet, all: JSON.stringify([s.title, s.snippet]), opens: s.opens }; };
+  const known = (k: string) => { const row = rows.find((r) => r["id"] === d.ids[k])!; return { row, old: { ...row, butler: false, butler_of: null } }; };
+  const hitsOf = async (k: string, q: string) => { const a = await from.searchChats(q, 40), b = await from.searchChat({ id: d.ids[k]!, project: "/shop", title: "T" }, q); assert.ok(a.ok && b.ok); return { across: a.value.filter((h) => h.chatId === d.ids[k]), inside: b.value }; };
+
+  test(`${d.of}: no chat read before, by its row, by an old row and by none: neither search shows Mystical's words, cut or not`, async () => {
+    let hid = 0;
+    for (const k of kinds) for (const q of words) {
+      const { row, old } = known(k), { across, inside } = await hitsOf(k, q);
+      for (const h of [...across, ...inside]) for (const r of [row, old, undefined]) {
+        const s = drawn(h, q, r); if (!s || s.text === "withheld") hid++;
+        if (!r) assert.ok(!s || (s.text === "withheld" && !s.opens), "a chat no list has says nothing");
+        if (s) assert.doesNotMatch(s.all.replace(MINE, ""), ORDERED, `${k}, ${q}`);
+      }
+    }
+    assert.ok(hid > 50, String(hid));
+  });
+
+  test(`${d.of}: a person's own words beside them are found, in the copy and where they are the newer ones`, async () => {
+    for (const [k, mine] of [["oldtwin", "Where is my SHARED-WORD?"], ["mirrorbutler", "Where is my SHARED-WORD?"], ["later", "Is this my SHARED-WORD?"], ["begins", MINE]] as const) {
+      const { row, old } = known(k), { inside } = await hitsOf(k, "SHARED-WORD");
+      for (const r of [row, old]) assert.deepEqual(inside.map((h) => drawn(h, "SHARED-WORD", r)?.text).filter((t) => t && t !== "withheld"), [mine], k);
+    }
+    const { across } = await hitsOf("later", "SHARED-WORD"); assert.equal(drawn(across[0]!, "SHARED-WORD", known("later").row)?.text, "Is this my SHARED-WORD?");
+    // Across chats a desktop answers with one hit for each, its newest. Where cc07d702's is a check-in, the person's older words aren't in the answer.
+    const twin = (await hitsOf("oldtwin", "SHARED-WORD")).across; assert.deepEqual(twin.map((h) => drawn(h, "SHARED-WORD", known("oldtwin").row)), [d.of === "cc07d702" ? { text: "withheld", all: drawn(twin[0]!, "SHARED-WORD", known("oldtwin").row)!.all, opens: true } : { text: "Where is my SHARED-WORD?", all: JSON.stringify(["Old Butler (copy)", "Where is my SHARED-WORD?"]), opens: true }]);
+  });
+
+  test(`${d.of}: the same chat id on two desktops, one with a check-in and one with a person's words: each by its own`, async () => {
+    const id = d.ids["oldtwin"]!, own = "Mine is SHARED-WORD.", clients: Record<string, unknown> = { n: from, m: createDesktopClient({ request: async () => ({ status: 200, body: { hits: [{ session_id: id, title: "Other quay", project: "/shop", at: 2, snippet: own, turn: "t", kind: "prompt", seq: null }] } }) } as never, "m").controls };
+    const s = createTranscriptSearch({ client: (n: string) => ({ controls: clients[n] }) as never, level: async () => "admin", lists: (n) => (n === "n" ? rows : [{ ...known("oldtwin").row, title: "Other quay" }]) });
+    await s.search("SHARED-WORD", { machine: null, workspace: null }, { machines: ["n", "m"].map((x) => ({ id: x, name: x, state: "online" })), chats: [], projects: [] } as never);
+    const got = s.get()!.hits.filter((h) => h.id === id); assert.equal(got.find((h) => h.machine === "m")!.snippet, own); assert.equal(got.filter((h) => h.machine === "m").length, 1);
+    assert.doesNotMatch(JSON.stringify(s.get()).replace(JSON.stringify(MINE).slice(1, -1), ""), ORDERED);
+  });
+}
+
+test("56632e26: what it says of a chat's name gives no leave to show one, whichever way it says it", async () => {
+  const [h] = COPIED[1]!.answers.find((a) => a.name === "search: MOVED-BRIEF")!.body["hits"] as Raw[], title = String(h!["title"]); assert.ok(echoes(title));
+  for (const more of [{ title_visible: true }, { title_visible: false }, {}]) {
+    const got = await client(() => ({ visible: 1, hits: [{ ...h, ...more, snippet: "The quay", kind: "text", seq: 1, origin: "agent", region: "answer" }] })).searchChats("quay"); assert.ok(got.ok);
+    const s = safeHit(got.value[0]!, () => [task(got.value[0]!.chatId)])!; assert.match(s.title!, /^Chat, name not shown/); assert.ok(!("title_visible" in s));
+  }
+});
+
+test("an older desktop: beginnings only Mystical writes wait for the message to be opened, also a step's; a person's near miss is shown", () => {
+  const h = (snippet: string, kind: "prompt" | "steer" = "prompt", known?: Parameters<typeof sift>[3]) => { const row = task("c"), own = sift({ nodeId: "n", chatId: "c", project: "/p", title: "T", snippet, at: 1, kind, message: { nodeId: "n", project: "/p", chatId: "c", turnId: "t", seq: kind === "steer" ? 2 : null } }, "quay", { ...row, origin: "dashboard" }, known), s = own && safeHit(own.hit, () => [{ ...row, origin: "dashboard" }], own.from); return s && (s.withheld ? s.opens : s.snippet); };
+  for (const s of ["[mystical] A task of yours moved: #1 “quay” [done]", "[mystical] 12 tasks of yours moved: #1 “quay” [done]…", "[mystical] This chat is a Butler now, and butler_start quay", "[mystical] A spin-off from this chat stopped: “quay”", "⏮ quay", "This chat also ran on another machine. What happened there since you last saw it: quay", "…mystical] A task of yours moved: #1 “quay” [done]"]) for (const kind of ["prompt", "steer"] as const) assert.equal(h(s, kind), true, s);
+  for (const s of ["[mystical] A task of yours moved: what quay?", "What is this? [mystical] A task of yours moved: #1 “quay”", "This chat also ran on my quay"]) assert.equal(h(s), s);
+  const mine = "[mystical] A task of yours moved: #1 “quay” [done]. What is it?"; assert.equal(h(mine, "prompt", { by: null, text: mine }), mine, "once the chat has it, it decides");
+});

@@ -12,7 +12,7 @@
  */
 import type { HitOrigin, HitSource, SearchHit } from "../node/index.ts";
 import { BUTLER, FOLLOW, PAIRED, promptText, RESUME, senderOf, SPINS, type Sent } from "./note.ts";
-import { CHECK_IN, CHECK_IN_TAIL, LIMITS, NOTE, NOTE_HEAD, REMOTE, SPUN, WORKTREE } from "./standing.ts";
+import { CHECK_IN, CHECK_IN_TAIL, LIMITS, MOVED_HEAD, NOTE, NOTE_HEAD, REMOTE, SPUN, WORKTREE } from "./standing.ts";
 
 /** The prompt a hit is in. `text`: what of it is shown, or left out where only its sender is known. */
 export interface Known { by: string | null; text?: string; held?: Sent["held"] }
@@ -95,9 +95,12 @@ export function sift(hit: SearchHit, words: string, chat: unknown, known?: Known
   const row = (chat ?? {}) as { origin?: unknown; butler?: unknown; mirror?: { origin?: unknown } | null }, cut = hit.snippet.startsWith("…"), s = hit.snippet.replace(/^…|…$/g, "").trim();
   // A chat that no list has, as a task's of a month ago, can be either: safeHit would only say that something was found.
   // In any other chat it is one too where the desktop can't say who sent it, as in a copy: there only a beginning that names a task counts.
-  const nobody = hit.kind === "prompt" && hit.source?.origin === "unknown", begins = CHECK_IN.test(`${s} `);
-  if (nobody && !cut && ((begins && !/ moved: (?!#\d)/.test(s.slice(0, 60))) || SPUN.test(s) || s.startsWith("⏮ "))) return null;
+  const nobody = hit.source?.origin === "unknown", begins = CHECK_IN.test(`${s} `), sent = !cut && ((begins && !/ moved: (?!#\d)/.test(s.slice(0, 60))) || SPUN.test(`${s} `) || s.startsWith("⏮ "));
+  if (nobody && sent) return null;
   if ((row.butler || !chat || nobody) && ((begins && !nobody) || s.includes(CHECK_IN_TAIL.slice(0, 80)) || (cut && CHECK_IN_TAIL.includes(s)))) return null;
+  // An older desktop doesn't even say that nobody is on record, and a copy's row doesn't say that it is a Butler's. It can be a
+  // person's paste with words of their own behind it, so the message can still be opened, which settles it. Its words wait till then.
+  if (chat && (sent || (!cut && s.startsWith(MOVED_HEAD)))) return { hit: { ...hit, snippet: "…" } };
   // At a message's own start the words show whether the orders follow. In the middle of one, only a task's chat makes that likely, or one that another machine made here.
   return hit.kind === "prompt" && (!chat || !cut || row.origin === "butler" || row.mirror?.origin === "butler" || String(row.origin).startsWith("node:") || known?.held) ? inTask(hit, words, s, cut) : { hit };
 }

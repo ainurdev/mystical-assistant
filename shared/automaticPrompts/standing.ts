@@ -50,3 +50,4 @@ export const SPUN = /^\[mystical\] (?:A spin-off|\d+ spin-offs) from this chat s
 export const RETURNED = /^The device run you sent finished(?: on [^\n]+?)?(?: \([\d.]+ min\))?: (?:Done|Failed|Cancelled)\.(?=\n|$)/;
 /** What a chat that moved to another machine brings along, before the message itself. */
 export const MOVED = /^This chat also ran on another machine\. What happened there since you last saw it(?: \(oldest part dropped\))?:\n\n/;
+export const MOVED_HEAD = "This chat also ran on another machine. What happened there";
