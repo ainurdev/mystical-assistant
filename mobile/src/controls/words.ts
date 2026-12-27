@@ -28,6 +28,11 @@ export function sayControl(p: ControlProblem, desktop: string): string {
       case "busy": return "The running turn can't take a message now. It stays in the queue.";
       case "folder_queue": case "folder_gone": case "folder_moved": case "folder_branch": case "folder_outside": case "folder_returned": case "folder_unverified":
         return `${folderWords(p.why.slice(7))} Nothing was sent.`;
+      case "stale": return `It has changed on ${desktop} since this phone last read it. Nothing was done. Look at it again.`;
+      case "turn_running": case "turn_changed": return "A turn runs in this chat, so nothing was sent. It keeps its place and runs after it.";
+      case "launched": return "It may have run already, so it isn't sent again. Look at the chat first.";
+      case "remote_queue": return "This chat runs on another machine, and no prompt can wait for that one. Nothing was queued.";
+      case "target_changed": return "Where that chat runs has changed. Nothing was sent. Look at where it runs now.";
       case "unsaved": return `${desktop} couldn't save the change.`;
       default: return noPaths(p.message);
     }

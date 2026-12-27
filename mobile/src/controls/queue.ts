@@ -12,9 +12,14 @@
  * instead. Reading, editing, ordering, removing and pausing stay. So does stopping: the prompts
  * that wait can then start by themselves, which the screen says beside it. Only where a chat has
  * helpers, and its end could set off more than its own queue, `stopRoute` sends it to a review first.
+ *
+ * A desktop that lists `queue_rows` does hold a waiting prompt to its place. There all of it goes by rows.ts instead. On any other
+ * nothing here makes a prompt run: the guard says "old", and the link under it refuses the same (shared/projects/pins.ts). What is in
+ * its queue can still be read, ordered, removed, paused and stopped. Its words can't be changed: the new ones would go where the row goes.
  */
 import { checkQueued, type Attachment, type Chat, type ControlProblem, type ControlResult, type QueueChat, type QueueItem, type QueueSnapshot, type SessionControls } from "../../../shared/node/index.ts";
 import type { QueueOutcome } from "../../../shared/sessions/index.ts";
+import { createRows, EMPTY, type RowsPort, type Shown } from "./rows.ts";
 import { createStore, type Store } from "./store.ts";
 import { elsewhere, folderWords, noPaths, sayControl, shutOut, takes } from "./words.ts";
 
@@ -30,23 +35,28 @@ export interface QueueView {
   unfit: string | null;
   /** Whether a paused queue could be resumed from here, as far as its folder goes. */
   resumes: "yes" | "no" | "maybe";
+  /** Whether a waiting prompt's words may be changed from here. Not on a desktop that could send the new ones somewhere else. */
+  edits: boolean;
   /** Why the last read failed. `list` is then older than it looks. */
   problem: string | null;
   reading: boolean;
   /** The row being changed. */
   busy: string | null;
   note: QueueNote | null;
+  /** With `queue_rows`: where a prompt queued now would run. Null: not known, or that desktop can't say. */
+  to: { key: string; words: string } | null;
 }
 /** Whether a prompt queued in a chat is sure to run in that chat's own folder. */
-export type QueueTarget = { state: "exact" } | { state: "worktree" | "unknown"; why?: string };
+/** "old": its folder is the project's own, but that desktop can put the prompt into a turn that runs, or start it wherever the chat is by then. */
+export type QueueTarget = { state: "exact" } | { state: "old"; why?: undefined } | { state: "worktree" | "unknown"; why?: string };
 export type QueueGuard = (nodeId: string, chat: Chat) => QueueTarget | Promise<QueueTarget>;
 /** What shared/projects' `Pins` has for this. Named here by its shape: that folder is another's. */
-export interface FolderPins { mayQueue(nodeId: string, chatId: string): Promise<{ ok: true; folder: string | null } | { ok: false; why: string }> }
+export interface FolderPins { mayQueue(nodeId: string, chatId: string): Promise<{ ok: true; folder: string | null } | { ok: false; why: string }>; holdsQueue(nodeId: string): Promise<boolean> }
 /** The guard over `pinWorktrees(link)`. The same `pins.link` has to be under the client: it refuses again by itself. */
 export function queueTargetFrom(pins: FolderPins): QueueGuard {
   return async (nodeId, chat) => {
     const t = await pins.mayQueue(nodeId, chat.id);
-    if (t.ok) return t.folder === null ? { state: "exact" } : { state: "worktree" };
+    if (t.ok) return t.folder !== null ? { state: "worktree" } : (await pins.holdsQueue(nodeId)) ? { state: "exact" } : { state: "old" };
     return { state: t.why === "queue" || t.why === "gone" || t.why === "outside" || t.why === "returned" ? "worktree" : "unknown", why: folderWords(t.why) };
   };
 }
@@ -88,7 +98,13 @@ export interface Queue extends Store<QueueView> {
   /** Once more. `withoutFiles`: the person said it may go without the files it had. */
   again(item: QueueItem, o: { withoutFiles: boolean }): Promise<void>;
   /** Into another chat of that desktop. `to`: its row as the person saw it, its mode above all. */
-  toChat(item: QueueItem, to: Chat): Promise<void>;
+  toChat(item: QueueItem, to: Chat, key?: string): Promise<void>;
+  /** With `queue_rows`: where it would run in that chat, to be shown before the yes, whose `key` goes back with it. Null: that desktop can't say. */
+  placeFor(to: Chat): Promise<Shown> | null;
+  /** What `to` was on screen, by its key. `put` goes there or nowhere. */
+  saw(key: string | null): void;
+  /** Forgets all of it. An answer still on its way is thrown away. */
+  clear(): void;
   /** Behind the composer's Queue button. Never called twice for one tap. */
   put(text: string, files: Attachment[], still?: () => boolean): Promise<QueueOutcome>;
   dismiss(): void;
@@ -101,16 +117,17 @@ export const waitingIn = (q: QueueSnapshot | null): QueueItem[] => q?.items.filt
 const GUARD_MS = 30_000;
 const has = (q: QueueSnapshot, id: string) => q.items.find((i) => i.id === id);
 
-export function createQueue(o: { controls: SessionControls; chat: QueueChat; desktop: () => string; row(chat: Chat): Promise<Chat | null>;
+export interface QueueOptions { controls: SessionControls; chat: QueueChat; desktop: () => string; row(chat: Chat): Promise<Chat | null>;
   /** Why nothing may run in this chat, or in that one, whatever its folder. */
   blocked(to?: Chat): string | null;
   /** The guard, for this chat or for the one a prompt goes to. */
   target(to?: Chat): QueueTarget | Promise<QueueTarget>;
   /** Asked before each stop: shared/team's own. Without it only a helper's row is held back. */
   stopRoute?(): Promise<"plain" | "review">;
-}): Queue {
+}
+export function createQueue(o: QueueOptions & { port?: RowsPort }): Queue {
   const { controls, chat } = o, name = o.desktop;
-  const store = createStore<QueueView>({ list: null, held: null, fits: null, unfit: null, resumes: "yes", problem: null, reading: false, busy: null, note: null });
+  const store = createStore<QueueView>(EMPTY), rows = o.port && createRows({ ...o, port: o.port }, store), on = () => (rows && o.port!.on() ? rows : null);
   /** Goes up with every write's start and end, and with every read. */
   let turn = 0;
   const put = (part: Partial<QueueView>) => store.set({ ...store.get(), ...part });
@@ -121,13 +138,14 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
   async function whyHeld(to?: Chat, fresh = true): Promise<string | null> {
     let is = folder;
     if (fresh) try { is = await o.target(to); } catch { is = { state: "unknown" }; }
-    if (!to && fresh) { asked = Date.now(); folder = is; put({ fits: is.state === "exact", unfit: is.state === "exact" ? null : words(is), resumes: is.state === "exact" ? "yes" : is.state === "worktree" ? "no" : "maybe" }); }
+    if (!to && fresh) { asked = Date.now(); folder = is; put({ fits: is.state === "exact", unfit: is.state === "exact" ? null : words(is), resumes: is.state === "exact" ? "yes" : is.state === "unknown" ? "maybe" : "no" }); }
     const off = o.blocked(to);
     if (off) return to ? "It has to be clear first which mode that chat is in. Open it and look." : off;
     if (is.state === "exact") return null;
     return words(is, to);
   }
   function words(is: Exclude<QueueTarget, { state: "exact" }>, to?: Chat): string {
+    if (is.state === "old") return `${name()} has an older Mystical. There a queued prompt can go into a turn that runs, or start in another folder than this chat's. Update Mystical on ${name()} to queue from this phone.`;
     const which = to ? "That chat" : "This chat", why = is.why && (to ? is.why.replace(/^This chat/, "That chat") : is.why);
     return `${why ? noPaths(why) : is.state === "worktree" ? `${which} works in a worktree of its own.` : `It isn't known which folder ${to ? "that" : "this"} chat works in.`} A queued prompt doesn't carry its folder, so it could run in another one.`;
   }
@@ -171,8 +189,9 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
     return p;
   }
 
-  return {
+  const old: Queue = {
     get: store.get, subscribe: store.subscribe,
+    placeFor: () => null, saw() {}, clear() { turn++; store.set(EMPTY); },
     async read(anew = false) {
       if (store.get().busy) return;
       if (anew) put({ fits: null, unfit: null });
@@ -180,7 +199,7 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
       // The guard may have to read a few things there. Every write asks it again anyway.
       const held = await whyHeld(undefined, anew || Date.now() - asked > GUARD_MS);
       if (store.get().busy) return;
-      put({ held });
+      put({ held, edits: !o.port });
       await fetch();
     },
     async recheck() { if (!elsewhere(chat)) put({ held: await whyHeld() }); },
@@ -293,5 +312,15 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
           : `No answer came back, and ${name()}'s queue couldn't be read. It may have been queued.` };
     },
     dismiss() { put({ note: null }); },
+  };
+  if (!rows) return old;
+  const none = async () => {};
+  return { ...old,
+    clear() { old.clear(); rows.clear(); }, saw: rows.saw, placeFor: (to) => on()?.placeFor(to) ?? null,
+    read: (anew) => (on() ?? old).read(anew), recheck: () => (on() ?? old).recheck(), edit: (item, text) => (on() ?? old).edit(item, text), remove: (item) => (on() ?? old).remove(item),
+    sendNow: (item) => (on() ?? old).sendNow(item), again: (item, how) => on()?.again(item) ?? old.again(item, how), toChat: (item, to, key) => (on() ?? old).toChat(item, to, key),
+    pause: () => (on() ?? old).pause(), resume: () => (on() ?? old).resume(), clearOwn: (ids) => (on() ?? old).clearOwn(ids), put: (text, files, still) => (on() ?? old).put(text, files, still),
+    // No route there names the row as it was read for these, so they aren't offered (`can`).
+    move: (item, way) => (on() ? none() : old.move(item, way)), first: (item) => (on() ? none() : old.first(item)), stop: async (item) => (on() ? null : old.stop(item)),
   };
 }

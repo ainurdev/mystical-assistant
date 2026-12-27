@@ -26,13 +26,15 @@ async function setup(open = false) {
   return { clock, world, controls, d, desk: world.desktop(S), there: projects.get(S)!, chat: made.value, plain: plain.value, writes };
 }
 
-test("the main checkout's chat queues, a worktree's doesn't, and its words stay", async () => {
+test("a desktop that can't hold a queued prompt to its place gets none, for the main checkout or a worktree, and the words stay", async () => {
   const { controls, d, chat, plain, writes } = await setup();
   assert.ok((await d.send({ chatId: plain.id, project: "/shop", prompt: "long", key: "draft-0001" })).ok);
-  assert.equal((await controls.put({ nodeId: S, chat: plain, text: "Later" })).state, "queued");
-  const n = writes(), got = await controls.put({ nodeId: S, chat, text: "Later" });
+  const old = await controls.put({ nodeId: S, chat: plain, text: "Later" });
+  assert.ok(old.state === "refused" && /Update Mystical on /.test(old.message) && /stays here/.test(old.message));
+  const got = await controls.put({ nodeId: S, chat, text: "Later" });
   assert.ok(got.state === "refused" && /worktree of its own/.test(got.message) && /stays here/.test(got.message));
-  assert.equal(writes(), n);
+  assert.equal(writes(), 0);
+  assert.deepEqual(await controls.starting(S, plain.id, async () => "begun"), { did: "begun" }, "what uses no queue goes by its folder alone, as before");
 });
 
 test("what the link itself refuses is a plain no, never an unsure one, and names no path", async () => {

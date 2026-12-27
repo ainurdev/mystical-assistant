@@ -122,9 +122,13 @@ function ReadOnly({ now, desktop, bottom }: { now: Snapshot; desktop: string; bo
   );
 }
 
+/** It may wait in a queue that starts it by itself, so no button sends the same words again. */
+const inLine = ({ draft: { unsure } }: Snapshot): boolean => !!unsure?.queue && !!unsure.held;
+
 /** What the draft's own state asks you to know before you send it. */
 function draftNote(now: Snapshot, desktop: string): string {
   const { draft, desktop: at } = now;
+  if (inLine(now)) return `${desktop} may have queued this. Look at its queue and at the chat. It isn't sent again from here. To write another message, change the words.`;
   if (draft.unsure?.queue) return `${desktop} may have queued this. Look at its queue first. If you send it now, it could run twice.`;
   if (draft.unsure) return `This may not have been sent. Sending again looks for it on ${desktop} first.${at?.features.has("run_key") && !draft.unsure.steer ? "" : " If it still arrives later, it could run twice."}`;
   if (now.link !== "online" && now.link !== "opening" && draft.text.trim()) return "Your draft is only on this phone. It isn't sent until you send it.";
@@ -143,7 +147,7 @@ function Composer({ session, now, desktop, bottom, extras, onSend }: { onSend: (
   }, [box, session]);
   const { waits } = extras ?? {}, wait = useMemo(() => waits?.(now.nodeId, now.chatId) ?? NO_WAIT, [waits, now.nodeId, now.chatId]), waiting = useSyncExternalStore(wait.subscribe, wait.get);
   const online = now.link === "online", docked = now.cards.length > 0, note = docked && now.notice ? "" : draftNote(now, desktop); // over a card there is room for one of the two, and the notice says it first
-  const ready = online && !!text.trim() && (!waiting || !!now.draft.unsure) && !now.busy && now.turn.state !== "unclear";
+  const ready = online && !!text.trim() && (!waiting || !!now.draft.unsure) && !now.busy && now.turn.state !== "unclear" && !inLine(now);
   // One queue for the chat as long as it is open, whichever reading of its row asks.
   const { queueFits } = extras ?? {}, known = !!now.chat, fit = useMemo(() => (queueFits ? queueFits(session.getSnapshot()) ?? NO_QUEUE : ANY), [queueFits, session, known]), fits = useSyncExternalStore(fit.subscribe, fit.get);
   const queue = fits === true ? extras?.queue : undefined, noQueue = !adding || docked || !extras?.queue || now.noQueue === "level" || now.noQueue === "not_ready" ? "" : now.noQueue ? NO_QUEUE_IN[now.noQueue] : fits === true ? "" : fits, queueing = now.busy === "queue";

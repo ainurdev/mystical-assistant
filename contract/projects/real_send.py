@@ -1,4 +1,4 @@
-"""Two invented desktops for sendPlace.check.ts: HUB, which the phone is paired with, and FAR, which HUB is paired with.
+"""Two invented desktops for sendPlace.check.ts and queueRows.check.ts: HUB, which the phone is paired with, and FAR, which HUB is paired with.
 
     python3 -B contract/projects/real_send.py <a checkout>       one command a line in, one answer a line out
 
@@ -88,7 +88,7 @@ def repo(path):
 from bridge import config  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
-from bridge import aifeatures, check_waits, cmdexplain, design_board, design_proxy, experimental, gateway_tools, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler, transcript_jsonl  # noqa: E402
+from bridge import aifeatures, check_waits, cmdexplain, design_board, design_proxy, experimental, gateway_tools, gitlevel, goals, models, newproject, notices, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler, transcript_jsonl  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 try:
@@ -123,6 +123,7 @@ titler.kick = lambda *a, **k: None
 cmdexplain.claim = lambda job, card: card
 models.get_models = lambda: [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]
 store.default_disabled_tools = lambda: []
+notices.emit = lambda *a, **k: None
 runner._announce_end = runner._notify = runner.notify_awaiting = lambda *a, **k: None
 design_proxy.check = lambda url: url     # it would look the name up
 runner._ensure_mystical = lambda *a, **k: None
@@ -270,6 +271,7 @@ def change(c):
         "moved": lambda: store.rehome(sid, "/other", other),
         "moved there": lambda: store.rehome(there, "/other", other),
         "branch": lambda: git(tidy, "checkout", "-qb", "another"),
+        "branch back": lambda: git(tidy, "checkout", "-q", "wt/tidy"),
         "branch there": lambda: git(far, "checkout", "-qb", "another"),
         "worktree gone": lambda: git(shop, "worktree", "remove", "--force", tidy),
         "deleted": lambda: store.delete_session(sid),
@@ -401,6 +403,37 @@ def over(c):
     job.exited.set()
 
 
+def ends(c):
+    """The same, as the runner says it: the queue hears of it and goes on."""
+    over(c)
+    queue_manager.notify_job_done(c["chat"], busy_jobs[c["chat"]].id, "done", "ok", None, 1)
+
+
+def answers(c):
+    """The turn has answered, and its process stays up for something in the background. The queue looks at once, as the runner has it do."""
+    job = busy_jobs[c["chat"]]
+    job.bg = {"b1": {"kind": "agent"}}
+    job.status = "done"
+    queue_manager.kick_session(c["chat"])
+
+
+def lines(c):
+    """The whole queue as it is on that desktop, whoever looks."""
+    return [{k: i.get(k) for k in ("id", "status", "text", "automatic", "files", "device_why")} for i in queue_manager.snapshot(c["chat"])["items"]]
+
+
+def queues(c):
+    """Queued at the desktop, or by a Butler with `auto`."""
+    s = store.get_session(c["chat"])
+    return queue_manager.enqueue(c["chat"], text=c["text"], prompt=c["text"], images=[], model=None, effort=None, permission_mode=None, width=0, sel=[],
+                                 surface="dashboard", chat_id=CHAT, project=s["cwd"], sent_by="mystical:butler-follow" if c.get("auto") else "dashboard")
+
+
+def rewrites(c):
+    """Somebody at the desktop edits a row that waits."""
+    return queue_manager.get().edit(c["chat"], c["item"], c["text"], sent_by="dashboard")
+
+
 def types(c):
     """Somebody at the desktop, in the same chat."""
     runner.start_streaming_job(CHAT, c["text"], [], session_id=c["chat"], project=store.get_session(c["chat"])["cwd"], sent_by="dashboard")
@@ -471,7 +504,7 @@ def copy(_c):
     return sid
 
 
-DO = {f.__name__: f for f in (request, chat, away, change, offer, board, editors, marked, modes, works, said_to, over, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
+DO = {f.__name__: f for f in (request, chat, away, change, offer, board, editors, marked, modes, works, said_to, over, ends, answers, lines, queues, rewrites, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
 for line in sys.stdin:
     cmd = json.loads(line)
     try:

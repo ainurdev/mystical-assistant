@@ -219,6 +219,31 @@ with `place?: string | null` in its options, which `send(how)` then gets. P12 ha
 
 `pick_once` and every other field of a prompt pass untouched. After a refusal here a send that named a profile still says `refetchChat`; the profile didn't change, and reading it again does no harm.
 
+## A queue that holds its place (`queue_rows`)
+
+Matched to desktop `8cab93a0`, a candidate. `mobile/src/controls/rows.ts` is used only when that desktop lists both `run_target` and `queue_rows` and this phone has full access. `queue_target` alone changes nothing. On any other desktop this phone makes nothing run through the queue: there `queue/enqueue` puts words into a Butler's running turn, in that turn's mode, and a row starts wherever its chat is by then (cc07d702, Q09 and Q13). Queue, Edit, Send now, Run again, Move and Resume say to update Mystical there: new words for a row go where the row goes (Q15). Reading, order, Remove, Pause and Stop go on, and so do Add and a card's answer, which never use the queue. `pinWorktrees` refuses the same at the link, after asking `/node/info` anew; `mayQueue` still means the folder alone, for its other users.
+
+| On the phone | Route |
+|---|---|
+| Queue, worktrees too. Files go along | `POST send/queue` with the target of the place in the line above the box, and a `request_id` new for every tap |
+| Edit, Remove, Move to another chat, Run again, Send now, on this phone's own rows | `POST send/queue/{rewrite,remove,move,retry,steer}` with the row's `rev`, and only what its `can` lists |
+| The whole list | `GET queue?session=`, with this phone's own rows from `GET send/queue?session_id=` laid over it by id |
+| Pause and Resume | `queue/pause`, `queue/resume`, as before. Resume still refuses a worktree, since it can start rows that name no folder |
+
+- Left out: order, "Make it the first" and Stop on a row (no such route; Stop beside the message stops the turn), a model or mode of a message's own, changing rows the phone didn't queue, and chats on another machine or back from one.
+- Send now names `turn: null`, so it only starts a turn where none is up. While one is up it isn't offered.
+- No answer to Queue: the draft stays in doubt until its words are changed. Queue, Send and Add all refuse it. The same words in the chat, a missing row or a later no never settle it.
+- After any no, the list is read again and nothing is tried again. An edit that met a changed row keeps the typed words in the editor.
+- `queue.clear()` empties it when this phone's access or pairing goes. An answer from before that is thrown away.
+
+**Wiring:** none beyond `createPhoneControls` and `chatExtras`. The queue goes through `Queue.saw(key)`, which `QueueLine` calls after it drew `view.to`. A screen of your own that offers Queue has to do the same, or every `put` is refused.
+
+**For a mock:** list `queue_rows` in `/node/info` beside `run_target`; answer `send-target`; keep rows with `id`, `rev` (new after every change), `can`, `automatic`; answer `GET send/queue` with `{session_id, seq, paused, items, turn}`, own rows only and `turn` null when idle; give `queue?session=` the same `seq`. A reply that lacks `turn` or a `rev` is refused. The shared mock lists no `queue_rows`, so it shows an older desktop: its queue can be read, and Queue isn't offered.
+
+**Scenarios to look at in the app:** busy worktree chat, Queue, turn ends, runs once; Send now absent while busy; an edit against a changed row; a lost answer to Queue and what Send says then; a row of a Butler's beside your own; access lowered with the list open; the place line on a narrow screen and with large text.
+
+`queueRows.check.ts` runs it against the desktop's own code: `MYSTICAL_DESKTOP_ROWS=<a checkout with queue_rows>` `MYSTICAL_DESKTOP_BEFORE=<one with run_target alone>` `MYSTICAL_DESKTOP_OLD=<cc07d702>` and `MYSTICAL_DESKTOP_TARGET=<ecfafdb2, which lists queue_target>`.
+
 ## What each level gets
 
 | | run | work | admin |

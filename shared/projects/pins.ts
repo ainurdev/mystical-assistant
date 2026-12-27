@@ -95,6 +95,11 @@ export interface Pins {
   mayRun(nodeId: string, chatId: string, /** Asked before each read. On a no nothing more is asked, and it is "unverified". */ still?: () => boolean): Promise<Target>;
   /** Whether that desktop's queue may start something in this chat. Always reads, and "fresh" when ok. For a move, ask it of the chat it goes to. */
   mayQueue(nodeId: string, chatId: string): Promise<Target>;
+  /**
+   * Whether that desktop holds a waiting prompt to its place (`queue_rows`), asked of it now. Without it a prompt this phone queues can
+   * go into a turn that runs, in that turn's mode, or start wherever the chat is by then. The link lets no `queue/*` start one there.
+   */
+  holdsQueue(nodeId: string): Promise<boolean>;
   /** A person saw `now` and goes on there. Read once more: what changed again since is refused again. */
   accept(nodeId: string, chatId: string, seen: { folder: string; branch: string | null }): Promise<Target>;
   /** With every unpairing. Paired again, each chat is looked up anew. */
@@ -300,6 +305,11 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     return t.ok && t.folder ? no("queue", "This chat works in its own worktree or in a folder inside its project. That desktop's queue doesn't hold on to the folder, so a waiting prompt could end up in the project's main one. Nothing was queued. Send it when the turn has ended.") : t;
   };
 
+  const holds = async (nodeId: string): Promise<boolean> => {
+    const got = await link.request({ nodeId, method: "GET", path: "/node/info" }), has = got.status === 200 && isObject(got.body) ? got.body.features : null;
+    return Array.isArray(has) && has.includes("run_target") && has.includes("queue_rows");
+  };
+
   const request: NodeLink["request"] = async (req) => {
     await ready;
     const { nodeId } = req, sub = req.path.split("?", 1)[0]!.replace("/node/api/", ""), body = isObject(req.body) ? req.body : null, post = req.method === "POST";
@@ -317,14 +327,18 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
         if (t.folder && body.cwd && body.cwd !== t.folder) return { status: 410, body: { error: `This chat works in ${t.folder}, not in ${String(body.cwd)}. Nothing was sent.`, why: "moved" } };
         if (at) out = { ...req, body: { ...body, cwd: at } };
       }
-      if (post && sub === "send") {
+      if (post && (sub === "send" || sub === "send/queue")) { // both name their place themselves: this is only the phone's own agreement to a move
         const t = await run(nodeId, String(body?.session_id ?? "").trim());
         if (!t.ok && t !== AWAY) return { status: 410, body: { error: t.message, why: t.why } };
       }
+      // New words are a message of this phone's, and that row starts by itself wherever its chat is by then. `send/queue/rewrite` holds them.
+      if (post && sub === "queue/rewrite") return { status: 409, body: { error: "That desktop's queue can't hold new words to this chat's place, so they weren't saved. Update Mystical on that desktop, then open the chat again.", why: "queue_old" } };
       if (post && sub.startsWith("queue/")) {
         const chat = queueStartsIn(sub.slice(6), body);
         const t = chat ? await queue(nodeId, chat) : null;
         if (t && !t.ok) return { status: 409, body: { error: t.message, why: `folder_${t.why}` } };
+        // There `send/queue` does all of these but Resume, held to a place. None of them is ever the way round it.
+        if (t && !(sub === "queue/resume" && await holds(nodeId).catch(() => false))) return { status: 409, body: { error: "That desktop's queue can't hold a prompt from here to its place, so nothing was sent. Update Mystical on that desktop, then open the chat again.", why: "queue_old" } };
       }
     } catch (e) {
       if (e instanceof Shut) return e.reply;
@@ -343,6 +357,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
     async known(nodeId, chatId) { await ready; return pins.get(keyOf(nodeId, chatId)) ?? null; },
     mayRun: (nodeId, chatId, still) => told(() => run(nodeId, chatId, still)),
     mayQueue: (nodeId, chatId) => told(() => queue(nodeId, chatId)),
+    async holdsQueue(nodeId) { await ready; return holds(nodeId); },
     accept: (nodeId, chatId, seen) => told(() => check(nodeId, chatId, seen)),
     async forget(nodeId) {
       await ready;

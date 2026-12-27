@@ -34,7 +34,7 @@ export interface Unsure {
   held?: true;
   /** With `held`: that turn, once known. */
   job?: string;
-  /** It went to the desktop's queue, where this engine can't look. */
+  /** It went to the desktop's queue, where this engine can't look. With `held` its row may start on its own at any time, so these words never go again from here. */
   queue?: true;
 }
 export interface Draft {

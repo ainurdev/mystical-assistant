@@ -8,6 +8,7 @@ import { sayMode } from "../../../shared/sessions/index.ts";
 import { Button, Icon, Label, Tap, Txt, useLook } from "../sidebar";
 import { LinkRow, Note, Sheet, TAP, useStore } from "./parts";
 import { ownEnded, waitingIn, type Queue } from "./queue.ts";
+import type { Shown } from "./rows.ts";
 import { plural, takes } from "./words.ts";
 
 const EVERY_MS = 4000;
@@ -15,7 +16,7 @@ const EVERY_MS = 4000;
 const MOST = 20;
 
 /** A second question, about one row. `chats`: null while they are read. */
-type Sure = { id: string; what: "remove" | "stop" | "again" | "pause" | "clear" } | { id: string; what: "move"; chats: Chat[] | null; why?: string; to?: Chat };
+type Sure = { id: string; what: "remove" | "stop" | "again" | "pause" | "clear" } | { id: string; what: "move"; chats: Chat[] | null; why?: string; to?: Chat; /** Where it would run there. Undefined: that desktop can't say. Null: asked. */ at?: Shown | null };
 interface Editing { item: QueueItem; text: string; changed: boolean }
 
 export function QueueSheet({ queue, desktop, open, first, live, mode, others, onReviewStop, onClose }: {
@@ -60,6 +61,12 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
     const chats = await others();
     setSure((s) => (s?.id === id && s.what === "move" ? { ...s, chats: chats ?? [], why: chats ? undefined : `${desktop}'s chats couldn't be read.` } : s));
   };
+  const choose = async (s: Extract<Sure, { what: "move" }>, to: Chat) => {
+    const asked = queue.placeFor(to);
+    setSure({ ...s, to, ...(asked ? { at: null } : {}) });
+    const at = await asked;
+    if (at) setSure((now) => (now?.what === "move" && now.id === s.id && now.to === to ? { ...now, at } : now));
+  };
   const ask = (text: string, keep: string, go: string, off: boolean, act: () => void) => (
     <>
       <Txt size={14} lead={1.45} color={c.txm}>{text}</Txt>
@@ -76,11 +83,11 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
   const second = (i: QueueItem, s: Sure) => {
     let body;
     if (s.what === "move") {
-      const { to, chats, why } = s;
-      body = to ? ask(`Move it to "${to.title || "Untitled chat"}"? It starts there at once when that chat is free. Mode there: ${sayMode(to.permission_mode, desktop, { agent: to.agent }).label}. ${sayMode(to.permission_mode, desktop, { agent: to.agent }).text}`, "Keep it here", "Move it", held, () => void queue.toChat(i, to)) : (
+      const { to, chats, why, at } = s;
+      body = to ? ask(`Move it to "${to.title || "Untitled chat"}"? It starts there at once when that chat is free. Mode there: ${sayMode(to.permission_mode, desktop, { agent: to.agent }).label}. ${sayMode(to.permission_mode, desktop, { agent: to.agent }).text}${at === undefined ? "" : ` ${at ? at.words : `Asking ${desktop} where it would run…`}`}`, "Keep it here", "Move it", held || (at !== undefined && !at?.ok), () => void queue.toChat(i, to, at?.ok ? at.key : undefined)) : (
         <>
           <Txt size={14} lead={1.45} color={c.txm}>{why ?? (!chats ? "Reading the other chats…" : chats.length ? "To which chat?" : "This project has no other chat there.")}</Txt>
-          {!!chats?.length && <View style={box}>{chats.slice(0, MOST).map((x, n) => <LinkRow key={x.id} first={!n} label={sayMode(x.permission_mode, desktop, { agent: x.agent }).label} value={x.title || "Untitled chat"} onPress={() => setSure({ ...s, to: x })} />)}</View>}
+          {!!chats?.length && <View style={box}>{chats.slice(0, MOST).map((x, n) => <LinkRow key={x.id} first={!n} label={sayMode(x.permission_mode, desktop, { agent: x.agent }).label} value={x.title || "Untitled chat"} onPress={() => void choose(s, x)} />)}</View>}
           {(chats?.length ?? 0) > MOST && <Txt size={13} color={c.txd}>{`Only the first ${MOST} are shown.`}</Txt>}
           <View style={{ flexDirection: "row" }}><Button label="Keep it here" onPress={() => setSure(null)} /></View>
         </>
@@ -92,7 +99,7 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
         {next && <View style={{ flexDirection: "row" }}><Button label="Pause the queue first…" disabled={stuck} onPress={askPause} /></View>}
       </>
     );
-    else body = ask(`${i.files ? `${desktop} no longer has ${i.files === 1 ? "the file" : `the ${i.files} files`} that went with it, so it would run without. ` : ""}It runs once more in full, in this chat's mode: ${mode}.`, "Don't run it", i.files ? "Run it without files" : "Run it again", held, () => void queue.again(i, { withoutFiles: !!i.files }));
+    else body = ask(`${i.files && !i.mine ? `${desktop} no longer has ${i.files === 1 ? "the file" : `the ${i.files} files`} that went with it, so it would run without. ` : ""}It runs once more in full, in this chat's mode: ${mode}.`, "Don't run it", i.files && !i.mine ? "Run it without files" : "Run it again", held, () => void queue.again(i, { withoutFiles: !!i.files }));
     return <View style={{ gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>{body}</View>;
   };
 
@@ -121,7 +128,7 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
     const below = waiting[at + 1];
     const sub = [
       i.status === "running" ? "Running now" : i.status === "failed" ? (drawn.error ? `Didn't finish: ${drawn.error}` : "Didn't finish") : i.status === "done" ? "Done" : "",
-      i.files ? `with ${plural(i.files, "file")}` : "", i.automatic ? "queued by Mystical" : "",
+      i.files ? `with ${plural(i.files, "file")}` : "", i.automatic ? "queued by Mystical, read only" : i.mine ? "from this phone" : i.mine === false ? "not from this phone, read only" : "",
     ].filter(Boolean).join(", ");
     const words = drawn.label ?? drawn.text;
     const canUp = i.status === "queued" && at > 0 && takes(i, "reorder"), canDown = i.status === "queued" && !!below && takes(below, "reorder");
@@ -141,8 +148,9 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
         </Tap>
         {isOpen && (sure?.id === i.id ? second(i, sure) : any ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12, paddingBottom: 12 }}>
-            {takes(i, "steer") && <Button label={live ? "Add to the work now" : "Send now"} disabled={held} onPress={() => void queue.sendNow(i)} />}
-            {takes(i, "rewrite") && !report && <Button label="Edit" disabled={stuck || !!edit} onPress={() => { queue.dismiss(); setEdit({ item: i, text: i.text, changed: false }); }} />}
+            {takes(i, "steer") && <Button label={live && !i.mine ? "Add to the work now" : "Send now"} disabled={held} onPress={() => void queue.sendNow(i)} />}
+            {takes(i, "rewrite") && now.edits && !report && <Button label="Edit" disabled={stuck || !!edit} onPress={() => { queue.dismiss(); setEdit({ item: i, text: i.text, changed: false }); }} />}
+            {takes(i, "rewrite") && !now.edits && <Txt size={13} lead={1.45} color={c.txd} style={{ width: "100%" }}>{`Its words can't be changed from here: ${desktop} could send the new ones into another folder or a turn that runs. Update Mystical there first.`}</Txt>}
             {takes(i, "bump") && at > 1 && <Button label="Make it the first" disabled={stuck} onPress={() => void queue.first(i)} />}
             {canUp && <Button label="Move up" disabled={stuck} onPress={() => void queue.move(i, "up")} />}
             {canDown && <Button label="Move down" disabled={stuck} onPress={() => void queue.move(i, "down")} />}
@@ -150,8 +158,10 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
             {takes(i, "move") && <Button label="Move to another chat…" disabled={held} onPress={() => void move(i.id)} />}
             {takes(i, "cancel") && <Button label="Stop…" disabled={!!now.busy} onPress={() => setSure({ id: i.id, what: "stop" })} />}
             {takes(i, "retry") && <Button label="Run again…" disabled={held} onPress={() => setSure({ id: i.id, what: "again" })} />}
+            {i.mine && i.status === "queued" && !takes(i, "steer") && <Txt size={13} lead={1.45} color={c.txd} style={{ width: "100%" }}>No Send now while a turn is up. It keeps its place and starts by itself after that.</Txt>}
+            {i.mine && i.status === "failed" && !takes(i, "retry") && <Txt size={13} lead={1.45} color={c.txd} style={{ width: "100%" }}>It may have run, in part or in full, so it can't be run again from here. Look at the chat first.</Txt>}
           </View>
-        ) : <Txt size={13} color={c.txd} style={{ paddingHorizontal: 12, paddingBottom: 12 }}>{i.automatic ? `Mystical queued it itself, so it can only be read here.${i.status === "running" ? " Stop beside your message still stops its turn." : ""}` : i.can ? "Nothing can be done with it from here." : `${desktop} doesn't say what its queue takes, so it can only be read here.`}</Txt>)}
+        ) : <Txt size={13} color={c.txd} style={{ paddingHorizontal: 12, paddingBottom: 12 }}>{i.automatic ? `Mystical queued it itself, so it can only be read here.${i.status === "running" ? " Stop beside your message still stops its turn." : ""}` : i.mine === false ? `It was queued on ${desktop} or by another device, so it can only be read here. Change it there.` : i.mine ? (i.status === "running" ? "It runs now. Stop beside your message stops its turn." : "Nothing can be done with it from here.") : i.can ? "Nothing can be done with it from here." : `${desktop} doesn't say what its queue takes, so it can only be read here.`}</Txt>)}
       </View>
     );
   };
@@ -163,7 +173,7 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
         {now.problem ? <Note tone="warn" action={<View style={{ flexDirection: "row" }}><Button label={now.reading ? "Reading…" : "Read again"} disabled={now.reading} onPress={() => void queue.read()} /></View>}>
           {list ? `${now.problem} This is the queue as it was last read.` : now.problem}</Note> : null}
         {!!now.note && <Note tone={now.note.tone}>{now.note.text}</Note>}
-        {!!now.held && <Note tone="warn">{`${now.held} So nothing here can be made to run from this phone. You can still read, edit, order and remove what waits, pause the queue, and stop the turn.`}</Note>}
+        {!!now.held && <Note tone="warn">{`${now.held} So nothing here can be made to run from this phone. You can still read, ${now.edits ? "edit, " : ""}order and remove what waits, pause the queue, and stop the turn.`}</Note>}
         {list?.paused && (
           <Note tone="warn" action={<View style={{ flexDirection: "row" }}><Button label="Resume" disabled={held} onPress={() => void queue.resume()} /></View>}>
             {`${waiting.length ? `Paused, so nothing starts by itself, Mystical's own updates included. A running turn goes on.${now.resumes === "yes" ? ` After Resume the next waiting prompt starts at once when the chat is free, in this chat's mode: ${mode}.` : ""}` : "Paused. What is queued now waits until it is resumed, Mystical's own updates included. A running turn goes on."}${stays}`}

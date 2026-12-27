@@ -49,10 +49,14 @@ function QueueLine({ queue, now, desktop, mode, controls, onReviewStop }: { queu
     const t = setInterval(() => { if (!queue.get().reading) void queue.read(); }, EVERY_MS);
     return () => clearInterval(t);
   }, [queue, online, live, now.turn.id, at]);
+  // Only what was drawn counts as seen: Queue goes there or nowhere.
+  const to = live ? q.to : null, key = to?.key ?? null;
+  useEffect(() => { queue.saw(key); }, [queue, key]);
   const waits = waitingIn(q.list).length, failed = q.list?.items.filter((i) => i.status === "failed").length ?? 0;
   const text = [waits ? `${waits} waiting` : "", q.list?.paused ? "paused" : "", failed ? `${failed} didn't finish` : ""].filter(Boolean).join(", ") || (doubt ? "Look at the queue" : "");
   return (
     <>
+      {!!to && <Txt testID="queue-place" size={13} lead={1.35} color={c.txm} style={{ paddingHorizontal: 8, paddingTop: 4 }}>{`Queue waits on ${desktop} and starts only here: ${to.words}`}</Txt>}
       {!!text && (
         <Tap label={`Queue on ${desktop}: ${text}`} onPress={() => setOpen("list")} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: TAP, paddingHorizontal: 10, borderRadius: theme.radius.m }}>
           <Glyph name="queue" size={18} color={c.txm} />

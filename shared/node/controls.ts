@@ -22,7 +22,9 @@ import { refuseFiles, toDataUrl, type Attachment } from "./attach.ts";
 import type { Problem } from "./client.ts";
 import { areCards, PAST_ALL, startsHelpers } from "./helpers.ts";
 import type { LinkBytes, Method } from "./link.ts";
+import type { Feature } from "./proposed.ts";
 import { receivedChat, RECEIVED_REFUSAL } from "./received.ts";
+import type { SendTarget } from "./target.ts";
 import type { Chat, ChatPage, ErrorBody, Run } from "./wire.ts";
 
 // ── What crosses the wire ────────────────────────────────────────────────────
@@ -52,6 +54,10 @@ export interface QueueItem {
   automatic?: boolean;
   /** What the desktop takes for this row now. Offer nothing else; absent means nothing. */
   can?: RowOp[];
+  /** This reading of the row, on a desktop with `queue_rows`: whatever is done to the row names it. */
+  rev?: string;
+  /** There: whether this phone queued it. Any other is only read. */
+  mine?: boolean;
 }
 export interface QueueSnapshot {
   session_id: string;
@@ -60,6 +66,8 @@ export interface QueueSnapshot {
   /** Nothing starts by itself while true. Someone at the desktop paused it, or a restart did. */
   paused: boolean;
   items: QueueItem[];
+  /** On a desktop with `queue_rows`: the turn at work in this chat, null for none. */
+  turn?: string | null;
 }
 
 interface HitWire { session_id: string; title: string; project: string | null; at: number; snippet: string; turn?: string; kind?: HitKind; seq?: number | null }
@@ -199,6 +207,22 @@ export interface SessionControls {
    * the desktop believes any id. `queue` is the one it left. After an "uncertain" look at both.
    */
   moveQueued(chat: QueueChat, item: QueueItem, to: QueueChat): Promise<ControlResult<QueueDone>>;
+  /**
+   * The line on a desktop that lists `queue_rows` (bridge/queue_manager.py at 5418e736, a candidate): this phone's own rows and no others,
+   * each with its `rev`. "unavailable" from any other desktop, `queue_target` alone too, and nothing is asked there. No `queue/*` ever
+   * stands in for one of these. Every one is sent once. After an "uncertain" nothing proves what became of it: no row, no words.
+   */
+  line(chat: QueueChat): Promise<ControlResult<QueueSnapshot>>;
+  /** Waits for the place `target` names (sendTarget) and starts there or nowhere. `requestId`: new for each message, 16 to 64 of A-Za-z0-9_-. */
+  lineAdd(chat: QueueChat, req: { text: string; target: SendTarget; requestId: string; files?: Attachment[] }): Promise<ControlResult<{ itemId: string }>>;
+  lineEdit(chat: QueueChat, item: QueueItem, text: string): Promise<ControlResult<null>>;
+  lineRemove(chat: QueueChat, item: QueueItem): Promise<ControlResult<null>>;
+  /** Only one that surely never reached an agent has `retry` in `can`. */
+  lineRetry(chat: QueueChat, item: QueueItem): Promise<ControlResult<null>>;
+  /** Starts it as a turn of its own, where none is up. It never goes into one. */
+  lineStart(chat: QueueChat, item: QueueItem): Promise<ControlResult<null>>;
+  /** `target`: that of the chat it goes to. */
+  lineMove(chat: QueueChat, item: QueueItem, to: QueueChat, target: SendTarget): Promise<ControlResult<null>>;
 
   /** The newest hit of each chat. Needs admin and three letters. */
   searchChats(words: string, limit?: number): Promise<ControlResult<SearchHit[]>>;
@@ -275,6 +299,15 @@ const word = (s: string): string => encodeURIComponent([...s].map((c) => (/^[\ud
 const isQueue = (b: Record<string, unknown>): boolean => Array.isArray(b.items) && typeof b.seq === "number" && typeof b.paused === "boolean";
 const asQueue = ({ session_id, seq, paused, items }: QueueSnapshot): QueueSnapshot => ({ session_id, seq, paused, items });
 
+/** Every row with an id of its own and its reading, for this very chat: with less, nobody can say which row a press is for. */
+const isLine = (chatId: string) => (b: Record<string, unknown>): boolean => {
+  if (!isQueue(b) || b.session_id !== chatId || !(b.turn === null || (typeof b.turn === "string" && b.turn))) return false;
+  const rows = b.items as (Partial<QueueItem> | null)[];
+  return rows.every((x) => !!x && typeof x.id === "string" && isId(x.id) && typeof x.rev === "string" && !!x.rev && typeof x.text === "string" && typeof x.status === "string" && Array.isArray(x.can)) && new Set(rows.map((x) => x!.id)).size === rows.length;
+};
+/** A no after which the prompt may have reached an agent all the same. */
+const UNCLEAR: ReadonlySet<unknown> = new Set(["uncertain", "unclear", "interrupted", "ran"]);
+
 const isSettings = (b: Record<string, unknown>): boolean => b.ok === true && "model" in b && "permission_mode" in b && "effort" in b;
 const asSettings = (v: SettingsWire, applied: boolean): Settings =>
   ({ model: v.model, permissionMode: v.permission_mode, effort: v.effort, overrides: v.overrides ?? [], applied });
@@ -285,6 +318,8 @@ export interface ControlWire {
   /** `status` and `body` as they came for a refusal, so a route's own words can be read. */
   ask<T>(method: Method, sub: string, check: (b: Record<string, unknown>) => boolean, body?: unknown):
     Promise<{ ok: true; value: T } | { ok: false; problem: Problem; status?: number; body?: unknown }>;
+  /** Whether that desktop listed it. */
+  has?(feature: Feature): boolean;
   bytes?(sub: string, maxBytes: number): Promise<{ ok: true; value: LinkBytes } | { ok: false; problem: Problem }>;
 }
 
@@ -338,6 +373,24 @@ export function createControls(wire: ControlWire): SessionControls {
   const readQueue = async (chat: QueueChat): Promise<ControlResult<QueueSnapshot>> => {
     const got = refuseChat(chat) ?? await ask<QueueSnapshot>("GET", `queue?session=${chat.id}`, isQueue);
     return got.ok ? { ok: true, value: asQueue(got.value) } : got;
+  };
+  /** `send/queue` and what is under it. */
+  async function row<T extends object>(method: Method, sub: string, chat: QueueChat, check: (b: Record<string, unknown>) => boolean, body?: object): Promise<ControlResult<T>> {
+    if (!wire.has?.("run_target") || !wire.has("queue_rows")) return no({ kind: "unavailable", why: "desktop", message: "that desktop can't hold a waiting prompt to one place" });
+    const got = await wire.ask<T>(method, `send/queue${sub}`, (b) => isLine(chat.id)(b) && check(b), body && { session_id: chat.id, ...body });
+    if (got.ok) return got;
+    const b = (typeof got.body === "object" && got.body !== null ? got.body : {}) as ErrorBody & { why?: unknown }, { status = 0, problem } = got;
+    if (problem.kind === "refused" || problem.kind === "access" || status === 0) return no(problem);
+    if (UNCLEAR.has(b.why)) return no({ kind: "uncertain", message: b.error ?? "it may have reached an agent" });
+    if (typeof b.why === "string" && ((status >= 400 && status < 500) || (status === 500 && b.why === "unsaved"))) return no({ kind: "queue", why: b.why, message: b.error ?? b.why, queue: null });
+    return no(problem);
+  }
+  const any = () => true;
+  const change = async (name: string, op: RowOp, chat: QueueChat, item: QueueItem, body: object = {}, check: (b: Record<string, unknown>) => boolean = any): Promise<ControlResult<null>> => {
+    const off = refuseChat(chat) ?? refuseItem(item, op) ?? (item.mine && item.rev ? null : bad("this phone didn't queue that one"));
+    if (off) return off;
+    const got = await row("POST", `/${name}`, chat, check, { item_id: item.id, rev: item.rev, ...body });
+    return got.ok ? { ok: true, value: null } : got;
   };
   const statusOf = (q: QueueSnapshot, it: QueueItem) => q.items.find((x) => x.id === it.id)?.status;
   const hit = (h: HitWire): SearchHit => ({
@@ -412,6 +465,26 @@ export function createControls(wire: ControlWire): SessionControls {
     moveQueued: (chat, item, to) => move("move", chat,
       refuseChat(chat) ?? refuseChat(to) ?? refuseItem(item, "move") ?? (to.id === chat.id ? bad("it is in that chat already") : null),
       { item_id: item.id, to: to.id }, (q) => statusOf(q, item) === undefined),
+
+    async line(chat) {
+      const got = refuseChat(chat) ?? await row<QueueSnapshot>("GET", `?session_id=${chat.id}`, chat, any);
+      return got.ok ? { ok: true, value: { ...asQueue(got.value), turn: got.value.turn } } : got;
+    },
+    async lineAdd(chat, { text, target, requestId, files = [] }) {
+      const off = refuseChat(chat);
+      if (off) return off;
+      if (!text.trim()) return bad("a queued prompt needs words, files alone won't do");
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(requestId)) return bad("a queued prompt needs an id of its own");
+      const images = files.map(toDataUrl), body = { target, prompt: text.trim(), request_id: requestId }, why = refuseFiles(images, { session_id: chat.id, ...body });
+      if (why) return bad(why);
+      const got = await row<{ item_id: string }>("POST", "", chat, (b) => typeof b.item_id === "string" && !!b.item_id, { ...body, ...(images.length ? { images } : {}) });
+      return got.ok ? { ok: true, value: { itemId: got.value.item_id } } : got;
+    },
+    async lineEdit(chat, item, text) { return text.trim() ? change("rewrite", "rewrite", chat, item, { text: text.trim(), was: item.text }) : bad("empty prompt"); },
+    lineRemove: (chat, item) => change("remove", "remove", chat, item),
+    lineRetry: (chat, item) => change("retry", "retry", chat, item),
+    lineStart: (chat, item) => change("steer", "steer", chat, item, { turn: null }, (b) => b.sent === "started"),
+    async lineMove(chat, item, to, target) { return refuseChat(to) ?? (to.id === chat.id ? bad("it is in that chat already") : change("move", "move", chat, item, { to: to.id, target })); },
 
     async searchChats(words, limit = 12) {
       const q = words.trim();
