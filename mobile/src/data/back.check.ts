@@ -6,7 +6,7 @@ import { IDS } from "../../../contract/mock/index.ts";
 import type { MockChat } from "../../../contract/mock/desktop.ts";
 import { createProjectsDemo } from "../../../contract/projects/mock.ts";
 import { createMystical, type LinkRequest, type LinkResponse } from "../../../shared/node/index.ts";
-import type { ChatSession } from "../../../shared/sessions/index.ts";
+import { sayProblem, type ChatSession } from "../../../shared/sessions/index.ts";
 import { accessAt, type AccessNow } from "../shell/latest";
 import { createDesktops } from "./desktops";
 
@@ -171,4 +171,26 @@ test("the machine that answers is asked who it is before the chat is read, and a
   const paths = k.world.traffic.slice(n).filter((r) => r.nodeId === S).map((r) => r.path), at = paths.findIndex((p) => p.includes(`sessions/${C}`));
   assert.ok(at > 0); assert.ok(paths.slice(0, at).filter((p) => p === "/node/info").length >= 2, "the lists' look, then the chat's own");
   await k.sessions.suspend(); go(); await k.pass(500); assert.deepEqual([see(s).link, see(s).rows === rows, see(s).cards], ["away", true, []]);
+});
+
+test("after the outage a message can be sent again by a tap, the card is on the screen with the list, and no words of the connection's own were shown", async () => {
+  const RAW = "Call to function 'NodeLink.request' has been rejected.\n→ Caused by: java.net.SocketTimeoutException", said: string[] = [];
+  for (const code of ["not_sent", "no_reply", undefined]) {
+    const k = await setup({ butler: true }), s = await k.open(), desk = k.world.desktop(S);
+    const words = () => { const { problem, notice } = see(s), at = k.desktops.data().machines.find((m) => m.id === S)!; said.push(problem ? sayProblem(problem, "Studio") : "", notice?.text ?? "", at.trouble ?? ""); }, off = s.subscribe(words);
+    s.setDraft("my own words"); k.on.also = async (r, go) => { if (r.nodeId === S) throw Object.assign(new Error(RAW), code ? { code } : {}); return go(); };
+    await k.pass(20_000); void s.send({ shown: see(s).mode.key }); await k.pass(60_000); assert.equal(see(s).link, "offline");
+    k.on.also = null; await k.pass(10_500);
+    /** What ChatBody.tsx's Send goes by, beside the files that wait. */
+    const free = () => { const x = see(s); return [x.link, x.access, x.busy, x.turn.state === "unclear", !!x.draft.unsure, x.draft.text]; };
+    assert.deepEqual(free(), ["online", "drive", null, false, false, "my own words"]);
+    const sent = s.send({ shown: see(s).mode.key }); await k.pass(1_000); assert.deepEqual([await sent, k.posts("api/run"), see(s).draft.text], [true, 1, ""]);
+    await k.pass(20_000); k.on.also = async (r, go) => { if (r.nodeId === S) throw Object.assign(new Error(RAW), code ? { code } : {}); return go(); };
+    await k.pass(30_000); desk.sendThere(C, "question"); await k.pass(60_000); k.on.also = null;
+    // At the very look at which the list first says that it waits, the chat has the card.
+    for (let i = 0; i < 40 && k.desktops.data().chats.find((c) => c.machine === S && c.id === C)?.lane !== "ask"; i++) await k.pass(500);
+    assert.deepEqual([see(s).link, see(s).cards.map((c) => c.ref.card.kind), see(s).busy], ["online", ["question"], null], String(code));
+    off(); await k.sessions.suspend();
+  }
+  assert.ok(said.some((x) => /Can't reach Studio/.test(x))); assert.deepEqual(said.filter((x) => /NodeLink|Caused by|java|reject/i.test(x)), []);
 });
