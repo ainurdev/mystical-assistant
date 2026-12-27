@@ -24,6 +24,10 @@ export interface QueueView {
   list: QueueSnapshot | null;
   /** Why nothing here may be made to run now, or null. */
   held: string | null;
+  /** Whether that desktop's queue can keep a prompt in this chat's own folder, when last asked. Null: not asked yet. */
+  fits: boolean | null;
+  /** With `fits` false: why, for beside the message box before anyone looks for the button. */
+  unfit: string | null;
   /** Whether a paused queue could be resumed from here, as far as its folder goes. */
   resumes: "yes" | "no" | "maybe";
   /** Why the last read failed. `list` is then older than it looks. */
@@ -55,7 +59,8 @@ export type Edited =
   | { state: "no" };
 
 export interface Queue extends Store<QueueView> {
-  read(): Promise<void>;
+  /** `anew`: the chat may stand elsewhere by now, so its folder is asked again whatever was known. */
+  read(anew?: boolean): Promise<void>;
   /** `item`: the row as the person saw it when they began. */
   edit(item: QueueItem, text: string): Promise<Edited>;
   remove(item: QueueItem): Promise<void>;
@@ -105,7 +110,7 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
   stopRoute?(): Promise<"plain" | "review">;
 }): Queue {
   const { controls, chat } = o, name = o.desktop;
-  const store = createStore<QueueView>({ list: null, held: null, resumes: "yes", problem: null, reading: false, busy: null, note: null });
+  const store = createStore<QueueView>({ list: null, held: null, fits: null, unfit: null, resumes: "yes", problem: null, reading: false, busy: null, note: null });
   /** Goes up with every write's start and end, and with every read. */
   let turn = 0;
   const put = (part: Partial<QueueView>) => store.set({ ...store.get(), ...part });
@@ -116,10 +121,13 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
   async function whyHeld(to?: Chat, fresh = true): Promise<string | null> {
     let is = folder;
     if (fresh) try { is = await o.target(to); } catch { is = { state: "unknown" }; }
-    if (!to && fresh) { asked = Date.now(); folder = is; put({ resumes: is.state === "exact" ? "yes" : is.state === "worktree" ? "no" : "maybe" }); }
+    if (!to && fresh) { asked = Date.now(); folder = is; put({ fits: is.state === "exact", unfit: is.state === "exact" ? null : words(is), resumes: is.state === "exact" ? "yes" : is.state === "worktree" ? "no" : "maybe" }); }
     const off = o.blocked(to);
     if (off) return to ? "It has to be clear first which mode that chat is in. Open it and look." : off;
     if (is.state === "exact") return null;
+    return words(is, to);
+  }
+  function words(is: Exclude<QueueTarget, { state: "exact" }>, to?: Chat): string {
     const which = to ? "That chat" : "This chat", why = is.why && (to ? is.why.replace(/^This chat/, "That chat") : is.why);
     return `${why ? noPaths(why) : is.state === "worktree" ? `${which} works in a worktree of its own.` : `It isn't known which folder ${to ? "that" : "this"} chat works in.`} A queued prompt doesn't carry its folder, so it could run in another one.`;
   }
@@ -165,11 +173,12 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
 
   return {
     get: store.get, subscribe: store.subscribe,
-    async read() {
+    async read(anew = false) {
       if (store.get().busy) return;
+      if (anew) put({ fits: null, unfit: null });
       if (elsewhere(chat)) return put({ list: null, problem: third() });
       // The guard may have to read a few things there. Every write asks it again anyway.
-      const held = await whyHeld(undefined, Date.now() - asked > GUARD_MS);
+      const held = await whyHeld(undefined, anew || Date.now() - asked > GUARD_MS);
       if (store.get().busy) return;
       put({ held });
       await fetch();

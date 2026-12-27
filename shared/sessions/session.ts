@@ -17,7 +17,7 @@
  */
 import {
   checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
-  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
+  type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type SendTarget, type Problem, type QuestionAnswer, type Received,
   type Run, type RunEvent, type StoredEvent, type Turn,
 } from "../node/index.ts";
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
@@ -33,6 +33,7 @@ import { activityIn, type EditorActivity, type Elsewhere } from "./elsewhere.ts"
 import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
 import type { Draft, Shelf } from "./shelf.ts";
 import { sayMode } from "./mode.ts";
+import { sayUnsent, type Place } from "./place.ts";
 import { sayProblem } from "./words.ts";
 
 export interface Clock { now(): number; sleep(ms: number): Promise<void> }
@@ -126,6 +127,8 @@ export interface Snapshot {
   /** Why a prompt can't go to the desktop's queue from here, or null. other_machine: the chat's turns run on a third machine.
    *  returned: they did, and a queued prompt doesn't say which machine it is for. unclear: nobody can tell from what that desktop says. */
   noQueue: null | "level" | "other_machine" | "returned" | "unclear" | "not_ready";
+  /** Where the next message runs, by its desktop. Null: it isn't held to a place, because a turn takes words now, or it is a new chat's first one, or it wasn't asked yet. */
+  place: Place | null;
   /** The desktop thinks the prompt belongs in another chat. Nothing was started. */
   held: { reason: string; suggestedTitle: string } | null;
   notice: Notice | null;
@@ -168,8 +171,10 @@ export interface ChatSession {
    * Start a turn with the draft. `force` after "held", when the person said it belongs here.
    * `shown`: `mode.key` of what was on screen at the tap. The agent, login, model and mode are then
    * read once more, and when anything is different, or can't be read, nothing leaves.
+   * `place`: `Snapshot.place.key` of what was on screen at the tap. Where the chat's messages are held to a place, nothing
+   * leaves without it, and it never goes to another place, or as an ordinary run, instead.
    */
-  send(o?: { force?: boolean; shown?: string | null }): Promise<boolean>;
+  send(o?: { force?: boolean; shown?: string | null; place?: string | null }): Promise<boolean>;
   /** Add the draft to the running turn. `shown` as for `send`. */
   add(o?: { shown?: string | null }): Promise<boolean>;
   /** Hand the draft to `put` once, for the desktop's queue. A draft in doubt is never queued. */
@@ -234,6 +239,8 @@ const FIRST_TURNS = 12, OLDER_TURNS = 20;
 const RETRIES_MS = [1500, 5000];
 const UNCLEAR_MS = [700, 1500, 3000, 6000];
 const WATCH_MS = 15_000, WATCH_LIVE_MS = 3000;
+const WORK = new Set(["text", "thinking", "tool", "tool_done", "result", "permission", "question", "background"]);
+const ALIKE = "A message with these words is in the chat, but it can't be told whether it is yours. If it is, clear the text here. Sending again would be a second one.";
 const EDITORS = new Set(["vscode", "terminal"]);
 interface Choice { mode: string | null; model: string | null; editor: boolean; who: Who | null }
 const IDLE: TurnView = { id: null, state: "none", lingering: false, stopping: false, boot: null, started: null };
@@ -264,6 +271,8 @@ export function createSession(o: SessionDeps): HeldSession {
   let rowThen = "";
   let turn: TurnView = IDLE, cards: CardView[] = [], shown = 0;
   let busy: Snapshot["busy"] = null, held: Snapshot["held"] = null, notice: Notice | null = null;
+  /** Where the next message runs, with what the desktop wants back. Good for this one picture: `drop` takes it away. */
+  let place: Place | null = null, target: SendTarget | null = null, asks = 0;
   let draft: Draft = shelf.draft(chatId) ?? { text: "", key: o.newKey() };
   let rows: Row[] = [], pictures: readonly Picture[] = [];
   const folded = new Map<string, { of: string; rows: Row[]; run: TurnRead | null; pictures: readonly Picture[] }>();
@@ -278,7 +287,8 @@ export function createSession(o: SessionDeps): HeldSession {
 
   const changed = () => { snap = null; for (const l of [...listeners]) l(); };
   const say = (tone: Notice["tone"], text: string) => { notice = { tone, text }; };
-  const setLink = (s: LinkState, p: Problem | null = null) => { link = s; problem = p; if (s !== "online") elsewhere = null; o.onLink?.(s, p); };
+  const setLink = (s: LinkState, p: Problem | null = null) => { link = s; problem = p; if (s !== "online") { elsewhere = null; unplace(); } o.onLink?.(s, p); };
+  function unplace(): void { place = null; target = null; asks++; }
   const readsChats = () => !!desktop?.rights.readChats;
   const knownTurns = () => [...new Set([...turns.map((t) => t.id), ...(live ? [live.id] : []), ...(shelf.own(chatId)?.turn ? [shelf.own(chatId)!.turn!] : [])])];
 
@@ -331,6 +341,7 @@ export function createSession(o: SessionDeps): HeldSession {
 
   function wipe(): void {
     page++;
+    unplace();
     chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = []; elsewhere = null;
     folded.clear();
     past.clear();
@@ -368,6 +379,7 @@ export function createSession(o: SessionDeps): HeldSession {
     halt();
     halt = () => {};
     cards = [];
+    unplace();
     return ++gen;
   }
 
@@ -395,6 +407,7 @@ export function createSession(o: SessionDeps): HeldSession {
     draw();
     changed();
     if (draft.unsure && !busy) await settleDraft();
+    if (g === gen) void seek();
   }
 
   async function lost(p: Problem, g: number, tries: number): Promise<void> {
@@ -570,7 +583,7 @@ export function createSession(o: SessionDeps): HeldSession {
     return null;
   }
 
-  const rowOf = ({ session: x }: ChatPage) => JSON.stringify([x.permission_mode ?? null, x.profile_id ?? null, x.model ?? null, x.origin ?? null]);
+  const rowOf = ({ session: x }: ChatPage) => JSON.stringify([x.permission_mode ?? null, x.profile_id ?? null, x.model ?? null, x.origin ?? null, x.node ?? null, x.project, (x as { cwd?: unknown }).cwd ?? null]);
   /** `mode`: as asked for apart. Without it a page that names none leaves the one we had. */
   function take(page: ChatPage, mode = page.session.permission_mode ?? chat?.permission_mode ?? null): void {
     chat = { ...page.session, permission_mode: mode };
@@ -601,6 +614,8 @@ export function createSession(o: SessionDeps): HeldSession {
         // An explanation comes to the same card, with no event of its own.
         const mark = () => [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key + explainMark(c.ref.card)).join()].join("|"), was = mark();
         adopt(jobId, run, fresh);
+        if (!busy && draft.unsure?.job === jobId && worked(run)) { emptyDraft(); notice = null; }
+        if (turn.lingering && !place) void seek();
         if (was === mark()) return;
         readAt = clock.now() / 1000;
         draw();
@@ -610,7 +625,7 @@ export function createSession(o: SessionDeps): HeldSession {
         if (g !== gen) return;
         if (!end.ended) return void load(end.problem.kind === "not_found");
         // Its rows in the chat now say how it ended. At "run" there are none to read.
-        if (readsChats()) void load(true);
+        if (readsChats()) void load(true); else void seek();
       },
     });
   }
@@ -704,8 +719,42 @@ export function createSession(o: SessionDeps): HeldSession {
     if (link === "online") track(jobId);
   }
 
+  /** Whether messages to this chat are held to a place. A chat this phone just made, whose first message was reviewed with its checkout, isn't:
+   *  unless it was put on another machine since. A desktop that can't hold one is no way round it: nothing goes then (`seek`). */
+  function placed(): boolean {
+    if (!chat || !desktop) return false;
+    if (turnsOn(chat, client.nodeId) !== "here") return true;
+    return !(madeHere(chat, deviceId) && !turns.length && older === "none");
+  }
+  /** The machine a row names, "" for the desktop itself. */
+  function machineOf(row: Chat): string {
+    const { node } = row;
+    if (!node || turnsOn(row, client.nodeId) === "here") return client.nodeId;
+    try { return String((JSON.parse(node) as { id?: unknown }).id); } catch { return node; }
+  }
+  /** Asks where the next message runs. Reads only, and an answer for an older picture is thrown away. */
+  async function seek(): Promise<void> {
+    if (closed || link !== "online" || halted || access !== "drive" || !placed() || turn.state === "unclear" || (turn.state === "live" && !turn.lingering)) return;
+    unplace();
+    const mine = asks, heard = told, no = (words: string): Place => ({ state: "refused", words });
+    place = { state: "asking" };
+    changed();
+    const got = await client.sendTarget(chatId);
+    if (mine !== asks || heard !== told || closed || halted || !chat) return;
+    if (!got.ok) place = no(got.why ? sayUnsent(got.why, name()) : `It isn't known where this chat runs. ${sayProblem(got.problem, name())}`);
+    else {
+      const { where } = got.value, id = machineOf(chat);
+      if (where.machine.id !== id || where.machine.here !== (id === client.nodeId)) place = no(sayUnsent("unverified", name()));
+      else { target = got.value.target; place = { state: "known", key: JSON.stringify([target, where]), where, busy: got.value.busy }; }
+    }
+    changed();
+  }
+
+  /** An agent has worked in it. A turn that is only on record, or ended with an error alone, may never have reached its machine. */
+  const worked = (run: Pick<Run, "events" | "status">) => run.status === "done" || run.events.some((e) => WORK.has(e.type));
+
   /** What became of a prompt that may have been sent. Reads only. True: it is there. */
-  async function lookForDraft(): Promise<"there" | "not_seen" | "unknown"> {
+  async function lookForDraft(): Promise<"there" | "not_seen" | "unknown" | "alike"> {
     const u = draft.unsure;
     if (!u) return "not_seen";
     const text = draft.text;
@@ -716,11 +765,21 @@ export function createSession(o: SessionDeps): HeldSession {
       emptyDraft();
       return "there";
     }
+    if (u.job) return lookForWork(u.job);
     const fate = await checkSend(client, { chatId, prompt: text, key: draft.key, keyed: u.keyed }, u.known);
     if (fate.state === "unknown") return "unknown";
     if (fate.state === "not_seen") return u.queue ? "unknown" : "not_seen"; // it may still wait in the queue
+    // The same words, but no id of ours: somebody else may have written them. The text stays, and that turn is asked about once.
+    if (u.held) { if (draft.text === text && draft.unsure) putDraft({ ...draft, unsure: { ...draft.unsure, known: [...draft.unsure.known, fate.jobId] } }); return "alike"; }
     began(fate.jobId, text);
     return "there";
+  }
+  async function lookForWork(jobId: string): Promise<"there" | "unknown"> {
+    const { text, unsure } = draft, run = await client.run(jobId, 0);
+    if (draft.text !== text || !draft.unsure) return "unknown";
+    if (run.ok && worked(run.value)) { began(jobId, text); return "there"; }
+    putDraft({ ...draft, unsure: { ...unsure!, job: jobId } });
+    return "unknown";
   }
   const added = (events: readonly RunEvent[], text: string) => events.filter((e) => e.type === "steer" && String((e as { text?: unknown }).text).trim() === text.trim()).length;
 
@@ -730,6 +789,7 @@ export function createSession(o: SessionDeps): HeldSession {
     const fate = await lookForDraft();
     busy = null;
     if (fate === "there") say("plain", "Your last message had arrived.");
+    else if (fate === "alike") say("warn", ALIKE);
     changed();
   }
 
@@ -748,26 +808,48 @@ export function createSession(o: SessionDeps): HeldSession {
     void load(!p || !["unreachable", "uncertain", "refused", "wrong_machine", "address", "not_paired"].includes(p.kind));
   }
 
-  async function send(how: { force?: boolean; shown?: string | null } = {}): Promise<boolean> {
+  /** Whether the place on screen at the tap is still the one. Else it says so, and nothing leaves. */
+  function sameplace(key: string | null | undefined): boolean {
+    if (target && place?.state === "known" && place.key === key) return true;
+    const was = place;
+    busy = null;
+    say("warn", was?.state === "refused" ? `Not sent. ${was.words} Your text is kept.` : was?.state === "known" && key ? "Not sent: where this chat runs has changed. Look at where it runs now, then send again."
+      : "Not sent: it isn't known yet where this chat runs. Look at the line above your message, then send again.");
+    changed();
+    if (was?.state === "refused" || !was) void seek();
+    return false;
+  }
+
+  async function send(how: { force?: boolean; shown?: string | null; place?: string | null } = {}): Promise<boolean> {
     const text = draft.text;
     if (!text.trim() || !ready()) return false;
+    const bound = placed();
+    if (bound && !sameplace(how.place)) return false;
     busy = "send"; notice = null; held = null;
     changed();
     if (draft.unsure) { // sent before, perhaps: look before a second one leaves
       const fate = await lookForDraft();
       if (fate === "there") { say("plain", "Your message had already arrived, so it wasn't sent again."); busy = null; changed(); return true; }
+      if (fate === "alike") { say("warn", ALIKE); busy = null; changed(); return false; }
       if (link !== "online" || closed) { busy = null; changed(); return false; }
     }
     if (!(await agreed(how.shown, false))) return false;
     const was = draft.unsure;
-    if (!(await mark({ at: clock.now(), known: was?.known ?? knownTurns() })) || !mayLeave()) {
+    if (placed() !== bound || (bound && !sameplace(how.place))) { busy = null; changed(); return false; }
+    if (!(await mark({ at: clock.now(), known: [...(was?.known ?? knownTurns()), ...(was?.job ? [was.job] : [])], ...(bound ? { held: true as const } : {}) })) || !mayLeave() || (bound && !sameplace(how.place))) {
       unmark(was);
       busy = null;
       changed();
       return false;
     }
-    const got = await client.send({ chatId, project: chat?.project ?? "", prompt: text, key: draft.key, ...(how.force ? { force: true } : {}) });
+    const got = await client.send({ chatId, project: chat?.project ?? "", prompt: text, key: draft.key, ...(how.force ? { force: true } : {}), ...(bound ? { target: target! } : {}) });
     if (got.refetchChat) forgetChoice(); // nothing shown before counts now
+    if (got.ok && got.value.state === "started" && got.value.unconfirmed) {
+      putDraft({ ...draft, unsure: { ...draft.unsure!, job: got.value.jobId } });
+      say("warn", `${name()} took your message, but doesn't say yet that the work began. Your text stays here until it does.`);
+      after(null);
+      return false;
+    }
     if (got.ok && got.value.state === "started") {
       busy = null;
       if (got.value.chatId !== chatId) { emptyDraft(); say("warn", "The desktop started it in another chat."); after(null); return true; }
@@ -788,7 +870,8 @@ export function createSession(o: SessionDeps): HeldSession {
     const p = got.problem;
     if (p.kind !== "uncertain") {
       unmark(was);
-      say("warn", p.kind === "conflict" ? `Not sent: ${name()} is still busy in this chat. Your text is kept.` : `Not sent. ${sayProblem(p, name())}`);
+      say("warn", got.why && got.why !== "busy" ? `Not sent. ${sayUnsent(got.why, name())} Your text is kept.`
+        : p.kind === "conflict" ? `Not sent: ${name()} is still busy in this chat. Your text is kept.` : `Not sent. ${sayProblem(p, name())}`);
       after(p);
       return false;
     }
@@ -796,7 +879,7 @@ export function createSession(o: SessionDeps): HeldSession {
     if (link !== "online") { busy = null; changed(); return false; } // left meanwhile: the return looks for it
     const fate = await lookForDraft();
     if (fate === "there") { busy = null; changed(); return true; }
-    say("warn", fate === "unknown" ? "No answer came back, and it isn't known whether your message arrived." : `No answer came back, and ${name()} shows no such message yet.`);
+    say("warn", fate === "alike" ? `No answer came back. ${ALIKE}` : fate === "unknown" ? "No answer came back, and it isn't known whether your message arrived." : `No answer came back, and ${name()} shows no such message yet.`);
     after(p);
     return false;
   }
@@ -970,7 +1053,7 @@ export function createSession(o: SessionDeps): HeldSession {
       nodeId: client.nodeId, chatId, ...(halted && link === "online" ? { link: "offline" as const, problem: halted } : { link, problem }), desktop, chat: chat ?? summary,
       title: chat?.title ?? summary?.title ?? (access === "none" ? null : shelf.own(chatId)?.title) ?? "New chat", project: chat?.project ?? summary?.project ?? null, access, received: sealed,
       madeHere: !!chat && madeHere(chat, deviceId), history: desktop && !desktop.rights.readChats ? "last_turn" : "full",
-      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, held, notice,
+      rows, pictures, runs: runs.length ? { turns: runs, partial: older !== "none" } : null, readAt, older, turn, limit: limitNow(), cards, draft, busy, place, held, notice,
       mode: { id: chat?.permission_mode ?? null, now: modeRead, failed: modeFailed, editor: !!choice?.editor, who: choice?.who ?? null, key: choice && keyOf(choice) }, elsewhere, noQueue: noQueue(),
     }),
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
@@ -1000,8 +1083,9 @@ export function createSession(o: SessionDeps): HeldSession {
       if (!why && !halted && !lowered) return;
       told++;
       halted = why;
+      unplace();
       // Offline it has found out by itself, and has a reason to ask only once that desktop may be read again.
-      if (closed || sealed || link === "away" || why || !(lowered || (link === "offline" && (o.mayRead?.() ?? true)))) return changed();
+      if (closed || sealed || link === "away" || why || !(lowered || (link === "offline" && (o.mayRead?.() ?? true)))) { void seek(); return changed(); }
       link = "opening"; problem = null; // not told to the lists: they are who said it
       void load(true);
     },

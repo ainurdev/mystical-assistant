@@ -162,6 +162,30 @@ Only that 403 lets a saved pin stand. No answer, a 404 or a 500 stops the prompt
 
 For #69: hide what `mayQueue` refuses, and offer to send when the turn has ended. `controls` gives `{ kind: "queue", why: "folder_queue", message }`. Turn that into a plain refusal that keeps the words, not into "unsure".
 
+### A message held to its place
+
+A typed message to a chat that is there already goes by `GET send-target` and `POST send` (`shared/node/target.ts`, `bridge/run_target.py` at 0755a91a, which no desktop has yet), and never by `run`. The node port checks the signature and the level, and passes `/node/api/<x>` on as `/local/<x>`: that is all the mapping there is. The line over the message box says machine, project, branch and folder. `Snapshot.place.key` goes back with the tap, and the desktop's own target with the message.
+
+- Nothing goes without a place on screen. It is forgotten on a pause, a lost link, a change of access and every new read of the chat.
+- Support is what `send-target` answers for that chat. `run_target` on `/node/info` only picks the words of a refusal. An older desktop answers 403 or 404 there, so its chats say "Update Mystical on …" before anything is typed, and take no typed message from here. Only the first message of a chat this phone just made still goes by `run`, as do the flows, offered reviews and design reviews, with the checks above and the gap they always had: `run` goes wherever the chat points once the desktop gets to it.
+- Only the words, files and "here anyway" go along. The desktop saves a profile, a Git level or locks before its last look, so they would stay after a refusal.
+- `started: false` is neither sent nor refused: the words stay until that very turn has worked. A lost answer is asked after, never sent again by itself. A turn with the same words is no proof that it is yours, so it doesn't clear them.
+
+`sendPlace.check.ts` runs all of it against two desktops of the real code (`real_send.py`): `MYSTICAL_DESKTOP=<a checkout with run_target>`. Without it only the older desktop is checked.
+
+Queue is a button only where that desktop's queue can keep the folder. Elsewhere a line says why before any tap (`no-queue`), and Add and Stop stay.
+
+**For the shared mock:** `addSendTargets(world)` in `sendMock.ts`. Until a mock has it, a check that writes in an existing chat finds "It isn't known where this chat runs" and nothing sent, as the mock answers 501. A check that counts `run` for such a message counts `send` then. `older = "paired"` and `"behind"` are the older ones.
+
+**A reply to prose** (`session.reply`, not in this tree): it is an ordinary message, so it takes the same way. `AskedInAnswer` passes `place` from `now.place` as the composer does, and has its replies off until that is known. In `reply`, between `stillAsked` and `putDraft`:
+
+```ts
+busy = null;
+if (placed() && !sameplace(how.place)) return false;   // before its words are put in the box
+```
+
+with `place?: string | null` in its options, which `send(how)` then gets. Card answers name their request and stay as they are. `paired(other)` calls `unplace()` and `void seek()` when `turnsOn(chat, client.nodeId) !== "here"`, as the pairing is part of the target.
+
 ### Order of putting it together
 
 1. #68 at `73070bfb`, then these three folders.

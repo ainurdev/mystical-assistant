@@ -50,7 +50,7 @@ export function sizeOf(bytes: number): string {
 /** Why a queued prompt isn't sure of its folder, by the names shared/projects gives. Its own sentences hold whole paths. */
 export function folderWords(why: string): string {
   switch (why) {
-    case "queue": return "This chat works in a worktree of its own.";
+    case "queue": return "This chat works in a worktree of its own, or in a folder inside its project.";
     case "gone": return "This chat's worktree is gone.";
     case "moved": return "This chat works in another folder than before.";
     case "branch": return "This chat's worktree is on another branch than before.";

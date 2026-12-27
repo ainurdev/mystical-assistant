@@ -61,7 +61,8 @@ const LAST = /\(Feedback reference ([A-Za-z0-9_-]{8,64})\)\s*$/;
 /** The words of a request that can carry a message, by its route. */
 function wordsOf(path: string, body: Record<string, unknown>): { k: "turn" | "steer" | "answer"; jobId: string; text: string } | null {
   const sub = path.split("?", 1)[0]!.replace(/^\/node\/api\//, ""), run = /^run\/([^/]+)\/(steer|respond)$/.exec(sub);
-  if (sub === "run") return { k: "turn", jobId: "", text: String(body.prompt ?? "") };
+  // A message held to one place is never a review's: with a reviewed reference in it, it stops here too.
+  if (sub === "run" || sub === "send") return { k: "turn", jobId: "", text: String(body.prompt ?? "") };
   if (run?.[2] === "steer") return { k: "steer", jobId: run[1]!, text: String(body.text ?? "") };
   if (run) return { k: "answer", jobId: run[1]!, text: Array.isArray(body.answers) ? body.answers.map((a) => (isObject(a) ? String(a.notes ?? "") : "")).find((t) => LAST.test(t)) ?? "" : "" };
   // No review sends through the queue. If something put one there, it stops here.
@@ -74,7 +75,7 @@ export function feedbackGate(link: NodeLink): FeedbackGate {
     counts.set(req.nodeId, (counts.get(req.nodeId) ?? 0) + 1);
     const body = req.method === "POST" && isObject(req.body) ? req.body : null, said = body && wordsOf(req.path, body), slip = said ? slips.get(LAST.exec(said.text)?.[1] ?? "") : undefined;
     if (!body || !said || !slip) return link.request(req);
-    const { way } = slip, queue = req.path.includes("/queue/");
+    const { way } = slip, queue = req.path.includes("/queue/") || /\/api\/send(?:\?|$)/.test(req.path);
     const files = Array.isArray(body.images) ? body.images.length > 0 : body.images !== undefined;
     const same = !slip.used && !queue && req.nodeId === slip.nodeId && said.k === way.k && said.text.trim() === slip.text
       && (way.k === "turn" ? body.session_id === slip.chatId && body.pick_once === true && !["profile_id", "permission_mode", "model", "effort", "agent"].some((k) => k in body) && (!body.cwd || body.cwd === way.folder)

@@ -226,7 +226,7 @@ export function Held({ session, now, desktop, onElsewhere, busy }: { session: Ch
   if (!now.held) return null;
   const dead = busy || !!now.busy || now.link !== "online", { key } = now.mode;
   // Its mode had its yes before the desktop held it. An editor at the chat may be news since then.
-  const force = () => void session.send({ force: true, shown: key }), words = now.mode.editor && now.elsewhere ? firstReview(now, desktop) : null, go = () => (words ? askFirst(desktop, words, force) : force());
+  const place = now.place?.state === "known" ? now.place.key : null, force = () => void session.send({ force: true, shown: key, place }), words = now.mode.editor && now.elsewhere ? firstReview(now, desktop) : null, go = () => (words ? askFirst(desktop, words, force) : force());
   return (
     <View accessibilityLiveRegion="polite" style={{ marginHorizontal: 10, marginBottom: 8, padding: 14, gap: 10, borderWidth: 1, borderColor: fade(c.warn, 0.5), borderRadius: theme.radius.l, backgroundColor: c.panel }}>
       <Txt w="600" color={c.txb}>{`Not sent. ${desktop} thinks this belongs in a new chat.`}</Txt>

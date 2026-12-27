@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, TextInput, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { firstReview, receivedWords, sayElsewhere, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
+import { firstReview, receivedWords, sayElsewhere, sayMode, sayPlace, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
 import type { Picture, Place } from "../../../shared/gallery/index.ts";
 import { mix } from "../../../shared/themes";
 import { useSuggestBox, type SuggestBox } from "../composerSuggestions";
@@ -34,6 +34,8 @@ export interface ChatExtras {
   options?: (now: Snapshot, session: ChatSession) => ReactNode;
   /** One write to the desktop's queue. The session guards it: see ChatSession.queue. */
   queue?: QueuePut;
+  /** Whether that queue can take one for this chat at all: true, or why not, "" while that isn't known. The button is there only on true, and the reason in its place. Without it the session alone decides. Null: no queue. */
+  queueFits?: (now: Snapshot) => { get(): true | string; subscribe(changed: () => void): () => void } | null;
   /** A line of its own over the composer, about the chat. */
   above?: (now: Snapshot) => ReactNode;
   /** That line has a usage limit in it, so the turn's own end gives no advice about it. */
@@ -54,7 +56,14 @@ export interface ChatExtras {
   hosted?: (now: Snapshot) => ReactNode;
 }
 /** Where the caret stands in the message box. `get` null: it was never there. */
+/** What the chat's own row says. The folder is `queueFits`' part. */
+const NO_QUEUE_IN = {
+  other_machine: "This chat's work runs on another machine.",
+  returned: "This chat has worked on another machine before, and a queued prompt doesn't say which one it is for.",
+  unclear: "It isn't clear which machine this chat works on.",
+};
 export interface CaretAt { get(): { start: number; end: number } | null; put(at: number): void }
+const ANY = { get: () => true as const, subscribe: () => () => {} }, NO_QUEUE = { get: () => "", subscribe: () => () => {} };
 const NO_WAIT = { get: () => false, subscribe: () => () => {} };
 /** `project` and `title` are empty where only the id is known: a helper's chat, opened from a record of it. */
 export interface OpenedChat { nodeId: string; chatId: string; project: string; title: string }
@@ -135,12 +144,15 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
   const { waits } = extras ?? {}, wait = useMemo(() => waits?.(now.nodeId, now.chatId) ?? NO_WAIT, [waits, now.nodeId, now.chatId]), waiting = useSyncExternalStore(wait.subscribe, wait.get);
   const online = now.link === "online", docked = now.cards.length > 0, note = docked && now.notice ? "" : draftNote(now, desktop); // over a card there is room for one of the two, and the notice says it first
   const ready = online && !!text.trim() && (!waiting || !!now.draft.unsure) && !now.busy && now.turn.state !== "unclear";
-  const queue = extras?.queue, queueing = now.busy === "queue";
+  // One queue for the chat as long as it is open, whichever reading of its row asks.
+  const { queueFits } = extras ?? {}, known = !!now.chat, fit = useMemo(() => (queueFits ? queueFits(session.getSnapshot()) ?? NO_QUEUE : ANY), [queueFits, session, known]), fits = useSyncExternalStore(fit.subscribe, fit.get);
+  const queue = fits === true ? extras?.queue : undefined, noQueue = !adding || docked || !extras?.queue || now.noQueue === "level" || now.noQueue === "not_ready" ? "" : now.noQueue ? NO_QUEUE_IN[now.noQueue] : fits === true ? "" : fits, queueing = now.busy === "queue";
   const edge = docked ? mix(c.ask, 0.55, c.line2) : focus ? c.acc : c.line2;
   const mode = sayMode(now.mode.id, desktop, now.mode);
   const unsure = mode.tone === "unknown" || mode.tone === "unread", first = online && !!now.chat && now.access === "drive" && now.mode.now && (now.turn.state === "none" || unsure);
   const active = now.elsewhere ? sayElsewhere(now.elsewhere, desktop) : "";
-  const shown = now.mode.key, go = () => void (adding ? session.add({ shown }) : session.send({ shown }));
+  const place = now.place?.state === "known" ? now.place.key : null, where = now.place && !adding ? sayPlace(now.place, desktop) : "";
+  const shown = now.mode.key, go = () => void (adding ? session.add({ shown }) : session.send({ shown, place }));
   const stop = () => {
     const { id } = now.turn, plain = () => (session.getSnapshot().turn.id === id ? session.stop() : undefined);
     if (!extras?.stop) return void plain();
@@ -161,8 +173,10 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
     // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
     <View style={{ flexShrink: 0.01, paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
       {/* These scroll, so at large text they can't push the field and Send off the screen. What matters most is asked again before it leaves. */}
-      {(!!active || first || (!!note && !docked)) && <ScrollView persistentScrollbar keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1, maxHeight: height * (docked ? 0.2 : 0.3) }}>
+      {(!!active || !!where || !!noQueue || first || (!!note && !docked)) && <ScrollView persistentScrollbar keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1, maxHeight: height * (docked ? 0.2 : 0.3) }}>
       {!!active && <Txt testID="editor-activity" size={13} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{active}</Txt>}
+      {!!where && <Txt testID="send-place" size={13} lead={1.4} color={now.place?.state === "refused" ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{where}</Txt>}
+      {!!noQueue && <Txt testID="no-queue" size={13} lead={1.4} color={c.txm} style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{`No Queue here. ${noQueue} Add it to the turn, or send it when the turn has ended.`}</Txt>}
       {first && (
         <Txt testID="first-mode" size={13} lead={1.4} color={mode.tone === "asks" ? c.txm : c.warn} style={{ paddingHorizontal: 4, paddingBottom: 8 }}>
           {`${mode.label}. ${mode.text}${text.trim() && !now.draft.unsure && !now.busy ? " Your message isn't sent yet." : ""}`}

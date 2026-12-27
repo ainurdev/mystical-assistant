@@ -1,0 +1,321 @@
+"""Two invented desktops for sendPlace.check.ts: HUB, which the phone is paired with, and FAR, which HUB is paired with.
+
+    python3 -B contract/projects/real_send.py <a checkout>       one command a line in, one answer a line out
+
+The checkout's own node port gate (real signatures), dashboard routes, run_target, runner and node_run, in one process on
+one temp folder and database. Not real: the wire between the two (a call within this process), and the agent, a child that
+only writes down the folder and branch it was started in and what it was told. So `ran` is where a message really went,
+whatever was answered. A checkout from before the two routes is the older desktop: it is asked as it is.
+"""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from urllib.parse import parse_qs, urlparse
+
+root = os.path.abspath(sys.argv[1])
+tmp = tempfile.TemporaryDirectory(prefix="mystical-send-")
+home = os.path.realpath(tmp.name)
+base, bin_, STATE, LOG = (os.path.join(home, n) for n in ("work", "bin", "state", "ran"))
+for d in (base, bin_, STATE):
+    os.makedirs(d)
+os.symlink(shutil.which("git"), os.path.join(bin_, "git"))
+for k in [k for k in os.environ if k not in ("LANG", "LC_ALL", "TZ")]:
+    del os.environ[k]
+os.environ.update(
+    HOME=home, PATH=bin_, TMPDIR=home, BASE_PATH=base, BRIDGE_DB=os.path.join(STATE, "bridge.db"),
+    ACCOUNTS_DIR=os.path.join(home, "accounts"), CLAUDE_BIN=os.path.join(home, "no-claude"), CODEX_HOME=os.path.join(home, "codex"),
+    TELEGRAM_BOT_TOKEN="12345:TESTTOKEN", ALLOWED_CHAT_IDS="555", DASH_TOKEN="test", MCP_SERVERS="", EXPLAIN_COMMANDS_ENABLE="0",
+    TICKET_RUNS="0", TICKET_APPROVE="0", MINIAPP_TUNNEL="cloudflare", MYSTICAL_UX_DIR=os.path.join(home, "ux"),
+    **{k: os.path.join(STATE, k.lower()) for k in ("MCP_SHARE_FILE", "SKILL_SHARE_FILE", "MCP_OAUTH_FILE", "TOOL_POLICY_FILE", "GIT_LEVEL_FILE", "RULES_FILE")},
+    GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="none", GIT_CEILING_DIRECTORIES=os.path.dirname(home),
+    GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="main",
+    GIT_AUTHOR_NAME="Sample", GIT_AUTHOR_EMAIL="sample@example.com", GIT_COMMITTER_NAME="Sample", GIT_COMMITTER_EMAIL="sample@example.com")
+out, sys.stdout = sys.stdout, sys.stderr
+
+
+def _no_network(*_a, **_k):
+    raise OSError("this check goes nowhere")
+
+
+socket.socket.connect = socket.socket.connect_ex = _no_network
+socket.create_connection = socket.getaddrinfo = _no_network
+sys.path.insert(0, root)
+sys.dont_write_bytecode = True
+
+
+def git(at, *a):
+    subprocess.run(["git", "-C", at, *a], check=True, capture_output=True)
+
+
+def repo(path):
+    os.makedirs(os.path.join(path, "packages", "till"))
+    with open(os.path.join(path, "packages", "till", "a.txt"), "w", encoding="utf-8") as f:
+        f.write("a\n")
+    git(path, "init", "-q")
+    git(path, "add", ".")
+    git(path, "commit", "-q", "-m", "start")
+    return path
+
+
+from bridge import config  # noqa: E402
+
+assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
+from bridge import cmdexplain, models, node_client, node_peer, node_run, node_trust, queue_manager, relevance, runner, state, store, titler  # noqa: E402
+from bridge.dashboard import server as dash  # noqa: E402
+
+try:
+    from bridge import run_target
+except ImportError:
+    run_target = None
+
+store.init()
+CHAT, PHONE, HUB, FAR = config.DASH_CHAT_ID, "f0" * 16, "a1" * 16, "b2" * 16
+shop, other, far = (repo(os.path.join(base, n)) for n in ("shop", "other", "far"))
+tidy = os.path.join(base, ".worktrees", "shop", "tidy")
+git(shop, "worktree", "add", "-q", "-b", "wt/tidy", tidy)
+PLACES = {"shop": shop, "till": f"{shop}/packages/till", "tidy": tidy, "tidy till": f"{tidy}/packages/till", "other": other, "far": far}
+
+AGENT = """
+import json, os, subprocess, sys
+told = json.loads(sys.stdin.readline())["message"]["content"]
+branch = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
+with open(sys.argv[1], "a") as f:
+    f.write(json.dumps({"cwd": os.getcwd(), "branch": branch, "told": told if isinstance(told, str) else [x.get("text", x.get("type")) for x in told]}) + "\\n")
+print(json.dumps({"type": "result", "subtype": "success", "result": "ok", "num_turns": 1, "is_error": False}), flush=True)
+"""
+mine = {"kind": "mine", "level": "admin", "network": "both", "paired": 1.0}
+phone = {"id": PHONE, "name": "Phone", "secret": "s1" * 16, **mine}
+hub = {"id": HUB, "name": "Hub", "secret": "s2" * 16, **mine}
+remote = {"id": FAR, "name": "Far", "secret": hub["secret"], "fingerprint": "00", "level": "admin", "paired": 1.0}
+trust = {"id": HUB, "name": "Hub", "peers": [phone, hub], "remotes": [remote], "access": {"port": 8792}}
+net = {"up": True, "old": False, "lose": False}
+hooks = {"waiting": None, "last": None, "leaving": None}
+between, suggest = [], {"on": False}
+
+node_trust.read = node_trust._load = lambda *a, **k: json.loads(json.dumps(trust))
+node_trust.touch_peer = lambda *a, **k: None
+node_trust.own_addresses = lambda: {}
+titler.kick = lambda *a, **k: None
+cmdexplain.claim = lambda job, card: card
+models.get_models = lambda: [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]
+store.default_disabled_tools = lambda: []
+runner._announce_end = runner._notify = runner.notify_awaiting = lambda *a, **k: None
+runner._base_cmd = lambda *a, **k: [sys.executable, "-c", AGENT, LOG]
+node_run.BUSY_RETRY_S = 1
+if run_target:
+    run_target.STARTED_WAIT_S = 1
+settings, carry = runner._one_settings, node_run.carry_images
+
+
+def fire(name):
+    todo, hooks[name] = hooks[name], None
+    if todo:
+        todo()
+
+
+def last(cmd):
+    fire("last")            # the last thing built before the child starts
+    return settings(cmd)
+
+
+def leaving(*a):
+    fire("leaving")         # the last thing before HUB's turn goes out to FAR
+    return carry(*a)
+
+
+def related(*_a, **_k):     # the relevance check, up to 25 s of waiting
+    fire("waiting")
+    return {"related": not suggest["on"], "reason": "Another subject" if suggest["on"] else "", "suggested_title": "Maps" if suggest["on"] else None}
+
+
+runner._one_settings, node_run.carry_images = last, leaving
+relevance.should_check = lambda s, p, force=False: bool(s and (hooks["waiting"] or suggest["on"]) and not force)
+relevance.check_relevance = related
+
+
+def _ask(who, method, path, body=None):
+    """One signed request, through the port's gate and the dashboard's handlers."""
+    raw, got = json.dumps(body).encode() if body is not None else b"", []
+    dash._sessions_cache.clear()
+    h = node_peer._Handler.__new__(node_peer._Handler)
+    h.path, h.headers = path, node_trust.sign_headers(who["id"], who["secret"], method, path, raw)
+    h.route, h._gate = "lan", lambda: True
+    h._body = lambda cap=0: raw
+    h._json = lambda obj, code=200: got.append((code, json.loads(json.dumps(obj))))
+
+    def forward(m, local, b, peer):
+        d = dash.Handler.__new__(dash.Handler)
+        d.path, d.headers, d._t0, d._json = local, {"X-Mystical-Via-Node": peer["id"]}, None, h._json
+        u = urlparse(local)
+        d._get_api(u.path, parse_qs(u.query)) if m == "GET" else d._post_api(u.path, json.loads(b or b"{}"))
+    h._forward = forward
+    h._handle(method)
+    return got[-1]
+
+
+def call(node, method, path, body=None, timeout=0, query="", at=None):
+    """HUB's signed request to FAR."""
+    if not node_trust.remote(node):
+        raise node_client.NodeError("no such node", 404)
+    if not net["up"]:
+        raise node_client.NodeError("not answering")
+    between.append({"method": method, "path": path})
+    if net["old"] and path.startswith("/node/api/send"):
+        return 404, b'{"error": "not found"}', "application/json"
+    code, said = _ask(hub, method, path + (f"?{query}" if query else ""), body)
+    if net["lose"] and path == "/node/api/send":
+        raise node_client.NodeError("the answer was lost")
+    return code, json.dumps(said).encode(), "application/json"
+
+
+node_client.call = call
+
+
+class Child:
+    """Where a busy turn's agent would be: it keeps what is written, and does nothing."""
+
+    def __init__(self):
+        self.stdin, self.got = self, []
+
+    def write(self, s): self.got.append(json.loads(s))
+    def flush(self): pass
+    def close(self): pass
+    def poll(self): return None
+    def terminate(self): pass
+    kill = terminate
+
+
+busy_jobs = {}
+
+
+def request(c):
+    status, body = _ask(phone, c["method"], c["path"], c.get("body"))
+    return {"status": status, "body": body}
+
+
+def chat(c):
+    s = store.create_session(CHAT, c.get("project", "/shop"), cwd=PLACES[c.get("at", "shop")], origin=c.get("origin", "dashboard"), permission_mode="default")
+    store.rename(s["id"], c.get("title", "Invented"))
+    if c.get("butler"):
+        store.set_session_field(s["id"], "butler", json.dumps({"since": 1}))
+    return s["id"]
+
+
+def _away(sid, first=True):
+    m = node_run.set_node(store.get_session(sid), FAR, "/far")
+    if not first:
+        return None
+    there = m["remote"].get(FAR) or store.create_session(CHAT, "/far", cwd=far, origin=f"node:{HUB}", permission_mode="default")["id"]
+    if store.get_session(sid).get("butler"):
+        store.set_session_field(there, "butler", json.dumps({"since": 1}))
+    m["remote"][FAR] = there
+    store.set_node(sid, m)
+    return there
+
+
+def away(c): return _away(c["chat"], c.get("first", True))
+
+
+def change(c):
+    """What somebody else does meanwhile. With `when`, only once the message is that far."""
+    sid, there = c.get("chat"), c.get("there")
+    do = {
+        "back": lambda: node_run.set_node(store.get_session(sid), ""),
+        "sent out": lambda: _away(sid),
+        "moved": lambda: store.rehome(sid, "/other", other),
+        "moved there": lambda: store.rehome(there, "/other", other),
+        "branch": lambda: git(tidy, "checkout", "-qb", "another"),
+        "branch there": lambda: git(far, "checkout", "-qb", "another"),
+        "worktree gone": lambda: git(shop, "worktree", "remove", "--force", tidy),
+        "deleted": lambda: store.delete_session(sid),
+        "unpaired there": lambda: trust.update(remotes=[]),
+        "paired there again": lambda: remote.update(paired=2.0),
+        "phone lowered": lambda: phone.update(level="work"),
+        "phone paired again": lambda: phone.update(paired=2.0),
+        "phone removed": lambda: trust.update(peers=[hub]),
+        "slow": lambda: time.sleep(2.5),
+        "slow, then branch": lambda: (time.sleep(2.5), git(tidy, "checkout", "-qb", "another")),
+        "far away": lambda: net.update(up=False),
+        "far older": lambda: net.update(old=True),
+        "far loses": lambda: net.update(lose=True),
+        "suggests": lambda: suggest.update(on=True),
+    }[c["what"]]
+    if c.get("when"):
+        hooks[c["when"]] = do
+    else:
+        do()
+
+
+def works(c):
+    """A turn that stays busy, or waits on a question."""
+    sid = c["chat"]
+    job = runner.Job(os.urandom(16).hex(), CHAT, sid)
+    job.proc, job.cwd = Child(), store.get_session(sid)["cwd"]
+    assert state.acquire_run(sid, CHAT)
+    runner._register(job)
+    store.start_turn(sid, job.id, "Earlier words", [])
+    busy_jobs[sid] = job
+    if c.get("asks"):
+        runner._handle_control_request(job, {"type": "control_request", "request_id": "q-1", "request": {
+            "subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+            "input": {"questions": [{"question": "Which size?", "header": "Size", "multiSelect": False,
+                                      "options": [{"label": "Large", "description": ""}, {"label": "Small", "description": ""}]}]}}})
+    return job.id
+
+
+def said_to(c):
+    job = busy_jobs[c["chat"]]
+    return {"got": job.proc.got, "pending": len(job.pending)}
+
+
+def over(c):
+    job = busy_jobs[c["chat"]]
+    store.finish_turn(job.id, "done", 0.0, 3)
+    job.status = "done"
+    state.release_run(c["chat"])
+    job.exited.set()
+
+
+def types(c):
+    """Somebody at the desktop, in the same chat."""
+    runner.start_streaming_job(CHAT, c["text"], [], session_id=c["chat"], project=store.get_session(c["chat"])["cwd"], sent_by="dashboard")
+
+
+def ran(_c):
+    """Where agents really started, once every turn is over."""
+    for j in list(runner._jobs.values()):
+        assert j in busy_jobs.values() or j.exited.wait(20), "a turn that doesn't end"
+    if not os.path.exists(LOG):
+        return []
+    with open(LOG, encoding="utf-8") as f:
+        return [{**x, "cwd": os.path.relpath(x["cwd"], base)} for x in map(json.loads, f)]
+
+
+def turns(c): return [t["prompt"] for t in store.turns_of(c["chat"])]
+def waits(c): return len(queue_manager.get().snapshot(c["chat"]).get("items") or [])
+def went(_c): return [x["path"] for x in between if x["method"] == "POST"]
+def row(c): return {k: store.get_session(c["chat"]).get(k) for k in ("model", "effort", "permission_mode", "profile_id", "git_level")}
+def copy(_c):
+    sid = uuid.uuid4().hex
+    store.upsert_mirror(CHAT, sid, "/shop", "Theirs", time.time(), time.time(), {"id": FAR, "project": {FAR: "/far"}, "remote": {FAR: sid}, "mirror": {"node": FAR, "cursor": 0}})
+    return sid
+
+
+DO = {f.__name__: f for f in (request, chat, away, change, works, said_to, over, types, ran, turns, waits, went, row, copy)}
+for line in sys.stdin:
+    cmd = json.loads(line)
+    try:
+        said = {"n": cmd["n"], "ok": DO[cmd["do"]](cmd)}
+    except Exception as e:  # noqa: BLE001 - the check reads it
+        said = {"n": cmd["n"], "error": repr(e)}
+    out.write(json.dumps(said) + "\n")
+    out.flush()
+tmp.cleanup()    # its own temp folder, which _exit would leave
+os._exit(0)      # the bridge's own threads would hold the process

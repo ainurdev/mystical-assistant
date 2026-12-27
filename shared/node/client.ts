@@ -18,6 +18,7 @@ import { linkCode, type DialAddress, type NodeLink, type NodePairing, type Paire
 import { MAX_WAIT_S, readProposed, type Feature, type ProposedInfo, type ProposedKeyLookup, type ProposedRunMark } from "./proposed.ts";
 import { sameCard } from "./recover.ts";
 import { rights, type Rights } from "./rights.ts";
+import { heldRefusal, isHeldAnswer, readDestination, type Destination, type HeldAnswer, type SendTarget, type UnsentWhy } from "./target.ts";
 import type { Answered, AllowScope, Card, Chat, ChatPage, Chats, ErrorBody, NodeInfo, Projects, QuestionAnswer, RefusalWhy, Run, RunAnswer, Running } from "./wire.ts";
 
 export type Problem =
@@ -101,13 +102,19 @@ export interface SendInput {
   /** After "held": the person said it belongs here. */
   force?: boolean;
   /**
+   * From `sendTarget`, as it came: the message runs there or nowhere. It never goes as a plain `run` then, whatever the answer.
+   * Not with `flow`, `profile` or `permissionMode`, and `key` stays here: that route takes none of them.
+   */
+  target?: SendTarget;
+  /**
    * The draft's own id, made once when its text was written and kept while the text is
    * unchanged ([A-Za-z0-9_-], 8 to 64). It goes to a desktop that offers C4, else nowhere.
    */
   key: string;
 }
 export type Sent =
-  | { state: "started"; jobId: string; chatId: string }
+  /** `unconfirmed`, only with `target`: the desktop took it and doesn't say yet that the turn began. It may still refuse. */
+  | { state: "started"; jobId: string; chatId: string; unconfirmed?: true }
   /** Nothing started. Ask, then send with `force` or in a new chat. */
   | { state: "held"; reason: string; suggestedTitle: string };
 
@@ -116,7 +123,7 @@ export type Sent =
  * the prompt. Forget the mode that was shown and any yes to it, read controls.settings(chatId)
  * (or `chats`, for the profile), and show that before the next prompt. Nothing is put back.
  */
-export type SendResult = Result<Sent> & { refetchChat?: true };
+export type SendResult = Result<Sent> & { refetchChat?: true; /** With `target`: why nothing was started. */ why?: UnsentWhy };
 
 export interface DesktopClient {
   readonly nodeId: string;
@@ -130,6 +137,8 @@ export interface DesktopClient {
   /** Needs admin. */
   running(): Promise<Result<Running>>;
   createChat(req: { project: string; title?: string }): Promise<Result<Chat>>;
+  /** Where a plain message to this chat would run now. Asks only. `why` "outdated": that desktop can't say, "unsupported": the machine behind it can't. */
+  sendTarget(chatId: string): Promise<Result<Destination> & { why?: UnsentWhy }>;
   /** Starts or continues. The desktop may ask a model first whether the prompt fits: seconds, not milliseconds. */
   send(input: SendInput): Promise<SendResult>;
   /** `waitS` is used only when the desktop offers C6. */
@@ -271,6 +280,11 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       const got = await api<{ session: Chat }>("POST", "sessions", (b) => isObject(b.session), { project, ...(title ? { title } : {}) });
       return got.ok ? { ok: true, value: got.value.session } : got;
     },
+    async sendTarget(chatId) {
+      if (!isId(chatId)) return bad("not a chat id");
+      const got = await call<Record<string, unknown>>("GET", `/node/api/send-target${query({ session_id: chatId })}`, (b) => readDestination(b) !== null);
+      return got.ok ? { ok: true, value: readDestination(got.value)! } : { ok: false, ...heldRefusal(got, features.has("run_target")) };
+    },
     async send(input) {
       if (!isId(input.chatId)) return bad("not a chat id");
       const images = [...(input.images ?? []), ...(input.files ?? []).map(toDataUrl)];
@@ -282,6 +296,16 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
         : input.profile ? (isId(input.profile.id) ? profileNeedsWord({ mode: mode ?? "" }, input.confirmed) : "not a profile")
         : mode !== undefined ? "a mode goes along with a profile only: pick it with choose" : null;
       if (off) return bad(off);
+      const { target } = input;
+      if (target) {
+        if (flow || input.profile || mode !== undefined) return bad("a message held to one place goes without a flow, a profile or a mode");
+        const held = { session_id: input.chatId, target, prompt: input.prompt, pick_once: true, ...(input.force ? { force: true } : {}) }, big = refuseFiles(images, held);
+        if (big) return bad(big);
+        const got = await call<HeldAnswer>("POST", "/node/api/send", isHeldAnswer(input.chatId), { ...held, ...(images.length ? { images } : {}) });
+        if (!got.ok) return { ok: false, ...heldRefusal(got, features.has("run_target")) };
+        return { ok: true, value: "suggest_new" in got.value ? { state: "held", reason: got.value.reason, suggestedTitle: got.value.suggested_title }
+          : { state: "started", jobId: got.value.job_id, chatId: got.value.session_id, ...(got.value.started ? {} : { unconfirmed: true as const }) } };
+      }
       const keyed = features.has("run_key");
       const body = { session_id: input.chatId, project: input.project, prompt: input.prompt,
         // Without pick_once the desktop takes a prompt that names no model, mode or effort for a person who wants none:

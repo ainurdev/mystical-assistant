@@ -21,6 +21,9 @@
  * new place, or runs on the desktop itself. contract/projects/README.md, P10, has what would do. Words
  * added to a turn that runs are another matter: `run/<turn>/steer` names that very turn.
  *
+ * `send` is another matter too: a message held to where the desktop said it runs (shared/node/target.ts). Each machine compares
+ * that itself up to the start of the turn, so one for a chat on another machine goes on. For a chat here all of the above still counts.
+ *
  * One exception: a phone at `run` may not read chats. A chat it last knew in the project's own
  * folder still gets its prompts there, on what was saved, and `Target.basis` says "saved".
  *
@@ -112,6 +115,8 @@ const isPin = (x: unknown): x is Pin => isObject(x) && typeof x.folder === "stri
 const no = (why: TargetWhy, message: string, now?: { folder: string; branch: string | null }): Extract<Target, { ok: false }> => ({ ok: false, why, message, ...(now ? { now } : {}) });
 /** The desktop answered that this phone may not read the chat: no failure, and nothing learned. */
 const BARRED = no("unverified", "This phone can't check which folder this chat works in, so nothing was sent. A new chat in the main checkout can go on.");
+/** Not refused for `send` alone, which names that machine by the desktop's own word. */
+const AWAY = no("unverified", "This chat works on another machine. Its desktop can't promise that a message goes to that machine and no other, so nothing was sent. While it works you can add to its turn. Else write to it on the desktop.");
 const on = (branch: string | null) => (branch ? `on ${branch}` : "on no branch");
 /**
  * Whose machine runs a chat's turns, by its row. In a list `node` is an id, "" for the desktop itself. In a chat's page it is
@@ -225,8 +230,8 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
       // Where it works on the desktop is no use any more, not even as "saved".
       const k = keyOf(nodeId, chatId), pin = pins.get(k);
       if (pin?.main) { pins.set(k, { ...pin, main: null }); await save(); }
+      if (turns === "away") return AWAY;
       return no("unverified", turns === "copy" ? "This is a copy of a chat on another machine. Nothing was sent. Write to it on that machine."
-        : turns === "away" ? "This chat works on another machine. Its desktop can't promise that a message goes to that machine and no other, so nothing was sent. While it works you can add to its turn. Else write to it on the desktop."
         : "That desktop doesn't say clearly which machine this chat works on, so nothing was sent.");
     }
     if (typeof row.cwd !== "string" || !row.cwd || typeof row.project !== "string") return no("unverified", "That desktop doesn't say which folder this chat works in, so nothing was sent.");
@@ -311,6 +316,10 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
         const at = t.folder ?? named.get(t);
         if (t.folder && body.cwd && body.cwd !== t.folder) return { status: 410, body: { error: `This chat works in ${t.folder}, not in ${String(body.cwd)}. Nothing was sent.`, why: "moved" } };
         if (at) out = { ...req, body: { ...body, cwd: at } };
+      }
+      if (post && sub === "send") {
+        const t = await run(nodeId, String(body?.session_id ?? "").trim());
+        if (!t.ok && t !== AWAY) return { status: 410, body: { error: t.message, why: t.why } };
       }
       if (post && sub.startsWith("queue/")) {
         const chat = queueStartsIn(sub.slice(6), body);

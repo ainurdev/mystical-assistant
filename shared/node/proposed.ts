@@ -11,9 +11,9 @@
  */
 import type { NodeInfo } from "./wire.ts";
 
-/** "run_key" is C4, "run_wait" C6, "gzip" C8. */
-export type Feature = "run_key" | "run_wait" | "gzip";
-const FEATURES: readonly Feature[] = ["run_key", "run_wait", "gzip"];
+/** "run_key" is C4, "run_wait" C6, "gzip" C8. "run_target" is no guess: a desktop candidate has it (target.ts). */
+export type Feature = "run_key" | "run_wait" | "gzip" | "run_target";
+const FEATURES: readonly Feature[] = ["run_key", "run_wait", "gzip", "run_target"];
 
 /** C1: what /node/info would add. */
 export interface ProposedInfo {

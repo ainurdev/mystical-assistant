@@ -40,13 +40,15 @@ function QueueLine({ queue, now, desktop, mode, controls, onReviewStop }: { queu
   const q = useStore(queue), [open, setOpen] = useState<"" | "list" | "pause">("");
   const live = now.turn.state === "live", online = now.link === "online", doubt = !!now.draft.unsure?.queue;
   // Read when a turn starts or ends, and now and then while one runs: others add to it too.
+  const at = JSON.stringify([(now.chat as { cwd?: unknown } | null)?.cwd, now.chat?.node, now.chat?.project]), asked = useRef<string | null>(null);
   useEffect(() => {
     if (!online) return;
-    void queue.read();
+    void queue.read(asked.current !== at);
+    asked.current = at;
     if (!live) return;
     const t = setInterval(() => { if (!queue.get().reading) void queue.read(); }, EVERY_MS);
     return () => clearInterval(t);
-  }, [queue, online, live, now.turn.id]);
+  }, [queue, online, live, now.turn.id, at]);
   const waits = waitingIn(q.list).length, failed = q.list?.items.filter((i) => i.status === "failed").length ?? 0;
   const text = [waits ? `${waits} waiting` : "", q.list?.paused ? "paused" : "", failed ? `${failed} didn't finish` : ""].filter(Boolean).join(", ") || (doubt ? "Look at the queue" : "");
   return (
@@ -141,5 +143,6 @@ export function chatExtras(controls: PhoneControls, o: { machineName?: string; o
   return {
     options: (now, session) => <ComposerControls controls={controls} now={now} session={session} {...o} />,
     queue: controls.put,
+    queueFits: ({ nodeId, chat }) => { const q = chat && controls.queue(nodeId, chat); return q ? { get: () => { const { fits, unfit } = q.get(); return fits === true || (unfit ?? ""); }, subscribe: q.subscribe } : null; },
   };
 }
