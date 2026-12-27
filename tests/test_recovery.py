@@ -169,6 +169,55 @@ def test_recover_resumes_an_agent_turn_on_its_agent_session():
     assert mine[0]["account_slot"] is None and mine[0]["runtime"] is None
 
 
+CMD = {"type": "background", "id": "b1", "state": "running", "kind": "command",
+       "text": "Wait for room", "command": "until ./free.sh; do sleep 45; done"}
+ANSWER = {"type": "result", "result": "A background check wakes me."}
+
+
+def _ended(state):
+    return {"type": "background_done", "id": "b1", "state": state, "text": ""}
+
+
+def _waiting(project, events):
+    """A turn the restart left 'running' with these events in its transcript."""
+    sid = _orphan(project, claude_sid=f"c-{project}")
+    for i, ev in enumerate(events):
+        store.append_event(sid, f"{sid}-t", ev)
+    return sid
+
+
+def test_a_chat_whose_background_command_the_restart_stopped_is_told():
+    """Its turn had answered, so there is nothing for Claude Code to carry on: it hears what was
+    stopped, as a prompt, and the answered turn stays done (2026-12-27: nobody told it, and four
+    tasks waited behind it)."""
+    for name, events in (("open", [CMD, ANSWER]), ("stopped", [CMD, ANSWER, _ended("stopped")])):
+        sid = _waiting(f"bg-{name}", events)
+        run = _Rec()
+        _recover(run)
+        call, = [c for c in run.calls if c["session_id"] == sid]
+        assert not call["native_resume"] and CMD["command"] in call["prompt"] and "restart" in call["prompt"]
+        assert store.transcript(sid)["turns"][0]["status"] == "done"
+
+
+def test_a_turn_cut_while_it_worked_still_carries_itself_on():
+    """No answer yet, or a finished command had already woken it: the turn itself was cut."""
+    for name, events in (("busy", [CMD]),
+                         ("woken", [CMD, ANSWER, _ended("completed"), {"type": "text", "text": "Now I push"}])):
+        sid = _waiting(f"cut-{name}", events)
+        run = _Rec()
+        _recover(run)
+        call, = [c for c in run.calls if c["session_id"] == sid]
+        assert call["native_resume"] and call["prompt"] == recovery.CONTINUED
+
+
+def test_an_answered_turn_with_nothing_out_was_not_waiting():
+    from bridge import runner
+    assert runner.cut_wait([CMD, _ended("completed"), ANSWER]) == []
+    assert runner.cut_wait([CMD, ANSWER, _ended("replaced")]) == []      # your message ended that wait
+    assert runner.cut_wait([CMD, ANSWER, _ended("expired")]) == []       # its limit did
+    assert runner.cut_wait([CMD, ANSWER, _ended("completed")]) == [{**CMD, "state": "completed"}]
+
+
 def _queue_with(sid, ref):
     """Swap queue_manager's singleton for an in-memory queue holding one queued
     item in `sid` (its runner never starts one). Returns the restore."""
