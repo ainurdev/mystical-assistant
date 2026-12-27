@@ -76,6 +76,7 @@ import { CopyMovePage, createCopyMove } from "../chatCopyMove";
 import { ArchivedPage, ChatSteps, createManagement, Go, withStars } from "../chatManagement";
 import { DETAIL_TABS, Group, HOME, Label, TileCtx, toPrefs, useSidebarNav, type KeptStart, type NavState, type ChatContext, type SidebarPrefs } from "../sidebar";
 import { AgentPanels, panelPlace, RoleRow, ToolsRow, useAgentPanels } from "./Agents";
+import { SentText } from "../butlerActivity";
 import { ButlerTab, readBoard } from "./Butler";
 import { ButlerBoards, ChatDesign, DesignsTab, DESIGNS_TAB, WithBoards } from "./Boards";
 import { BrowserTab, BROWSER_TAB, underRow, WithBrowser } from "./Browser";
@@ -656,7 +657,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
                 </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
-                ? <ButlerBoards {...boardsAt(at)}><ButlerTab may={full(at.ref.machine)} rowOf={(id) => (full(at.ref.machine) ? placed.row(at.ref.machine, id) as Chat | null : null)} onRole={(c, to) => panels.open({ k: "role", ...c, to })} nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} /></ButlerBoards>
+                ? <ButlerBoards {...boardsAt(at)}><ButlerTab drawSent={(part) => <SentText part={part} />} may={full(at.ref.machine)} rowOf={(id) => (full(at.ref.machine) ? placed.row(at.ref.machine, id) as Chat | null : null)} onRole={(c, to) => panels.open({ k: "role", ...c, to })} nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} /></ButlerBoards>
                 : tab === DESIGNS_TAB.key
                 ? <DesignsTab {...boardsAt(at)} />
                 : tab === DOCS_TAB
