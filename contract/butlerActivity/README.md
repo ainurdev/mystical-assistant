@@ -5,6 +5,7 @@
 | Before, at `9dc919f6` with #89 `8d948364` | Now |
 | --- | --- |
 | A quiet check-in is drawn, and its answer reads `[butler:quiet]` | The desktop's own rule: the marker goes, and a check-in that held nothing else isn't drawn. A card, a question, a finding or an unknown event keeps it |
+| A check-in that told something stands under its whole prompt: each brief again, orders to the model, and `[butler:quiet]` in them | That prompt isn't drawn, as on the desktop (`Transcript.tsx` at `cc07d702`). By the turn's `sent_by`, never by its words |
 | "Open its chat" for whatever chat id the record has | Only where that very desktop lists the chat as this Butler's task with this number, and this phone may read its chats |
 | After access is lost, the cards of a chat this phone could drive stay until the chat is read again | They go with the first word of the loss |
 | A record that comes twice is two cards | One card, in the first one's place |
@@ -96,7 +97,20 @@ All of these, or there is no button:
 
 The desktop looks `butler_of` up in its board's table by the task's current chat. An earlier attempt's chat isn't that any more, so its card has no button. A title is never compared. All of it is looked at again at the press.
 
+## Against the desktop itself
+
+`real.json` is what the node port, the routes, the board, the queue and the check-in at `cc07d702` answered over an invented Butler: a prompt, two tasks, words into a turn, a check-in with nothing to tell, a finding, words held and delivered, a task past the list's cutoff, and a chat from before the cards. `realButler.check.ts` gives those answers to the phone's client and engine one after the other.
+
+```sh
+mkdir -p .mystical/scratch/pin && git archive cc07d702 bridge | tar -x -C .mystical/scratch/pin
+python3 -B contract/butlerActivity/real_butler.py .mystical/scratch/pin      # --write records
+```
+
+The rows of the engine (`Snapshot.rows`) still have a check-in's prompt; `shownRows` is what leaves it out. Anything else that draws `rows` has to go through it.
+
 ## Limits
+
+- A task's chat unused for 30 days comes in the list's `old_tasks`, which `shared/sessions` doesn't read. Its cards have no button until that is handed over in `listed`: `taskOf` and `taskChat` take those rows as they are.
 
 - Keys and passwords are hidden by their form, by the desktop and by #89. One written as a plain word isn't found.
 - A task's chat has no button until the sidebar's list has it, at most one refresh later. An archived one, one in a hidden project, and a copy whose own desktop is paired here too have none.
@@ -126,7 +140,7 @@ Keep both sides, and run the checks of both together:
 
 Nothing here was drawn on a device. With both patches and the mock on, in Studio:
 
-1. "Butler of the shop, sample": 13 cards, `[butler:quiet]` nowhere, and no turn "Task #4 works".
+1. "Butler of the shop, sample": 13 cards, and nowhere `[butler:quiet]`, "[mystical]" or "Treat task output". "The totals are right now." stands there without a prompt above it, and your own two prompts stay.
 2. Open the first card: all of the brief, and `**#5**` as written. Scroll far away and back: still open.
 3. #4 and #5 have "Open its chat", and Back returns to the Butler. #6 has none: that chat is Laptop's.
 4. Leave the chat open, and in Settings press "In 15 seconds, the sample Butler sends a message between turns". Within 30 seconds one card more, at the end, and nothing you read moves. Again with Home in between.

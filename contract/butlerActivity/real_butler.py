@@ -1,0 +1,261 @@
+"""What a phone is answered about a Butler's chat, by the desktop's own code, kept in real.json.
+
+    python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702>            compare
+    python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702> --write    record
+
+The samples of mock.ts were typed by the hand that wrote the phone's side, with check-ins whose
+prompt is a few words. So nobody saw that the phone drew the real one: every brief again, orders to
+the model, and the quiet marker itself. This runs what makes them.
+
+Real: the node port's gate and level check, the routes behind it, the board (butler.add, tell,
+update), its cards, the prompt queue, the check-in (butler.turn_ended, _fire, follow_prompt), the
+store, the paging, the list. Not real: the signature, the agents (a job whose process takes what is
+written and does nothing, and ends when this file says so) and the timer before a check-in.
+
+It opens no port and starts no process, and a connection raises. HOME, the database and all that
+config reads point into one temp folder. Ids, times and folders are replaced by fixed ones.
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import closing
+
+args = [a for a in sys.argv[1:] if a != "--write"]
+if not args:
+    sys.exit("which checkout?")
+root, here = os.path.abspath(args[0]), os.path.dirname(os.path.abspath(__file__))
+tmp = tempfile.TemporaryDirectory(prefix="mystical-butler-")
+home = os.path.realpath(tmp.name)
+base = os.path.join(home, "work")
+for d in ("work/shop", "bin", "state"):
+    os.makedirs(os.path.join(home, d))
+for k in [k for k in os.environ if k not in ("LANG", "LC_ALL")]:
+    del os.environ[k]                       # a developer's shell carries the live bridge's settings
+os.environ.update(
+    TZ="UTC", HOME=home, PATH=os.path.join(home, "bin"), TMPDIR=home, BASE_PATH=base,
+    BRIDGE_DB=os.path.join(home, "state", "bridge.db"), ACCOUNTS_DIR=os.path.join(home, "accounts"),
+    CLAUDE_BIN=os.path.join(home, "no-claude"), CODEX_HOME=os.path.join(home, "codex"),
+    TELEGRAM_BOT_TOKEN="12345:TESTTOKEN", ALLOWED_CHAT_IDS="555", DASH_TOKEN="test", MCP_SERVERS="",
+    EXPLAIN_COMMANDS_ENABLE="0", MYSTICAL_UX_DIR=os.path.join(home, "ux"))
+
+
+def _nowhere(*_a, **_k):
+    raise OSError("this check goes nowhere")
+
+
+def _no_process(*_a, **_k):
+    raise FileNotFoundError("this check starts nothing")
+
+
+socket.socket.connect = socket.socket.connect_ex = _nowhere
+socket.create_connection = socket.getaddrinfo = _nowhere
+subprocess.run = subprocess.Popen = subprocess.check_output = _no_process
+sys.path.insert(0, root)
+
+from bridge import butler, config, experimental, models, node_peer, node_trust, queue_manager, runner, store  # noqa: E402
+from bridge.dashboard import server as dash  # noqa: E402
+
+store.init()
+CHAT, PHONE = config.DASH_CHAT_ID, "f0" * 16
+peer = {"id": PHONE, "name": "Phone", "kind": "mine", "level": "admin", "network": "both"}
+models.get_models = lambda: [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]
+store.default_disabled_tools = lambda: []
+experimental.enabled = lambda: True                         # a Butler needs that switch
+runner.notify_awaiting = lambda *a, **k: None
+node_trust.verify = lambda *a, **k: dict(peer)
+node_trust.peer = lambda dev: dict(peer) if dev == PHONE else None
+node_trust.touch_peer = lambda *a, **k: None
+timers: list = []
+
+
+class Timer:
+    """The wait before a check-in, which ends when fire() says so."""
+
+    def __init__(self, _delay, fn, args=(), kwargs=None):
+        self.run, self.daemon = lambda: fn(*args, **(kwargs or {})), True
+
+    def start(self): timers.append(self)
+    def cancel(self): timers[:] = [t for t in timers if t is not self]
+
+
+butler.threading = type("Threading", (), {**{k: getattr(butler.threading, k) for k in dir(butler.threading) if not k.startswith("__")}, "Timer": Timer})
+
+
+class Child:
+    def __init__(self): self.stdin = self
+    def write(self, _s): pass
+    def flush(self): pass
+    def close(self): pass
+    def poll(self): return None
+    def terminate(self): pass
+    kill = terminate
+
+
+def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=None, sent_by=None, sent_why=None, **_k):
+    if runner.live_job(session_id):
+        return None
+    job = runner.Job(job_id or os.urandom(16).hex(), chat_id, session_id)
+    job.proc, job.cwd, job.sent_by = Child(), os.path.join(base, "shop"), sent_by
+    with runner._jobs_lock:
+        runner._jobs[job.id] = job
+    store.start_turn(session_id, job.id, prompt, image_paths, sent_by=sent_by, sent_why=sent_why)
+    return job
+
+
+runner.start_streaming_job = start
+runner._journal_q = type("Now", (), {"put": staticmethod(runner._journal_one), "get": lambda *_a: time.sleep(3600)})     # to the store at once
+
+
+def finish(sid, *said):
+    job = runner.live_job(sid)
+    for t in said:
+        job.add({"type": "text", "text": t})
+    last = said[-1] if said else ""
+    job.add({"type": "result", "result": last, "cost": 0.0, "elapsed": 3, "is_error": False})
+    job.status, job.result, job.cost, job.elapsed = "done", last, 0.0, 3
+    store.finish_turn(job.id, "done", 0.0, 3)
+    job.exited.set()
+    job.proc = None
+    butler.turn_ended(job, False)
+    queue_manager.notify_job_done(sid, job.id, "done", last, 0.0, 3)
+
+
+def fire():
+    due, timers[:] = list(timers), []
+    for t in due:
+        t.run()
+
+
+def _handler(cls, path, headers, box):
+    h = cls.__new__(cls)
+    h.path, h.headers = path, headers
+    h._json = lambda obj, code=200: box.update(status=code, body=json.loads(json.dumps(obj)))
+    h._send = lambda data, code=200, ctype="", cache="": box.update(status=code)
+    return h
+
+
+log = []
+
+
+def ask(name, sub):
+    """A signed read of the phone's, from the gate on."""
+    from urllib.parse import parse_qs, urlparse
+    box: dict = {}
+    h = _handler(node_peer._Handler, "/node/api/" + sub, {}, box)
+    h.route, h._gate, h._body = "lan", lambda: True, lambda cap=0: b""
+
+    def forward(_method, local, _b, _p):
+        u = urlparse(local)
+        _handler(dash.Handler, local, {"X-Mystical-Via-Node": PHONE}, box)._get_api(u.path, parse_qs(u.query))
+    h._forward = forward
+    dash._sessions_cache.clear()
+    h._handle("GET")
+    log.append({"name": name, "path": "/node/api/" + sub, **box})
+    return box["body"]
+
+
+# ── a new Butler: a person's prompt, a task begins, one waits, words go into its turn ─
+b = store.create_session(CHAT, "/shop", origin="dashboard", cwd=os.path.join(base, "shop"))
+bid = b["id"]
+store.rename(bid, "Butler of the shop")
+butler.elevate(b)
+b = store.get_session(bid)
+job = start(CHAT, "Fix the rounding, then the receipt.", [], session_id=bid, sent_by="dashboard")
+one, two = butler.add(b, [{"title": "Rounding in the basket", "brief": "Round once, at the end.\nBRIEF-WORDS: run the basket tests."},
+                          {"title": "Receipt in two languages", "brief": "Dutch and English.", "after": 1}])
+butler.tell(b, "1", "Also look at the discount.")
+ask("live: the chat", f"sessions/{bid}?tail=12")
+ask("live: the turn", f"run/{job.id}?cursor=0")
+finish(bid, "Both are filed. #1 runs now.")
+at = ask("ended: the chat", f"sessions/{bid}?tail=12")["next_cursor"]
+
+# ── between turns: a routine stop makes a check-in with nothing to tell ──────
+kid = butler.task(one["id"])["session"]
+finish(kid, "Halfway: the lines are added up first now.")
+fire()
+follow = runner.live_job(bid)
+ask("check-in runs: the chat", f"sessions/{bid}?cursor={at}")
+ask("check-in runs: the turn", f"run/{follow.id}?cursor=0")
+butler.tell(b, "1", "Carry on with the discount.")       # its turn is over: this wakes it
+finish(bid, butler.QUIET)
+at = ask("quiet: what is new", f"sessions/{bid}?cursor={at}")["next_cursor"]
+
+# ── a finding and a report's words, with the marker under them ───────────────
+finish(kid, "Finding: two totals differ by five cents. Rolling back needs migration 7.")
+fire()
+butler.update(b, "1", "done")                               # and the one that waited begins
+finish(bid, f"Finding: two totals differ by five cents, and rolling back needs migration 7.\n\n{butler.QUIET}")
+at = ask("finding: what is new", f"sessions/{bid}?cursor={at}")["next_cursor"]
+
+# ── words held while an agent can't take them, and their delivery between turns ─
+kid2 = butler.task(two["id"])["session"]
+steer, runner.steer = runner.steer, lambda *a, **k: False
+butler.tell(b, "2", "Use the short date.")
+runner.steer = steer
+finish(kid2, "The receipt has both languages.")
+at = ask("delivered: what is new", f"sessions/{bid}?cursor={at}")["next_cursor"]
+queue_manager.pause(bid)
+finish(kid2, "With the short date.")
+fire()
+ask("a check-in that waits: the queue", f"queue?session={bid}")
+ask("opened anew: the chat", f"sessions/{bid}?tail=12")
+ask("opened anew, its end only: the chat", f"sessions/{bid}?tail=1")
+
+# ── a long-lived Butler: a task's chat past the list's cutoff ────────────────
+with closing(store._connect()) as c:
+    c.execute("UPDATE sessions SET updated=? WHERE id=?", (time.time() - store.LIST_MAX_AGE_SECS - 86400, kid))
+    c.commit()
+ask("a month later: the chats", "sessions")
+
+# ── one from before the cards: the desktop makes them from its record ───────
+with closing(store._connect()) as c:
+    c.execute("DELETE FROM events WHERE session_id=? AND type='butler_activity'", (bid,))
+    c.commit()
+ask("from before the cards: the chat", f"sessions/{bid}?tail=12")
+
+# ── fixed ids, times and folders ─────────────────────────────────────────────
+ids: dict = {PHONE: PHONE}
+TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended", "since"}
+
+
+def plain(x, key=""):
+    if isinstance(x, dict):
+        return {plain(k): plain(v, k) for k, v in x.items()}
+    if isinstance(x, list):
+        return [plain(v, key) for v in x]
+    if isinstance(x, (int, float)) and not isinstance(x, bool) and key in TIMES and x > 1e9:
+        return 1798189200
+    if isinstance(x, str):
+        x = x.replace(base, "/home/you/work").replace(home, "/home/you")
+        x = re.sub(r"\bsession [0-9a-f]{8}\b", "session 0123abcd", x)
+        x = re.sub(r"\b1[789]\d{8}\.\d+\b", "1798189200", x)       # in the chat's own Butler field, which is text
+        x = re.sub(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", lambda m: ids.setdefault(m[0], f"{len(ids):032x}"), x)
+        return re.sub(r"\b([aqt])([0-9a-f]{10}|[0-9a-f]{7})\b", lambda m: ids.setdefault(m[0], f"{m[1]}{len(ids):0{len(m[2])}x}"), x)
+    return x
+
+
+names = plain({"butler": bid, "one": kid, "two": kid2})
+got = [plain(e) for e in log]
+target = os.path.join(here, "real.json")
+if "--write" in sys.argv:
+    with open(target, "w", encoding="utf-8") as f:
+        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at cc07d702. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % json.dumps(names))
+        f.write(",\n".join(json.dumps(e, ensure_ascii=False) for e in got) + "\n]\n}\n")
+    print(f"wrote {len(got)} answers")
+else:
+    with open(target, encoding="utf-8") as f:
+        want = json.load(f)
+    off = [a["name"] for a, w in zip(got, want["answers"]) if json.loads(json.dumps(a)) != w]
+    if off or len(got) != len(want["answers"]) or names != want["ids"]:
+        print(f"other answers than recorded: {off or 'their number'}")
+        sys.stdout.flush()
+        os._exit(1)
+    print(f"ok: {len(got)} answers are what this checkout says")
+sys.stdout.flush()
+tmp.cleanup()    # its own temp folder, which _exit would leave
+os._exit(0)      # the bridge's own threads would hold the process

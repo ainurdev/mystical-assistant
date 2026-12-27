@@ -29,6 +29,13 @@ export function checkIns(turns: readonly Asked[]): ReadonlySet<string> {
   return out;
 }
 
+/**
+ * The check-ins themselves, whose prompt is never drawn (dashboard Transcript.tsx at cc07d702). The bridge writes it
+ * for the model: each task's brief again, what to do with it, and the marker to end with. What the turn then says and
+ * does stays. Told by the desktop's record of who sent it, never by the words: a person can write or paste the same.
+ */
+export const unasked = (turns: readonly Pick<Turn, "id" | "sent_by">[]): ReadonlySet<string> => new Set(turns.filter((t) => t.sent_by === FOLLOW).map((t) => t.id));
+
 /** Only on the first or the last line by itself. Quoted or in a sentence it stays. */
 function withoutMarker(text: string): string {
   if (!text.includes(MARKER)) return text;

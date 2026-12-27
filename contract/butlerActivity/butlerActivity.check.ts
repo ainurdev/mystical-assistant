@@ -9,7 +9,7 @@ import { foldTurn, joinLive } from "../../shared/sessions/fold.ts";
 import { createSessions, type ChatSession, type Row } from "../../shared/sessions/index.ts";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../mock/index.ts";
 import { SAMPLES } from "../eventRows/samples.gen.ts";
-import { act, actBetween, BUTLER_CHATS as B, chatOf, FOLLOW, ODD, QUIET, result, text, TURNS, withButlerActivity } from "./mock.ts";
+import { act, actBetween, BUTLER_CHATS as B, chatOf, FOLLOW, moved, ODD, QUIET, result, text, TURNS, withButlerActivity } from "./mock.ts";
 
 const turn = { id: "t", prompt: "Go", started: 0, sent_by: null };
 const cardsOf = (rows: readonly Row[]): ActivityRow[] => rows.flatMap((r) => (r.k === "event" && isActivity(r.row) ? [r.row] : []));
@@ -68,6 +68,21 @@ test("the marker goes only from check-ins, and only one that held nothing else i
   assert.deepEqual([...checkIns([t("1", null, "⏮ on"), t("2", FOLLOW), t("3", "mystical:resume", "⏮ on"), t("4", null, "⏮ on"), t("5", "dashboard", "⏮ on"), t("6", null, "⏮ on")])], ["2", "3", "4"]);
 });
 
+test("a check-in's prompt goes by who sent it, never by its words, and a chat without one keeps its very rows", () => {
+  const rows = [{ key: "a:p", k: "prompt", turn: "a" }, { key: "a:0", k: "text", turn: "a" }, { key: "b:p", k: "prompt", turn: "b" }, { key: "c:p", k: "prompt", turn: "c" }];
+  let turns: { id: string; sent_by: string | null }[] = [{ id: "a", sent_by: "dashboard" }, { id: "b", sent_by: null }], now = { rows } as unknown as Here;
+  const g = guardOf({ getSnapshot: () => now, subscribe: () => () => {}, record: () => ({ turns }) });
+  assert.equal(shownRows(rows, g.get()), rows);
+  // A new reading, asked for before anybody told the guard of it.
+  turns = [{ id: "a", sent_by: FOLLOW }, { id: "b", sent_by: "mystical:resume" }, { id: "c", sent_by: "mystical:butler" }];
+  assert.deepEqual(shownRows(rows, g.get()).map((r) => r.key), ["a:0", "b:p", "c:p"]);
+  const gate = g.get();
+  turns = [...turns];
+  assert.equal(g.get(), gate);                                     // read again and the same: nothing is drawn anew
+  turns = [];
+  assert.equal(shownRows(rows, g.get()), rows);
+});
+
 // ── in the engine ────────────────────────────────────────────────────────────
 
 const breathe = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
@@ -88,10 +103,11 @@ const rowsOf = (s: ChatSession) => s.getSnapshot().rows;
 const writes = (k: Awaited<ReturnType<typeof setup>>) => k.world.traffic.filter((r) => r.method === "POST" && !r.path.endsWith("session/settings")).length;
 
 test("a card between turns comes in under the turn before, and moves nothing", async () => {
-  const k = await setup(), s = await k.open(B.butler), before = rowsOf(s);
+  const k = await setup(), s = await k.open(B.butler), before = rowsOf(s), drawn = shownRows(before, guardOf(s).get());
   assert.equal(cardsOf(before).length, 13);
-  assert.ok(!JSON.stringify(before).includes(QUIET));
-  assert.ok(!before.some((r) => r.k === "prompt" && r.text === "Task #4 works"));
+  assert.ok(!JSON.stringify(drawn).includes(QUIET));
+  assert.ok(!before.some((r) => r.k === "prompt" && r.text === moved("works")));
+  assert.deepEqual(drawn.filter((r) => r.k === "prompt").map((r) => r.text), TURNS.filter((t) => !t.by).map((t) => t.prompt));
   actBetween(k.studio, B.butler, k.now());
   await k.pass(16_000);
   const after = rowsOf(s);
@@ -150,7 +166,7 @@ test("a card leads only to this Butler's own task, on this desktop, by the deskt
 test("the list hears first: the cards go at once, and neither an old answer nor the list alone brings them back", async () => {
   const k = await setup(), s = await k.open(B.butler), g = guardOf(s), shown = () => shownRows(rowsOf(s), g.get()), first = cardsOf(rowsOf(s))[0]!;
   g.tell(ONLINE);
-  const words = rowsOf(s).filter((r) => r.k !== "event"), key = foldKey({ key: first.key, k: "event", row: first }, g.get());
+  const words = shown().filter((r) => r.k !== "event"), key = foldKey({ key: first.key, k: "event", row: first }, g.get());
   // A reading that this desktop answered before the cut, still on its way.
   const send = k.world.link.request; let go = () => {}; const held = new Promise<void>((r) => { go = r; });
   k.world.link.request = async (r) => { const got = await send(r); if (/sessions\/b/.test(r.path)) await held; return got; };
