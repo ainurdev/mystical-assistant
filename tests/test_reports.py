@@ -280,7 +280,11 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
     assert {c for c, _ in up["calls"][2:]} == {200} and up["turn_status"] == "done"
     spots = _slow_spots(receiver)
     calls = {_name(ev): ev for ev in spots if _name(ev).startswith("bridge call:") and "/local/sessions" not in _name(ev)}
-    # one per slow name in ten minutes; fast, streamed, long and outside waits send nothing
+    # A busy machine can take these over the limit; a report of that fits what the caller waited, less the wait outside.
+    for name, i, outside in [("fast", 4, 0), ("waits/:id", 8, 700), ("after/:id", 10, 0)]:
+        if ev := calls.pop(f"bridge call: GET /local/{name}", None):
+            assert 500 <= ev["contexts"]["slow"]["ms"] <= up["calls"][i][1] * 1000 - outside + 10, name
+    # one per slow name in ten minutes; streamed and long calls send nothing
     assert sorted(calls) == ["bridge call: GET /local/both/:id", "bridge call: GET /local/slow/:id"]
     assert [_name(ev) for ev in spots].count("bridge call: GET /local/slow/:id") == 1
     ev = calls["bridge call: GET /local/slow/:id"]
@@ -301,6 +305,7 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
     assert slow["session"] == up["session"] and slow["project"] == "p-crash"
     assert slow["prompt"] == "fix the login page"
     _no_leaks(receiver)
+    assert up["flushed_on"] == [] and up["sent_on"] == ["sentry-sdk.BackgroundWorker"]
     for down in ("refusing", "hanging"):
         r = _Receiver(hang=down == "hanging")
         if down == "refusing":
@@ -313,7 +318,8 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
         assert out["booted"] and out["codes"] == [500] and out["slowest"] < 10, down      # the hanging one holds on for 30 s
         assert out["turn_status"] == "done"
         assert out["calls"][1][1] < up["calls"][2][1] + 10, down
-        assert out["turn_took"] < up["turn_took"] + 0.5, down
+        # No request or turn sent a report itself or waited for one: only the SDK's own thread did.
+        assert out["flushed_on"] == [] and set(out["sent_on"]) <= {"sentry-sdk.BackgroundWorker"}, down
 
 
 def test_a_start_never_reads_the_developers_own_claude_transcripts():

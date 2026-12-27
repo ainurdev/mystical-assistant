@@ -39,6 +39,18 @@ store.init()
 for inst in case.get("instances", []):
     rivendell_instances.add_instance(**inst)
 reports.boot()
+SENT_ON, FLUSHED_ON = [], []            # the threads that sent a report, and that waited for one to go
+if reports.on():
+    _transport = reports._sdk.get_client().transport
+
+    def _noting(what, noted):
+        def call(*a, **k):
+            noted.append(threading.current_thread().name)
+            return what(*a, **k)
+        return call
+
+    _transport._send_request = _noting(_transport._send_request, SENT_ON)
+    _transport.flush = _noting(_transport.flush, FLUSHED_ON)
 reports.phase("imports")
 reports.phase("store")
 
@@ -171,9 +183,11 @@ for step in case["steps"]:
 for srv in SERVERS:            # a request's report is captured just after its answer is written
     srv.shutdown()
     srv.server_close()
+out["flushed_on"] = list(FLUSHED_ON)    # before this file's own flush
 if reports.on() and case.get("flush", True):
     reports._sdk.flush(5)
 out["sentry_imported"] = any(m == "sentry_sdk" or m.startswith("sentry_sdk.") for m in sys.modules)
 out["vendor_on_path"] = reports.VENDOR in sys.path
 out["handler_errors"] = len(ERRORS)
+out["sent_on"] = sorted(set(SENT_ON))
 print(json.dumps(out))
