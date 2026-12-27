@@ -222,8 +222,8 @@ Anything typed and not kept holds it back. A send whose answer got lost is looke
 
 **Pictures in a Retro** are added on the desktop and seen only there: this phone opens none and asks for none. An item says how many it has,
 and the first tap names each item that has any, since a send takes those of items set aside or left open too. Each has a path of its own,
-which `exact` covers, so swapping one for another holds the send back. A draft leaves them be, and that is checked. A Retro with more than 8,
-or whose pictures can't be counted, is sent on the desktop.
+which `exact` covers, so swapping one for another holds the send back. A draft leaves them be, and that is checked. A Retro with more than 8
+isn't sent until some are removed on the desktop, and one whose pictures can't be counted is sent there.
 
 **A task's request in a Retro.** Once it is answered in there, as the dashboard lets you, a send answers the task too. This phone answers
 requests on their own card only, so it doesn't send such a Retro and says to do it on the desktop. It can drop it. A request that is
