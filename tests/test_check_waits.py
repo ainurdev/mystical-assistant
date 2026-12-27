@@ -1,5 +1,6 @@
 """A task that only waits for its run_checks: who is told, how often, in what order (bridge/check_waits.py)."""
 import json
+import subprocess
 import threading
 import time
 from types import SimpleNamespace
@@ -434,6 +435,7 @@ def _until(what, s=8):
 
 def test_run_checks_end_to_end_keeps_the_card_and_the_verdict(c, monkeypatch):
     monkeypatch.setattr(gt, "_MCP_S", 0.1)
+    monkeypatch.setattr(gt, "_files_now", lambda cwd: None)      # git may take longer than that 0.1 s
     c.begin()
     job = c.job
     job.add = job.events.append
@@ -450,6 +452,25 @@ def test_run_checks_end_to_end_keeps_the_card_and_the_verdict(c, monkeypatch):
     assert c.heard()[0]["sent_by"] == "mystical:checks-passed"
     turn = store.latest_turn_id(c.sid)
     assert any(e["type"] == "checks" and e["passed"] == 3 for e in store.events_of_turn(c.sid, turn))
+
+
+def test_a_verdict_that_comes_later_names_what_changed_while_it_ran(c, monkeypatch, tmp_path):
+    monkeypatch.setattr(gt, "_MCP_S", 0.1)
+    repo = tmp_path / "shop"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "cart.py").write_text("")
+    monkeypatch.setattr(gt, "_cwd", lambda s: str(repo))
+    c.begin()
+    c.job.add = c.job.events.append
+    # It ends once the edit is there, however slow this machine is, or after a minute without one.
+    cmd = "touch began; for i in $(seq 1200); do [ -s cart.py ] && break; sleep 0.05; done; echo 3 passed"
+    said = gt.call(c.s, c.job, "run_checks", {"command": cmd})["content"][0]["text"]
+    assert "The result arrives as a message" in said
+    _until(lambda: (repo / "began").exists(), 60)
+    (repo / "cart.py").write_text("half an edit")
+    _until(lambda: c.steers, 60)
+    assert "3 passed" in c.steers[0] and "2 files changed while it ran: began, cart.py." in c.steers[0]
 
 
 def test_a_check_that_answers_in_its_call_sends_nothing(c):

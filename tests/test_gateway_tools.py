@@ -230,6 +230,7 @@ def test_checks_compare_with_the_known_failures(tmp_path, monkeypatch):
 def test_a_slow_check_reports_back_as_a_message(tmp_path, monkeypatch):
     from bridge import channel
     monkeypatch.setattr(gt, "_MCP_S", 0.1)
+    monkeypatch.setattr(gt, "_files_now", lambda cwd: None)      # git may take longer than that 0.1 s
     s, r = _session(tmp_path, agent="claude")
     job = FakeJob(s["id"])
     monkeypatch.setattr(runner, "live_job", lambda sid: job)
@@ -255,6 +256,58 @@ def test_a_worktree_session_gets_a_log_it_can_open(tmp_path, monkeypatch):
     log = out.split("Full output: ")[1].split("\n")[0]
     assert os.path.isfile(log) and "from-the-worktree" in open(log).read()
     assert not (r / ".mystical" / "checks-last.log").exists()  # another worktree's log stays its own
+
+
+def _changed(tmp_path, monkeypatch, command, prepare=lambda r: None):
+    """What a check of `command` says, and its event. `prepare` gets the project before it runs."""
+    s, r = _session(tmp_path)
+    (r / "a.py").write_text("x = 1\n")
+    (r / "old name.py").write_text("")
+    subprocess.run(["git", "-C", str(r), "add", "a.py", "old name.py"], check=True)
+    prepare(r)
+    job = FakeJob(s["id"])
+    monkeypatch.setattr(runner, "live_job", lambda sid: job)
+    return text(gt.call(s, job, "run_checks", {"command": command})), job.events[-1]
+
+
+def test_a_check_names_the_files_that_changed_while_it_ran(tmp_path, monkeypatch):
+    out, ev = _changed(tmp_path, monkeypatch, "echo y >> a.py; rm 'old name.py'; echo z > né.py; echo 3 passed")
+    assert ev["changed"] == ["a.py", "né.py", "old name.py"] and ev["ok"] is True
+    assert "3 files changed while it ran: a.py, né.py, old name.py." in out
+    assert "may not describe the current files" in out
+
+
+def test_a_change_outside_the_chats_subfolder_counts_too(tmp_path, monkeypatch):
+    s, r = _session(tmp_path)
+    (r / "web").mkdir()
+    (r / "a.py").write_text("")
+    s = store.create_session(CHAT, "/web", cwd=str(r / "web"))
+    job = FakeJob(s["id"])
+    monkeypatch.setattr(runner, "live_job", lambda sid: job)
+    assert "1 file changed while it ran: a.py." in text(gt.call(s, job, "run_checks", {"command": "echo y >> ../a.py"}))
+
+
+def test_many_changed_files_are_counted_not_listed(tmp_path, monkeypatch):
+    out, ev = _changed(tmp_path, monkeypatch, "for i in 10 11 12 13 14 15 16 17 18 19 20 21; do echo > n$i.py; done")
+    assert "12 files changed while it ran: n10.py," in out and "n19.py and 2 more." in out and "n20.py" not in out
+    assert ev["changed_n"] == 12
+
+
+@pytest.mark.parametrize("command", ["echo 3 passed", "echo KEY=2 > .env; echo 3 passed"])
+def test_an_untouched_tree_or_an_ignored_file_is_no_change(tmp_path, monkeypatch, command):
+    out, ev = _changed(tmp_path, monkeypatch, command, lambda r: (r / ".env").write_text("KEY=1\n"))
+    assert "3 passed" in out and "while it ran" not in out and ev["changed"] == []
+
+
+def test_a_folder_without_git_or_a_broken_look_says_nothing(tmp_path, monkeypatch):
+    out, ev = _changed(tmp_path, monkeypatch, "echo y >> a.py; echo 3 passed", lambda r: shutil.rmtree(r / ".git"))
+    assert "3 passed" in out and "while it ran" not in out and ev["changed"] == []
+
+    def boom(*a, **k):
+        raise ValueError("no")
+    monkeypatch.setattr(gt.git, "_run", boom)
+    out, ev = _changed(tmp_path / "again", monkeypatch, "echo y >> a.py; echo 3 passed")
+    assert "3 passed" in out and "while it ran" not in out and ev["ok"] is True
 
 
 # ---- report, memory ---------------------------------------------------------------

@@ -5,7 +5,7 @@ import { Ban, Check, ChevronDown, CircleSlash, FileText, KeyRound, ScrollText, X
 import { api, ApiError, type SecretAnswer } from "../lib/api";
 import { testWords } from "../lib/bashkind";
 import { useChat } from "../lib/chat";
-import { shortTime } from "../lib/receipt";
+import { changedLine, shortTime } from "../lib/receipt";
 import { Markdown } from "./Markdown";
 import { Button, Card, Spinner } from "./ui";
 
@@ -19,7 +19,7 @@ const NEW_SHOWN = 5;
 export function ChecksRow({ ev }: { ev: {
   command: string; ok: boolean; code: number; ms: number;
   passed: number | null; failed: number | null; skipped: number | null;
-  new: string[]; known: string[]; log: string; tail: string;
+  new: string[]; known: string[]; log: string; tail: string; changed?: string[]; changed_n?: number;
 } }) {
   const [open, setOpen] = useState(false);
   const counts = testWords({
@@ -28,6 +28,7 @@ export function ChecksRow({ ev }: { ev: {
     ...(ev.skipped != null ? { skipped: ev.skipped } : {}),
   });
   const said = counts || (ev.ok ? "passed" : `exit code ${ev.code}`);
+  const changed = changedLine(ev, open);
   const quietFails = ev.ok && ev.known.length > 0;
   return (
     <div className="ck" data-ok={ev.ok ? "" : undefined}>
@@ -40,6 +41,7 @@ export function ChecksRow({ ev }: { ev: {
         {ev.ms >= 1000 && <span className="flex-none text-[10px] text-[var(--muted-2)]">{shortTime(ev.ms / 1000)}</span>}
         <ChevronDown size={12} aria-hidden className={`flex-none ${open ? "" : "-rotate-90"}`} />
       </button>
+      {changed && <div className="ck-sub">{changed}</div>}
       {quietFails && <div className="ck-sub">All {ev.known.length} failures were already known, none are new.</div>}
       {ev.new.length > 0 && (
         <div className="ck-new">

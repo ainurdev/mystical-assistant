@@ -18,6 +18,7 @@ from tests.test_spinoffs import CHAT, world  # noqa: F401 — fixtures
 @pytest.fixture
 def k(w, monkeypatch, tmp_path):  # noqa: F811
     """k.run(agent, name, secs) starts a check on a thread; k.log() is [(name, "in" | "out")] in the order it happened."""
+    monkeypatch.setattr(gt, "_files_now", lambda cwd: None)     # git between a slot and its launch: these time that gap
     monkeypatch.setattr(check_waits, "_path", lambda: str(tmp_path / "check_waits.json"))
     monkeypatch.setattr(check_waits, "_d", check_waits._blank())
     monkeypatch.setattr(check_waits, "_loaded", True)

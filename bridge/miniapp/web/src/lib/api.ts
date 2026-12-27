@@ -445,7 +445,9 @@ export type RunEvent =
   | { type: "recommendations"; card: string }
   | { type: "checks"; command: string; ok: boolean; code: number; ms: number;
       passed: number | null; failed: number | null; skipped: number | null;
-      new: string[]; known: string[]; log: string; tail: string }
+      new: string[]; known: string[]; log: string; tail: string;
+      /** Files that changed while it ran: ten names at most, and how many in all. Absent on an older check. */
+      changed?: string[]; changed_n?: number }
   | { type: "report"; path: string; title: string; summary?: string; bytes?: number }
   | { type: "secret_request"; request_id: string; name: string; why: string }
   | { type: "secret_answered"; request_id: string; given: boolean }
