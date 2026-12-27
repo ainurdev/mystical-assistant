@@ -15,7 +15,7 @@
  * `gen` numbers the current picture. Whatever comes back for an older one is thrown away.
  * A desktop's refusal always wins over the rights worked out here.
  */
-import { automatic, senderOf, type Sender } from "../automaticPrompts/index.ts";
+import { automatic, named, senderOf, type Sender } from "../automaticPrompts/index.ts";
 import {
   checkCard, checkSend, follow, madeHere, mergeEvents, readOnly, receivedChat, RECEIVED_REFUSAL, removedThere, resume, retryable, sameCard, titleOf, UNPLACED_REFUSAL,
   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
@@ -579,7 +579,7 @@ export function createSession(o: SessionDeps): HeldSession {
   /** `mode`: as asked for apart. Without it a page that names none leaves the one we had. */
   function take(page: ChatPage, mode = page.session.permission_mode ?? chat?.permission_mode ?? null): void {
     chat = { ...page.session, permission_mode: mode };
-    turns = page.turns;
+    turns = page.turns.map((t) => named(t, page.session, summary));
     if (cursor === undefined) { older = page.has_older ? "more" : "none"; oldest = page.oldest_seq ?? null; }
     stored = mergeEvents(stored, page);
     cursor = page.next_cursor;

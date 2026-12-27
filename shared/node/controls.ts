@@ -62,9 +62,22 @@ export interface QueueSnapshot {
   items: QueueItem[];
 }
 
-interface HitWire { session_id: string; title: string; project: string | null; at: number; snippet: string; turn?: string; kind?: HitKind; seq?: number | null }
-interface InChatWire { turn: string; kind: HitKind; seq: number | null; snippet: string; at?: number }
+/** `origin`, `region`: with `visible: 1` beside the hits, from a desktop that looks only through what a person may read (bridge/chat_search.py). */
+interface HitWire { session_id: string; title: string; project: string | null; at: number; snippet: string; turn?: string; kind?: HitKind; seq?: number | null; origin?: unknown; region?: unknown }
+interface InChatWire { session_id?: unknown; turn: string; kind: HitKind; seq: number | null; snippet: string; at?: number; origin?: unknown; region?: unknown }
 export type HitKind = "prompt" | "text" | "result" | "steer";
+/** Who sent a message, by the desktop's record. "person" is somebody, not the one who reads it now. "unknown": nobody is on record. */
+export type HitOrigin = "person" | "paired" | "butler" | "device" | "mystical" | "unknown";
+/** `brief`: the hit is in a task's title or brief, and the orders behind it are cut off. */
+export interface HitSource { origin: HitOrigin; region: "message" | "brief" }
+const ORIGINS: readonly unknown[] = ["person", "paired", "butler", "device", "mystical", "unknown"] satisfies HitOrigin[];
+/** What the desktop says of a sent message's words. Only where all of it goes together: one odd part, and nothing of it counts. But a device run's name takes away and never gives, so that one counts as it stands. */
+function sourceOf(h: HitWire, visible: unknown): HitSource | null {
+  const place = h.kind === "prompt" ? h.seq === null : h.kind === "steer" && Number.isInteger(h.seq);
+  if (h.origin === "device") return { origin: "device", region: "message" };
+  if (visible !== 1 || !place || !h.turn || !ORIGINS.includes(h.origin)) return null;
+  return h.region === "message" || (h.region === "brief" && h.origin === "butler" && h.kind === "prompt") ? { origin: h.origin as HitOrigin, region: h.region } : null;
+}
 
 export interface Option { id: string; label: string }
 /** `mode` "": the desktop's fallback mode, which no answer this app reads tells. */
@@ -109,6 +122,8 @@ export interface SearchHit {
   kind: HitKind | null;
   /** Null from a desktop that only names the chat: open that. */
   message: MessageRef | null;
+  /** Of a message somebody sent. Left out where the desktop doesn't say it, or not in a way this phone knows. No leave to show anything by itself: shared/automaticPrompts sift. */
+  source?: HitSource;
 }
 
 /** One string for a message, for a list key or a link. */
@@ -340,10 +355,13 @@ export function createControls(wire: ControlWire): SessionControls {
     return got.ok ? { ok: true, value: asQueue(got.value) } : got;
   };
   const statusOf = (q: QueueSnapshot, it: QueueItem) => q.items.find((x) => x.id === it.id)?.status;
-  const hit = (h: HitWire): SearchHit => ({
-    nodeId: wire.nodeId, chatId: h.session_id, project: h.project ?? null, title: h.title ?? null, snippet: h.snippet, at: h.at ?? null, kind: h.kind ?? null,
-    message: h.turn ? { nodeId: wire.nodeId, project: h.project ?? null, chatId: h.session_id, turnId: h.turn, seq: h.seq ?? null } : null,
-  });
+  const hit = (h: HitWire, visible: unknown): SearchHit => {
+    const source = sourceOf(h, visible);
+    return {
+      nodeId: wire.nodeId, chatId: h.session_id, project: h.project ?? null, title: h.title ?? null, snippet: h.snippet, at: h.at ?? null, kind: h.kind ?? null,
+      message: h.turn ? { nodeId: wire.nodeId, project: h.project ?? null, chatId: h.session_id, turnId: h.turn, seq: h.seq ?? null } : null, ...(source ? { source } : {}),
+    };
+  };
   const letters = (s: string) => [...s].length;
 
   return {
@@ -416,19 +434,19 @@ export function createControls(wire: ControlWire): SessionControls {
     async searchChats(words, limit = 12) {
       const q = words.trim();
       if (letters(q) < SEARCH_MIN) return bad(`at least ${SEARCH_MIN} letters`);
-      const got = await ask<{ hits: HitWire[] }>("GET", `chats-search?q=${word(q)}&limit=${Math.max(1, Math.min(40, Math.trunc(limit) || 12))}`, (b) => Array.isArray(b.hits));
-      return got.ok ? { ok: true, value: got.value.hits.map(hit) } : got;
+      const got = await ask<{ hits: HitWire[]; visible?: unknown }>("GET", `chats-search?q=${word(q)}&limit=${Math.max(1, Math.min(40, Math.trunc(limit) || 12))}`, (b) => Array.isArray(b.hits));
+      return got.ok ? { ok: true, value: got.value.hits.map((h) => hit(h, got.value.visible)) } : got;
     },
     async searchChat(chat, words) {
       const q = words.trim();
       if (!isId(chat.id)) return bad("not a chat id");
       if (letters(q) < 2) return bad("at least 2 letters");
-      const got = await ask<{ hits: InChatWire[] }>("GET", `chat-search?session=${chat.id}&q=${word(q)}`, (b) => Array.isArray(b.hits), undefined, "");
+      const got = await ask<{ hits: InChatWire[]; visible?: unknown }>("GET", `chat-search?session=${chat.id}&q=${word(q)}`, (b) => Array.isArray(b.hits), undefined, "");
       if (!got.ok) {
         // Its only 409. A 404 is a chat that's gone or a desktop without the search: it doesn't say which.
         return got.problem.kind === "conflict" ? no({ kind: "unavailable", why: "experimental_off", message: got.problem.message }) : got;
       }
-      return { ok: true, value: got.value.hits.map((h) => hit({ ...h, session_id: chat.id, project: chat.project, title: chat.title ?? "", at: h.at as number })) };
+      return { ok: true, value: got.value.hits.map((h) => hit({ ...h, session_id: chat.id, project: chat.project, title: chat.title ?? "", at: h.at as number }, h.session_id === undefined || h.session_id === chat.id ? got.value.visible : null)) };
     },
     async history({ archived = false } = {}) {
       const got = await ask<{ sessions: Chat[] }>("GET", `history${archived ? "?archived=1" : ""}`, (b) => Array.isArray(b.sessions));

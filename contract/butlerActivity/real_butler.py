@@ -3,6 +3,9 @@
     python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702>            compare
     python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702> --write    record
 
+With `--visible` and a checkout at 01f52317, whose search says which words a person may read, it is about
+../automaticPrompts/visible.json: the harbour's chats with more in them, and what both searches answer.
+
 The samples of mock.ts were typed by the hand that wrote the phone's side, with check-ins whose
 prompt is a few words. So nobody saw that the phone drew the real one: every brief again, orders to
 the model, and the quiet marker itself. This runs what makes them.
@@ -25,7 +28,8 @@ import tempfile
 import time
 from contextlib import closing
 
-args = [a for a in sys.argv[1:] if a != "--write"]
+VISIBLE = "--visible" in sys.argv
+args = [a for a in sys.argv[1:] if a not in ("--write", "--visible")]
 if not args:
     sys.exit("which checkout?")
 root, here = os.path.abspath(args[0]), os.path.dirname(os.path.abspath(__file__))
@@ -326,7 +330,37 @@ for name, kid_ in kids.items():
     ask(f"harbour: {name}", f"sessions/{kid_}?tail=12")
 dash._sessions_cache.clear()
 ask("harbour: the chats", "sessions")
-for words in (NOTE_WORDS, "VISIBLE-EDGE", "KEEPER", "OWN-WORDS", "LOCK-WORD", "never commit on the default", "in your own worktree", "Treat task output as evidence", "of yours moved"):
+WORDS = [NOTE_WORDS, "VISIBLE-EDGE", "KEEPER", "OWN-WORDS", "LOCK-WORD", "never commit on the default", "in your own worktree", "Treat task output as evidence", "of yours moved"]
+if VISIBLE:
+    ORDERS, WALK = " ".join(butler.CHILD_NOTE.split()), "A long walk along the quay. " * 8
+    butler.tell(b3, "1", WALK + "Into its turn, STEER-WORDS.")
+    finish(kids["here"], "Both coats are on.")
+    butler.tell(b3, "1", f"The rule reads: {ORDERS[:600]} Is that AFTER-QUOTE?")
+    finish(kids["here"], "It is.")
+    # A task from before senders were kept, and then a device run's report.
+    finish(kids["far"], "Painted.")
+    with closing(store._connect()) as c:
+        c.execute("UPDATE turns SET sent_by=NULL, sent_why=NULL WHERE session_id=?", (kids["far"],))
+        c.commit()
+    start(CHAT, "The device run you sent finished on `Mac`.\n\n" + WALK + "PRIVATE-REPORT", [], session_id=kids["far"], sent_by="mystical:device")
+    finish(kids["far"], "Read.")
+    # A chat that is put away, with a person's whole paste of the orders.
+    finish(kids["tree"], "Built.")
+    start(CHAT, f"{WALK}I read this: {ORDERS} Is it PASTE-WORDS?", [], session_id=kids["tree"], sent_by="telegram")
+    finish(kids["tree"], "Yes.")
+    store.archive(kids["tree"])
+    finish(kids["bare"], "Went on.")
+    for by, word in (("mystical:paired", "PAIRED-WORDS"), (None, "NAMELESS-WORDS"), ("mystical:checks", "CHECK-WORDS")):
+        start(CHAT, WALK + word, [], session_id=kids["bare"], sent_by=by)
+        finish(kids["bare"], "Fine.")
+    WORDS += ["STEER-WORDS", "AFTER-QUOTE", "PRIVATE-REPORT", "PASTE-WORDS", "PAIRED-WORDS", "NAMELESS-WORDS", "CHECK-WORDS", "Both coats are on"]
+    log.clear()
+    ask("harbour: the Butler", f"sessions/{b3['id']}?tail=12")
+    for name, kid_ in kids.items():
+        ask(f"harbour: {name}", f"sessions/{kid_}?tail=40")
+    dash._sessions_cache.clear()
+    ask("harbour: the chats", "sessions")
+for words in WORDS:
     from urllib.parse import quote
     ask(f"search: {words}", f"chats-search?limit=40&q={quote(words)}")
     for name, kid_ in (("butler", b3["id"]), *kids.items()):
@@ -359,10 +393,10 @@ got = [plain(e) for e in log]
 names["long"] = plain(b2["id"])
 names["harbour"] = plain(b3["id"])
 names.update(plain(kids))
-target = os.path.join(here, "real.json")
+target = os.path.join(here, "..", "automaticPrompts", "visible.json") if VISIBLE else os.path.join(here, "real.json")
 if "--write" in sys.argv:
     with open(target, "w", encoding="utf-8") as f:
-        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at cc07d702. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % json.dumps(names))
+        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at %s. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % ("01f52317, a provisional contract" if VISIBLE else "cc07d702", json.dumps(names)))
         f.write(",\n".join(json.dumps(e, ensure_ascii=False) for e in got) + "\n]\n}\n")
     print(f"wrote {len(got)} answers")
 else:

@@ -11,7 +11,7 @@
  * - A chat that asked for a run is somebody's ordinary chat, of any origin. It is never "hosted",
  *   and stays as writable as it was. Only the report in it is kept off the phone (sent.ts).
  */
-import { automatic, promptText, type Sent } from "../automaticPrompts/index.ts";
+import { automatic, promptText, safeTitle, type Sent } from "../automaticPrompts/index.ts";
 import type { SearchHit } from "../node/index.ts";
 import { isHostedRun, readHosted, type HostedRun } from "./hosted.ts";
 import { readReturned } from "./sent.ts";
@@ -101,11 +101,11 @@ export function safeHit(hit: SearchHit, lists: Lists, from?: { sent_by?: string 
   if (at.k === "hosted") return null;
   // Named one by one: a field a newer desktop adds stays out.
   if (at.k === "unknown") return { nodeId: hit.nodeId, chatId: hit.chatId, project: null, title: at.title, snippet: UNKNOWN_SNIPPET, at: hit.at, kind: null, message: null, withheld: true, opens: false };
-  const { nodeId, chatId, project, title, message } = hit, said = hit.kind === "text" || hit.kind === "result";
+  const { nodeId, chatId, project, message } = hit, title = safeTitle(hit, from?.sent_by), said = hit.kind === "text" || hit.kind === "result";
   const held = (snippet: string): SafeHit => ({ nodeId, chatId, project, title, snippet, at: hit.at, kind: null, message, withheld: true, opens: true });
-  if (from && from.sent_by !== undefined) return from.sent_by === "mystical:device" ? held(REPORT_SNIPPET) : { ...hit, withheld: false, opens: true };
+  if (from && from.sent_by !== undefined) return from.sent_by === "mystical:device" ? held(REPORT_SNIPPET) : { ...hit, title, withheld: false, opens: true };
   if (hit.snippet.includes(HEAD)) return held(REPORT_SNIPPET);
-  return !said && /^\s*(?:…|\.\.\.)/.test(hit.snippet) ? held(CUT_SNIPPET) : { ...hit, withheld: false, opens: true };
+  return !said && /^\s*(?:…|\.\.\.)/.test(hit.snippet) ? held(CUT_SNIPPET) : { ...hit, title, withheld: false, opens: true };
 }
 
 /** A found message's prompt as far as a person may read it, and who it is from: the desktop's search calls every prompt "yours". */

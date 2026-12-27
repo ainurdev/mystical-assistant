@@ -8,7 +8,7 @@
  *
  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
  */
-import { FOLLOW, noteOf, promptText, senderOf, type AutoNote } from "../automaticPrompts/index.ts";
+import { FOLLOW, noteOf, PAIRED, promptText, senderOf, type AutoNote } from "../automaticPrompts/index.ts";
 import type { Said } from "../chatAside/said.ts";
 import { withActivity } from "../butlerActivity/index.ts";
 import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
@@ -50,7 +50,7 @@ export type Row =
   | { k: "end"; key: string; turn: string; ending: TurnEnding };
 
 /** Text sent by Mystical itself or by a page, not by a person (bridge/sender.py). */
-const automatic = (by: string | null | undefined): boolean => !!by && /^(mystical:|browser$)/.test(by);
+const automatic = (by: string | null | undefined): boolean => !!by && by !== PAIRED && /^(mystical:|browser$)/.test(by);
 /** Said by a person for sure: PEOPLE of bridge/sender.py. No sender at all proves nothing. */
 const person = (by: string | null | undefined): { person?: true } => (by && /^(?:dashboard|miniapp|telegram|native|you)$/.test(by) ? { person: true } : {});
 const sentBy = (by: string | null | undefined): { by?: string } => (by?.startsWith("mystical:") ? { by } : {});

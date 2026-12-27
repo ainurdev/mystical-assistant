@@ -1,14 +1,17 @@
 /**
- * What of a search hit is for a person. The desktop looks through whole prompts (bridge/chat_search.py at cc07d702), so it also
+ * What of a search hit is for a person. A desktop at cc07d702 looks through whole prompts (bridge/chat_search.py), so it also
  * finds words that stand only in a task's standing orders or in a check-in, and its hit doesn't say who sent the prompt.
  *
- * Where the open chat has the prompt, its sender and its words decide. Elsewhere there are the chat's own row and 80 letters
+ * Where the open chat has the prompt, its sender and its words decide. A later desktop looks only through what a person may
+ * read and names the sender (`SearchHit.source`): that settles a hit in a chat or a turn this phone hasn't read, unless it
+ * goes against what is known here. Not where it says "mystical" or "unknown": a device run's report that came by an older
+ * machine can be either. Without it there are the chat's own row and 80 letters
  * on each side of the words. That settles a hit in the fixed text. One in what changes from prompt to prompt, such as the
  * tasks' briefs in the middle of a check-in, can't be told from a person's own: it stays, and shared/deviceRuns' safeHit
  * keeps its words back. Nothing is read for a hit.
  */
-import type { SearchHit } from "../node/index.ts";
-import { BUTLER, FOLLOW, promptText, RESUME, senderOf, SPINS, type Sent } from "./note.ts";
+import type { HitOrigin, HitSource, SearchHit } from "../node/index.ts";
+import { BUTLER, FOLLOW, PAIRED, promptText, RESUME, senderOf, SPINS, type Sent } from "./note.ts";
 import { CHECK_IN, CHECK_IN_TAIL, LIMITS, NOTE, NOTE_HEAD, REMOTE, WORKTREE } from "./standing.ts";
 
 /** The prompt a hit is in. `text`: what of it is shown, or left out where only its sender is known. */
@@ -31,25 +34,63 @@ const AROUND = 80;
 /** Its line about the worktree, cut in its folder's name. */
 const CUT_WORKTREE = /^You're on branch \S+ in your own worktree \([^)]*$/;
 
+/** The desktop's own word for a sender (bridge/prompt_visible.py origin). */
+const originOf = (by: string): HitOrigin => (/^(?:dashboard|miniapp|telegram|native|you|browser)$/.test(by) ? "person" : by === PAIRED ? "paired" : by === BUTLER ? "butler" : by === "mystical:device" ? "device" : by.startsWith("mystical:") ? "mystical" : "unknown");
+/** What the desktop says, unless this phone knows otherwise. It can tell a Butler's prompt where the sender is missing or only "nobody typed it". `known` is of a prompt, never of what was added in its turn. */
+function sourceFor(hit: SearchHit, known?: Known): HitSource | undefined {
+  const s = hit.source, by = hit.kind === "prompt" ? known?.by : undefined;
+  return !s || by === undefined || (by === null ? s.origin === "unknown" || s.origin === "butler" : originOf(by) === s.origin || (by === "mystical:auto" && s.origin === "butler")) ? s : undefined;
+}
+const SENT: Partial<Record<HitOrigin, string>> = { person: "dashboard", paired: PAIRED, butler: BUTLER };
+/** The hit as it came, where the desktop's word for it is enough. */
+function vouched(hit: SearchHit, words: string, known?: Known): Sifted | undefined {
+  const by = SENT[sourceFor(hit, known)?.origin ?? "unknown"];
+  return by && find(hit.snippet, words) >= 0 ? { hit, from: { sent_by: by } } : undefined;
+}
+/** Who to name for a found message. "someone": not Mystical, and nothing says that it was the one who reads it. */
+export function whose(hit: SearchHit, known?: Known): "you" | "someone" | "mystical" {
+  const by = hit.kind === "prompt" ? known?.by : null, o = by ? originOf(by) : sourceFor(hit, known)?.origin;
+  if (!o || (by && o === "person")) return "you";
+  return o === "person" || o === "paired" || o === "unknown" ? "someone" : "mystical";
+}
+
+/**
+ * Whether a chat's name is the start of what Mystical wrote for the model. A chat without a name gets its first message's
+ * first 60 letters (store.py start_turn), a check-in's or a nudge's too. A name that a model made of such a message can't be told.
+ */
+export const echoes = (title: string | null): boolean => /(?:^|--- )\[mystical\] |^⏮ |^The device run you sent finished/.test(flat(title ?? ""));
+/** The chat's name for a hit. Such a one stays if the hit itself shows that it is somebody's own message it was taken from. */
+export function safeTitle(hit: SearchHit, sent_by?: string | null): string | null {
+  const { title } = hit, bare = (s: string) => flat(s).replace(/…$/, "").trim();
+  if (!echoes(title)) return title;
+  const own = hit.kind === "prompt" && !!sent_by && ["person", "paired"].includes(originOf(sent_by)) && bare(hit.snippet).startsWith(bare(title!));
+  return own ? title : `Chat, name not shown (id …${hit.chatId.slice(-6)})`;
+}
+
 /** Null: the words are only in what isn't shown. */
 export function sift(hit: SearchHit, words: string, chat: unknown, known?: Known): Sifted | null {
+  if (hit.source?.origin === "device") return null;     // a run's report: not even that it was found, whatever else is said of it
   if (hit.kind !== "prompt" && hit.kind !== "steer") return { hit };
+  const sure = vouched(hit, words, known);
   if (hit.kind === "prompt" && known) {
     if (known.by === FOLLOW) return null;
     const from = known.by ? { from: { sent_by: known.by } } : {};
     if (known.text === undefined) {
       // Of a turn that isn't read. Those of these two are orders to the model and nothing else.
       if (known.by === SPINS || known.by === RESUME) return null;
+      if (sure) return sure;
       const s = hit.snippet;
       return known.by === BUTLER ? inTask(hit, words, s.replace(/^…|…$/g, "").trim(), s.startsWith("…")) : { hit, ...from };
     }
     const text = flat(known.text), at = find(text, words), q = flat(words).length;
     if (known.by === "mystical:device") return { hit, ...from };
     if (at < 0) return null;
+    if (!known.by && sure) return sure;
     if (known.by !== BUTLER) return { hit, ...from };
     const a = Math.max(0, at - AROUND), b = Math.min(text.length, at + q + AROUND);
     return { hit: { ...hit, snippet: `${a ? "…" : ""}${text.slice(a, b).trim()}${b < text.length ? "…" : ""}` }, from: { sent_by: BUTLER } };
   }
+  if (sure) return sure;
   const row = (chat ?? {}) as { origin?: unknown; butler?: unknown; mirror?: { origin?: unknown } | null }, cut = hit.snippet.startsWith("…"), s = hit.snippet.replace(/^…|…$/g, "").trim();
   // A chat that no list has, as a task's of a month ago, can be either: safeHit would only say that something was found.
   if ((row.butler || !chat) && (CHECK_IN.test(`${s} `) || s.includes(CHECK_IN_TAIL.slice(0, 80)) || (cut && CHECK_IN_TAIL.includes(s)))) return null;

@@ -16,16 +16,23 @@ const real = JSON.parse(readFileSync(new URL("../butlerActivity/real.json", impo
 const HIDDEN = /the user reads its board|chat_plan|LOCK-WORD|another machine than the Butler|in your own worktree|shop-paint|Treat task output|transcript and continue|butler:quiet/;
 const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 
-async function setup(t: TestContext) {
-  const world = twinWorld(), chats = world.desktop(IDS.studio)["chats"];
+const later = JSON.parse(readFileSync(new URL("visible.json", import.meta.url), "utf8")) as typeof real;
+/** `said`: whose chats, and whose answers to a search. The desktop at 01f52317 looks only through what a person may read. */
+async function setup(t: TestContext, said = real) {
+  const base = twinWorld(), link = { ...base.link, async request(r: Parameters<typeof base.link.request>[0]) {
+    const [, one, q] = /\/chats?-search\?(?:session=(\w+)&)?q=([^&]*)/.exec(r.path) ?? [], got = said === later && r.nodeId === IDS.studio && q !== undefined
+      && said.answers.find((a) => a.name === `${one ? `find in ${Object.keys(said.ids).findLast((k) => said.ids[k] === one)}` : "search"}: ${decodeURIComponent(q)}`.replace("find in harbour", "find in butler"));
+    const back = await base.link.request(r);
+    return got && back.status === 200 ? { status: 200, body: structuredClone(got.body) } : back;
+  } }, world = said === later ? { ...base, link, desktop: base.desktop.bind(base), pairing: base.pairing, traffic: base.traffic } as typeof base : base, chats = world.desktop(IDS.studio)["chats"];
   const put = (key: string, name: string, title: string, ago: number, more: object) => {
-    const { turns, events } = structuredClone(real.answers.find((a) => a.name === `harbour: ${name}`)!.body), c = chatOf(real.ids[key]!, title, [], ago);
+    const { turns, events } = structuredClone(said.answers.find((a) => a.name === `harbour: ${name}`)!.body), c = chatOf(said.ids[key]!, title, [], ago);
     // The fixture's times are all the same.
     turns.forEach((x, i) => { x.started = c.chat.updated + i * 60; if (x.status === "running") x.status = "done"; });
     c.turns.push(...turns); c.events.push(...events); Object.assign(c.chat, more); chats.set(c.chat.id, c);
   };
   put("harbour", "the Butler", "Butler of the harbour", 900, { butler: true });
-  ["here", "far", "tree", "bare"].forEach((k, i) => put(k, k, `Quay ${k}`, 800 - 60 * i, { origin: "butler", butler_of: { butler: real.ids["harbour"], seq: i + 1, title: "Butler of the harbour" } }));
+  ["here", "far", "tree", "bare"].forEach((k, i) => put(k, k, `Quay ${k}`, 800 - 60 * i, { origin: "butler", ...(said === later && k === "tree" ? { archived: true } : {}), butler_of: { butler: said.ids["harbour"], seq: i + 1, title: "Butler of the harbour" } }));
   const x = createAppHarness(world); t.after(() => x.end());
   await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.settle();
   const out = () => [...x.texts(), ...x.said, ...x.nodes().flatMap((n) => ["accessibilityLabel", "accessibilityHint", "accessibilityValue"].map((k) => n.props[k]))].filter(Boolean).map((s) => (typeof s === "string" ? s : JSON.stringify(s)));
@@ -126,4 +133,33 @@ test("Find in a long chat: turns that aren't read are judged by their sender, an
   await type("VISIBLE-EDGE"); assert.equal(hits().length, 1); assert.match(hits()[0]!, /^Mystical sent: .*VISIBLE-EDGE\.…$/);
   world.desktop(IDS.studio).removeDevice(); await x.appState("background"); await x.appState("active");
   await x.until(() => !hits().length, "what was found to go"); assert.doesNotMatch(x.texts().join(""), /VISIBLE-EDGE|KEEPER/);
+});
+
+test("a desktop that says whose words they are: chats that aren't open are searched by what a person may read, and no chat is read for it", async (t) => {
+  const x = await setup(t, later), rows = () => x.nodes().map((n) => n.props["accessibilityLabel"]).filter((l): l is string => typeof l === "string" && /says: /.test(l)), from = x.world.traffic.length;
+  for (const [words, chat] of [["AFTER-QUOTE", "here"], ["STEER-WORDS", "here"], ["PASTE-WORDS", "tree"], ["PAIRED-WORDS", "bare"]] as const) {
+    await x.across(words); assert.equal(rows().length, 1, words); assert.match(rows()[0]!, new RegExp(`^Quay ${chat}.*says: .*${words}`));
+  }
+  for (const words of ["LOCK-WORD", "of yours moved", "Treat task output as evidence", "PRIVATE-REPORT"]) { await x.across(words); assert.deepEqual(rows(), [], words); x.clean(words); }
+  assert.ok(!x.world.traffic.slice(from).some((r) => /sessions\/./.test(r.path)));
+  // A task from before senders were kept.
+  await x.across("KEEPER"); await x.tap(/^Quay far.*says: /); await x.until(() => x.has("Show it in the chat"), "its message");
+  assert.ok(x.sees("Mystical sent") && !x.sees("You asked")); x.clean("an old task's message");
+  await x.tap("Show it in the chat"); await x.until(() => x.has(/^Task from the Butler: Quay far/), "its card"); await x.settle(); x.clean("in the old task's chat");
+  assert.ok(!x.sees(/no row for that message|isn't as it was/)); assert.doesNotMatch(x.all(), /PRIVATE-REPORT/);
+});
+
+test("Find with such a desktop: whose it is, only as far as that is known", async (t) => {
+  const x = await setup(t, later), hits = () => x.nodes().map((n) => n.props["accessibilityLabel"]).filter((l): l is string => typeof l === "string" && /^(You asked|You added|Asked|Added|Found|Mystical sent): /.test(l));
+  await x.tap(/^Quay bare/); await x.until(() => x.sees(/PAIRED-WORDS/), "the chat");
+  await x.tap(/Change how it runs/); await x.until(() => x.has(/Find/), "its first page"); await x.tap(/Find/); await x.settle();
+  await x.across("PAIRED-WORDS"); assert.equal(hits().length, 1); assert.match(hits()[0]!, /^Asked: .*PAIRED-WORDS/);
+  await x.tap(/^Asked: /); await x.until(() => x.has("Back to the results"), "the message"); await x.until(() => x.sees("Asked"), "whose it is"); assert.ok(!x.sees("You asked")); await x.tap("Back to the results");
+  await x.across("OWN-WORDS"); assert.match(hits()[0]!, /^You asked: /);
+  await x.across("CHECK-WORDS"); assert.match(hits()[0]!, /^Mystical sent: /);
+  // This chat has a person's own paste of the orders, so only what was found is looked at.
+  for (const words of ["LOCK-WORD", "of yours moved", "transcript and continue"]) { await x.across(words); assert.deepEqual(hits(), [], words); }
+  await x.across("CHECK-WORDS"); assert.equal(hits().length, 1);
+  x.world.desktop(IDS.studio).removeDevice(); await x.appState("background"); await x.appState("active");
+  await x.until(() => !hits().length, "what was found to go"); assert.doesNotMatch(x.texts().join(""), /CHECK-WORDS|PAIRED-WORDS/);
 });

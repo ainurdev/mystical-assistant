@@ -10,7 +10,8 @@ import type { Part } from "../eventRows/index.ts";
 import { firstWords } from "../butlerActivity/tease.ts";
 import { CARRIED, FLOW_HEAD, NO_PATH, NOTE_HEAD, REMOTE, WORKTREE } from "./standing.ts";
 
-export const BUTLER = "mystical:butler", FOLLOW = "mystical:butler-follow";
+/** `PAIRED`: a paired device sent it for somebody. Neither Mystical's own nor proof of who that was. */
+export const BUTLER = "mystical:butler", FOLLOW = "mystical:butler-follow", PAIRED = "mystical:paired";
 /** `why`: the desktop's reason for sending it. `parts`: what opens, already safe to draw. */
 export interface AutoNote { title: string; tease?: string; why?: string; parts?: Part[] }
 export interface Sent { prompt: string; sent_by?: string | null; sent_why?: string | null }
@@ -46,10 +47,19 @@ const LOOKED = "Mystical had this chat look at the ones it started.";
 /** For a turn that only goes on with the one before. */
 const carried = (t: Sent): string | undefined => (!t.sent_by || t.sent_by === RESUME || t.sent_by === "mystical:auto" ? CARRIED.get(t.prompt.trim()) : undefined);
 /** Whether a person didn't write it. */
-export const automatic = (t: Sent): boolean => !!t.sent_by?.startsWith("mystical:") || !!carried(t);
+export const automatic = (t: Sent): boolean => (!!t.sent_by?.startsWith("mystical:") && t.sent_by !== PAIRED) || !!carried(t);
 
 /** The desktop's name for who sent it. A turn that goes on by itself has none on record, and gets a resume's. Null: not known. */
 export const senderOf = (t: Sent): string | null => t.sent_by || (carried(t) ? RESUME : null);
+
+/**
+ * The turn with its sender, where that goes without saying: a Butler's task from before senders were kept (bridge/sender.py)
+ * opens its chat with a prompt that nobody is named for. The desktop's search takes it for the Butler's too. `chats`: its rows.
+ */
+export function named<T extends Sent & { seq: number }>(t: T, ...chats: readonly unknown[]): T {
+  const task = chats.some((c) => { const r = (c ?? {}) as { origin?: unknown; mirror?: { origin?: unknown } | null }; return r.origin === "butler" || r.mirror?.origin === "butler"; });
+  return task && t.seq === 0 && !senderOf(t) ? { ...t, sent_by: BUTLER } : t;
+}
 
 /** What a person may read of a prompt: all of a person's own, a task's title and brief, and nothing of a check-in. */
 export function promptText(t: Sent): string {
@@ -67,7 +77,7 @@ const partOf = (text: string, label?: string): Part[] | undefined => { const { t
 export function noteOf(t: Sent): AutoNote | null {
   const went = carried(t), why = line(t.sent_why, 200);
   if (went) return { title: `Resumed: ${went}`, ...(why ? { why } : {}) };
-  if (!t.sent_by?.startsWith("mystical:")) return null;
+  if (!t.sent_by?.startsWith("mystical:") || t.sent_by === PAIRED) return null;
   const kind = t.sent_by.slice(9);
   if (OTHERS.has(kind)) return null;
   const said = (title: string, words: string, label?: string): AutoNote => {
