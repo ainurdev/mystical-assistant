@@ -24,7 +24,7 @@ export const PAIR_STEPS: Record<Transport, string[]> = {
 };
 /** For a desktop nobody sits at: another one can make its code. The address stays that desktop's own. */
 export const ELSEWHERE = "Not at that desktop? Another desktop that manages it can make its code: open Settings there, switch to the machine you want to pair, and follow the same steps. Enter that machine's own address. This phone connects to it directly.";
-export const ADDRESS_HINT:Record<Transport, string> = {
+export const ADDRESS_HINT: Record<Transport, string> = {
   lan: "Where the desktop is, like 192.168.1.20",
   tailscale: "Where the desktop is, like 100.101.4.2",
   cloudflare: "The whole private address, from https:// to its last character",
