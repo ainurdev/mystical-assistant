@@ -116,10 +116,11 @@ function Home({ go }: { go: (v: View_) => void }) {
       {/* On another machine and not begun: there is nothing behind these yet, and the board's note says how it starts. */}
       {!b.butler.unstarted && <><Label>Also here</Label>
       <Group>{rows.map((x, i) => <Row key={x.k} first={!i} title={TITLES[x.k]} sub={x.sub} count={x.count} onPress={() => go({ k: x.k })} />)}</Group></>}
-      {now.access.act && now.desktop?.rights.level === "admin" && (
+      {now.access.pin && (
         <View style={{ paddingTop: 16 }}><Buttons>
-          <Sure key={String(b.butler.pinned)} label={b.butler.pinned ? "Unpin this Butler" : "Pin this Butler"} yes={b.butler.pinned ? "Unpin it" : "Pin it"} onYes={() => void desk.setPinned(!b.butler.pinned)}
-            ask={b.butler.pinned ? `Take its card off the top of the sidebar, on ${name} too? The Butler, its tasks and chats go on. You can pin it again.` : `Put its card at the top of the sidebar, on ${name} too?`} />
+          <Sure right="pin" key={String(b.butler.pinned)} label={b.butler.pinned ? "Unpin this Butler" : "Pin this Butler"} yes={b.butler.pinned ? "Unpin it" : "Pin it"} onYes={() => void desk.setPinned(!b.butler.pinned)}
+            ask={`${b.butler.pinned ? "Take its card off the top of" : "Put its card at the top of"} ${now.desktop?.rights.level === "admin" ? `the sidebar, on ${name} too` : `${name}'s sidebar`}?${
+              b.butler.pinned ? " The Butler, its tasks and chats go on. You can pin it again." : ""}${now.access.why === "other_machine" ? " Nothing changes on the Butler's own machine." : ""}`} />
         </Buttons></View>
       )}
     </>

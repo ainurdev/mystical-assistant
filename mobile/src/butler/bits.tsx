@@ -27,7 +27,7 @@ export function usePanel(): PanelCtx {
   return p;
 }
 /** Nothing can be done now: no connection, no access, or another action is under way. */
-export const useDead = (): boolean => { const { now } = usePanel(); return now.link !== "online" || !now.access.act || !!now.busy; };
+export const useDead = (right: "act" | "pin" = "act"): boolean => { const { now } = usePanel(); return now.link !== "online" || !now.access[right] || !!now.busy; };
 
 export function useArmed(): boolean {
   const [on, set] = useState(false);
@@ -52,8 +52,8 @@ export const Buttons = ({ children }: { children: ReactNode }) => <View style={{
  * A button that says first what it will do, then does it on a second, new tap. Give it a `key`
  * made of what it acts on: when that changes, or the connection drops, the question goes.
  */
-export function Sure({ label, ask, yes, primary, disabled, onYes }: { label: string; ask: string; yes: string; primary?: boolean; disabled?: boolean; onYes: () => void }) {
-  const [open, setOpen] = useState(false), dead = useDead() || !!disabled;
+export function Sure({ label, ask, yes, primary, disabled, right, onYes }: { label: string; ask: string; yes: string; primary?: boolean; disabled?: boolean; right?: "pin"; onYes: () => void }) {
+  const [open, setOpen] = useState(false), dead = useDead(right) || !!disabled;
   useEffect(() => { if (dead) setOpen(false); }, [dead]);
   return open ? <Confirm ask={ask} yes={yes} onNo={() => setOpen(false)} onYes={() => { setOpen(false); onYes(); }} /> : <Button label={label} primary={primary} grow disabled={dead} onPress={() => setOpen(true)} />;
 }

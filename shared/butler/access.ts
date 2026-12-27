@@ -20,6 +20,8 @@ export interface ButlerAccess {
   private: boolean;
   /** Everything that changes something. */
   act: boolean;
+  /** Pin or unpin it. That stays in the desktop's own row and sidebar, so full access has it on a copy too, once the desk knows the copy is a Butler's. */
+  pin: boolean;
   /** Answer its tasks' requests. Their chats are the desktop's own, also under a Butler this phone made, so this takes more than `act`. */
   answer: boolean;
   /** Open its tasks' chats. The same holds, for reading. */
@@ -27,18 +29,18 @@ export interface ButlerAccess {
   /** Why it may not act, or null. */
   why: null | "received" | "level" | "other_machine";
 }
-export const NO_ACCESS: ButlerAccess = { read: false, private: false, act: false, answer: false, openTasks: false, why: "level" };
+export const NO_ACCESS: ButlerAccess = { read: false, private: false, act: false, pin: false, answer: false, openTasks: false, why: "level" };
 
 /** `chat`: as the desktop vouched for it. Null: it didn't, so nothing is assumed, whatever this phone remembers. */
 export function butlerAccess(chat: Pick<Chat, "origin" | "mirror"> | null, deviceId: string, r: Rights): ButlerAccess {
   if (!chat) return { ...NO_ACCESS, openTasks: r.readChats };
   const own = madeHere(chat, deviceId), why = readOnly(chat, deviceId, r);
   if (why === "received") return { ...NO_ACCESS, openTasks: r.readChats, why }; // a teammate's chat, whatever its row says of a Butler
-  return { read: own || r.readChats, private: own || (r.driveDesktopChats && why === null), act: why === null, answer: why === null && r.driveDesktopChats, openTasks: r.readChats, why };
+  return { read: own || r.readChats, private: own || (r.driveDesktopChats && why === null), act: why === null, pin: own || r.driveDesktopChats, answer: why === null && r.driveDesktopChats, openTasks: r.readChats, why };
 }
 
 /** The same for a Butler whose turns run on a third machine: the desktop passes work on only for a phone with full access, also when this phone made the Butler. */
-export const actElsewhere = (a: ButlerAccess, r: Rights): ButlerAccess => (a.act && !r.driveDesktopChats ? { ...a, act: false, why: "level" } : a);
+export const actElsewhere = (a: ButlerAccess, r: Rights): ButlerAccess => (r.driveDesktopChats ? a : { ...a, act: false, pin: false, ...(a.act ? { why: "level" as const } : {}) });
 /** Whether this phone may set that task to `to`. One on another machine takes full access, but for ending one that hasn't begun there. */
 export const mayTask = (a: ButlerAccess, t: Pick<Task, "node" | "session">, to: "done" | "cancelled" | "queued"): boolean => a.act && (a.answer || !t.node || (to !== "queued" && !t.session));
 /** Whether it may start that recommendation: a task on another machine takes full access. Dismissing and noting don't. */

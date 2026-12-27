@@ -44,6 +44,12 @@ export function storedButler(row: object): boolean {
   if (typeof b === "string") try { b = JSON.parse(b) as unknown; } catch { return false; }
   return isObject(b) && typeof b.since === "number" && b.since > 0;
 }
+/** Of that same row, for a copy of another machine's chat: whether the desktop marked it a Butler's when it last compared (node_mirror.py). It has no `since`, so it lets nothing work but a pin. */
+export function copiedButler(row: { origin?: string | null; butler?: unknown }): boolean {
+  let { butler: b } = row;
+  if (typeof b === "string") try { b = JSON.parse(b) as unknown; } catch { return false; }
+  return !!row.origin?.startsWith("mirror:") && isObject(b) && b.by === "mirror" && b.since === null;
+}
 /** The Butlers among chats this phone was let list, pinned or not. */
 export const butlersIn = (chats: readonly Chat[]): { id: string; name: string; project: string }[] =>
   chats.filter((c) => isButlerRow(c) === true).map((c) => ({ id: c.id, name: (c as ButlerRow).butler_name || c.title || "Butler", project: c.project }));

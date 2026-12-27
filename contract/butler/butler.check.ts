@@ -37,7 +37,7 @@ test("read only at work: the board, but no list, no private parts and no write",
   const s = await setup({ on: "laptop" });
   assert.equal((await findButlers(s.desktop, s.butler)).state, "not_granted");
   await s.desk.open();
-  assert.deepEqual(s.now().access, { read: true, private: false, act: false, answer: false, openTasks: true, why: "level" });
+  assert.deepEqual(s.now().access, { read: true, private: false, act: false, pin: false, answer: false, openTasks: true, why: "level" });
   await s.desk.load("followups"); await s.desk.load("overlap");
   await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
   assert.equal(await s.desk.setTask(s.task(1), "cancelled"), false);
@@ -51,7 +51,7 @@ test("run: a Butler this phone made can be driven, another's id isn't even asked
   const own = await setup({ on: "laptop", ownLaptopButler: true, madeHere: true });
   own.world.desktop(IDS.laptop).setLevel("run");
   await own.desk.open();
-  assert.deepEqual(own.now().access, { read: true, private: true, act: true, answer: false, openTasks: false, why: null });
+  assert.deepEqual(own.now().access, { read: true, private: true, act: true, pin: true, answer: false, openTasks: false, why: null });
   assert.equal(await own.desk.setTask(own.task(1), "done"), true);
   // Its task's chat is the desktop's own, so their requests aren't this phone's to answer.
   const more = await setup({ on: "laptop", ownLaptopButler: true, madeHere: true });
