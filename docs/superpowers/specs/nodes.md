@@ -76,6 +76,8 @@ Example setup this was built for:
   Only this dashboard's own chats, at admin too: `/local/run` for another owner's chat is refused as one
   that isn't there, before its login, git level or anything else is written, and a chat that goes in
   between is refused too, never swapped for the project's latest (`_via_run_refusal`, `only_session`).
+  When the chat runs on another machine and that one lost or refuses its session, a paired device's message
+  ends there: no new session, and none of the chat's history sent. This machine's own page still makes one.
 - **Where a message runs**: `/local/run` starts a turn wherever the chat points by then. A device
   that shows a chat's machine, folder and branch asks `GET /local/send-target?session_id=` and sends
   the `target` back with `POST /local/send`: it runs there or is refused, on each machine by what that

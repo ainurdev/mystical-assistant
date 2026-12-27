@@ -4578,6 +4578,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
 
     only_session: session_id is the one chat this may run in (a paired device's `run`). Not this
     chat_id's, or gone by now, it raises run_target.Refused, never the project's latest or a new one.
+    On another machine that goes for its session there too, once it has one (node_run._run).
 
     native_resume is boot recovery's run of a turn a restart cut: `prompt` is only
     the turn row's marker (recovery.CONTINUED), nothing is sent, and Claude Code
@@ -4656,7 +4657,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                 model=model or shown["model"], effort=effort or shown["effort"],
                 permission_mode=permission_mode or shown["permission_mode"],
                 sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked, said_at=said_at,
-                **({"target": target} if target is not None else {}))
+                **({"target": target} if target is not None else {}),
+                **({"only_session": True} if only_session else {}))
         if held:
             cwd, perm = config.BASE_PATH, permission_mode      # bookkeeping only, as `gone` below
         else:

@@ -23,6 +23,7 @@ import pytest
 
 from bridge import (butler, butler_locks_node, config, experimental, git, gitlevel, models, node_client, node_run,
                     node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler, toolsets)
+from bridge.dashboard import server as dash
 from tests.test_send_target import CHAT, FAR, HUB, PHONE, _ask, _sql, away, chat, phone, shown, uuid_mirror
 
 pytestmark = pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
@@ -258,3 +259,83 @@ def test_a_message_that_starts_no_turn_keeps_none_of_its_picks(desk, monkeypatch
     code, got = phone(w, "POST", "run", {"session_id": sid, "prompt": "" if what == "nothing to say" else "go on", **PREFS})
     assert (code, got.get("suggest_new")) == ((400, None) if what == "nothing to say" else (200, True))
     assert (w.ran, w.prefs, w.did, _saved()) == ([], {}, [], [])
+
+
+# ── a chat whose turns run on FAR ────────────────────────────────────────────
+
+
+def _on_far(w):
+    """HUB's chat, with words in it from before, and its session on FAR."""
+    sid = chat(w)
+    there = away(w, sid)
+    store.start_turn(sid, f"old{sid}", "words from before", [])
+    store.finish_turn(f"old{sid}", "done", None, 1)
+    w.did[:] = []
+    return sid, there
+
+
+GONE = {"deleted there": lambda w, there: store.delete_session(there),
+        "another owner's there": lambda w, there: _give(there),
+        "HUB may not have it": lambda w, there: (w.hub.update(level="run"), _sql("UPDATE sessions SET origin='dashboard' WHERE id=?", there))}
+
+
+@pytest.mark.parametrize("when", ["before", "on its way"])
+@pytest.mark.parametrize("what", list(GONE))
+def test_the_other_machine_refuses_its_session_and_gets_no_other(desk, what, when):
+    w = desk
+    sid, there = _on_far(w)
+    if when == "before":
+        GONE[what](w, there)
+    else:
+        w.leaving = lambda: GONE[what](w, there)        # HUB looked, and it was still there
+    code, got = phone(w, "POST", "run", {"session_id": sid, "project": "/shop", "prompt": "go on", "force": True})
+    assert w.ran == [] and [d for d in w.did if d[0] == "new chat"] == []
+    posts = [(p, b) for m, p, b in w.sent if m == "POST"]
+    assert [p for p, _ in posts if p != "run"] == [] and len(posts) <= 1
+    assert all(b["session_id"] == there for _, b in posts)
+    assert node_run.meta(store.get_session(sid))["remote"] == {FAR: there}
+    runner._drain_journal()  # noqa: SLF001
+    assert code == 200 and runner.get_job(got["job_id"]).status == "error"
+    assert "Nothing ran there" in runner.get_job(got["job_id"]).error_msg
+
+
+@pytest.mark.parametrize("who", ["phone", "desktop"])
+def test_a_session_that_is_there_takes_the_message_once(desk, who):
+    w = desk
+    sid, there = _on_far(w)
+    _from(w, who, {"session_id": sid, "project": "/shop", "prompt": "go on", "force": True})
+    assert [(r["chat"], r["cwd"]) for r in w.ran] == [(there, w.far)] and w.ran[0]["told"].endswith("go on")
+    assert [d for d in w.did if d[0] == "new chat"] == []
+
+
+@pytest.mark.parametrize("who", ["phone", "desktop"])
+def test_a_chats_first_turn_there_still_makes_its_session(desk, who):
+    """Picked for that machine and never there: that is setting it up, not replacing one."""
+    w = desk
+    sid = chat(w)
+    node_run.set_node(store.get_session(sid), FAR, "/far")
+    w.did[:] = []
+    _from(w, who, {"session_id": sid, "project": "/shop", "prompt": "go on", "force": True})
+    there = node_run.meta(store.get_session(sid))["remote"][FAR]
+    assert [(r["chat"], r["told"]) for r in w.ran] == [(there, "go on")]
+    assert [d for d in w.did if d[0] == "new chat"] == [("new chat", "/far")]
+
+
+@pytest.mark.parametrize("what", list(GONE))
+def test_the_desktops_own_page_still_gets_a_new_session_there(desk, what):
+    w = desk
+    sid, there = _on_far(w)
+    GONE[what](w, there)
+    _from(w, "desktop", {"session_id": sid, "project": "/shop", "prompt": "go on", "force": True})
+    assert len(w.ran) == 1 and w.ran[0]["chat"] != there
+    assert "words from before" in w.ran[0]["told"]
+
+
+def _from(w, who, body):
+    if who == "phone":
+        assert phone(w, "POST", "run", body)[0] == 200
+        return
+    d, got = dash.Handler.__new__(dash.Handler), []
+    d.path, d.headers, d._t0, d._json = "/local/run", {}, None, lambda obj, code=200: got.append(code)
+    d._post_api("/local/run", body)
+    assert got == [200]

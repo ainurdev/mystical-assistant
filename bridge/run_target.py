@@ -125,7 +125,8 @@ def _changed() -> Refused:
 
 def not_here() -> Refused:
     """A paired device's `run` for a chat it can't have, or that isn't there: the same answer. 403, as a
-    machine that passes its own chat's turn on makes a new session here on that (node_run._run)."""
+    machine that passes its own chat's turn on makes a new session here on that, when somebody at its
+    own page sent it (node_run._run)."""
     return Refused("no_chat", "run in a session this device made here", 403)
 
 

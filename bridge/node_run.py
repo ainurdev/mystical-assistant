@@ -703,11 +703,15 @@ def start(
     skip_pack: bool = False,
     said_at: "float | str | None" = sender.NOW,
     target=None,
+    only_session: bool = False,
 ):
     """Start a turn on the session's node. The caller holds the run slot; this
     owns it from here and releases it when the turn ends. `target`
     (bridge/run_target.py): only into the session there it names, as a turn of its own.
-    That goes for what follows from such a message by itself too, so that machine compares again."""
+    That goes for what follows from such a message by itself too, so that machine compares again.
+    `only_session`: a paired device's `run`, so only the session this chat has there. When that machine
+    doesn't have it or refuses it, that is the end: a new one, told the whole chat, is for whoever sits
+    at this one. A chat that was never there still gets its first."""
     runner = _runner()
     if target is not None and not target.by_itself:
         target.check_there(busy_ok=True)       # before the turn is written down here
@@ -719,6 +723,7 @@ def start(
     job.said_at = said_at = sender.stamp(said_at)
     job.runtime = f"node:{node}"
     job.target = target
+    job.only_session = only_session
     if not node_trust.remote(node):
         job.refusal = "This chat runs on a machine that isn't paired any more. Pick another in the model menu."
     elif skip_pack:
@@ -872,6 +877,8 @@ def _run(
                 )
             except node_client.NodeError as e:
                 if e.status == 404:
+                    if getattr(job, "only_session", False):
+                        raise _not_there(job) from e
                     rsid = None
                 elif e.status == 403:
                     pass  # "run" access can't read sessions; trust the id
@@ -935,6 +942,8 @@ def _run(
                 pass     # its own turn there took the message: followed below like ours
             elif not (had and e.status == 403):
                 raise
+            elif getattr(job, "only_session", False):
+                raise _not_there(job) from e
             else:
                 r = None
         if r is None:
@@ -974,6 +983,12 @@ def _run(
         _failed(job, str(e))
     finally:
         _finish(job, runner)
+
+
+def _not_there(job) -> "run_target.Refused":
+    name = (node_trust.remote(job.node) or {}).get("name") or job.node[:8]
+    return run_target.Refused("no_chat", f"{name} doesn't have this chat any more, or doesn't let this machine into it. "
+                              "Nothing ran there. Send its next message from the desktop to start it there again.")
 
 
 def _join(job, rsid: str, text: str, images: list, auto: bool = False) -> "dict | None":
