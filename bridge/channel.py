@@ -60,7 +60,7 @@ import threading
 import time
 import uuid
 
-from bridge import config, experimental, flowbranch, git, handoff, profiles, prompt_pack, providers, sender as senders, store
+from bridge import config, experimental, flowbranch, git, handoff, profiles, prompt_pack, providers, run_target, sender as senders, store
 
 MAIN = "main"
 USER = "you"
@@ -410,7 +410,7 @@ def start(chat: dict, plan: list) -> list:
         mode = _helper_mode(chat, t["agent"], (t["profile"] or {}).get("mode"), t["write"])
         member = {"name": name, "write": t["write"], "brief": t["brief"], "state": "running",
                   "agent": t["agent"], "account": t["account"], "started": time.time(),
-                  "copy": copy, "short": short}
+                  "copy": copy, "short": short, "cause": run_target.held_by(store.running_turn_id(chat["id"]))}
         s = store.create_member(chat, name=name, cwd=cwd, profile_id=pid or chat.get("profile_id"),
                                 permission_mode=mode, member=member)
         if t["agent"] == profiles.CLAUDE:
@@ -506,6 +506,9 @@ def post(chat: dict, sender: str, to: str, kind: str, body: str, *, deliver: boo
         elif msg["state"] == "queued" and cfg.get("held") and sender != USER:
             msg["state"] = "held"
         store.add_channel_message(msg)
+    if sender == MAIN and (cause := run_target.held_by(store.running_turn_id(chat["id"]))) and (t := _target(chat, to)):
+        # What this helper reports from here on may come of a held message: it stays that way.
+        _set_state(t["id"], (store.parse_member(t.get("member")) or {}).get("state") or "running", cause=cause)
     _publish(chat["id"], msg)
     if msg["state"] == "queued":
         deliver_message(chat, msg)
@@ -539,7 +542,8 @@ def deliver_message(chat: dict, msg: dict) -> bool:
             quiet = True
             continue                    # kept in the channel's log, and wakes nobody (bridge/wakes.py)
         ok = _reach(chat, t, _frame(msg["sender"], msg["kind"], msg["body"]),
-                    USER if msg["sender"] == USER else senders.AGENT_BY) and ok
+                    USER if msg["sender"] == USER else senders.AGENT_BY,
+                    _caused(chat, msg["sender"]) if t["id"] == chat["id"] else "") and ok
         if report and wakes.deaf(chat["id"], msg["at"]):
             wakes.clear(chat["id"])     # cancelled while it went out
         told = True
@@ -552,7 +556,13 @@ def deliver_message(chat: dict, msg: dict) -> bool:
     return ok
 
 
-def _reach(chat: dict, target: dict, text: str, sent_by: str) -> bool:
+def _caused(chat: dict, name: str) -> str:
+    """The held turn (bridge/run_target.py) that gave this helper its work, "" for none."""
+    m = _target(chat, name) if name != USER else None
+    return (store.parse_member((m or {}).get("member")) or {}).get("cause") or ""
+
+
+def _reach(chat: dict, target: dict, text: str, sent_by: str, cause: str = "") -> bool:
     """A steer if it's busy; a turn on its queue if not. `sent_by` (bridge/sender.py) is required:
     unnamed, an automatic message reads as yours in history."""
     from bridge import queue_manager, runner
@@ -561,7 +571,7 @@ def _reach(chat: dict, target: dict, text: str, sent_by: str) -> bool:
     queue_manager.enqueue(target["id"], text=text, prompt=text, images=[], model=None, effort=None,
                           permission_mode=None, width=None, sel=[], surface="channel",
                           chat_id=chat["chat_id"], project=target.get("cwd") or target.get("project") or "",
-                          sent_by=sent_by)
+                          sent_by=sent_by, cause=cause)
     return True
 
 

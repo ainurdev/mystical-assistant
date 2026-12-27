@@ -30,18 +30,29 @@ turn that runs, not as the answer to a question it waits on, not into the queue.
 shortcut: the child opens the path a moment after the last check; closing that needs an open
 folder handed to it, which Claude Code doesn't take.
 
-What follows from the message by itself is held to the same place: its turn carried on after a
-restart, a crash, a usage limit or a sign-in, and what it leaves for later in its chat (a goal's
-nudge, a flow's step, a council fix, a wait, a check's verdict, a helper's report). Those start
-minutes or hours on, through the queue or not, wherever the chat points by then. So the place is
-kept with the turn (keep), and runner.start_streaming_job, which all of them end in, asks follow_on:
-moved, or its device shut out, the turn is refused in the chat's own words and starts nothing. One
-gate, as each of those starts would else need its own. The branch may differ by then: a turn makes
-them. Each follow-on keeps the place for the next. A turn anyone else sends ends the hold: that one
-says where the chat runs now. Not held: starts with a reason of their own (wakes.automatic says
-which are not), like a Butler's own follow-ups on its tasks, and other chats this one starts.
-shortcut: moved by Mystical itself counts as moved, so a flow's build, which takes the chat to a
-branch of its own, waits for a person; keep the new place there once that bites.
+What the message sets going by itself is held to the same target: its turn carried on after a
+restart, a limit, a crash or a sign-in, and what a turn leaves for later in its chat (a goal's nudge,
+a flow's step, a council fix, a wait, a check's verdict, a helper's report). Those start minutes or
+hours on, with other turns in between. So each keeps its cause, the id of the turn it comes from: on
+the goal, the flow, the council, the check, the helper and the queued prompt. The held turns are a
+table (store.held_turns); a turn that isn't in it holds nothing. runner.start_streaming_job, which
+all of them end in, asks follow_on() and compares again as for the message itself: same machine,
+folder and branch (a new commit is fine), same pairing and level of the same device. If not, the turn
+is refused in the chat's own words and starts nothing, and its goal waits as blocked. Each follow-on
+is held for the next.
+
+The cause and not the chat: a turn somebody else sends runs where the chat points and is held to
+nothing, and doesn't free a goal the message woke. What a person starts or presses is theirs: setting
+or reopening a goal, answering a blocked one, sending a step's command, the FLOW and council buttons.
+Work with a cause of its own stays free too, like a goal set at the desktop, also with a held turn in
+between. For a resume that doesn't say what it resumes, any held turn that was cut since the last
+finished one counts (store.held_cut): unclear is held.
+
+Not carried on at all, as nobody could ask again: what a machine starts by itself for a message
+another one passed on (`relayed`), since only that one knows the device; and a flow's steps that open
+chats or a branch of their own (paths._go), which wait for a person.
+shortcut: a chat a held turn opens itself (a helper, a Butler's task) resumes as any other. Hold those
+to their own place once that matters. A child that still runs isn't stopped by a move either.
 
 No grant is added: who may send is what _via_owns and the node port's level say for `run`, asked
 again at each check. A request another machine passed on (`relayed`) goes no further: one hop.
@@ -64,12 +75,12 @@ PAIRED = "mystical:paired"
 STARTED_WAIT_S = 20             # a turn here: until its child is about to start
 REMOTE_WAIT_S = 45              # on another machine, which waits as above itself
 # Everything a plain message may bring. Any other field is refused, never dropped: a flow or BOLD
-# starts steps later by itself, a cwd or project here would be a claim, and a newer device may
-# mean something by a word this version doesn't know.
-FIELDS = frozenset((
-    "session_id", "target", "relayed", "prompt", "images", "model", "effort", "permission_mode", "pick_once",
-    "force", "style", "ponytail", "no_path", "agent", "profile_id", "git_level", "butler_locks", "butler_tests",
-    "auto", "sent_by", "said_ago"))
+# starts steps later by itself, `agent` moves the chat to another login, a cwd or project here would
+# be a claim, and a newer device may mean something by a word this version doesn't know.
+FIELDS = frozenset(("session_id", "target", "prompt", "images", "model", "effort", "permission_mode", "pick_once",
+                    "force", "style", "ponytail", "no_path", "said_ago"))
+# And what the machine it came through adds. None of it grants anything: same_settings, sender_of.
+RELAYED = frozenset(("relayed", "profile_id", "git_level", "butler_locks", "butler_tests", "auto", "sent_by"))
 
 
 class Refused(Exception):
@@ -292,8 +303,24 @@ def _ask_target(at: _Look) -> dict:
 # ── the two routes ───────────────────────────────────────────────────────────
 
 
+def _sees_folders(via: "str | None") -> bool:
+    """Whether a device may list its chats, which says their folders. One at `run` may not: it knows
+    the folder its chat was made in, and isn't told where that was moved to."""
+    from bridge import node_peer
+    return not via or node_peer.allowed((node_trust.peer(via) or {}).get("level") or "", "GET", "sessions")
+
+
 def offer(chat: int, sid: str, via: "str | None", owns, relayed: bool = False) -> dict:
     """GET send-target's answer. Raises Refused."""
+    got = _offer(chat, sid, via, owns, relayed)
+    if not _sees_folders(via):
+        got["where"]["folder"] = None
+        if str(got["where"].get("project") or "").startswith("~"):      # a folder outside the projects one
+            got["where"]["project"] = os.path.basename(got["where"]["project"])
+    return got
+
+
+def _offer(chat: int, sid: str, via: "str | None", owns, relayed: bool) -> dict:
     at = _look(chat, sid, via, owns, relayed)
     if not at.node:
         return {"target": {"v": V, "stamp": at.stamp(None)}, "where": at.where, "busy": busy(sid)}
@@ -304,13 +331,29 @@ def offer(chat: int, sid: str, via: "str | None", owns, relayed: bool = False) -
             "busy": busy(sid) or got.get("busy") is True}
 
 
-def _but_head(e: "dict | None") -> dict:
-    e = e or {}
-    return {**e, "place": {**(e.get("place") or {}), "head": ""}}
+def plain(body: dict) -> None:
+    """Raises Refused for a body with more in it than a plain message."""
+    known = FIELDS | RELAYED if body.get("relayed") is True else FIELDS
+    if other := sorted(set(body) - known):
+        raise Refused("not_plain", f"A message sent this way can't bring: {', '.join(other)}.", 400)
+    if body.get("sent_by") not in (None, PAIRED):
+        raise Refused("not_plain", "A message sent this way can't say who sent it.", 400)
+
+
+def same_settings(body: dict, session: dict) -> None:
+    """The chat's profile and git level, as the machine that passed the message on has them, are in
+    force here already. `run` takes them over; a message that may yet be refused changes nothing."""
+    from bridge import gitlevel
+    pid, level = body.get("profile_id"), body.get("git_level")
+    if pid and pid != session.get("profile_id") \
+            or level and level != gitlevel.resolve(session["id"], session.get("project") or None)[0]:
+        raise Refused("settings_changed", "This chat's profile or git level was changed on the desktop and isn't in force "
+                      "on the machine it runs on yet. Nothing was sent. Send its next message from the desktop.")
 
 
 class Bound:
     """A message held to one target, from its request to the start of its turn."""
+    by_itself = False
 
     def __init__(self, chat: int, sid: str, target, via: "str | None", owns, relayed: bool = False):
         t = target if isinstance(target, dict) else {}
@@ -318,7 +361,7 @@ class Bound:
         if t.get("v") != V or not isinstance(self.stamp, str) or not isinstance(self.there, (str, type(None))):
             raise Refused("bad_target", "The message doesn't say where it is for. Nothing was sent.", 400)
         self.chat, self.sid, self.via, self.owns, self.relayed = chat, sid, via, owns, relayed
-        self.seen: "dict | None" = None
+        self.settle = None      # called once, when the last check let the child start: what must not outlive a refusal
 
     def check(self, cwd: "str | None" = None) -> _Look:
         """The chat as it is now, once it is all as it was shown; `cwd`: the folder its turn starts in.
@@ -326,7 +369,6 @@ class Bound:
         at = _look(self.chat, self.sid, self.via, self.owns, self.relayed)
         if at.stamp(self.there) != self.stamp or (cwd is not None and os.path.realpath(cwd) != at.folder):
             raise _changed()
-        self.seen = at.evidence
         return at
 
     def check_there(self, busy_ok: bool = False) -> _Look:
@@ -341,14 +383,13 @@ class Bound:
                 raise _busy()
         return at
 
-    def moved(self) -> bool:
-        """At the end of the turn: whether its chat points elsewhere now. Not its branch: a turn may
-        well make one."""
+    def why(self, cwd: "str | None" = None) -> "str | None":
+        """Why it may not start now, or None."""
         try:
-            now = _look(self.chat, self.sid, self.via, self.owns, self.relayed).evidence
-        except Refused:
-            return True
-        return self.seen is None or _but_head(now) != _but_head(self.seen)
+            self.check(cwd)
+            return None
+        except Refused as e:
+            return str(e)
 
     def send_there(self, body: dict, stopped, retry_s: float) -> dict:
         """The message to the machine it is for, once: {job_id, ...}. Only a busy answer is asked again,
@@ -376,61 +417,75 @@ class Bound:
 _RESUMES = "⏮"        # recovery's, limits' and the ladder's prompts name no sender
 
 
-class Kept:
-    """A follow-on start, held to where the message it comes from ran."""
+class Kept(Bound):
+    """A follow-on start in `sid`, held to the target of the message it comes from."""
+    by_itself = True
 
-    def __init__(self, had: dict):
-        self.had = had
+    def __init__(self, hold: dict, sid: str):
+        from bridge.dashboard import server     # lazy: it reaches the runner, which asks here
+        via = hold.get("via")
+        super().__init__(hold["chat"], hold["sid"], {"v": V, "stamp": hold["stamp"], "there": hold.get("there")}, via,
+                         lambda s: server._via_owns(via, s), hold.get("relayed") is True)  # noqa: SLF001
+        self.elsewhere = sid != hold["sid"] or hold.get("v") != V
 
     def check(self, cwd: "str | None" = None) -> _Look:
-        """The chat as it is now, once it is where the message ran. Raises Refused, in words for the chat."""
         try:
-            return self._same(cwd)
+            if self.relayed:
+                raise Refused("held", "The message came through another machine, and only that one knows if its device may still ask.")
+            if self.elsewhere:
+                raise _changed()
+            return super().check(cwd)
         except Refused as e:
-            raise Refused("held", f"Not carried on by itself: {str(e).removesuffix(' Nothing was sent.')} "
+            said = "Where this chat runs, or what that device may do, has changed." if str(e) == CHANGED \
+                else str(e).split(" Nothing was sent.")[0]
+            raise Refused("held", f"Not carried on by itself: a paired device's message set this going. {said} "
                           "Look at where this chat runs, then send a message to go on.") from e
 
-    def _same(self, cwd: "str | None") -> _Look:
-        h = self.had
-        from bridge.dashboard import server     # lazy: it reaches the runner, which asks here
-        at = _look(h["chat"], h["sid"], h["via"], lambda s: server._via_owns(h["via"], s), h["relayed"])  # noqa: SLF001
-        if not h.get("seen") or _but_head(at.evidence) != _but_head(h["seen"]) \
-                or (cwd is not None and os.path.realpath(cwd) != at.folder):
-            raise Refused("held", "Where this chat runs has changed.")
-        return at
 
-    def moved(self) -> bool:
-        return self.why() is not None
-
-    def why(self, cwd: "str | None" = None) -> "str | None":
-        """Why it may not start, or None."""
-        try:
-            self.check(cwd)
-            return None
-        except Refused as e:
-            return str(e)
+def keep(sid: str, turn: str, target: Bound) -> None:
+    """`turn` starts now, held by `target`, and so is what it sets going. Written before the turn is, so
+    one that was cut can't be found without it."""
+    store.set_held_turn(turn, sid, {"v": V, "chat": target.chat, "sid": target.sid, "via": target.via,
+                                    "relayed": target.relayed, "stamp": target.stamp, "there": target.there})
 
 
-def _key(sid: str) -> str:
-    return f"held_turn:{sid}"
+def held_by(*turns: "str | None") -> str:
+    """The first of these turns that is held, "" when none is: the cause to write on what they set going."""
+    return next((t for t in turns if t and store.held_turn(t)), "")
 
 
-def keep(sid: str, turn: str, target: "Bound | Kept") -> None:
-    """`turn` starts now, held by `target`: what follows from it is held too. Written before the turn
-    is, so a turn that was cut can't be found without it."""
-    had = target.had if isinstance(target, Kept) else {
-        "chat": target.chat, "sid": target.sid, "via": target.via, "relayed": target.relayed, "seen": target.seen}
-    store.set_setting(_key(sid), json.dumps({**had, "turn": turn}))
-
-
-def follow_on(sid: str, sent_by: "str | None", prompt: str, resume: bool = False) -> "Kept | None":
-    """For a start that follows by itself from a held message, the chat's newest turn: its hold."""
+def cause_now(sid: str, sent_by: "str | None", prompt: str) -> str:
+    """The cause of an automatic prompt queued now by code that names none: the chat's newest turn."""
     from bridge import wakes
-    if not (resume or wakes.automatic(sent_by, prompt) or not sent_by and str(prompt or "").lstrip().startswith(_RESUMES)):
-        return None
-    raw = store.get_setting(_key(sid))
-    had = json.loads(raw) if raw else None
-    return Kept(had) if had and had["turn"] == store.latest_turn_id(sid) else None
+    return held_by(store.latest_turn_id(sid)) if wakes.automatic(sent_by, prompt) else ""
+
+
+def waits(sid: str, cause: str) -> "str | None":
+    """Why what `cause` set going in this chat may not go on now, or None."""
+    hold = store.held_turn(cause)
+    return Kept(hold, sid).why() if hold else None
+
+
+def follow_on(sid: str, cause: "str | None", sent_by: "str | None", prompt: str, resume: bool = False) -> "Kept | None":
+    """What holds a start that follows by itself from a held message. `cause` None: its caller doesn't
+    say, which only what resumes a cut turn may."""
+    if cause is None and (resume or sent_by == "mystical:resume"
+                          or not sent_by and str(prompt or "").lstrip().startswith(_RESUMES)):
+        cause = store.held_cut(sid) or store.latest_turn_id(sid)
+    hold = store.held_turn(cause)
+    return Kept(hold, sid) if hold else None
+
+
+def joins(cause: str, job_id: str) -> bool:
+    """Whether a queued prompt may go into that answered turn, whose child lives on: any that isn't held,
+    else only a turn held to the same target, while that stands."""
+    from bridge import runner
+    hold = store.held_turn(cause)
+    if not hold:
+        return True
+    job = runner.get_job(job_id)
+    on = getattr(job, "target", None)
+    return on is not None and on.stamp == hold["stamp"] and Kept(hold, hold["sid"]).why(getattr(job, "cwd", None)) is None
 
 
 def _uncertain(at: _Look) -> Refused:
@@ -454,11 +509,10 @@ def outcome(job, wait_s: float) -> bool:
 
 
 def sender_of(body: dict, prompt: str, via: str) -> "str | None":
-    """Who a device's message is from. The names of this machine's own surfaces are never its to claim,
-    and only one of the owner's own devices at admin goes unnamed, as its words on `run` do. `via` stays
-    with the message beside this (butler.user_spoke)."""
+    """Who a device's message is from. It can only make itself less: nobody typed it (`auto`), or not
+    provably the owner's (PAIRED). Only one of the owner's own devices at admin goes unnamed, as its
+    words on `run` do. `via` stays with the message beside this (butler.user_spoke)."""
     from bridge import sender
-    tag = sender.relayed(body, prompt)
-    if tag and not sender.person(tag):
-        return tag
-    return None if node_trust.continues_own_chats(node_trust.peer(via)) else PAIRED
+    if body.get("auto") is True:
+        return sender.relayed({"auto": True}, prompt)
+    return None if not body.get("sent_by") and node_trust.continues_own_chats(node_trust.peer(via)) else PAIRED

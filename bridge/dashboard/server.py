@@ -198,6 +198,13 @@ def _via_owns(via: "str | None", session_id: "str | None") -> bool:
             and not str(s.get("origin") or "").startswith("mirror:"))
 
 
+def _mark_locks(via: str, sid: str, body: dict) -> None:
+    """A task of the hub's Butler: its locks are asked of the hub. Only for a chat that device made here."""
+    from bridge import butler_locks_node
+    mine = (store.get_session(sid) or {}).get("origin") == f"node:{via}"
+    butler_locks_node.mark(sid, via, mine and body.get("butler_locks") is True, body.get("butler_tests") is not False)
+
+
 def _via_owns_upload(via: str, p: str) -> bool:
     """Through the node port, an upload only of a turn in a session that device made
     here (UPLOAD_DIR/<job id>/...): what node_run fetches for the chat it follows,
@@ -3300,13 +3307,14 @@ class Handler(BaseHTTPRequestHandler):
         from bridge import run_target
         via, sid = _via(self), body.get("session_id")
         try:
-            if other := sorted(set(body) - run_target.FIELDS):
-                raise run_target.Refused("not_plain", f"A message sent this way can't bring: {', '.join(other)}.", 400)
+            run_target.plain(body)
             target = run_target.Bound(chat, sid if isinstance(sid, str) else "", body.get("target"), via,
                                       lambda s: _via_owns(via, s), body.get("relayed") is True)
-            target.check()
+            run_target.same_settings(body, target.check().session)
             run_target.refuse_busy(target.sid)
             target.check_there()
+            if body.get("relayed") is True:
+                target.settle = lambda: _mark_locks(via, target.sid, body)
         except run_target.Refused as e:
             return self._json(e.body(), e.code)
         return self._run(chat, body, target)
@@ -3321,7 +3329,7 @@ class Handler(BaseHTTPRequestHandler):
             # A helper whose folder here is gone (its worktree removed): a turn would fall back
             # to the project's own checkout (runner._finalize_run_context).
             return self._json({"error": f"its folder {there} is gone there"}, 410)
-        if via and (rsid := (body.get("session_id") or "").strip()) \
+        if via and target is None and (rsid := (body.get("session_id") or "").strip()) \
                 and (pid := (body.get("profile_id") or "").strip()):
             # The hub's pick of this machine's profiles for its chat (node_run.
             # set_node_profile): bind its session here to it before the turn, so the
@@ -3330,7 +3338,7 @@ class Handler(BaseHTTPRequestHandler):
                 out, code = profiles.bind(rs, pid)
                 if code != 200:
                     return self._json(out, code)
-        if via and (rsid := (body.get("session_id") or "").strip()) \
+        if via and target is None and (rsid := (body.get("session_id") or "").strip()) \
                 and body.get("git_level") in gitlevel.LEVELS:
             # The hub's git level for its chat (node_run.git_level): this machine's hooks
             # gate the turn, reading this machine's file, so it becomes the session's
@@ -3342,12 +3350,8 @@ class Handler(BaseHTTPRequestHandler):
                     butler.sync_levels(rsid)                  # and a Butler's tasks with it
             except ValueError:
                 pass
-        if via and (rsid := (body.get("session_id") or "").strip()):
-            # A task of the hub's Butler: its locks are asked of the hub. Only for a chat that device made here.
-            from bridge import butler_locks_node
-            mine = (store.get_session(rsid) or {}).get("origin") == f"node:{via}"
-            butler_locks_node.mark(rsid, via, mine and body.get("butler_locks") is True,
-                                   body.get("butler_tests") is not False)
+        if via and target is None and (rsid := (body.get("session_id") or "").strip()):
+            _mark_locks(via, rsid, body)
         prompt = (body.get("prompt") or "").strip()
         images = body.get("images") or []
         if not prompt and not images:
@@ -3421,7 +3425,7 @@ class Handler(BaseHTTPRequestHandler):
                                              ponytail=ponytail, account_slot=account_slot,
                                              runtime=runtime, flow=flow, bold=bold,
                                              flow_by=body.get("by") if flow else None, style=style,
-                                             **({"target": target} if target else {}))
+                                             **({"target": target} if target else {"cause": ""}))
             if job and target:
                 t = time.monotonic()
                 try:
@@ -3445,7 +3449,8 @@ class Handler(BaseHTTPRequestHandler):
         # instead of pinning an override.
         s = store.get_session(job.store_session_id) or {"id": job.store_session_id}
         # pick_once: a kind's preset is for that prompt only; the session's own picks change only by hand.
-        for field, value in (() if body.get("pick_once") is True else
+        # A held message that may yet be refused leaves them as they are.
+        for field, value in (() if body.get("pick_once") is True or target and not started else
                              (("model", model), ("permission_mode", permission_mode),
                               ("effort", effort))):
             profiles.save_pick(s, field, value)

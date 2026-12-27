@@ -312,7 +312,7 @@ def _fire(source: str) -> None:
         names = ", ".join(f"“{f['title'] or f['session'][:8]}”" for f in rows)
         queue_manager.enqueue(source, text=text, prompt=text, images=[], model=None, effort=None, permission_mode=None,
                               width=None, sel=[], surface="carry-on", chat_id=src["chat_id"],
-                              project=src.get("cwd") or src.get("project") or "", sent_by=SENT_BY,
+                              project=src.get("cwd") or src.get("project") or "", sent_by=SENT_BY, cause="",
                               sent_why=f"the spin-off{'s' if len(rows) > 1 else ''} {names} stopped, and this chat follows them")
         _told.update(marks)
         if wakes.still(source):

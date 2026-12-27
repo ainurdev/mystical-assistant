@@ -79,8 +79,11 @@ Example setup this was built for:
   machine knows, up to the moment its child starts (`bridge/run_target.py`). No path or machine a
   device names counts. Same chats and levels as `run`. An older Mystical has neither route (403 or
   404), and one between them says `unsupported`; `/node/info` lists `run_target` in `features`.
-  What the message sets going by itself later in that chat, a resume after a restart too, is
-  held to the same place, and refused there once it moved or the device lost its access.
+  A refused message changes no setting, a device names no sender, and one at `run` gets no `folder`
+  (null). What the message sets going by itself later (a goal's nudge, a check's verdict, a resume)
+  keeps that cause whatever runs in between, and is refused once the folder, its branch or the device's
+  access changed. The machine at the far end starts nothing by itself for it, as it can't ask about the
+  device. What a person starts afterwards is theirs and held to nothing.
 - **Body before auth**: only a request naming a paired device with a fresh
   timestamp may send a large body; anything else is capped at 16 KB before the
   signature is checked.

@@ -1133,9 +1133,10 @@ INTERRUPT_KILL = 2.0    # seconds after SIGTERM before SIGKILL
 
 
 def _went_elsewhere(job) -> bool:
-    """A device's message held to one place (bridge/run_target.py) whose chat points elsewhere now."""
+    """A device's message, or what one set going, held to one place (bridge/run_target.py) whose chat
+    points elsewhere now, or whose device lost its access."""
     target = getattr(job, "target", None)
-    return target is not None and target.moved()
+    return target is not None and target.why() is not None
 
 
 def _continue_after_turn(job, effort=None) -> bool:
@@ -1151,7 +1152,9 @@ def _continue_after_turn(job, effort=None) -> bool:
     if wakes.over(job):
         return False        # its Butler's task was cancelled: nothing of its own carries it on
     if _went_elsewhere(job):
-        return False        # its chat runs elsewhere now than the device that sent this was shown
+        # Only a goal goes on: one of its own does as ever, and one this message woke says why it waits.
+        council.after_turn(job, "where this chat runs has changed")
+        return goals.continue_after_turn(job, effort)
     return (council.after_turn(job) or paths.continue_after_turn(job, effort)
             or goals.continue_after_turn(job, effort))
 
@@ -2748,7 +2751,8 @@ def resume_after_agent_login(agent: str, acct: str) -> bool:
     try:
         job = start_streaming_job(e["chat_id"], AGENT_AUTH_NUDGE, [], project=e["cwd"],
                                   session_id=e["sid"], model=e["model"], effort=e["effort"],
-                                  sent_by="mystical:resume", sent_why="the agent's login came back")
+                                  sent_by="mystical:resume", sent_why="the agent's login came back",
+                                  cause=store.turn_at(e["sid"], e.get("since")) or "")
     except Exception as ex:  # noqa: BLE001
         print(f"[reauth] agent resume failed for {e['sid']}: {ex}", file=sys.stderr)
         return False
@@ -2776,7 +2780,8 @@ def resume_after_login(slot: "int | None") -> bool:
         job = start_streaming_job(e["chat_id"], AUTH_NUDGE, [], project=e["cwd"],
                                   session_id=e["sid"], model=e["model"],
                                   effort=e["effort"], account_slot=on,
-                                  sent_by="mystical:resume", sent_why="you signed in again")
+                                  sent_by="mystical:resume", sent_why="you signed in again",
+                                  cause=store.turn_at(e["sid"], e.get("since")) or "")
     except Exception as ex:  # noqa: BLE001
         print(f"[reauth] resume failed for {e['sid']}: {ex}", file=sys.stderr)
         return False
@@ -3267,7 +3272,7 @@ def _bg_expired_prompt(job: Job, tasks: list) -> None:
             item = queue_manager.enqueue(sid, text=text, prompt=text, images=[], model=None, effort=None,
                                          permission_mode=None, width=None, sel=[], surface="background",
                                          chat_id=job.chat_id, project=sess.get("project") or "",
-                                         sent_by="mystical:wait",
+                                         sent_by="mystical:wait", cause=job.id,
                                          sent_why=f"its background wait ran out after {mins} min")
             if wakes.over(job):
                 wakes.undo(sid, 0, item)
@@ -4085,6 +4090,9 @@ def _stops_moved(job: Job) -> bool:
         job.refused, job.refusal, job.error_msg = e, str(e), str(e)     # a refused turn is never resumed
         job.add({"type": "error", "message": str(e)})
         job.status = "error"
+    else:
+        if job.target.settle:
+            job.target.settle()
     job.placed.set()
     return job.refused is not None
 
@@ -4494,7 +4502,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                         sent_by: str | None = None, sent_why: str | None = None,
                         style: str | None = None,
                         said_at: "float | str | None" = sender.NOW,
-                        target: "run_target.Bound | None" = None) -> Job | None:
+                        target: "run_target.Bound | None" = None,
+                        cause: "str | None" = None) -> Job | None:
     """Acquire the busy lock and start a streaming run. Returns None if busy.
 
     Resolves (or creates) the store session and runs it in the session's own cwd
@@ -4527,6 +4536,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     target holds a device's message to where it was shown to run (bridge/run_target.py): only the very
     session it names, only in that folder or on that machine, else it raises run_target.Refused
     and nothing starts. `project` is left out then: the target has the folder.
+
+    cause is the turn that set this one going by itself, "" for none (run_target.follow_on): what a held
+    message leads to is held as it was, whatever ran in between.
 
     native_resume is boot recovery's run of a turn a restart cut: `prompt` is only
     the turn row's marker (recovery.CONTINUED), nothing is sent, and Claude Code
@@ -4574,8 +4586,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         from bridge import node_run  # local import: node_run reaches this module
         if target is not None:       # again with the slot held: nothing else starts a turn here now
             session = target.check().session
-        kept = run_target.follow_on(session["id"], sent_by, prompt, native_resume) if target is None else None
+        kept = run_target.follow_on(session["id"], cause, sent_by, prompt, native_resume) if target is None else None
         held = kept.why() if kept else None        # a device's message led to this one: only where that ran
+        target = target or kept
         if not native_resume and not held and node_run.remote_of(session):
             # This chat's turns run on a paired node: the node runs it, this machine
             # keeps the chat (bridge/node_run.py). The slot is node_run's from here.
@@ -4588,14 +4601,14 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                 model=model or shown["model"], effort=effort or shown["effort"],
                 permission_mode=permission_mode or shown["permission_mode"],
                 sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked, said_at=said_at,
-                **({"target": target} if target is not None else {"kept": kept} if kept else {}))
+                **({"target": target} if target is not None else {}))
         if held:
             cwd, perm = config.BASE_PATH, permission_mode      # bookkeeping only, as `gone` below
         else:
             session, cwd, perm = _finalize_run_context(
                 session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)
             held = kept.why(cwd or "") if kept else None
-        if target is not None:
+        if target is not None and not kept:
             target.check(cwd or "")      # no fallback folder for this one
         gone = cwd is None
         if gone:
@@ -4655,7 +4668,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         job.skip_pack = skip_pack
         job.locked = locked
         job.style = style
-        job.target = target or kept
+        job.target = target
         job.native_resume = native_resume and not is_acp
         if runtime is None and account_slot and account_slot != accounts.DEFAULT_SLOT:
             runtime = f"claude:{account_slot}"

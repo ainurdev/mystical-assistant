@@ -115,7 +115,7 @@ import threading
 import time
 from typing import NamedTuple
 
-from bridge import aifeatures, config, flowsettings, store
+from bridge import aifeatures, config, flowsettings, run_target, store
 
 PACK_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills", "mattpocock")
 DESIGN_DIR = os.path.join(os.path.dirname(PACK_DIR), "mystical-design")
@@ -298,7 +298,8 @@ _PONY_RE = re.compile(r"\s*/(?:ponytail:)?ponytail-(review|audit)\b")
 # The SETTINGS switches one session may override: from the prompt box (AUTO NEXT STEPS, AUTO PICKS,
 # SMART ZONE), and DESIGN PACK through the API alone (the blind test's pack arm).
 OPTIONS = ("nextstep", "autopick", "smartzone", "designpack")
-_STORED = ("path", "skill", "by", "why", "at", "end", "done", "skipped", "next", "overrides", "branch", "base", "bold")
+# "cause": the held turn that started the flow (bridge/run_target.py), while no person took it over.
+_STORED = ("cause", "path", "skill", "by", "why", "at", "end", "done", "skipped", "next", "overrides", "branch", "base", "bold")
 # shortcut: a session keeps its last 50 flows, oldest dropped; raise it if FLOWS should reach further back.
 _PAST = 50
 
@@ -430,6 +431,7 @@ def set_path(session_id: str, path: str, why: str, by: str, skill: "str | None" 
         raise ValueError(f"unknown path {path!r}")
     if path == "one" and not skill:
         raise ValueError("path 'one' needs a skill")
+    cause = run_target.held_by(store.running_turn_id(session_id))
     with _lock:
         _load_locked()
         old = _cache.get(session_id) or {}
@@ -438,7 +440,7 @@ def set_path(session_id: str, path: str, why: str, by: str, skill: "str | None" 
         # `at` names this path to its ticket set (flow_at): a path replaced in the same second must differ.
         _cache[session_id] = {"path": path, "skill": skill, "by": by, "why": why, "overrides": own,
                               "at": max(int(time.time()), (old.get("at") or 0) + 1), "done": list(done or []), "skipped": [],
-                              "next": None, "last": None, "past": past}
+                              "next": None, "last": None, "past": past, **({"cause": cause} if cause else {})}
         _save_locked()
         return dict(_cache[session_id])
 
@@ -571,9 +573,18 @@ def _set(session_id: str, edit) -> None:
         on = _eff(f, "nextstep") and not was
         if on and turn and f["next"] and not f["next"].get("started"):
             f["next"]["turn_id"] = turn
+        if on and not run:
+            _yours(f)
         _save_locked()
     if on and not run:
         _go(session_id)
+
+
+def _yours(f: dict) -> None:
+    """You said to go on, so what comes now is yours and not a held message's (bridge/run_target.py). Under _lock."""
+    f.pop("cause", None)
+    if (nxt := f.get("next")) and not nxt.get("started") and run_target.held_by(nxt.get("turn_id")):
+        nxt["turn_id"] = ""
 
 
 def skip_to(session_id: str, target: str) -> str:
@@ -594,6 +605,7 @@ def skip_to(session_id: str, target: str) -> str:
         gone = rest[1 if run else 0:until]   # a running turn works on the first one
         f["done"] += gone
         f["skipped"] = list(f.get("skipped") or []) + gone
+        _yours(f)
         if target:
             f["next"] = {"station": target, "turn_id": turn or "", "started": False}
         elif not run:
@@ -841,6 +853,10 @@ def on_turn_start(session_id: str, prompt: str) -> None:
             return
         f = get(session_id)
         if f and next((sk for st, sk, _ in _stations(f) if st not in f["done"]), None) == skill:
+            if not run_target.held_by(store.running_turn_id(session_id)):      # sent by you: the flow is yours again
+                with _lock:
+                    if _cache[session_id].pop("cause", None):
+                        _save_locked()
             return
         from bridge import route
         path, station = path_for_command(skill)
@@ -851,7 +867,8 @@ def on_turn_start(session_id: str, prompt: str) -> None:
         print(f"[paths] on_turn_start failed: {e}", file=sys.stderr)
 
 
-def _start(session_id: str, station: str, chat_id=None, effort=None, style=None, audit_arg: str = "") -> bool:
+def _start(session_id: str, station: str, chat_id=None, effort=None, style=None, audit_arg: str = "",
+           cause: str = "") -> bool:
     flow = get(session_id)
     if flow and station == "build" and flowsettings.tickets(flow_id(flow["path"])):
         from bridge import tickets  # local import: tickets imports paths
@@ -861,7 +878,7 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None,
     skill = next((sk for st, sk, _ in _stations(_cache[session_id]) if st == station), None)
     if station == "review":
         from bridge import tickets  # local import: tickets imports paths
-        return tickets.start_review(session_id) if _merges(flow["path"]) else tickets.review_here(session_id)
+        return tickets.start_review(session_id) if _merges(flow["path"]) else tickets.review_here(session_id, cause)
     if not skill:
         return False
     from bridge import queue_manager
@@ -886,7 +903,7 @@ def _start(session_id: str, station: str, chat_id=None, effort=None, style=None,
             session_id, text=text, prompt=text, images=[], model=None,
             effort=effort, permission_mode=None, width=None, sel=[], surface="flow",
             chat_id=chat_id if chat_id is not None else sess.get("chat_id"),
-            project=sess.get("project") or "", sent_by="mystical:step",
+            project=sess.get("project") or "", sent_by="mystical:step", cause=cause,
             sent_why=f"the flow's last step was done; next is {station}", style=style)
     return True
 
@@ -965,6 +982,14 @@ def after_wait(session_id: str, chat_id) -> None:
     _go(session_id, chat_id)
 
 
+def _waits_for_you(session_id: str, station: str, cause: str) -> "str | None":
+    """Why a step a paired device's held message led to doesn't start by itself (bridge/run_target.py):
+    its chat moved or the device lost its access, or it opens chats or a branch nobody was shown."""
+    if station in ("build", "build-here", "merge"):
+        return "a paired device's message led to it, and it works in places that device wasn't shown."
+    return run_target.waits(session_id, cause)
+
+
 def _go(session_id: str, chat_id=None, effort=None, style=None) -> bool:
     """Start the recorded next step, once: SKILL PATHS and AUTO NEXT STEPS on, AUTO not
     held, no wait on another session or on its checks (its wake-up is the next turn). A step that can't
@@ -973,7 +998,14 @@ def _go(session_id: str, chat_id=None, effort=None, style=None) -> bool:
     if not on() or waits.waiting(session_id) or check_waits.pending(session_id):
         return False
     peek = get(session_id) or {}
-    arg = ""
+    arg, cause = "", ""
+    if (step := peek.get("next")) and not step.get("started") and peek["auto"]:
+        cause = run_target.held_by((_cache.get(session_id) or {}).get("cause"), step.get("turn_id"))
+        if cause and (why := _waits_for_you(session_id, step["station"], cause)):
+            from bridge import runner       # local import: runner imports paths
+            sess = store.get_session(session_id) or {}
+            runner._notify(sess.get("chat_id"), f"The flow's next step, {step['station']}, waits for you: {why}")  # noqa: SLF001
+            return False
     # Decided before the step is claimed: a step waiting on another chat's audit is not started.
     if (peek.get("next") or {}).get("station") == "audit" and not peek["next"].get("started") and peek["auto"]:
         arg = _audit_arg(session_id, chat_id)
@@ -992,7 +1024,7 @@ def _go(session_id: str, chat_id=None, effort=None, style=None) -> bool:
             return False
         nxt["started"] = True
         _save_locked()
-    if _start(session_id, nxt["station"], chat_id, effort, style, arg):
+    if _start(session_id, nxt["station"], chat_id, effort, style, arg, **({"cause": cause} if cause else {})):
         return True
     with _lock:
         if (_cache.get(session_id) or {}).get("next") is nxt:

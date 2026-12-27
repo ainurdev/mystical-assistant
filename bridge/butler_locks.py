@@ -642,7 +642,7 @@ def boot() -> None:
 
 # ------- telling agents ------------------------------------------------------------------------
 
-def _tell(sid: str, text: str, why: str, queue: bool, by: str):
+def _tell(sid: str, text: str, why: str, queue: bool, by: str, cause: "str | None" = None):
     """Into its running turn, else (`queue`) as its next one. `by` is one of wakes.KINDS: nobody carries a stopped
     turn on with this. The answered turn it started a follow-up in, if it did."""
     from bridge import queue_manager, runner
@@ -656,7 +656,7 @@ def _tell(sid: str, text: str, why: str, queue: bool, by: str):
     if queue:
         queue_manager.enqueue(sid, text=text, prompt=text, images=[], model=None, effort=None, permission_mode=None,
                               width=None, sel=[], surface="wait", chat_id=s["chat_id"],
-                              project=s.get("cwd") or s.get("project") or "", sent_by=by, sent_why=why)
+                              project=s.get("cwd") or s.get("project") or "", sent_by=by, sent_why=why, cause=cause)
     return None
 
 
@@ -691,7 +691,8 @@ def _wake(r: dict) -> None:
               f"{' (' + r['label'] + ')' if r['label'] else ''}. Call use_lock with {_call(r)}: "
               f"the slot is kept for {OFFER_S // 60} minutes. Run the operation only once that says you hold "
               "it, and release it right after. If you don't need it any more, use action=cancel.",
-              f"it waited for the lock {r['name']}, and a slot is free", queue=True, by=WAKE_BY)
+              f"it waited for the lock {r['name']}, and a slot is free", queue=True, by=WAKE_BY,
+                    cause=store.turn_at(r["session"], r["since"]))
     except Exception as e:  # noqa: BLE001 — the offer lapses and the next in line gets it
         print(f"[butler_locks] wake: {e!r}", file=sys.stderr)
     finally:

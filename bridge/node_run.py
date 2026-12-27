@@ -703,14 +703,13 @@ def start(
     skip_pack: bool = False,
     said_at: "float | str | None" = sender.NOW,
     target=None,
-    kept=None,
 ):
     """Start a turn on the session's node. The caller holds the run slot; this
     owns it from here and releases it when the turn ends. `target`
-    (bridge/run_target.py): only into the session there it names, as a turn of its own. `kept`: what follows from
-    such a message by itself, so into that session too; that machine asks where it runs."""
+    (bridge/run_target.py): only into the session there it names, as a turn of its own.
+    That goes for what follows from such a message by itself too, so that machine compares again."""
     runner = _runner()
-    if target is not None:
+    if target is not None and not target.by_itself:
         target.check_there(busy_ok=True)       # before the turn is written down here
     node, project = remote_of(session)
     cls = _job_class()
@@ -719,7 +718,7 @@ def start(
     job.sent_by = sent_by
     job.said_at = said_at = sender.stamp(said_at)
     job.runtime = f"node:{node}"
-    job.target, job.kept = target, kept
+    job.target = target
     if not node_trust.remote(node):
         job.refusal = "This chat runs on a machine that isn't paired any more. Pick another in the model menu."
     elif skip_pack:
@@ -728,8 +727,8 @@ def start(
         # A locked run comes here as skip_pack too: the node's run has no sandbox.
         job.refusal = "A turn with no tools, or a locked-down one, doesn't run on another machine."
     runner._register(job)
-    if target or kept:
-        run_target.keep(session["id"], job.id, target or kept)
+    if target is not None:
+        run_target.keep(session["id"], job.id, target)
     store.start_turn(
         session["id"],
         job.id,
@@ -878,8 +877,6 @@ def _run(
                     pass  # "run" access can't read sessions; trust the id
                 else:
                     raise
-        if not rsid and getattr(job, "kept", None):
-            raise run_target.Refused("held", "Not carried on by itself: its chat on that machine is gone.")
         if not rsid:
             rsid = _new_remote_session(job, sid, project)
             had = False
@@ -925,16 +922,15 @@ def _run(
         body["prompt"] = carry_images(job, store.get_session(sid) or session, body["prompt"], rsid)
         try:
             if target is not None:
-                for claim in ("project", "cwd"):
-                    body.pop(claim, None)        # that machine has them, and compares
+                # That machine has the folder and compares it, and a sender it can't check says nothing there.
+                for claim in ("project", "cwd", "butler_follow", *(() if job.sent_by == run_target.PAIRED else ("sent_by",))):
+                    body.pop(claim, None)
                 r = target.send_there({**body, "force": True, **sender.ago(job.said_at)},
                                       lambda: job.stop_asked, BUSY_RETRY_S)
                 job.placed.set()
             else:
                 r = _post_run(job, body)
         except node_client.NodeError as e:
-            if getattr(job, "kept", None):
-                raise            # nor into another turn there, or a new session
             if e.status == 409 and (r := _join(job, rsid, prompt, body.get("images") or [], auto=body.get("auto") is True)):
                 pass     # its own turn there took the message: followed below like ours
             elif not (had and e.status == 403):

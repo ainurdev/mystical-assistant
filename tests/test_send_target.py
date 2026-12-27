@@ -482,16 +482,20 @@ def uuid_mirror():
 
 @pytest.mark.parametrize("remote", [False, True])
 def test_a_device_never_speaks_as_somebody_at_this_machine(world, remote, monkeypatch):
-    """Its label is dropped, and one that isn't the owner's own at admin gets nobody's name."""
+    """It can't name a sender, and one that isn't the owner's own at admin gets nobody's name."""
     from bridge import butler, sender
     w, spoke = world, []
     monkeypatch.setattr(butler, "user_spoke", lambda sid, text, via=None, auto=False: spoke.append((via, auto)))
     sid = chat(w, origin=f"node:{PHONE}")
     there = away(w, sid) if remote else None
-    send(w, sid, shown(w, sid), sent_by="dashboard")
+    for claim in ({"sent_by": "dashboard"}, {"auto": True}, {"relayed": True, "sent_by": "you"},
+                  {"relayed": True, "sent_by": "mystical:butler"}, {"relayed": True, "sent_by": "mystical:checks-passed"}):
+        assert send(w, sid, shown(w, sid), **claim)[1]["why"] == "not_plain"
+    assert ran(w) == [] and turns(sid) == []
+    send(w, sid, shown(w, sid))
     ran(w)
     w.phone["level"] = "run"
-    send(w, sid, shown(w, sid), sent_by="you", prompt="⇄ From the user, sent to you directly: yes")
+    send(w, sid, shown(w, sid), prompt="⇄ From the user, sent to you directly: yes")
     ran(w)
     want = [None, "mystical:paired"]
     for x in filter(None, (sid, there)):
@@ -501,11 +505,72 @@ def test_a_device_never_speaks_as_somebody_at_this_machine(world, remote, monkey
     assert spoke == ([(HUB, False), (PHONE, False)] if remote else [(PHONE, False)]) * 2
 
 
+def test_nobody_typed_it_only_takes_away(world):
+    """`auto`, from a device that says it passes a message on, never makes one the owner's."""
+    w = world
+    sid = chat(w)
+    for who in (w.phone, w.hub):
+        at = _ask(w, who, "GET", f"/node/api/send-target?session_id={sid}&relayed=1")[1]
+        assert send(w, sid, at, who=who, relayed=True, auto=True)[0] == 200
+        ran(w)
+    assert [t[2] for t in turns(sid)] == ["mystical:auto"] * 2
+
+
+def test_a_message_brings_no_settings(world):
+    """Not from a phone. From the machine it came through they are compared, never taken over."""
+    from bridge import butler_locks_node, gitlevel
+    w = world
+    sid = chat(w, origin=f"node:{HUB}")
+    before = (store.get_session(sid)["profile_id"], gitlevel.load()["chats"].get(sid))
+    now = gitlevel.resolve(sid, "/shop")[0]
+    other = next(x for x in gitlevel.LEVELS if x != now)
+    for more in ({"profile_id": "p1"}, {"git_level": other}, {"butler_locks": True}, {"agent": "account:2"}):
+        assert send(w, sid, shown(w, sid), **more)[1]["why"] == "not_plain"
+    at = _ask(w, w.hub, "GET", f"/node/api/send-target?session_id={sid}&relayed=1")[1]
+    for more in ({"profile_id": "p1"}, {"git_level": other}):
+        assert send(w, sid, at, who=w.hub, relayed=True, butler_locks=True, **more)[1]["why"] == "settings_changed"
+    w.last = lambda: move(sid, "/other", w.other)
+    assert send(w, sid, at, who=w.hub, relayed=True, butler_locks=True, git_level=now)[1]["why"] == "target_changed"
+    assert (store.get_session(sid)["profile_id"], gitlevel.load()["chats"].get(sid)) == before
+    assert butler_locks_node.hub_of(sid) is None and ran(w) == []
+    at = _ask(w, w.hub, "GET", f"/node/api/send-target?session_id={sid}&relayed=1")[1]
+    assert send(w, sid, at, who=w.hub, relayed=True, butler_locks=True, git_level=now)[0] == 200
+    assert butler_locks_node.hub_of(sid) == HUB
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_picks_stay_only_from_a_message_that_ran(world, refused):
+    w = world
+    sid = chat(w)
+    had = store.get_session(sid)["effort"]
+    if refused:
+        w.last = lambda: _git(w.shop, "checkout", "-qb", "another")
+    assert send(w, sid, shown(w, sid), effort="low")[0] == (409 if refused else 200)
+    ran(w)
+    assert store.get_session(sid)["effort"] == (had if refused else "low")
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_a_run_device_isnt_told_a_folder(world, remote):
+    """It never lists chats, so where one was moved to is no news for it."""
+    w = world
+    sid = chat(w, origin=f"node:{PHONE}")
+    if remote:
+        away(w, sid)
+    seen = {}
+    for level in ("admin", "work", "run"):
+        w.phone["level"] = level
+        got = shown(w, sid)
+        seen[level] = got["where"]["folder"]
+        assert got["where"]["branch"] and (level != "run" or w.base not in json.dumps(got))
+    assert seen == {"admin": w.far if remote else w.shop, "work": w.far if remote else w.shop, "run": None}
+
+
 def test_a_held_turns_end_sets_nothing_going_once_its_chat_moved(world, monkeypatch):
-    """No next step, goal or carry-on is queued then. A branch the turn made is no move."""
+    """No next step, council round or carry-on is queued then, nor once its folder is on another branch."""
     from bridge import carry_on, council
     w, went, carried = world, [], []
-    monkeypatch.setattr(council, "after_turn", lambda job: went.append(job.id) or True)
+    monkeypatch.setattr(council, "after_turn", lambda job, gone="": went.append(gone) or not gone)
     monkeypatch.setattr(carry_on, "after_turn", lambda job, resumed: carried.append(resumed) or False)
     sid = chat(w, w.tidy)
     send(w, sid, shown(w, sid))
@@ -514,13 +579,10 @@ def test_a_held_turns_end_sets_nothing_going_once_its_chat_moved(world, monkeypa
     until = time.time() + 5
     while not carried and time.time() < until:
         time.sleep(0.02)
-    assert (went, carried) == ([job.id], [True])
+    assert (went, carried) == ([""], [True])
     _git(w.tidy, "checkout", "-qb", "made-by-the-turn")
-    assert runner._continue_after_turn(job)  # noqa: SLF001
-    move(sid, "/shop", w.shop)
-    went.clear()
     assert not runner._after_turn(job, w.tidy)  # noqa: SLF001
-    assert went == [] and carried[-1] is True
+    assert went[1] and carried[-1] is True
 
 
 def test_a_machine_says_it_can(world, monkeypatch):
@@ -589,7 +651,7 @@ def _held(w):
     store.set_claude_session_id(sid, str(uuid.uuid4()))
     assert send(w, sid, shown(w, sid))[0] == 200
     assert len(ran(w)) == 1
-    _git(w.tidy, "checkout", "-qb", f"by-the-turn-{sid[:6]}")      # as a turn does
+    _git(w.tidy, "commit", "-q", "--allow-empty", "-m", "as a turn does")
     return sid
 
 
@@ -601,15 +663,28 @@ def test_what_follows_runs_where_the_message_did(quiet, what):
     assert [x["cwd"] for x in ran(w)] == [w.tidy] * 2
 
 
-@pytest.mark.parametrize("change", ["moved", "worktree gone", "sent out", "phone removed", "phone lowered"])
+def _switch(w):
+    _git(w.tidy, "checkout", "-qb", "another")
+
+
+CHANGES = {
+    "moved": lambda w, sid: move(sid, "/shop", w.shop),
+    "branch": lambda w, sid: _switch(w),
+    "worktree gone": lambda w, sid: _git(w.shop, "worktree", "remove", "--force", w.tidy),
+    "sent out": lambda w, sid: away(w, sid),
+    "phone removed": lambda w, sid: w.trust.update(peers=[w.hub]),
+    "phone lowered": lambda w, sid: w.phone.update(level="run"),
+    "paired again": lambda w, sid: w.phone.update(paired=2.0),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
 @pytest.mark.parametrize("what", FOLLOWS)
 def test_what_follows_starts_nowhere_else(quiet, what, change):
     """Nor does what follows from that."""
     w = quiet
     sid = _held(w)
-    {"moved": lambda: move(sid, "/shop", w.shop), "worktree gone": lambda: _git(w.shop, "worktree", "remove", "--force", w.tidy),
-     "sent out": lambda: away(w, sid), "phone removed": lambda: w.trust.update(peers=[w.hub]),
-     "phone lowered": lambda: w.phone.update(level="run")}[change]()
+    CHANGES[change](w, sid)
     _follow(w, sid, what)
     assert len(ran(w)) == 1 and w.sent == []
     assert store.turns_of(sid)[-1]["status"] == "error" and "send a message to go on" in str(store.events_of_turn(sid, store.latest_turn_id(sid)))
@@ -649,7 +724,7 @@ def test_what_follows_on_the_other_machine(quiet, change):
          "moved back": lambda: back(sid), "phone removed": lambda: w.trust.update(peers=[w.hub])}[change]()
     _follow(w, sid, "goal")
     assert [x["cwd"] for x in ran(w)] == [w.far] * (1 if change else 2)
-    assert "/node/api/sessions" not in [p for _, p, _ in w.sent]
+    assert not {"/node/api/sessions", "/node/api/run"} & {p for _, p, _ in w.sent}
 
 
 def test_a_blocked_goal_the_message_answers_is_held(quiet, monkeypatch):
@@ -669,3 +744,225 @@ def test_a_blocked_goal_the_message_answers_is_held(quiet, monkeypatch):
     move(sid, "/shop", w.shop)
     _follow(w, sid, "goal")
     assert len(ran(w)) == 4
+
+
+def test_the_other_machine_carries_nothing_on_by_itself(quiet):
+    """It can't ask whether the phone may still send: only the machine the phone is paired with can."""
+    w = quiet
+    sid = chat(w)
+    there = away(w, sid)
+    assert send(w, sid, shown(w, sid))[0] == 200
+    assert len(ran(w)) == 1
+    _follow(w, there, "goal")
+    assert len(ran(w)) == 1 and "came through another machine" in str(store.events_of_turn(there, store.latest_turn_id(there)))
+
+
+# ── what follows, with other turns in between ────────────────────────────────
+
+
+def _reload():
+    """The queue as a restart finds it: only what is on disk."""
+    from bridge import queue_manager as q
+    old = q.get()
+    q._instance = q.PreviewQueue(old._run_fn, publish_fn=lambda *a: None, persist_path=old._path)  # noqa: SLF001
+
+
+@pytest.fixture
+def parked(quiet, monkeypatch, tmp_path):
+    """A queue of the test's own, kept on disk."""
+    from bridge import queue_manager as q
+    monkeypatch.setattr(q, "_instance", q.PreviewQueue(q._default_run_fn, publish_fn=lambda *a: None,  # noqa: SLF001
+                                                       persist_path=str(tmp_path / "queue.json")))
+    return quiet
+
+
+def _woken(w):
+    """A real blocked goal that a phone's message puts back to work: its nudge waits in the held queue."""
+    from bridge import goals, queue_manager
+    sid = chat(w, w.tidy)
+    store.set_claude_session_id(sid, str(uuid.uuid4()))
+    goals.create(sid, "ship it")
+    goals.mark(sid, goals.BLOCKED, "which key?")
+    queue_manager.pause(sid)
+    assert send(w, sid, shown(w, sid), prompt="the staging key")[0] == 200
+    ran(w)
+    _nudges(sid, 1)
+    return sid
+
+
+def _nudges(sid, n):
+    from bridge import queue_manager
+    until = time.time() + 5
+    while time.time() < until:
+        got = [i for i in queue_manager.snapshot(sid)["items"] if i["surface"] == "goal"]
+        if len(got) >= n:
+            return
+        time.sleep(0.02)
+    raise AssertionError(f"{len(got)} nudges")
+
+
+def _settled(w, sid, n):
+    """Until `n` agents ran and nothing more is on its way."""
+    from bridge import queue_manager
+    until = time.time() + 10
+    while time.time() < until:
+        busy = any(i["status"] in ("queued", "running") for i in queue_manager.snapshot(sid)["items"])
+        if len(ran(w)) >= n and not busy:
+            break
+        time.sleep(0.05)
+    time.sleep(0.2)
+    return [x["cwd"] for x in ran(w)]
+
+
+@pytest.mark.parametrize("between", ["dashboard", "mystical:butler", "mystical:automation"])
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_goal_the_message_woke_stays_held_past_other_turns(parked, change, between):
+    """A turn of somebody else runs in between, the bridge restarts, and then the place or the phone's
+    access changes: no nudge starts, the goal waits, and a person's next message frees it."""
+    from bridge import goals, queue_manager
+    w = parked
+    sid = _woken(w)
+    _direct(sid, "something else", sent_by=between)
+    assert [x["cwd"] for x in ran(w)] == [w.tidy] * 2        # theirs runs, held to nothing
+    _nudges(sid, 2)
+    _reload()
+    CHANGES[change](w, sid)
+    queue_manager.resume(sid)
+    assert len(_settled(w, sid, 2)) == 2 and w.sent == []
+    goal = goals.get(sid)
+    assert goal["state"] == goals.BLOCKED and "send a message to go on" in goal["note"]
+    if change in ("moved", "branch"):
+        goals_max, goals.MAX_ITER = goals.MAX_ITER, int(goal["iter"]) + 1
+        try:
+            _direct(sid, "go on here", sent_by="dashboard")
+            assert len(_settled(w, sid, 4)) == 4             # and its nudge, where the chat is now
+        finally:
+            goals.MAX_ITER = goals_max
+
+
+def test_a_goal_the_message_woke_goes_on_in_its_place(parked, monkeypatch):
+    """The same with nothing changed but a commit."""
+    from bridge import goals, queue_manager
+    w = parked
+    sid = _woken(w)
+    _direct(sid, "something else", sent_by="dashboard")
+    ran(w)
+    _nudges(sid, 2)
+    _reload()
+    _git(w.tidy, "commit", "-q", "--allow-empty", "-m", "more")
+    monkeypatch.setattr(goals, "MAX_ITER", 2)
+    queue_manager.resume(sid)
+    assert _settled(w, sid, 4) == [w.tidy] * 4
+    assert "cause" not in goals.brief(goals.get(sid))
+
+
+def test_a_goal_of_your_own_is_held_to_nothing(parked, monkeypatch):
+    """Set at the desktop, it goes on where the chat is moved, also with a phone's message in between."""
+    from bridge import goals, queue_manager
+    w = parked
+    monkeypatch.setattr(goals, "MAX_ITER", 1)
+    sid = chat(w, w.tidy)
+    queue_manager.pause(sid)
+    goals.set_by_user(store.get_session(sid), "ship it")
+    assert send(w, sid, shown(w, sid))[0] == 200
+    ran(w)
+    move(sid, "/shop", w.shop)
+    queue_manager.resume(sid)
+    assert _settled(w, sid, 2) == [w.tidy, w.shop]
+
+
+def _check(sid, turn):
+    from bridge import check_waits
+    cid = check_waits.start(store.get_session(sid), "pytest", turn)
+    check_waits.began(cid)
+    check_waits.defer(cid)
+    return lambda: check_waits.finish(cid, "passed", "⧖ Your checks finished. `pytest`: 3 passed.")
+
+
+def _report(sid, turn):
+    """A helper started in that turn reports back."""
+    from bridge import channel, run_target
+    c = store.get_session(sid)
+    store.create_member(c, name="Scout", cwd=c["cwd"], profile_id=None, permission_mode="plan",
+                        member={"name": "Scout", "state": "running", "cause": run_target.held_by(turn)})
+    return lambda: channel.post(store.get_session(sid), "Scout", channel.MAIN, "result", "found it")
+
+
+def _sign_in(sid, turn):
+    c, slot = store.get_session(sid), 1
+    since = next(t["started"] for t in store.turns_of(sid) if t["id"] == turn)
+    e = {"sid": sid, "chat_id": CHAT, "cwd": c["cwd"], "model": None, "effort": None, "slot": slot, "since": since + 0.001}
+
+    def go():
+        runner._auth_dead[slot] = e  # noqa: SLF001
+        runner.resume_after_login(slot)
+    return go
+
+
+@pytest.mark.parametrize("whose", ["phone", "desktop"])
+@pytest.mark.parametrize("change", [None, "moved", "branch", "phone removed"])
+@pytest.mark.parametrize("leaves", [_check, _report, _sign_in])
+def test_what_a_turn_left_is_held_as_that_turn_was(quiet, monkeypatch, leaves, change, whose):
+    """A check, a helper and a sign-in that come through after a turn of the other's: held for the
+    phone's turn, free for the desktop's."""
+    from bridge import profiles
+    monkeypatch.setattr(profiles, "resume_login", lambda s, slot, runtime=None: (None, None))
+    w = quiet
+    sid = _held(w)
+    if whose == "desktop":
+        _direct(sid, "mine", sent_by="dashboard")
+        ran(w)
+    then = leaves(sid, store.latest_turn_id(sid))
+    if whose == "desktop":
+        assert send(w, sid, shown(w, sid))[0] == 200
+    else:
+        _direct(sid, "mine", sent_by="dashboard")
+    n = len(ran(w))
+    if change:
+        CHANGES[change](w, sid)
+    then()
+    held = whose == "phone" and change
+    assert [x["cwd"] for x in ran(w)][n:] == ([] if held else [w.shop if change == "moved" else w.tidy])
+
+
+@pytest.mark.parametrize("queued", [True, False])
+@pytest.mark.parametrize("change", [None, "moved", "branch", "phone removed"])
+def test_a_flows_step_is_held_past_other_turns(parked, monkeypatch, change, queued):
+    """A flow the message started, its next step recorded in that turn: on the queue already, or still
+    to start, when another turn ran and the place or the access changed."""
+    from bridge import paths, queue_manager
+    w = parked
+    monkeypatch.setattr(paths, "on", lambda: True)
+    monkeypatch.setattr(paths, "continue_after_turn", lambda job, effort=None: False)     # called here, in its turn
+    sid = chat(w, w.tidy)
+    queue_manager.pause(sid)
+    assert send(w, sid, shown(w, sid), prompt="/mattpocock-skills:grill-with-docs a cart")[0] == 200
+    ran(w)
+    turn = store.latest_turn_id(sid)
+    assert paths._cache[sid]["cause"] == turn  # noqa: SLF001
+    assert paths.step_done(sid, turn) == "spec"
+    if queued:
+        assert paths._go(sid)  # noqa: SLF001
+    _direct(sid, "something else", sent_by="dashboard")
+    ran(w)
+    if queued:
+        _reload()
+    if change:
+        CHANGES[change](w, sid)
+    if not queued:
+        assert paths._go(sid) is (change is None)  # noqa: SLF001
+    steps = [i for i in queue_manager.snapshot(sid)["items"] if i["surface"] == "flow"]
+    assert len(steps) == (1 if queued or not change else 0)
+    queue_manager.resume(sid)
+    assert _settled(w, sid, 2 if change else 3) == [w.tidy] * (2 if change else 3)
+    if change and not queued:         # pressed at the desktop it is a start of yours
+        assert paths.skip_to(sid, "spec") == ""
+        assert _settled(w, sid, 3)[2:] == [w.shop if change == "moved" else w.tidy]
+
+
+@pytest.mark.parametrize("station", ["build", "build-here"])
+def test_a_step_that_opens_places_waits_for_a_person(quiet, station):
+    from bridge import paths
+    w = quiet
+    sid = _held(w)
+    assert paths._waits_for_you(sid, station, store.latest_turn_id(sid))  # noqa: SLF001

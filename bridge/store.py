@@ -233,6 +233,12 @@ CREATE TABLE IF NOT EXISTS butler_lock_hubs (
   session TEXT PRIMARY KEY, hub TEXT NOT NULL, capped INTEGER NOT NULL DEFAULT 1
 );
 
+-- A turn from a paired device's held message, or from what that one set going (bridge/run_target.py): where
+-- it was shown to run, and for which device. What such a turn leaves for later names the turn.
+CREATE TABLE IF NOT EXISTS held_turns (
+  turn TEXT PRIMARY KEY, session TEXT NOT NULL, hold TEXT NOT NULL
+);
+
 -- Optional work a Butler proposed in its own project (bridge/butler_recs.py). Not a task: it takes no
 -- place on the board until a person starts it, and `task` then names the one task it became. `note` is
 -- the user's own words for that task, and `note_rev` counts its saves, so an old page can't undo a newer one.
@@ -1233,6 +1239,7 @@ def delete_session(session_id: str) -> None:
         for table in ("message_pins", "events", "turns", "shares", "agent_sessions"):
             c.execute(f"DELETE FROM {table} WHERE session_id=?", (session_id,))
         c.execute("DELETE FROM channel_messages WHERE chat=?", (session_id,))
+        c.execute("DELETE FROM held_turns WHERE session=?", (session_id,))
         c.execute("DELETE FROM sessions WHERE id=?", (session_id,))
         c.execute("COMMIT")
 
@@ -1546,6 +1553,39 @@ def latest_turn_id(session_id: str) -> "str | None":
     with closing(_connect()) as c:
         row = c.execute("SELECT id FROM turns WHERE session_id=? "
                         "ORDER BY seq DESC LIMIT 1", (session_id,)).fetchone()
+    return row["id"] if row else None
+
+
+def turn_at(session_id: str, at: "float | None") -> "str | None":
+    """The turn this chat was in, or had just ended, at that time."""
+    with closing(_connect()) as c:
+        row = c.execute("SELECT id FROM turns WHERE session_id=? AND started<=? ORDER BY seq DESC LIMIT 1",
+                        (session_id, at or 0)).fetchone()
+    return row["id"] if row else None
+
+
+def set_held_turn(turn_id: str, session_id: str, hold: dict) -> None:
+    with closing(_connect()) as c:
+        c.execute("INSERT OR REPLACE INTO held_turns(turn,session,hold) VALUES(?,?,?)",
+                  (turn_id, session_id, json.dumps(hold)))
+
+
+def held_turn(turn_id: "str | None") -> "dict | None":
+    """Where that turn is held to (bridge/run_target.py), or None for any other turn."""
+    if not turn_id:
+        return None
+    with closing(_connect()) as c:
+        row = c.execute("SELECT hold FROM held_turns WHERE turn=?", (turn_id,)).fetchone()
+    return json.loads(row["hold"]) if row else None
+
+
+def held_cut(session_id: str) -> "str | None":
+    """The newest held turn that no finished turn came after: one a resume may be about."""
+    with closing(_connect()) as c:
+        row = c.execute(
+            "SELECT t.id FROM turns t JOIN held_turns h ON h.turn=t.id WHERE t.session_id=? AND t.status<>'done' "
+            "AND t.seq > COALESCE((SELECT MAX(seq) FROM turns WHERE session_id=? AND status='done'), -1) "
+            "ORDER BY t.seq DESC LIMIT 1", (session_id, session_id)).fetchone()
     return row["id"] if row else None
 
 

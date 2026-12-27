@@ -47,7 +47,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 
-from bridge import sender
+from bridge import run_target, sender
 
 _TERMINAL = ("done", "failed")
 ROW_OPS = ("steer", "move", "remove", "rewrite", "bump", "reorder", "cancel", "retry")
@@ -122,6 +122,7 @@ class QueueItem:
     label: "str | None" = None
     link: "str | None" = None
     ref: "str | None" = None
+    cause: str = ""     # the held turn that set it going, "" for none (bridge/run_target.py)
 
     @property
     def automatic(self) -> bool:
@@ -276,6 +277,8 @@ class PreviewQueue:
             jid = self._idle_job_fn(sid)
             if not jid or any(it.job_id != jid for it in running):
                 return
+            if nxt.cause and not run_target.joins(nxt.cause, jid):
+                return                  # it waits for a start of its own, which is checked
             if not self._steer_item(sid, nxt):
                 return
         except Exception:  # noqa: BLE001 — it stays queued, as for a busy session
@@ -289,7 +292,10 @@ class PreviewQueue:
     def enqueue(self, sid: str, *, text, prompt, images, model, effort,
                 permission_mode, width, sel, surface, chat_id, project,
                 run_job_id=None, agent=None, label=None, link=None, ref=None,
-                flow=None, flow_by=None, sent_by=None, sent_why=None, style=None, bold=False) -> str:
+                flow=None, flow_by=None, sent_by=None, sent_why=None, style=None, bold=False,
+                cause=None) -> str:
+        if cause is None:
+            cause = run_target.cause_now(sid, sent_by, prompt)
         with self._lock:
             b = self._bucket(sid)
             item = QueueItem(
@@ -298,7 +304,8 @@ class PreviewQueue:
                 effort=effort, permission_mode=permission_mode, width=width,
                 sel=list(sel or []), surface=surface, run_job_id=run_job_id,
                 agent=agent, label=label, link=link, ref=ref, created=time.time(),
-                flow=flow, flow_by=flow_by, sent_by=sent_by, sent_why=sent_why, style=style, bold=bold)
+                flow=flow, flow_by=flow_by, sent_by=sent_by, sent_why=sent_why, style=style, bold=bold,
+                cause=run_target.held_by(cause))
             b["items"].append(item)
             if sent_by in (None, "", "dashboard") and self._steer_fn is not None and self._prefer_steer_fn is not None \
                     and not b["paused"] and self._prefer_steer_fn(sid):
@@ -711,7 +718,8 @@ def _default_run_fn(item: QueueItem):
         effort=item.effort, permission_mode=item.permission_mode,
         session_id=item.session_id, origin="preview-queue",
         account_slot=slot, runtime=runtime, flow=item.flow, flow_by=item.flow_by, bold=item.bold,
-        sent_by=item.sent_by, sent_why=item.sent_why, style=item.style, said_at=item.created or None)
+        sent_by=item.sent_by, sent_why=item.sent_why, style=item.style, said_at=item.created or None,
+        cause=item.cause)
     return job.id if job else None
 
 

@@ -134,7 +134,7 @@ def start(s: dict, command: str, turn: "str | None" = None) -> str:
     cid = "chk-" + uuid.uuid4().hex[:8]
     with _lock:
         _load()
-        r = {"session": s["id"], "command": command, "state": "queued", "started": time.time()}
+        r = {"session": s["id"], "command": command, "state": "queued", "started": time.time(), "turn": turn or ""}
         if turn and turn in (_d["cuts"].get(s["id"]) or {}).get("turns", ()):
             _hush(r)        # its task was cancelled, and this turn hasn't stopped yet
         _d["checks"][cid] = r
@@ -281,7 +281,7 @@ def _deliver(cid: str) -> None:
                     item = queue_manager.enqueue(
                         chat["id"], text=text, prompt=text, images=[], model=None, effort=None, permission_mode=None,
                         width=None, sel=[], surface="wait", chat_id=chat["chat_id"],
-                        project=chat.get("cwd") or chat.get("project") or "", sent_by=by,
+                        project=chat.get("cwd") or chat.get("project") or "", sent_by=by, cause=r.get("turn") or "",
                         sent_why=f"the checks it started {'gave no verdict' if r['state'] == 'lost' else r['state']}")
             with _lock:
                 if cid in _d["checks"]:
