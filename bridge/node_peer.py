@@ -214,7 +214,7 @@ class _Handler(BaseHTTPRequestHandler):
             )
         node_trust.touch_peer(peer["id"], self.route)
         if bare == "/node/info" and method == "GET":
-            from bridge import run_target
+            from bridge import only_if, run_target
 
             return self._json(
                 {
@@ -223,7 +223,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "level": peer["level"],
                     "network": peer["network"],
                     # What this version can do that an older one would get wrong without a word.
-                    "features": [run_target.FEATURE],
+                    "features": [run_target.FEATURE, only_if.FEATURE],
                     "addresses": {
                         k: v
                         for k, v in node_trust.own_addresses().items()

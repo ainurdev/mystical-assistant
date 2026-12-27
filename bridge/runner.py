@@ -4626,6 +4626,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             held = str(e)
     if held and up is not None:
         return _held_back(session, chat_id, job_id, sent_by, kept, held)
+    if up is not None and target is not None and target.only_if:
+        return None         # that turn isn't finished, and its command isn't ended for this one
     end_bg_wait(session["id"])      # a turn waiting on background commands gives way
     if not state.acquire_run(session["id"], chat_id):
         return None
@@ -4682,6 +4684,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             refusal, account_slot = team.refusal(session.get("origin")), None
         if held:
             refusal, account_slot = held, None
+        if target is not None and target.only_if:
+            target.only_if.starts(model, effort, perm, account_slot)
         if gone and not refusal:
             home = os.path.expanduser("~")
             where = session.get("cwd") or session.get("project") or "?"

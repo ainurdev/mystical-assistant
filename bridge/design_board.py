@@ -271,10 +271,38 @@ def _read_page(root: str, d: str, entry: dict) -> "dict | None":
                 os.remove(os.path.join(vdir, old))
                 names.remove(old)
     version = int(names[-1].split("-")[0])
-    shown = render(root, entry, html)
-    # A new theme is new to the viewer without being a new version of the page.
-    stamp = hashlib.sha256(shown.encode()).hexdigest()[:8] if _THEME_META.search(html) else ""
+    shown, stamp = _shown(root, entry, html)
     return {"html": shown, "version": version, "hash": digest + stamp}
+
+
+def _shown(root: str, entry: dict, html: str) -> "tuple[str, str]":
+    """A page as it's shown, and what its hash gets for that: a new theme is new to the viewer
+    without being a new version of the page."""
+    shown = render(root, entry, html)
+    return shown, hashlib.sha256(shown.encode()).hexdigest()[:8] if _THEME_META.search(html) else ""
+
+
+def stand(root: str, board: str) -> dict:
+    """{page: {version, hash} | {url} | None} as poll() would say it, keeping no version. `version` is
+    None for content nobody was shown yet; a page that can't be read is None. Raises Refused."""
+    d, out = _board_dir(root, board), {}
+    for entry in load(root, board)["pages"]:
+        out[entry["name"]] = {"url": entry["url"]} if entry.get("url") else None
+        if entry.get("url"):
+            continue
+        try:
+            if os.path.getsize(entry["file"]) > MAX_PAGE_BYTES:
+                continue
+            with open(entry["file"], encoding="utf-8", errors="replace") as f:
+                html = f.read()
+            with _lock:
+                last = max(n for n in os.listdir(os.path.join(d, "versions", _slug(entry["name"], "page"))) if n.endswith(".html"))
+        except (OSError, ValueError):
+            continue
+        digest = hashlib.sha256(html.encode()).hexdigest()[:16]
+        out[entry["name"]] = {"version": int(last.split("-")[0]) if last.endswith(f"-{digest}.html") else None,
+                              "hash": digest + _shown(root, entry, html)[1]}
+    return out
 
 
 def versions(root: str, board: str, page: str) -> "list[int]":

@@ -71,6 +71,9 @@ starts this one can't hold, and a message to another chat when nobody here can a
 shortcut: a Butler's tasks and its words to them carry no cause yet; that is its filing's to do
 (pass_on, enqueue's and start_streaming_job's `cause`). A child that still runs isn't stopped by a move.
 
+A message can also ask to run only if the chat's last turn, its settings and a design's pages are as they
+were read (`only_if`, bridge/only_if.py). Then Bound.check asks that too, each time.
+
 No grant is added: who may send is what _via_owns and the node port's level say for `run`, asked
 again at each check. A request another machine passed on (`relayed`) goes no further: one hop.
 """
@@ -84,7 +87,7 @@ import time
 import uuid
 from contextlib import closing
 
-from bridge import browser, config, git, node_client, node_trust, state, store, transcript_jsonl
+from bridge import browser, config, git, node_client, node_trust, only_if, state, store, transcript_jsonl
 
 V = 1
 FEATURE = "run_target"          # in /node/info. It is about that machine alone: ask send-target per chat
@@ -333,9 +336,13 @@ def _sees_folders(via: "str | None") -> bool:
     return not via or node_peer.allowed((node_trust.peer(via) or {}).get("level") or "", "GET", "sessions")
 
 
-def offer(chat: int, sid: str, via: "str | None", owns, relayed: bool = False) -> dict:
-    """GET send-target's answer. Raises Refused."""
+def offer(chat: int, sid: str, via: "str | None", owns, relayed: bool = False, condition: bool = False) -> dict:
+    """GET send-target's answer, with `only_if` when the device asked for one. Raises Refused."""
     got = _offer(chat, sid, via, owns, relayed)
+    if condition:
+        if relayed or not got["where"]["machine"]["here"]:
+            raise only_if.elsewhere()
+        got["only_if"] = only_if.offer(store.get_session(sid) or {})
     if not _sees_folders(via):
         got["where"]["folder"] = None
         if str(got["where"].get("project") or "").startswith("~"):      # a folder outside the projects one
@@ -356,7 +363,9 @@ def _offer(chat: int, sid: str, via: "str | None", owns, relayed: bool) -> dict:
 
 def plain(body: dict) -> None:
     """Raises Refused for a body with more in it than a plain message."""
-    known = FIELDS | RELAYED if body.get("relayed") is True else FIELDS
+    if "only_if" in body and body.get("relayed") is True:
+        raise only_if.elsewhere()
+    known = FIELDS | RELAYED if body.get("relayed") is True else only_if.FIELDS if "only_if" in body else FIELDS
     if other := sorted(set(body) - known):
         raise Refused("not_plain", f"A message sent this way can't bring: {', '.join(other)}.", 400)
     if body.get("sent_by") not in (None, PAIRED):
@@ -378,6 +387,8 @@ class Bound:
     """A message held to one target, from its request to the start of its turn."""
     by_itself = False
     own, turn = None, ""        # Kept's, for work passed on to another chat
+    only_if = None              # what else it depends on (bridge/only_if.py)
+    began = ""                  # its own turn, once that is written
 
     def __init__(self, chat: int, sid: str, target, via: "str | None", owns, relayed: bool = False):
         t = target if isinstance(target, dict) else {}
@@ -394,8 +405,19 @@ class Bound:
         at = _look(self.chat, self.sid, self.via, self.owns, self.relayed)
         if at.stamp(self.there) != self.stamp or (cwd is not None and os.path.realpath(cwd) != at.folder):
             raise _changed()
+        if self.only_if:
+            if at.node:
+                raise only_if.elsewhere()
+            self.only_if.check(at.session, self.began)
         self.asker = self.asker or _asker(self.via)
         return at
+
+    def depends(self, body: dict) -> None:
+        """Take in the message's `only_if`, if it has one. Raises Refused."""
+        if "only_if" in body:
+            from bridge import node_peer
+            self.only_if = only_if.OnlyIf(body, not self.via or node_peer.allowed(
+                (node_trust.peer(self.via) or {}).get("level") or "", "POST", "chat/design"))
 
     def may_still_ask(self) -> bool:
         """The device has the pairing and level it asked with, and may send in that chat. Not where the chat
@@ -508,6 +530,7 @@ def _held(e: Refused) -> Refused:
 def keep(sid: str, turn: str, target: Bound) -> None:
     """`turn` starts now, held by `target`, and so is what it sets going. Written before the turn is, so
     one that was cut can't be found without it."""
+    target.began = turn
     store.set_held_turn(turn, sid, {"v": V, "chat": target.chat, "sid": target.sid, "via": target.via,
                                     "relayed": target.relayed, "stamp": target.stamp, "there": target.there,
                                     "asker": target.asker,

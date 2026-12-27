@@ -1556,6 +1556,13 @@ def latest_turn_id(session_id: str) -> "str | None":
     return row["id"] if row else None
 
 
+def newest_turns(session_id: str, n: int) -> list:
+    """How the session's newest turns stand, newest first (bridge/only_if.py)."""
+    with closing(_connect()) as c:
+        return [dict(r) for r in c.execute("SELECT id, seq, status, started, elapsed FROM turns WHERE session_id=? "
+                                           "ORDER BY seq DESC LIMIT ?", (session_id, n))]
+
+
 def turn_at(session_id: str, at: "float | None") -> "str | None":
     """The turn this chat was in, or had just ended, at that time."""
     with closing(_connect()) as c:

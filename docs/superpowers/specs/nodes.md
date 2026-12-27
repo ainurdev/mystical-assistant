@@ -89,6 +89,11 @@ Example setup this was built for:
   to one and what it reports, a message to another chat. What can't be held (work for a chat on another machine,
   or for another chat when nobody here can ask about the device) is refused in the tool's answer.
   What a person starts afterwards is theirs and held to nothing.
+  An offered review and design feedback can also ask to run only if the chat still is as it was read
+  (`send_only_if` in `features`, `bridge/only_if.py`): ask `send-target` with `only_if=1` first, read the
+  page after, and send that `only_if` back with the mode shown and, for feedback, the pages' versions. A
+  later turn, another mode, model, profile or login, or an edited page is refused. Chats that run on that
+  machine only.
 - **Body before auth**: only a request naming a paired device with a fresh
   timestamp may send a large body; anything else is capped at 16 KB before the
   signature is checked.

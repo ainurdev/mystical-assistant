@@ -587,7 +587,7 @@ def test_a_held_turns_end_sets_nothing_going_once_its_chat_moved(world, monkeypa
 
 def test_a_machine_says_it_can(world, monkeypatch):
     monkeypatch.setattr(node_trust, "own_addresses", lambda: {})
-    assert _ask(world, world.phone, "GET", "/node/info")[1]["features"] == ["run_target"]
+    assert _ask(world, world.phone, "GET", "/node/info")[1]["features"] == ["run_target", "send_only_if"]
 
 
 # ── what follows from a held message by itself ───────────────────────────────

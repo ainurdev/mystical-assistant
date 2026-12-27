@@ -1185,7 +1185,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._json(run_target.offer(
                     chat, (qs.get("session_id") or [""])[0], via, lambda s: _via_owns(via, s),
-                    relayed=(qs.get("relayed") or [""])[0] == "1"))
+                    relayed=(qs.get("relayed") or [""])[0] == "1",
+                    condition=(qs.get("only_if") or [""])[0] == "1"))
             except run_target.Refused as e:
                 return self._json(e.body(), e.code)
         if path.startswith("/local/run/"):
@@ -3310,6 +3311,7 @@ class Handler(BaseHTTPRequestHandler):
             run_target.plain(body)
             target = run_target.Bound(chat, sid if isinstance(sid, str) else "", body.get("target"), via,
                                       lambda s: _via_owns(via, s), body.get("relayed") is True)
+            target.depends(body)
             run_target.same_settings(body, target.check().session)
             run_target.refuse_busy(target.sid)
             target.check_there()
