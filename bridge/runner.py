@@ -1139,6 +1139,36 @@ def _went_elsewhere(job) -> bool:
     return target is not None and target.why() is not None
 
 
+def _held_back(session: dict, chat_id, job_id: "str | None", sent_by: "str | None", kept, why: str) -> Job:
+    """A start by itself that is refused (run_target.Kept) while an answered turn's process is up for a command
+    or a helper. Making it a turn would end that for nothing, so it is none: the reason goes into the turn
+    that is up, on the queue's row and on the bell."""
+    job = Job(job_id or uuid.uuid4().hex, chat_id, session["id"])       # never registered: it is nobody's newest
+    job.target, job.sent_by, job.refusal, job.error_msg, job.status = kept, sent_by, why, why, "error"
+    job.elapsed = 0
+    job.placed.set()
+    job.exited.set()
+    if (up := stays_up(session["id"])) is not None:
+        up.add({"type": "log", "src": "mystical", "label": "Mystical", "text": why, "error": True})
+
+    def go():
+        try:
+            from bridge import council, goals, queue_manager   # local import: runner<->* cycle
+            # On a thread of its own: the queue may be what starts this, holding its lock.
+            queue_manager.notify_job_done(job.store_session_id, job.id, "error", None, None, 0, error=why, unsent=why)
+            council.after_turn(job, "where this chat runs has changed")
+            if g := goals.held_back(job):
+                notify_goal(chat_id, job.store_session_id, g)
+            elif not _plugin_session(job.store_session_id):
+                _notify(chat_id, f"⚠️ {_session_label(job.store_session_id)}\n{why}",
+                        _session_kb(chat_id, job.store_session_id, "🛠 Open session"),
+                        kind="failed", sid=job.store_session_id, body=why)
+        except Exception as e:  # noqa: BLE001
+            print(f"[runner] held back: {e!r}", file=sys.stderr)
+    threading.Thread(target=go, daemon=True).start()
+    return job
+
+
 def _continue_after_turn(job, effort=None) -> bool:
     """The end of a council fix turn starts its next review round, and nothing
     else follows it. Then the flow's recorded next step; a goal re-prompts at
@@ -2388,7 +2418,10 @@ def _announce_end(job) -> None:
     if channel.quiet_ping(job.store_session_id) and job.status != "error":
         waits.target_ended(job)   # a helper's turn, or a chat waiting on helpers: no ping yet
         return
-    if w := waits.get(job.store_session_id or ""):
+    held = run_target.no_start(job)     # it says why, whatever another turn here waits for
+    if g := goals.held_back(job):
+        notify_goal(chat, job.store_session_id, g)
+    elif not held and (w := waits.get(job.store_session_id or "")):
         notify_waiting(chat, job.store_session_id, w["title"])
     elif job.status != "error" and check_waits.pending(job.store_session_id) and not (
             butler.task_of(job.store_session_id) and butler.has_news(job)):
@@ -4370,7 +4403,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                     from bridge import queue_manager
                     queue_manager.notify_job_done(
                         job.store_session_id, job.id, job.status,
-                        job.result, job.cost, job.elapsed, error=job.error_msg)
+                        job.result, job.cost, job.elapsed, error=job.error_msg, unsent=run_target.no_start(job))
                 except Exception:  # noqa: BLE001 — never let the queue break a run
                     pass
         job.exited.set()
@@ -4579,15 +4612,27 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         # A Rivendell session on a client's words (bridge/rivendell.py marks it): every
         # turn of it runs locked, whoever sends it, since its transcript holds that text.
         locked = True
+    from bridge import node_run  # local import: node_run reaches this module
+    # A device's message led to this one: only where that ran. Asked before anything of another turn ends for it.
+    kept = run_target.follow_on(session["id"], cause, sent_by, prompt, native_resume) if target is None else None
+    held = kept.why() if kept else None
+    if (up := stays_up(session["id"])) is not None and (target or kept) and not held \
+            and not native_resume and node_run.remote_of(session):
+        try:
+            (target or kept).check_there(busy_ok=True)      # that machine too, before its command is ended
+        except run_target.Refused as e:
+            if target is not None:
+                raise
+            held = str(e)
+    if held and up is not None:
+        return _held_back(session, chat_id, job_id, sent_by, kept, held)
     end_bg_wait(session["id"])      # a turn waiting on background commands gives way
     if not state.acquire_run(session["id"], chat_id):
         return None
     try:
-        from bridge import node_run  # local import: node_run reaches this module
         if target is not None:       # again with the slot held: nothing else starts a turn here now
             session = target.check().session
-        kept = run_target.follow_on(session["id"], cause, sent_by, prompt, native_resume) if target is None else None
-        held = kept.why() if kept else None        # a device's message led to this one: only where that ran
+        held = held or (kept.why() if kept else None)
         target = target or kept
         if not native_resume and not held and node_run.remote_of(session):
             # This chat's turns run on a paired node: the node runs it, this machine
@@ -4706,19 +4751,20 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                          runtime=runtime, sha=git.head_sha(cwd),
                          effort=effort or "auto", permission_mode=perm,
                          sent_by=sent_by, sent_why=sent_why, said_at=said_at)
-        from bridge import titler  # local import: runner<->* cycle
-        titler.kick(chat_id, session, job.id)
-        waits.drop(session["id"])   # a new turn here ends its wait; Claude can wait again
-        from bridge import butler
-        butler.turn_began(session["id"], prompt, sent_by)    # the same for its checks; a Butler may need to hear
-        if experimental.enabled():
-            from bridge import timed_waits      # same rule for wait_for
-            timed_waits.drop(session["id"])
-        limits.clear_credits(session["id"])   # ...and a credits stop: you chose what's next
-        savers.assign(session["id"])          # a new session draws its half of each trial
-        from bridge import goals  # local import: runner<->* cycle
-        goals.on_user_turn(session["id"], prompt)   # your reply re-arms a blocked goal
-        paths.on_turn_start(session["id"], prompt)  # a typed flow command joins its path
+        if not held:     # one refused for its place or device is only said: it takes nothing from other turns
+            from bridge import titler  # local import: runner<->* cycle
+            titler.kick(chat_id, session, job.id)
+            waits.drop(session["id"])   # a new turn here ends its wait; Claude can wait again
+            from bridge import butler
+            butler.turn_began(session["id"], prompt, sent_by)    # the same for its checks; a Butler may need to hear
+            if experimental.enabled():
+                from bridge import timed_waits      # same rule for wait_for
+                timed_waits.drop(session["id"])
+            limits.clear_credits(session["id"])   # ...and a credits stop: you chose what's next
+            savers.assign(session["id"])          # a new session draws its half of each trial
+            from bridge import goals  # local import: runner<->* cycle
+            goals.on_user_turn(session["id"], prompt)   # your reply re-arms a blocked goal
+            paths.on_turn_start(session["id"], prompt)  # a typed flow command joins its path
         _ensure_journal_thread()
         if experimental.enabled() and not refusal:
             _multi_agent_turn_start(job, session, cwd, model, prompt)

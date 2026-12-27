@@ -1442,10 +1442,14 @@ def _finish(job, runner) -> None:
             job.cost,
             job.elapsed,
             error=job.error_msg,
+            unsent=run_target.no_start(job),
         )
     except Exception:  # noqa: BLE001 — never let the queue break a run
         pass
     job.exited.set()
+    from bridge import goals
+
+    goals.held_back(job)      # that machine's no blocks the goal here, before the bell reads it below
     # A helper's turn reports to its chat, and the chat's waiting messages go out, as a
     # turn here does (runner._multi_agent_turn_end). Its own thread: it can start a turn.
     from bridge import channel

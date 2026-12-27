@@ -41,6 +41,14 @@ folder and branch (a new commit is fine), same pairing and level of the same dev
 is refused in the chat's own words and starts nothing, and its goal waits as blocked. Each follow-on
 is held for the next.
 
+Asked before anything else: a refused start ends no background command, wait or title of another turn,
+and one that comes while an answered turn's process is up leaves that be, says why there and is no turn
+at all (runner._held_back). While the chat is at work, what a held turn left goes into that very turn
+only, until it has answered, and only while its device still may (enters()). Not the place: a turn at
+work isn't stopped by a move. Into any other turn it would lose whose it is, so it waits for a start of
+its own. A check's verdict that was refused is `unheard` (check_waits.heard), never sent again by itself;
+a goal's nudge blocks the goal with the reason, its last round too (goals.held_back).
+
 The cause and not the chat: a turn somebody else sends runs where the chat points and is held to
 nothing, and doesn't free a goal the message woke. What a person starts or presses is theirs: setting
 or reopening a goal, answering a blocked one, sending a step's command, the FLOW and council buttons.
@@ -157,6 +165,11 @@ def _device(via: "str | None") -> "dict | None":
     if not p or p.get("network") == "off" or not node_peer.allowed(p.get("level"), "POST", "send"):
         raise Refused("denied", "This device may not send here any more. Nothing was sent.", 403)
     return {k: p.get(k) for k in ("id", "paired", "invite", "kind", "level")}
+
+
+def _asker(via: "str | None") -> str:
+    """The asking device as it is paired now, to compare. A digest: it is kept with the turn."""
+    return hashlib.sha256(json.dumps(_device(via), sort_keys=True).encode()).hexdigest()
 
 
 def _task(sid: str) -> "list | None":
@@ -361,6 +374,7 @@ class Bound:
         if t.get("v") != V or not isinstance(self.stamp, str) or not isinstance(self.there, (str, type(None))):
             raise Refused("bad_target", "The message doesn't say where it is for. Nothing was sent.", 400)
         self.chat, self.sid, self.via, self.owns, self.relayed = chat, sid, via, owns, relayed
+        self.asker = None       # _asker as the message came in
         self.settle = None      # called once, when the last check let the child start: what must not outlive a refusal
 
     def check(self, cwd: "str | None" = None) -> _Look:
@@ -369,7 +383,16 @@ class Bound:
         at = _look(self.chat, self.sid, self.via, self.owns, self.relayed)
         if at.stamp(self.there) != self.stamp or (cwd is not None and os.path.realpath(cwd) != at.folder):
             raise _changed()
+        self.asker = self.asker or _asker(self.via)
         return at
+
+    def may_still_ask(self) -> bool:
+        """The device has the pairing and level it asked with, and may send in that chat. Not where the chat
+        runs: a turn at work isn't stopped by a move."""
+        try:
+            return _asker(self.via) == self.asker and bool(self.owns(self.sid))
+        except Refused:
+            return False
 
     def check_there(self, busy_ok: bool = False) -> _Look:
         """check(), and the other machine says the same of its part. It starts nothing. `busy_ok`: a
@@ -426,6 +449,7 @@ class Kept(Bound):
         via = hold.get("via")
         super().__init__(hold["chat"], hold["sid"], {"v": V, "stamp": hold["stamp"], "there": hold.get("there")}, via,
                          lambda s: server._via_owns(via, s), hold.get("relayed") is True)  # noqa: SLF001
+        self.asker = hold.get("asker")
         self.elsewhere = sid != hold["sid"] or hold.get("v") != V
 
     def check(self, cwd: "str | None" = None) -> _Look:
@@ -436,17 +460,37 @@ class Kept(Bound):
                 raise _changed()
             return super().check(cwd)
         except Refused as e:
-            said = "Where this chat runs, or what that device may do, has changed." if str(e) == CHANGED \
-                else str(e).split(" Nothing was sent.")[0]
-            raise Refused("held", f"Not carried on by itself: a paired device's message set this going. {said} "
-                          "Look at where this chat runs, then send a message to go on.") from e
+            raise _held(e) from e
+
+    def check_there(self, busy_ok: bool = False) -> _Look:
+        try:
+            return super().check_there(busy_ok)
+        except Refused as e:
+            raise _held(e) from e
+
+    def send_there(self, body: dict, stopped, retry_s: float) -> dict:
+        try:
+            return super().send_there(body, stopped, retry_s)
+        except Refused as e:
+            raise (e if e.why in ("uncertain", "stopped") else _held(e)) from e
+
+
+def _held(e: Refused) -> Refused:
+    """That no, for something nobody just sent."""
+    if e.why == "held":
+        return e
+    said = "Where this chat runs, or what that device may do, has changed." if str(e) == CHANGED \
+        else str(e).split(" Nothing was sent.")[0]
+    return Refused("held", f"Not carried on by itself: a paired device's message set this going. {said} "
+                   "Look at where this chat runs, then send a message to go on.")
 
 
 def keep(sid: str, turn: str, target: Bound) -> None:
     """`turn` starts now, held by `target`, and so is what it sets going. Written before the turn is, so
     one that was cut can't be found without it."""
     store.set_held_turn(turn, sid, {"v": V, "chat": target.chat, "sid": target.sid, "via": target.via,
-                                    "relayed": target.relayed, "stamp": target.stamp, "there": target.there})
+                                    "relayed": target.relayed, "stamp": target.stamp, "there": target.there,
+                                    "asker": target.asker})
 
 
 def held_by(*turns: "str | None") -> str:
@@ -474,6 +518,23 @@ def follow_on(sid: str, cause: "str | None", sent_by: "str | None", prompt: str,
         cause = store.held_cut(sid) or store.latest_turn_id(sid)
     hold = store.held_turn(cause)
     return Kept(hold, sid) if hold else None
+
+
+def no_start(job) -> str:
+    """Why this start, one that followed by itself, was refused; "" when it ran or somebody sent it."""
+    if not getattr(getattr(job, "target", None), "by_itself", False):
+        return ""
+    return str(getattr(job, "refused", None) or getattr(job, "refusal", None) or "")
+
+
+def enters(cause: "str | None", job) -> bool:
+    """Whether what `cause` left may go into the turn `job`, which is at work: any that isn't held, else only
+    into `cause` itself, before it answered (then its process may be at somebody else's words)."""
+    if not store.held_turn(cause):
+        return True
+    on = getattr(job, "target", None)
+    return (on is not None and job.id == cause and job.status == "running" and not getattr(job, "answered_at", None)
+            and on.may_still_ask())
 
 
 def joins(cause: str, job_id: str) -> bool:

@@ -238,17 +238,27 @@ class PreviewQueue:
             return
         if running:
             self._follow_up(sid, nxt, running)
+            self._pass_held(sid, nxt, ready, running)
             return
         job_id = self._run_fn(nxt)
         if not job_id:
             # Session busy: a turn that answered with its child kept takes it now,
             # anything else retries on the next notify/enqueue/resume/kick.
             self._follow_up(sid, nxt, running)
+            self._pass_held(sid, nxt, ready, running)
             return
         nxt.status = "running"
         nxt.job_id = job_id
         nxt.started = time.time()
         self._went(nxt)
+
+    def _pass_held(self, sid: str, nxt: QueueItem, ready: list, running: list) -> None:
+        """`nxt` came from a held message and can't go into the answered turn that is up (run_target.joins).
+        What else is queued behind it can, and doesn't wait for that turn's process to end."""
+        if nxt.status == "queued" and nxt.cause:
+            free = next((it for it in ready if not it.cause and it.sent_by != _FOLLOW_LAST), None)
+            if free is not None:
+                self._follow_up(sid, free, running)
 
     def _went(self, it: QueueItem) -> None:
         """A Butler's message left the queue: its card in the Butler's chat says so
@@ -324,13 +334,15 @@ class PreviewQueue:
             return item.id
 
     def notify_job_done(self, sid: str, job_id: str, status: str, result,
-                        cost, elapsed, error=None) -> None:
+                        cost, elapsed, error=None, unsent: str = "") -> None:
         """Called when ANY run in this session finishes (queue item or not). Marks
-        the matching item terminal, then starts the next queued one."""
+        the matching item terminal, then starts the next queued one. `unsent`: why it
+        never reached the agent (run_target.no_start)."""
         with self._lock:
             b = self._bucket(sid)
             # More than one when prompts went into the same child as follow-ups.
-            for it in [x for x in b["items"] if x.job_id == job_id and x.status == "running"]:
+            over = [x for x in b["items"] if x.job_id == job_id and x.status == "running"]
+            for it in over:
                 if status == "done":
                     it.status = "done"
                     it.result = result
@@ -341,6 +353,10 @@ class PreviewQueue:
                 it.elapsed = elapsed
             self._advance(sid, b)
             self._touch(sid, b)
+        for it in over:
+            if str(it.sent_by or "").startswith("mystical:checks-"):
+                from bridge import check_waits
+                check_waits.heard(it.id, job_id, unsent)
 
     def adopt(self, sid: str, turn_id: str, job_id: str) -> bool:
         """Boot recovery carried on `turn_id`, the turn a restart cut, as `job_id`.
@@ -772,8 +788,8 @@ def enqueue(sid, **kw):
     return get().enqueue(sid, **kw)
 
 
-def notify_job_done(sid, job_id, status, result, cost, elapsed, error=None):
-    return get().notify_job_done(sid, job_id, status, result, cost, elapsed, error=error)
+def notify_job_done(sid, job_id, status, result, cost, elapsed, error=None, unsent=""):
+    return get().notify_job_done(sid, job_id, status, result, cost, elapsed, error=error, unsent=unsent)
 
 
 def snapshot(sid):

@@ -169,7 +169,8 @@ def add(chat_id: int, waiter: str, words: str, then: str) -> str:
         if cur == waiter:
             return f"{title} is waiting on you; waiting on it back would deadlock. Do what it needs first."
         _waits[waiter] = {"on": t["id"], "title": title, "then": then,
-                          "since": time.time(), "chat_id": chat_id}
+                          "since": time.time(), "chat_id": chat_id,
+                          "turn": store.running_turn_id(waiter) or ""}      # whose wait it is (bridge/run_target.py)
         _save_locked()
     from bridge import wakes
     if wakes.stopping(waiter):      # after it is on the list: a cancel that comes now finds it there
@@ -197,7 +198,7 @@ def _wake(waiter: str, w: dict, text: str, body: str) -> None:
     item = queue_manager.enqueue(waiter, text=text, prompt=text, images=[], model=None, effort=None,
                                  permission_mode=None, width=None, sel=[], surface="wait",
                                  chat_id=w["chat_id"], project=sess.get("project") or "",
-                                 sent_by="mystical:wait", sent_why=body)
+                                 sent_by="mystical:wait", sent_why=body, cause=w.get("turn"))
     if wakes.undo(waiter, w["since"], item):
         return
     runner.notify_woken(w["chat_id"], waiter, body)

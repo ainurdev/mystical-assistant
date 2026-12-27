@@ -644,12 +644,15 @@ def boot() -> None:
 
 def _tell(sid: str, text: str, why: str, queue: bool, by: str, cause: "str | None" = None):
     """Into its running turn, else (`queue`) as its next one. `by` is one of wakes.KINDS: nobody carries a stopped
-    turn on with this. The answered turn it started a follow-up in, if it did."""
-    from bridge import queue_manager, runner
+    turn on with this. `cause`: the turn it is for (bridge/run_target.py). The answered turn it started a
+    follow-up in, if it did."""
+    from bridge import queue_manager, run_target, runner
     s = store.get_session(sid)
     if not s or s.get("archived"):
         return None
     job = runner.live_job(sid)
+    if job is not None and not run_target.enters(cause, job):
+        job = None      # a paired device's message waits for this lock, and another turn is at work
     answered = job is not None and job.status != "running"
     if job is not None and runner.steer(sid, text, sent_by=by):
         return job if answered else None

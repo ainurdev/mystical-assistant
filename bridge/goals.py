@@ -176,6 +176,23 @@ def on_user_turn(session_id: str, prompt: str) -> None:
         print(f"[goals] on_user_turn failed: {e}", file=sys.stderr)
 
 
+def held_back(job) -> dict | None:
+    """This job was the goal's nudge, and was refused where it would run (bridge/run_target.py): the goal waits
+    for you and says why. On its last round too: nothing ran, so it isn't out of rounds with work behind it."""
+    from bridge import run_target
+    try:
+        why, sid = run_target.no_start(job), job.store_session_id
+        if not why or not sid or job.sent_by != "mystical:goal":
+            return None
+        goal = get(sid)
+        if goal and goal.get("state") == ACTIVE:
+            goal = mark(sid, BLOCKED, why)
+        return goal if goal and goal.get("state") == BLOCKED and goal.get("note") == why else None
+    except Exception as e:  # noqa: BLE001 — never raise into the turn lifecycle
+        print(f"[goals] held_back failed: {e}", file=sys.stderr)
+        return None
+
+
 def verdict(job) -> dict | None:
     """The goal, when this turn is the one that met or blocked it: the turn's
     end announces that instead of a plain DONE."""
@@ -241,10 +258,7 @@ def continue_after_turn(job, effort=None) -> bool:
     applies. Best-effort: a goal must never break a run."""
     try:
         sid = job.store_session_id
-        held = getattr(getattr(job, "target", None), "by_itself", False) and job.refusal
-        if sid and held and job.sent_by == "mystical:goal":
-            if should_continue(get(sid)):       # its nudge was held: it waits for you, and says why
-                mark(sid, BLOCKED, held)
+        if held_back(job):
             return False
         if not sid or job.status != "done" or job.interrupted:
             return False
