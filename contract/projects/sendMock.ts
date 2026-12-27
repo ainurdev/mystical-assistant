@@ -98,3 +98,36 @@ export function addSendTargets(world: MockWorld): Map<string, SendDesk> {
   }
   return all;
 }
+
+/**
+ * The desktop's line for a device (`queue_rows`, real in queueRows.check.ts): this device's own rows, and one more put in it for the place shown. The other
+ * routes under send/queue say 404. Goes in front of addSendTargets. Without it a mock is a desktop whose queue takes nothing from this app.
+ */
+export function addQueueRows(world: MockWorld): void {
+  for (const desk of world.desktops.values()) {
+    const real = desk.handle.bind(desk), mine = new Set<string>();
+    desk.handle = (from, method, path, sent) => {
+      const [bare = "", search = ""] = path.split("?", 2);
+      if (!bare.startsWith("/node/api/send/queue")) {
+        const got = real(from, method, path, sent), b = got.body as Body;
+        if (bare === "/node/info" && got.status === 200) b["features"] = [...new Set([...((b["features"] as string[] | undefined) ?? []), "queue_rows"])];
+        return got;
+      }
+      const body = (sent ?? {}) as Body, chat = String(body["session_id"] ?? /(?:^|&)session_id=([^&]*)/.exec(search)?.[1] ?? ""), all = real(from, "GET", `/node/api/queue?session=${chat}`, undefined);
+      if (all.status !== 200 || bare !== "/node/api/send/queue") return all.status === 200 ? no(404, "not found") : all;
+      const line = (is: Reply, more: Body = {}): Reply => {
+        const last = desk.turnsOf(chat).at(-1), { items, ...rest } = is.body as Body & { items: (Body & { id: string })[] };
+        return { status: 200, body: { ...rest, ...more, turn: last?.status === "running" ? last.id : null, items: items.filter((x) => mine.has(x.id)).map((x) => ({ ...x, rev: `rev ${x.id}` })) } };
+      };
+      if (method === "GET") return line(all);
+      const asked = real(from, "GET", `/node/api/send-target?session_id=${chat}`, undefined);
+      if (asked.status !== 200) return asked;
+      if (JSON.stringify((asked.body as Body)["target"]) !== JSON.stringify(body["target"])) return no(409, "Where this chat runs has changed. Nothing was saved.", "target_changed");
+      const got = real(from, "POST", "/node/api/queue/enqueue", { session_id: chat, text: body["prompt"], images: body["images"] ?? [] });
+      if (got.status !== 200) return got;
+      const id = String((got.body as Body)["item_id"]);
+      mine.add(id);
+      return line(got, { item_id: id });
+    };
+  }
+}
