@@ -173,7 +173,12 @@ export interface DesktopClient {
   answerQuestion(ref: CardRef, answers: QuestionAnswer[], files?: Attachment[], still?: () => boolean): Promise<Result<Answered>>;
   /** Needs admin. The question its newest turn ended on, in plain words, waits no more. Nothing runs. */
   dropAsked(chatId: string): Promise<Result<{ ok: boolean }>>;
-  steer(jobId: string, text: string, files?: Attachment[]): Promise<Result<Run>>;
+  /**
+   * Words for a turn that runs. A desktop says 409 for "it has ended", and most say the same when the agent, or the machine it runs on,
+   * may have them all the same. So a 409 is passed on only when `chatId`'s own record of that very turn says that Claude ran it on that
+   * desktop, which knows then. Anything else is "uncertain".
+   */
+  steer(jobId: string, text: string, files?: Attachment[], chatId?: string): Promise<Result<Run>>;
   /** ok means "asked to stop". It has stopped when a read says `exited`. */
   stop(jobId: string): Promise<Result<Run>>;
   /** Proposed C4. "invalid" on a desktop without it. */
@@ -417,13 +422,18 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
     async dropAsked(chatId) {
       return isId(chatId) ? api("POST", `sessions/${chatId}/dismiss-ask`, (b) => typeof b.ok === "boolean", {}) : bad("not a chat id");
     },
-    async steer(jobId, text, files = []) {
+    async steer(jobId, text, files = [], chatId) {
       if (!isId(jobId)) return bad("not a turn id");
       if (!text.trim()) return bad("empty prompt");
       const images = files.map(toDataUrl);
       const why = refuseFiles(images, { text });
       if (why) return bad(why);
-      return api("POST", `run/${jobId}/steer`, isRun, { text, ...(images.length ? { images } : {}) });
+      // `unsure`: this app knows a 504 for "that turn may have it". One that doesn't know the word says 409 to that too.
+      const got: Result<Run> = await api("POST", `run/${jobId}/steer`, isRun, { text, unsure: true, ...(images.length ? { images } : {}) });
+      if (got.ok || got.problem.kind !== "conflict") return got;
+      const page = chatId === undefined ? null : await readChat(chatId, { tail: 1 }), own = page?.ok ? page.value : null, by = own?.turns.find((t) => t.id === jobId)?.runtime;
+      const told = !!own && own.session.id === chatId && !own.session.mirror && !own.session.origin?.startsWith("mirror:") && (by === null || (typeof by === "string" && /^claude(:|$)/.test(by)));
+      return told ? got : { ok: false, problem: { kind: "uncertain", message: got.problem.message } };
     },
     async stop(jobId) {
       if (!isId(jobId)) return bad("not a turn id");

@@ -874,6 +874,15 @@ export function createSession(o: SessionDeps): HeldSession {
     return true;
   }
 
+  /** These words may be in a turn that ran, and not finding them there is no proof that they aren't. So they go nowhere again either, not even once it is over. */
+  function mayBeIn(): boolean {
+    if (!draft.unsure?.steer) return false;
+    say("warn", "Nothing was sent. It isn't known whether that turn took your message, and that can't be ruled out. Look at the chat. To write another one, change the words here.");
+    busy = null;
+    changed();
+    return true;
+  }
+
   /** What became of a prompt that may have been sent. Reads only. True: it is there. */
   async function lookForDraft(): Promise<"there" | "not_seen" | "unknown" | "alike"> {
     const u = draft.unsure;
@@ -953,6 +962,7 @@ export function createSession(o: SessionDeps): HeldSession {
       if (fate === "there") { say("plain", "Your message had already arrived, so it wasn't sent again."); busy = null; changed(); return true; }
       if (fate === "alike") { say("warn", ALIKE); busy = null; changed(); return false; }
       if (link !== "online" || closed) { busy = null; changed(); return false; }
+      if (mayBeIn()) return false;
     }
     if (!(await agreed(how.shown, false))) return false;
     const was = draft.unsure;
@@ -1013,6 +1023,7 @@ export function createSession(o: SessionDeps): HeldSession {
     busy = "add"; notice = null;
     changed();
     if (draft.unsure && (await lookForDraft()) === "there") { say("plain", "Your message had already arrived, so it wasn't sent again."); busy = null; changed(); return true; }
+    if (mayBeIn()) return false;
     if (!(await agreed(how.shown, true))) return false;
     const was = draft.unsure, had = added(live?.id === jobId ? live.events : [], text);
     if (!(await mark({ at: clock.now(), known: knownTurns(), steer: { turn: jobId, had } })) || !mayLeave()) {
@@ -1021,12 +1032,12 @@ export function createSession(o: SessionDeps): HeldSession {
       changed();
       return false;
     }
-    const got = await client.steer(jobId, text);
+    const got = await client.steer(jobId, text, undefined, chatId);
     if (got.ok) { emptyDraft(); again(jobId); return true; }
     const p = got.problem;
     if (p.kind === "uncertain") {
       if (link === "online" && (await lookForDraft()) === "there") { again(jobId); return true; }
-      say("warn", "No answer came back, and it isn't known whether your message arrived.");
+      say("warn", "It isn't known whether that turn took your message. Your text is kept, and nothing is sent again by itself.");
     } else {
       unmark(was);
       say("warn", p.kind === "conflict" ? "That turn can't take a message now. Your text is kept: send it when the turn has ended." : `Not sent. ${sayProblem(p, name())}`);

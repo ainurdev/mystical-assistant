@@ -18,7 +18,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import types as types_
 import uuid
 from urllib.parse import parse_qs, urlparse
 
@@ -88,7 +90,7 @@ def repo(path):
 from bridge import config  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
-from bridge import aifeatures, check_waits, cmdexplain, design_board, design_proxy, experimental, gateway_tools, gitlevel, goals, models, newproject, notices, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler, transcript_jsonl  # noqa: E402
+from bridge import acp, aifeatures, check_waits, cmdexplain, design_board, design_proxy, experimental, gateway_tools, gitlevel, goals, models, newproject, notices, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler, transcript_jsonl  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 try:
@@ -198,6 +200,8 @@ def call(node, method, path, body=None, timeout=0, query="", at=None):
     between.append({"method": method, "path": path})
     if net["old"] and path.startswith("/node/api/send"):
         return 404, b'{"error": "not found"}', "application/json"
+    if path == f"/node/api/run/{THERE}/steer":
+        return _far_steer(body)
     code, said = _ask(hub, method, path + (f"?{query}" if query else ""), body)
     if net["lose"] and path == "/node/api/send":
         raise node_client.NodeError("the answer was lost")
@@ -232,6 +236,41 @@ class Child:
 
 
 busy_jobs = {}
+THERE = "c7" * 16                           # the id a followed turn has on FAR
+takes = {"how": "yes", "got": []}           # what a stand-in for Codex, or for FAR, does with words for a running turn
+
+
+def _far_steer(body):
+    """FAR's side of words for a turn HUB follows there. `old 409`: a FAR that has them, and says 409 all the same."""
+    how = takes["how"]
+    if how != "refused":
+        takes["got"].append(body["text"])
+    if how == "no answer":
+        raise node_client.NodeError("not answering")
+    if how in ("refused", "old 409"):
+        return 409, b'{"error": "nothing running"}', "application/json"
+    return 200, b'{"status": "running", "events": [], "next_cursor": 0, "pending": []}', "application/json"
+
+
+class Codex:
+    """The app server's end of a running Codex turn: it has the words, or refuses them, or has them and says nothing."""
+    _closed = False
+
+    def request(self, method, params, _timeout=0):
+        assert method == "turn/steer", method
+        if takes["how"] == "refused":
+            raise acp.AcpError(-32600, "no active turn to steer")
+        takes["got"].append(params["input"][0]["text"])
+        if takes["how"] == "no answer":
+            e = acp.AcpError(-32603, "turn/steer: no answer in 15s")
+            e.unanswered = True                 # as acp.Conn.request marks it, on a build that looks at it
+            raise e
+        return {}
+
+
+def steers(c):
+    """What the running turn's own side does with words from now on."""
+    takes["how"] = c["how"]
 
 
 def request(c):
@@ -314,11 +353,20 @@ def change(c):
 def works(c):
     """A turn that stays busy, or waits on a question."""
     sid = c["chat"]
-    job = runner.Job(os.urandom(16).hex(), CHAT, sid)
-    job.proc, job.cwd = Child(), store.get_session(sid)["cwd"]
+    on, runtime = c.get("on", "claude"), None
+    if on == "codex":
+        job, runtime = runner.AcpJob(os.urandom(16).hex(), CHAT, sid), "acp:codex"
+        job.conn, job.turn = Codex(), types_.SimpleNamespace(sid="t", turn_id="u", _lock=threading.Lock(), done=False, closing=False, finished=threading.Event())
+    elif on == "far":
+        job, runtime = node_run._job_class()(os.urandom(16).hex(), CHAT, sid, node=FAR), f"node:{FAR}"
+        job.remote_job = THERE
+    else:
+        job = runner.Job(os.urandom(16).hex(), CHAT, sid)
+        job.proc = Child()
+    job.runtime, job.cwd = runtime, store.get_session(sid)["cwd"]
     assert state.acquire_run(sid, CHAT)
     runner._register(job)
-    store.start_turn(sid, job.id, "Earlier words", [], permission_mode="default")
+    store.start_turn(sid, job.id, "Earlier words", [], permission_mode="default", runtime=runtime)
     busy_jobs[sid] = job
     if c.get("asks"):
         runner._handle_control_request(job, {"type": "control_request", "request_id": "q-1", "request": {
@@ -392,7 +440,7 @@ def marked(_c): return [x["status"] for x in design_board.comments(shop, "till")
 
 def said_to(c):
     job = busy_jobs[c["chat"]]
-    return {"got": job.proc.got, "pending": len(job.pending)}
+    return {"got": job.proc.got if isinstance(job.proc, Child) else takes["got"], "pending": len(job.pending)}
 
 
 def over(c):
@@ -504,7 +552,7 @@ def copy(_c):
     return sid
 
 
-DO = {f.__name__: f for f in (request, chat, away, change, offer, board, editors, marked, modes, works, said_to, over, ends, answers, lines, queues, rewrites, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
+DO = {f.__name__: f for f in (request, chat, away, change, offer, board, editors, marked, modes, works, steers, said_to, over, ends, answers, lines, queues, rewrites, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
 for line in sys.stdin:
     cmd = json.loads(line)
     try:

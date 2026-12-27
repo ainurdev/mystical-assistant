@@ -130,7 +130,8 @@ function draftNote(now: Snapshot, desktop: string): string {
   const { draft, desktop: at } = now;
   if (inLine(now)) return `${desktop} may have queued this. Look at its queue and at the chat. It isn't sent again from here. To write another message, change the words.`;
   if (draft.unsure?.queue) return `${desktop} may have queued this. Look at its queue first. If you send it now, it could run twice.`;
-  if (draft.unsure) return `This may not have been sent. Sending again looks for it on ${desktop} first.${at?.features.has("run_key") && !draft.unsure.steer ? "" : " If it still arrives later, it could run twice."}`;
+  if (draft.unsure?.steer) return "It isn't known whether the turn took this. Look at the chat. It isn't sent again from here. To write another message, change the words.";
+  if (draft.unsure) return `This may not have been sent. Sending again looks for it on ${desktop} first.${at?.features.has("run_key") ? "" : " If it still arrives later, it could run twice."}`;
   if (now.link !== "online" && now.link !== "opening" && draft.text.trim()) return "Your draft is only on this phone. It isn't sent until you send it.";
   return "";
 }
@@ -205,7 +206,7 @@ function Composer({ session, now, desktop, bottom, extras, onSend }: { onSend: (
             </Tap>
           )}
           {live && queue && !now.noQueue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready || !!now.draft.unsure} onPress={() => void session.queue(queue, { shown: now.mode.key })} />}
-          <Tap label={now.busy === "send" || now.busy === "add" ? `Sending to ${desktop}` : now.draft.unsure ? `Look for it on ${desktop}, then send` : adding ? `Add to the work on ${desktop}` : `Send to ${desktop}`}
+          <Tap label={now.busy === "send" || now.busy === "add" ? `Sending to ${desktop}` : now.draft.unsure ? `Look for it on ${desktop}${now.draft.unsure.steer ? "" : ", then send"}` : adding ? `Add to the work on ${desktop}` : `Send to ${desktop}`}
             disabled={!ready} onPress={send} down={{ opacity: 0.8 }}
             style={{ width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m, borderWidth: ready ? 0 : 1, borderColor: c.line2, backgroundColor: ready ? c.acc : "transparent" }}>
             <Glyph name="arrow-up" size={21} color={ready ? c["acc-on"] : c.txd} />

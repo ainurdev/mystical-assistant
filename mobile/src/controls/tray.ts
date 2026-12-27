@@ -220,11 +220,11 @@ export function withFiles(client: DesktopClient, trays: Trays): DesktopClient & 
       before.delete(ref.chatId);
       return trays.carryAnswer(nodeId, ref.chatId, ref.card.request_id, (staged) => client.answerQuestion(ref, answers, [...files, ...staged], still), answered);
     },
-    async steer(jobId, text, files = []) {
+    async steer(jobId, text, files = [], of) {
       const chatId = chats.get(jobId);
-      if (chatId === undefined) return client.steer(jobId, text, files);
+      if (chatId === undefined) return client.steer(jobId, text, files, of);
       before.delete(chatId); // no new turn comes of it, so nothing here can tell that it arrived
-      const got = await trays.carry(nodeId, chatId, text, (staged) => client.steer(jobId, text, [...files, ...staged]), (r) => (r.ok ? "sent" : fateOf(r.problem)));
+      const got = await trays.carry(nodeId, chatId, text, (staged) => client.steer(jobId, text, [...files, ...staged], chatId), (r) => (r.ok ? "sent" : fateOf(r.problem)));
       return isRefused(got) ? no(got) : got;
     },
   };

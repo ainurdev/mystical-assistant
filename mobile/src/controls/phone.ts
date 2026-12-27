@@ -290,11 +290,11 @@ export function createPhoneControls(o: {
         if (got.refetchChat) await modes.raise(nodeId, input.chatId, "Your message named a profile, and this chat may be on it now.", undefined, { seen: null });
         return got;
       },
-      async steer(jobId, text, files) {
+      async steer(jobId, text, files, of) {
         const chatId = base.chatOf(jobId);
         // A turn whose chat nobody told: only a hold on all of that desktop can speak for it.
-        if (chatId === undefined) { const all = holds.blocked(nodeId, ""); return all ? { ok: false, problem: { kind: "invalid", message: "It isn't known which chat this turn is in, and chats there may have changed. Open the chat again first." } } : base.steer(jobId, text, files); }
-        return off(chatId) ?? carry1(nodeId, chatId, () => base.steer(jobId, text, files));
+        if (chatId === undefined) { const all = holds.blocked(nodeId, ""); return all ? { ok: false, problem: { kind: "invalid", message: "It isn't known which chat this turn is in, and chats there may have changed. Open the chat again first." } } : base.steer(jobId, text, files, of); }
+        return off(chatId) ?? carry1(nodeId, chatId, () => base.steer(jobId, text, files, of));
       },
       async chats(project) {
         const mine = ++asked, got = await base.chats(project);

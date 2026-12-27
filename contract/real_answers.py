@@ -182,7 +182,7 @@ card(job, "req-3", "AskUserQuestion", {"questions": [{"question": "What should a
                                                     "options": [{"label": "A hint", "description": "One line"}, {"label": "Nothing", "description": "Empty"}]}]})
 ask("a turn with a question", "GET", f"run/{job}?cursor=5", None, "run")
 ask("a question answered", "POST", f"run/{job}/respond", {"request_id": "req-3", "behavior": "allow", "answers": [{"header": "Basket", "labels": ["Nothing"]}]}, "run")
-ask("steered with a file", "POST", f"run/{job}/steer", {"text": "Mind the rounding", "images": [png]}, "run")
+ask("steered with a file", "POST", f"run/{job}/steer", {"text": "Mind the rounding", "unsure": True, "images": [png]}, "run")
 ask("steered with no words", "POST", f"run/{job}/steer", {"text": ""}, "run")
 ask("too many files", "POST", f"run/{job}/steer", {"text": "x", "images": [csv] * 9}, "run")
 config.UPLOAD_MAX_MB, was = 0, config.UPLOAD_MAX_MB

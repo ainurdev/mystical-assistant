@@ -343,6 +343,63 @@ test("Q20 tapped, and then this phone's access goes and comes back while the las
   await q.toChat(item, to, at.key); assert.deepEqual([d.ways().length, await statuses(d, chat), await d.lines(there)], [n, [["queued", "Go on"]], []], note(q));
 });
 
+// ── Add: words for the turn that runs ───────────────────────────────────────
+
+/** `on`: whose turn it is. `how`: what its own side does with the words. `wire`: the phone never hears the desktop's answer. */
+const ADDS: { on: "claude" | "codex" | "far"; how: string; wire?: true; ends: "taken" | "refused" | "in doubt"; has: number }[] = [
+  { on: "claude", how: "yes", ends: "taken", has: 1 }, { on: "codex", how: "yes", ends: "taken", has: 1 }, { on: "far", how: "yes", ends: "taken", has: 1 },
+  { on: "claude", how: "yes", wire: true, ends: "taken", has: 1 },                       // found in the turn, by that desktop's own record of it
+  { on: "claude", how: "ended", ends: "refused", has: 0 },                               // its own row says that Claude ran it there: that no is one
+  { on: "codex", how: "refused", ends: "in doubt", has: 0 }, { on: "far", how: "refused", ends: "in doubt", has: 0 },   // a no that no desktop tells apart from the next one
+  { on: "codex", how: "no answer", ends: "in doubt", has: 1 }, { on: "far", how: "no answer", ends: "in doubt", has: 1 },
+  { on: "far", how: "old 409", ends: "in doubt", has: 1 },
+];
+const KINDS = (): [string, string][] => [["new", NEW], ["run_target alone", BEFORE], ["cc07d702", OLD]];
+/** The words the turn's own side got. */
+const heard = async (d: Awaited<ReturnType<typeof desk>>, chat: string, words: string): Promise<number> => (await d.tell("said_to", { chat })).got.filter((x: unknown) => JSON.stringify(x).includes(words)).length;
+
+test("Q18 Add: taken, refused or not known, as it is, and words that may have arrived go nowhere again: not by Add, Send or Queue, not once the turn is over", older, async (t) => {
+  const seen: unknown[] = [], want: unknown[] = [];
+  for (const kind of KINDS()) for (const x of ADDS) {
+    const d = await desk(t, kind[1]), chat: string = await d.tell("chat"); if (x.on === "far") await d.tell("away", { chat });
+    const job: string = await d.tell("works", { chat, on: x.on }), s = await d.sessions.session(HUB, chat), name = `${kind[0]}, ${x.on}, ${x.how}${x.wire ? ", its answer lost" : ""}`;
+    await until("the turn", () => s.getSnapshot().turn.state === "live" && s.getSnapshot().turn.id === job && !s.getSnapshot().busy); s.setDraft("Go on");
+    if (x.how === "ended") d.net.before = { at: "/steer", go: () => d.tell("over", { chat }) }; else await d.tell("steers", { how: x.how });
+    if (x.wire) d.net.lose = "/steer";
+    const add = () => s.add({ shown: s.getSnapshot().mode.key }), idle = () => until("the box", () => !s.getSnapshot().busy);
+    const ok = await add(); await idle(); const { draft } = s.getSnapshot(), said = notice(s), first = d.ways().length;
+    const is = ok && !draft.text ? "taken" : draft.text === "Go on" && draft.unsure ? "in doubt" : draft.text === "Go on" ? "refused" : "?";
+    // The same words again, in every way this app has, while the turn runs and once it is over.
+    let more: number | string = "-", ran = 0;
+    if (x.ends === "in doubt") {
+      await until("the turn on the phone", () => s.getSnapshot().turn.state === "live" && s.getSnapshot().link === "online"); await add(); await idle();
+      const q = d.controls.queue(HUB, s.getSnapshot().chat as Chat); if (x.on !== "far") { await d.draw(q); await d.tap(s); await idle(); }
+      await d.tell("over", { chat }); await until("its end on the phone", () => s.getSnapshot().turn.state === "ended" || !s.getSnapshot().draft.text, 25_000);
+      for (let i = 0; i < 2; i++) { await nap(150); const n = s.getSnapshot(); await s.send({ shown: n.mode.key, place: n.place?.state === "known" ? n.place.key : null }); await idle(); }
+      more = d.ways().length - first; ran = x.on === "far" ? 0 : (await d.ran()).length;
+    }
+    const got = [name, is, await heard(d, chat, "Go on"), d.sent[0]?.body.unsure ?? "unsaid", { more, ran }, /can't take a message now|Not sent/.test(said) ? "says no" : /isn't known/.test(said) ? "says unknown" : said ? "says something" : ""];
+    t.diagnostic(`typed, add ${JSON.stringify(got)}`); seen.push(got);
+    want.push([name, x.ends, x.has, true, { more: x.ends === "in doubt" ? 0 : "-", ran: 0 }, { taken: "", refused: "says no", "in doubt": "says unknown" }[x.ends]]);
+    if (x.ends === "in doubt" && x.on === "codex") { // other words are another message
+      s.setDraft("Go on, please"); await until("its place", () => s.getSnapshot().place?.state !== "asking" && !s.getSnapshot().busy); const n = s.getSnapshot(), before = d.ways().length, went = await s.send({ shown: n.mode.key, place: n.place?.state === "known" ? n.place.key : null });
+      seen.push([name, "other words", went, d.ways().length - before, /Update Mystical on Hub/.test(notice(s))]);
+      want.push([name, "other words", ...(kind[1] === OLD ? [false, 0, true] : [true, 1, false])]); // cc07d702 can't promise where a turn runs, so this app starts none there
+    }
+  }
+  assert.deepEqual(seen, want);
+});
+
+test("Q19 Add in doubt stays so over a restart of the app, and a turn that can't be read proves nothing", rows, async (t) => {
+  const d = await desk(t), chat: string = await d.tell("chat"); await d.tell("works", { chat, on: "codex" }); await d.tell("steers", { how: "no answer" });
+  let s = await d.sessions.session(HUB, chat); await until("the turn", () => s.getSnapshot().turn.state === "live" && !s.getSnapshot().busy); s.setDraft("Go on"); assert.equal(await s.add({ shown: s.getSnapshot().mode.key }), false);
+  await d.reload(); s = await d.sessions.session(HUB, chat); await until("the chat", () => s.getSnapshot().link === "online" && !s.getSnapshot().busy && s.getSnapshot().chat);
+  assert.deepEqual([text(s), !!s.getSnapshot().draft.unsure?.steer], ["Go on", true]); await d.tell("over", { chat });
+  d.net.edit = (path, got) => { if (/\/run\/[0-9a-f]+/.test(path)) { got.status = 404; got.body = { error: "not found" }; } };
+  await until("its place", () => s.getSnapshot().place?.state === "known", 25_000); const n = s.getSnapshot(); assert.equal(await s.send({ shown: n.mode.key, place: n.place!.state === "known" ? n.place!.key : null }), false);
+  assert.deepEqual([text(s), !!s.getSnapshot().draft.unsure, d.ways().length, await d.ran()], ["Go on", true, 1, []]);
+});
+
 test("Q12 an idle chat: Send goes by `send` as before, once, and touches no queue", rows, async (t) => {
   const d = await desk(t), chat: string = await d.tell("chat", { at: "tidy" }), s = await d.sessions.session(HUB, chat); await until("its place", () => s.getSnapshot().place?.state === "known");
   s.setDraft("Go on"); const { mode, place } = s.getSnapshot(); assert.equal(await s.send({ shown: mode.key, place: place?.state === "known" ? place.key : null }), true, notice(s));

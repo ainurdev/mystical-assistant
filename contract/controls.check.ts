@@ -274,7 +274,7 @@ test("the mock answers with the bridge's statuses, words and fields, and no fiel
   await like("a prompt to a busy chat", "POST", "run", { ...mine, prompt: "And another" });
   await like("too many files", "POST", `run/${job}/steer`, { text: "x", images: Array(9).fill(csv) });
   await like("steered with no words", "POST", `run/${job}/steer`, { text: "" });
-  await like("steered with a file", "POST", `run/${job}/steer`, { text: "Mind the rounding", images: [png] });
+  await like("steered with a file", "POST", `run/${job}/steer`, { text: "Mind the rounding", unsure: true, images: [png] });
   clock.step(5000);
   await like("a turn with a permission card", "GET", `run/${job}?cursor=0`);
   desk.setLevel("admin");
