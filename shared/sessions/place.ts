@@ -27,16 +27,19 @@ export function sayUnsent(why: UnsentWhy | undefined, desktop: string): string {
     case "unsupported": return `Update Mystical on the machine this chat runs on to write in it from here. The version there can't promise where a message runs.`;
     case "unreachable": return `The machine this chat runs on doesn't answer ${desktop}.`;
     case "not_butler": return "This chat is no Butler on the machine it runs on.";
+    case "settings_changed": return `This chat's profile or Git level was changed on ${desktop}, and isn't in force yet on the machine it runs on. Send its next message from ${desktop}.`;
     case "not_started": case "stopped": return "The turn didn't start.";
     case "unverified": return `${desktop} can't say for sure where this chat runs.`;
     default: return `${desktop} didn't take it.`;
   }
 }
 
+/** A message passed on to another machine: that one can't ask whether this phone may still send, so it starts nothing by itself for it. */
+export const WAITS = "When a check it waits for ends, it may need a message from you to go on.";
 const COMMIT = /^[0-9a-f]{40,64}$/;
 export function sayPlace(p: Place, desktop: string): string {
   if (p.state === "asking") return `Asking ${desktop} where this chat runs…`;
   if (p.state === "refused") return p.words;
   const { machine, project, folder, branch, butler } = p.where;
-  return `${butler ? "This Butler runs" : "Runs"} on ${machine.name}, in ${project}${!branch ? "" : COMMIT.test(branch) ? ` at commit ${branch.slice(0, 7)}` : ` on ${branch}`}. Folder: ${folder}${p.busy ? ". It is at work there, so it may not take a message yet." : ""}`;
+  return `${butler ? "This Butler runs" : "Runs"} on ${machine.name}, in ${folder === null && !project.startsWith("/") ? `a folder named ${project} outside its projects` : project}${!branch ? "" : COMMIT.test(branch) ? ` at commit ${branch.slice(0, 7)}` : ` on ${branch}`}. ${folder === null ? "Its folder isn't shown to this phone." : `Folder: ${folder}`}${p.busy ? `${folder === null ? "" : "."} It is at work there, so it may not take a message yet.` : ""}${butler && !machine.here ? `${folder === null || p.busy ? "" : "."} ${WAITS}` : ""}`;
 }

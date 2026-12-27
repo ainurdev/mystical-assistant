@@ -17,7 +17,7 @@ import { queueTargetFrom } from "../../mobile/src/controls/queue.ts";
 import { quietLink, ruleless } from "../../mobile/src/data/quiet.ts";
 import { createMystical, withholdReceived, type NodeLink } from "../../shared/node/index.ts";
 import { pinWorktrees } from "../../shared/projects/index.ts";
-import { createSessions, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
+import { createSessions, sayPlace, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
 
 type Said = Record<string, any>;
 const HUB = "a1".repeat(16), FAR = "b2".repeat(16), PHONE = "f0".repeat(16), HERE = fileURLToPath(new URL("../..", import.meta.url));
@@ -87,7 +87,7 @@ test("P01 it runs once in the place on screen: the checkout, a worktree, a folde
 });
 
 const REFUSED: [what: string, away: boolean, when: string | undefined][] = [];
-for (const what of ["sent out", "moved", "branch", "worktree gone", "deleted", "phone paired again", "phone lowered"]) for (const when of [undefined, "waiting", "last"]) REFUSED.push([what, false, when]);
+for (const what of ["sent out", "moved", "branch", "worktree gone", "deleted", "phone paired again", "phone lowered", "phone at run"]) for (const when of [undefined, "waiting", "last"]) REFUSED.push([what, false, when]);
 for (const what of ["back", "moved there", "branch there", "unpaired there", "paired there again", "far away", "far older", "deleted"]) for (const when of [undefined, "waiting", "leaving"]) REFUSED.push([what, true, when]);
 test("P02 changed since it was shown, in between or at the last moment: nothing runs, once refused is not tried again, and the words stay", held, async (t) => {
   const wrong: string[] = [];
@@ -213,6 +213,68 @@ test("P12 a reply typed to a question in an answer's prose is a message like any
   // Only the tree with #163 (2eb2980e) has `reply`. This is what it has to hold to there. README.md, "A reply to prose".
   const d = await desk(t), chat = await d.tell("chat"), s = await d.open(chat) as ChatSession & { reply?(key: string, text: string, how: object): Promise<boolean> };
   if (!s.reply) return t.skip("no `reply` in this tree");
-  await d.known(s);
-  assert.equal(await s.reply("an invented key", "Yes", { shown: s.getSnapshot().mode.key }), false); assert.deepEqual([d.ways(), text(s)], [[], ""], "refused without leaving its words in the box");
+  const asked = () => (s.getSnapshot() as unknown as { asked: { key: string } | null }).asked;
+  await d.known(s); s.setDraft("ASK me"); assert.equal(await d.tap(s), true); await d.ran(); await until("the question", asked);
+  const { key } = asked()!, how = async () => ({ shown: s.getSnapshot().mode.key, place: (await d.known(s)).key }), first = await how();
+  assert.equal(await s.reply(key, "Yes", { shown: first.shown }), false); assert.deepEqual([d.ways(), text(s)], [["send"], ""], "without a place it is refused, and leaves no words in the box");
+  await d.change("sent out", { chat }); assert.equal(await s.reply(key, "Yes", first), false); await d.change("back", { chat });
+  assert.equal((await d.ran()).length, 1, "nor to another place"); s.setDraft("");
+  await until("the question, again", asked); assert.equal(await s.reply(asked()!.key, "Yes", await how()), true, notice(s));
+  const { path, body } = d.sent.at(-1)!; assert.deepEqual([path, body.prompt, "request_id" in body, "behavior" in body, "answers" in body], ["send", "Yes", false, false, false]);
+  await d.ran(); const n = d.ways().length;
+  assert.equal(await s.reply(key, "Yes", await how()), false, "that question is answered"); assert.deepEqual([d.ways().length, text(s)], [n, ""]);
+});
+
+test("P13 a phone at run: machine, project and branch, no folder and no guess at one, and it goes there. Its first message by run, the next ones held", held, async (t) => {
+  const d = await desk(t); await d.change("phone at run");
+  const got = await d.sessions.start({ nodeId: HUB, project: "/shop", text: "Tidy up", confirm: async (s) => s.send({ shown: s.getSnapshot().mode.key }) }); assert.ok(got.ok && got.sent, JSON.stringify(got)); await d.ran();
+  const chat = got.chatId, s = await d.open(chat), words = () => { const p = place(s); return p ? sayPlace(p, "Hub") : ""; };
+  const at = await d.known(s); assert.deepEqual([at.where.folder, at.where.project, at.where.branch], [null, "/shop", "main"]); assert.equal(words(), "Runs on Hub, in /shop on main. Its folder isn't shown to this phone.");
+  s.setDraft("Go on"); assert.equal(await d.tap(s), true, notice(s)); assert.deepEqual([(await d.ran()).map((r) => r.cwd), d.ways()], [["shop", "shop"], ["sessions", "run", "send"]]);
+  // Moved there meanwhile: what was shown is refused, and the new place is one to look at.
+  const old = (await d.known(s)).key; s.setDraft("And then"); await d.change("moved to tidy", { chat }); assert.equal(await s.send({ shown: s.getSnapshot().mode.key, place: old }), false); assert.match(notice(s), /has changed/); assert.equal(text(s), "And then");
+  await until("the branch", () => /on wt\/tidy/.test(words())); assert.equal(await d.tap(s), true, notice(s)); assert.equal((await d.ran()).at(-1)!.cwd, ".worktrees/shop/tidy");
+  await d.known(s); s.setDraft("Then there"); await d.change("moved outside", { chat }); assert.equal(await d.tap(s), false);
+  await until("the name alone", () => /in a folder named notes outside its projects/.test(words())); assert.doesNotMatch(JSON.stringify(place(s)), /elsewhere|~/);
+  assert.equal(await d.tap(s), true, notice(s)); assert.match((await d.ran()).at(-1)!.cwd, /elsewhere\/notes$/);
+  // On another machine this phone has no row to hold it against, and the answer says which.
+  await d.change("sent out", { chat }); s.setDraft("Over there"); assert.equal(await d.tap(s), false); await until("the machine", () => /^Runs on Far, in \/far on main\. Its folder isn't shown/.test(words()));
+  assert.equal(await d.tap(s), true, notice(s)); assert.equal((await d.ran()).at(-1)!.cwd, "far");
+  const n = d.ways().length; await d.known(s); s.setDraft("Not any more"); await d.change("phone removed"); assert.equal(await d.tap(s), false); await until("no place", () => place(s) === null); assert.deepEqual([(await d.ran()).length, d.ways().slice(n).filter((w) => w !== "send")], [5, []]);
+  // Kept from the desktop itself, by the machine behind it: said the same. Left out of an answer about its own folder: no answer.
+  const e = await desk(t), far = await e.tell("chat"); await e.tell("away", { chat: far }); await e.change("far tells no folder"); const x = await e.open(far); assert.equal((await e.known(x)).where.folder, null); x.setDraft("Go on"); assert.equal(await e.tap(x), true, notice(x)); assert.equal((await e.ran()).length, 1);
+  const f = await desk(t), own = await f.tell("chat"); f.net.edit = (path, a) => { if (path.startsWith("/node/api/send-target")) a.body.where.folder = null; }; const y = await f.open(own); await until("why not", () => refused(y)); assert.match(refused(y), /can't say for sure/);
+});
+
+test("P14 the profile or Git level isn't in force on the other machine: refused, with the desktop to go to, and the words stay", held, async (t) => {
+  const d = await desk(t), chat = await d.tell("chat"); await d.tell("away", { chat }); const s = await d.open(chat); await d.known(s); s.setDraft("Go on"); await d.change("git level", { chat });
+  assert.equal(await d.tap(s), false); assert.match(notice(s), /^Not sent\. This chat's profile or Git level was changed on Hub, .* Send its next message from Hub\. Your text is kept\.$/);
+  await nap(400); assert.deepEqual([await d.ran(), text(s), d.ways(), s.getSnapshot().draft.unsure], [[], "Go on", ["send"], undefined]);
+});
+
+test("P15 General chat has no Git: its first message goes by run, the next one held, at every access", held, async (t) => {
+  for (const level of ["phone at admin", "phone at run"]) {
+    const d = await desk(t), project = await d.tell("general"); await d.change(level);
+    const got = await d.sessions.start({ nodeId: HUB, project, text: "What is a till", confirm: async (s) => s.send({ shown: s.getSnapshot().mode.key }) }); assert.ok(got.ok && got.sent, `${level}: ${JSON.stringify(got)}`);
+    const first = (await d.ran())[0]!, s = await d.open(got.chatId), at = await d.known(s); assert.deepEqual([first.branch, at.where.branch], ["", ""]); assert.doesNotMatch(sayPlace(at, "Hub"), / on \.|on undefined/);
+    s.setDraft("And more"); assert.equal(await d.tap(s), true, `${level}: ${notice(s)}`); assert.deepEqual([(await d.ran()).map((r) => r.cwd), d.ways()], [[first.cwd, first.cwd], ["sessions", "run", "send"]], level);
+  }
+});
+
+test("P16 what a message set going stays where it was: a goal's nudge runs there, and not once the chat moved or the phone is shut out", held, async (t) => {
+  for (const what of [null, "moved", "branch", "phone removed"]) {
+    const d = await desk(t), chat = await d.tell("chat", { at: "tidy" }); await d.tell("goal", { chat }); const s = await d.open(chat); await d.known(s); s.setDraft("the staging key"); assert.equal(await d.tap(s), true, notice(s)); await d.ran();
+    if (what) await d.change(what, { chat });
+    const end = await d.tell("go_on", { chat }), ran = await d.ran(); assert.equal(end.waited, 1); assert.deepEqual([ran.map((r) => r.cwd), what ? end.goal : ""], [Array(what ? 1 : 3).fill(".worktrees/shop/tidy"), what ? "blocked" : ""], String(what));
+    if (what === "moved" || what === "branch") { const seen = () => s.getSnapshot().rows.some((r) => r.k === "end" && r.ending.cause === "held"); await until("that it waits", seen); }
+    assert.deepEqual(d.ways(), ["send"]);
+  }
+});
+
+test("P17 a Butler on another machine: that it may wait is said before, and once a check has ended there the chat says that it waits for you", held, async (t) => {
+  const d = await desk(t), chat = await d.tell("chat", { butler: true }), there = await d.tell("away", { chat }), s = await d.open(chat), at = await d.known(s); assert.match(sayPlace(at, "Hub"), /\. When a check it waits for ends, it may need a message from you to go on\.$/);
+  const e = await d.tell("chat"); await d.tell("away", { chat: e }); assert.doesNotMatch(sayPlace(await d.known(await d.open(e)), "Hub"), /check/, "not for every chat");
+  s.setDraft("Run the checks"); assert.equal(await d.tap(s), true, notice(s)); await d.ran(); assert.equal(await d.tell("verdict", { chat, there }), true);
+  assert.equal((await d.ran()).length, 1, "nothing goes on by itself"); await until("the row", () => s.getSnapshot().rows.some((r) => r.k === "end" && r.ending.cause === "held"));
+  await d.known(s); s.setDraft("Go on then"); assert.equal(await d.tap(s), true, notice(s)); assert.equal((await d.ran()).length, 2);
 });

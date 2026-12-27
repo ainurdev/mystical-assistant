@@ -72,6 +72,7 @@ const SAYS: Record<Cause, Says> = {
   silent: { title: "Ended before it began", tone: "bad", text: () => "It ended before the agent said anything.", here: AGAIN, self: true },
   crashed: { title: "Ended with an error", tone: "bad", text: (_at, desktop) => `The agent stopped unexpectedly. The error itself is in this chat on ${desktop}.`, here: LOOK, self: true },
   failed: { title: "Failed", tone: "bad", text: () => "It ended with an error, and no reason was recorded.", here: LOOK, self: true },
+  held: { title: "Waits for you", tone: "care", text: () => "A message from a paired device set this going. Where the chat runs, or what that device may do, has changed or can't be confirmed, so Mystical didn't go on by itself. Nothing ran.", here: "Look at where this chat runs, then send a message to go on." },
   newer: { title: "Failed", tone: "bad", text: (_at, desktop) => `The reason is one this app doesn't know yet. It is in this chat on ${desktop}.`, here: LOOK, self: true },
   mixed: { title: "End not clear", tone: "care", text: (_at, desktop) => `${desktop} says that this turn finished and also that it failed. Words that could be an error's are left out here, and are in this chat on ${desktop}.`, here: LOOK },
   unsaid: { title: "Failed", tone: "bad", text: (_at, desktop) => `This phone wasn't told why. Look at this chat on ${desktop}.`, here: LOOK, self: true },

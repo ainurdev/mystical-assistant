@@ -743,8 +743,10 @@ export function createSession(o: SessionDeps): HeldSession {
     if (mine !== asks || heard !== told || closed || halted || !chat) return;
     if (!got.ok) place = no(got.why ? sayUnsent(got.why, name()) : `It isn't known where this chat runs. ${sayProblem(got.problem, name())}`);
     else {
-      const { where } = got.value, id = machineOf(chat);
-      if (where.machine.id !== id || where.machine.here !== (id === client.nodeId)) place = no(sayUnsent("unverified", name()));
+      // Without the chat's row there is nothing to hold it against: this phone's memory of the chat is no word on where it is now.
+      const { where } = got.value, id = readsChats() ? machineOf(chat) : where.machine.id;
+      // A folder that is left out is one this phone may not know. Where it may, the answer makes no sense.
+      if (where.machine.id !== id || where.machine.here !== (id === client.nodeId) || (where.folder === null && where.machine.here && readsChats())) place = no(sayUnsent("unverified", name()));
       else { target = got.value.target; place = { state: "known", key: JSON.stringify([target, where]), where, busy: got.value.busy }; }
     }
     changed();

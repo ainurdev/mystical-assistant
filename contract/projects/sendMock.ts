@@ -2,7 +2,7 @@
  * `send-target` and `send` for the mock desktops of contract/mock: a message held to where its chat runs.
  *
  * DEVELOPMENT AND TESTS ONLY. `addSendTargets(world)` stands in front of each desktop's `handle`, as mock.ts does, so nothing
- * in contract/mock changes. The answers have the shape and the refusals of bridge/run_target.py at 0755a91a, which
+ * in contract/mock changes. The answers have the shape and the refusals of bridge/run_target.py at 5d0e1c4c, which
  * sendPlace.check.ts asks for real. A message that passes goes on as the mock's own `run`, once. Without `addSendTargets`
  * the mock answers 501, which no desktop does: for one from before the two routes set `older` to "paired".
  */
@@ -14,7 +14,7 @@ export interface SendDesk {
   older: null | "paired" | "behind";
   /** Another place than the chat's row says, by chat. A change here is a move: an earlier target is refused. */
   at: Map<string, { folder?: string; branch?: string; machine?: string }>;
-  /** Refuse the next `send` with this. */
+  /** Refuse the next `send` with this. `settings_changed` (409) comes from the machine behind it. */
   refuse: { status: number; error: string; why: string } | null;
   /** Take the next `send` and say that its turn hasn't begun: `started: false`. */
   slow: boolean;
@@ -55,7 +55,8 @@ export function addSendTargets(world: MockWorld): Map<string, SendDesk> {
       const where = { machine: { id: away || id, name: away ? set.machine ?? "Far" : desk.spec.name, here: !away }, project: row.project, folder, branch, butler: !!seen.butler };
       const stamp = JSON.stringify([chat, where, level]), target = { v: 1, stamp, ...(away ? { there: `there ${folder} ${branch}` } : {}) };
       const busy = desk.turnsOf(chat).at(-1)?.status === "running";
-      if (asks) return { status: 200, body: { target, where, busy } };
+      // A phone at "run" isn't told folders, and a project outside the projects folder only by its name.
+      if (asks) return { status: 200, body: { target, where: level === "run" ? { ...where, folder: null, project: where.project.startsWith("~") ? where.project.split("/").pop()! : where.project } : where, busy } };
       if (Object.keys(body).some((k) => !PLAIN.has(k))) return no(400, "Only a plain message can be sent this way. Nothing was sent.", "not_plain");
       const t = body["target"] as Body | undefined;
       if (t?.["v"] !== 1 || typeof t["stamp"] !== "string") return no(400, "The message doesn't say where it is for. Nothing was sent.", "bad_target");

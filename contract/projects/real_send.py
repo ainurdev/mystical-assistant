@@ -67,7 +67,7 @@ def repo(path):
 from bridge import config  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
-from bridge import cmdexplain, models, node_client, node_peer, node_run, node_trust, queue_manager, relevance, runner, state, store, titler  # noqa: E402
+from bridge import check_waits, cmdexplain, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, queue_manager, relevance, roots, runner, state, store, titler  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 try:
@@ -78,9 +78,10 @@ except ImportError:
 store.init()
 CHAT, PHONE, HUB, FAR = config.DASH_CHAT_ID, "f0" * 16, "a1" * 16, "b2" * 16
 shop, other, far = (repo(os.path.join(base, n)) for n in ("shop", "other", "far"))
+notes = repo(os.path.join(home, "elsewhere", "notes"))
 tidy = os.path.join(base, ".worktrees", "shop", "tidy")
 git(shop, "worktree", "add", "-q", "-b", "wt/tidy", tidy)
-PLACES = {"shop": shop, "till": f"{shop}/packages/till", "tidy": tidy, "tidy till": f"{tidy}/packages/till", "other": other, "far": far}
+PLACES = {"shop": shop, "till": f"{shop}/packages/till", "tidy": tidy, "tidy till": f"{tidy}/packages/till", "other": other, "far": far, "notes": notes}
 
 AGENT = """
 import json, os, subprocess, sys
@@ -88,7 +89,7 @@ told = json.loads(sys.stdin.readline())["message"]["content"]
 branch = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
 with open(sys.argv[1], "a") as f:
     f.write(json.dumps({"cwd": os.getcwd(), "branch": branch, "told": told if isinstance(told, str) else [x.get("text", x.get("type")) for x in told]}) + "\\n")
-print(json.dumps({"type": "result", "subtype": "success", "result": "ok", "num_turns": 1, "is_error": False}), flush=True)
+print(json.dumps({"type": "result", "subtype": "success", "result": "The file is left over. Shall I remove it?" if "ASK" in str(told) else "ok", "num_turns": 1, "is_error": False}), flush=True)
 """
 mine = {"kind": "mine", "level": "admin", "network": "both", "paired": 1.0}
 phone = {"id": PHONE, "name": "Phone", "secret": "s1" * 16, **mine}
@@ -98,6 +99,7 @@ trust = {"id": HUB, "name": "Hub", "peers": [phone, hub], "remotes": [remote], "
 net = {"up": True, "old": False, "lose": False}
 hooks = {"waiting": None, "last": None, "leaving": None}
 between, suggest = [], {"on": False}
+named = {}      # a turn's id on FAR -> the one HUB hears: two desktops never share a table, these two do
 
 node_trust.read = node_trust._load = lambda *a, **k: json.loads(json.dumps(trust))
 node_trust.touch_peer = lambda *a, **k: None
@@ -172,7 +174,10 @@ def call(node, method, path, body=None, timeout=0, query="", at=None):
     code, said = _ask(hub, method, path + (f"?{query}" if query else ""), body)
     if net["lose"] and path == "/node/api/send":
         raise node_client.NodeError("the answer was lost")
-    return code, json.dumps(said).encode(), "application/json"
+    text = json.dumps(said)
+    for theirs, heard in named.items():
+        text = text.replace(theirs, heard)
+    return code, text.encode(), "application/json"
 
 
 node_client.call = call
@@ -240,6 +245,12 @@ def change(c):
         "phone lowered": lambda: phone.update(level="work"),
         "phone paired again": lambda: phone.update(paired=2.0),
         "phone removed": lambda: trust.update(peers=[hub]),
+        "moved to tidy": lambda: store.rehome(sid, "/shop", tidy),
+        "moved outside": lambda: (roots.add(notes), store.rehome(sid, "~/elsewhere/notes", notes)),
+        "phone at run": lambda: phone.update(level="run"),
+        "phone at admin": lambda: phone.update(level="admin"),
+        "far tells no folder": lambda: hub.update(level="run"),
+        "git level": lambda: gitlevel.put("chat", sid, "off"),
         "slow": lambda: time.sleep(2.5),
         "slow, then branch": lambda: (time.sleep(2.5), git(tidy, "checkout", "-qb", "another")),
         "far away": lambda: net.update(up=False),
@@ -298,6 +309,48 @@ def ran(_c):
         return [{**x, "cwd": os.path.relpath(x["cwd"], base)} for x in map(json.loads, f)]
 
 
+def general(_c):
+    """The folder for chats about nothing in particular: no Git."""
+    newproject.ensure_general()
+    return newproject.prepare({"kind": "chat"})["rel"]
+
+
+def goal(c):
+    """It asked its person something. Their next message sets it going again, and its nudge waits in the held queue."""
+    goals.MAX_ITER = 2
+    store.set_claude_session_id(c["chat"], str(uuid.uuid4()))
+    goals.create(c["chat"], "ship it")
+    goals.mark(c["chat"], goals.BLOCKED, "which key?")
+    queue_manager.pause(c["chat"])
+
+
+def go_on(c):
+    """The queue is let go, until nothing is on its way."""
+    until = time.time() + 5
+    while time.time() < until and not queue_manager.snapshot(c["chat"])["items"]:
+        time.sleep(0.02)
+    waiting = len(queue_manager.snapshot(c["chat"])["items"])
+    queue_manager.resume(c["chat"])
+    until = time.time() + 10
+    while time.time() < until and any(i["status"] in ("queued", "running") for i in queue_manager.snapshot(c["chat"])["items"]):
+        time.sleep(0.05)
+    return {"waited": waiting, "goal": goals.get(c["chat"])["state"]}
+
+
+def verdict(c):
+    """Checks the newest turn on the far machine left behind come through, and the hub fetches what that machine did about it."""
+    there, before = c["there"], store.latest_turn_id(c["there"])
+    cid = check_waits.start(store.get_session(there), "pytest", before)
+    check_waits.began(cid)
+    check_waits.defer(cid)
+    check_waits.finish(cid, "passed", "Your checks finished. `pytest`: 3 passed.")
+    until = time.time() + 10
+    while time.time() < until and (store.latest_turn_id(there) == before or state.is_running(there)):
+        time.sleep(0.05)
+    named[store.latest_turn_id(there)] = uuid.uuid4().hex
+    return node_run.take_checks_turn(c["chat"], FAR)
+
+
 def turns(c): return [t["prompt"] for t in store.turns_of(c["chat"])]
 def waits(c): return len(queue_manager.get().snapshot(c["chat"]).get("items") or [])
 def went(_c): return [x["path"] for x in between if x["method"] == "POST"]
@@ -308,7 +361,7 @@ def copy(_c):
     return sid
 
 
-DO = {f.__name__: f for f in (request, chat, away, change, works, said_to, over, types, ran, turns, waits, went, row, copy)}
+DO = {f.__name__: f for f in (request, chat, away, change, works, said_to, over, types, ran, turns, general, goal, go_on, verdict, waits, went, row, copy)}
 for line in sys.stdin:
     cmd = json.loads(line)
     try:
