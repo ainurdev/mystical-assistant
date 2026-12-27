@@ -222,6 +222,8 @@ def take(session: dict, chat_id: int, rung: dict, *, run=None, notify=None,
     from bridge import limits
     if rung.get("kind") != "account":
         return None            # nothing else is on offer any more (a stale card)
+    if (limits.parked_entry(session["id"]) or {}).get("cause"):
+        return None            # held to its own login (bridge/only_if.py): it waits, and a refused try would end that
     if run is None:
         from bridge import runner
         run = runner.start_streaming_job
@@ -236,8 +238,9 @@ def take(session: dict, chat_id: int, rung: dict, *, run=None, notify=None,
     except Exception as e:  # noqa: BLE001
         print(f"[ladder] account handover failed: {e}", file=sys.stderr)
         return None
-    if job is None:
-        return None          # session already running: the user moved on
+    from bridge import run_target
+    if job is None or run_target.not_resumed(job):
+        return None          # session already running: the user moved on. Or held to its own login: the park stands
     if lower:
         # It stays on that model, as a moved session stays on its new login
         # (profiles.follow_account): its next turn would die on the old one.

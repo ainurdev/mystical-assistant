@@ -35,8 +35,16 @@ What can't be compared is refused: a chat on another machine or a message one pa
 answer for its own turns, and nothing keeps which of theirs is which of ours), another agent than Claude
 (its login and default mode are its own), a login without an address, a chat of an editor's that wasn't
 taken over yet (that changes its mode and profile at the start), and a page at an address.
-shortcut: not seen are Claude Code's own settings files, a picture inside a page, and a comment edited since;
-and what a turn that did start leaves for later is held to its place alone (run_target.Kept)."""
+shortcut: not seen are Claude Code's own settings files, a picture inside a page, and a comment edited since.
+
+What such a turn sets going by itself in its chat keeps the settings too, on top of its place: a resume after a
+crash, a limit, a sign-in or a restart, a check's verdict, a wait, a goal it woke. pin() is written with the
+turn (run_target.keep), a digest with a salt of its own as _KEY is gone after a restart. holds() compares it
+with the chat as it is by then, and launches() what the child is really started with, as a resume can bring a
+login, a model or an effort of its own. Any difference refuses, a tighter mode too: nobody said yes to that
+turn, and the old one would go over it. So the ladder moves no such turn to another login or model
+(runner._maybe_auto_resume); it waits for its own. A resume also names the exact turn it carries on, which
+has to be the chat's newest still (run_target.follow_on, follows())."""
 
 import hashlib
 import hmac
@@ -114,6 +122,39 @@ def _finished(t: "dict | None") -> None:
         raise _no("busy", "This chat's last turn isn't over. Nothing was sent or put in line.")
 
 
+def _digest(salt: str, now: dict) -> str:
+    return hashlib.sha256(json.dumps([salt, now], sort_keys=True).encode()).hexdigest()
+
+
+def pin(now: dict) -> list:
+    """The settings a turn started with, to keep with it: only good for comparing."""
+    salt = os.urandom(16).hex()
+    return [salt, _digest(salt, now)]
+
+
+def holds(s: dict, kept) -> dict:
+    """The chat's settings, once they are those that were kept. Raises Refused."""
+    now = _runs(s)
+    if not isinstance(kept, list) or len(kept) != 2 or not all(isinstance(x, str) for x in kept) \
+            or not hmac.compare_digest(_digest(kept[0], now), kept[1]):
+        raise _no("run_changed", "The chat's mode, model, profile, login or tools aren't what the message was approved with.")
+    return now
+
+
+def launches(now: dict, model, effort, mode, slot, runtime=None) -> bool:
+    """Whether a turn made with these runs as `now` says. No slot is the ambient login, which is the default one."""
+    return not (runtime or "").startswith("acp:") \
+        and [model or None, effort or None, mode or config.MINIAPP_PERMISSION_MODE, int(slot or accounts.DEFAULT_SLOT)] \
+        == [now["model"], now["effort"], now["mode"], int(profiles.claude_slot(now) or accounts.DEFAULT_SLOT)]
+
+
+def follows(sid: str, turn: str, began: str = "") -> None:
+    """Nothing came after `turn`, which a resume carries on. Raises Refused."""
+    rows = [r["id"] for r in store.newest_turns(sid, 2) if r["id"] != began]
+    if rows[:1] != [turn]:
+        raise _no("turn_changed", "Something else ran in this chat after the turn that was cut.")
+
+
 def offer(s: dict) -> dict:
     """What a device sends back as `only_if`. Raises Refused."""
     t, at = _turn(s["id"], "")
@@ -162,9 +203,7 @@ class OnlyIf:
 
     def starts(self, model, effort, mode, slot) -> None:
         """What the turn is about to be made with is what check() just compared, read a moment apart."""
-        n = self.now
-        if [model or None, effort or None, mode or config.MINIAPP_PERMISSION_MODE, slot] \
-                != [n["model"], n["effort"], n["mode"], profiles.claude_slot(n)]:
+        if not launches(self.now, model, effort, mode, slot):
             raise _changed()
 
 

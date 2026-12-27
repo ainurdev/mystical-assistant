@@ -13,9 +13,11 @@ import uuid
 
 import pytest
 
-from bridge import accounts, design_board, experimental, gitlevel, only_if, profiles, run_target, runner, store, tool_policy
-from tests.test_held_work import _building, _go, desk  # noqa: F401
-from tests.test_send_target import AGENT, CHAT, _direct, _sql, away, chat, parked, phone, quiet, ran, send, shown, world  # noqa: F401
+from bridge import (accounts, design_board, experimental, gitlevel, ladder, limits, notices, only_if, profiles, queue_manager, run_target,
+                    runner, store, telegram, tool_policy)
+from tests.test_held_work import _building, _go, _lines, _over as _queue_over, _until, desk  # noqa: F401
+from tests.test_send_target import (AGENT, CHAT, _direct, _recover, _sql, away, chat, move, parked, phone, quiet, ran,  # noqa: F401
+                                    send, shown, world)
 
 
 @pytest.fixture
@@ -338,3 +340,195 @@ def test_a_device_that_reads_no_boards_asks_about_none(read, monkeypatch):
     code, got = _yes(w, sid, _with(now, design=at["only_if"]["design"]))
     assert (code, got["why"], ran(w)) == (403, "denied", [])
     assert now["where"]["folder"] is None and _yes(w, sid, now)[0] == 200
+
+
+# ── what such a turn sets going by itself ────────────────────────────────────
+
+CUT = """
+import json, os, sys, time
+log, how, mode, model = sys.argv[1:5]
+cut = os.environ.get("CLAUDE_CODE_RESUME_INTERRUPTED_TURN")
+told = "(carried on)" if cut else json.loads(sys.stdin.readline())["message"]["content"]
+with open(log, "a") as f:
+    f.write(json.dumps({"told": told, "ran": [mode, model, os.path.basename(os.environ.get("CLAUDE_CONFIG_DIR", "ambient"))]}) + "\\n")
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "s"}), flush=True)
+if len(open(log).readlines()) > 1:
+    how = "ok"
+end = time.time() + 20
+while how != "ok" and time.time() < end and not os.path.exists(log + ".go"):
+    time.sleep(0.02)
+if how == "crash":
+    sys.exit(1)
+print(json.dumps({"type": "result", "subtype": "success", "num_turns": 1, "is_error": how != "ok", "result": how}), flush=True)
+"""
+ENDS = {"crash": "crash", "limit": "Claude AI usage limit reached", "limit, auto-switch": "Claude AI usage limit reached", "restart": "ok",
+        "server": "API Error: 529 Overloaded", "login": "Invalid API key · Please run /login"}
+SAME = ["acceptEdits", "None", "ambient"]
+
+
+@pytest.fixture
+def cut(parked, read, monkeypatch, tmp_path):  # noqa: F811
+    """`w.end`: how the first agent ends once _go says so. Two logins, and nothing waits or tells by itself."""
+    w = read
+    w.end = "ok"
+    monkeypatch.setattr(runner, "_base_cmd", lambda *a, **k: [sys.executable, "-c", CUT, w.log, w.end,
+                                                              str(k.get("permission_mode")), str(k.get("model"))])
+    for mod, name, to in ((limits, "_reset_epoch", lambda *a, **k: time.time() + 3600), (limits, "_arm_locked", lambda *a, **k: None),
+                          (limits, "_last_tries", {}), (runner, "_auth_dead", {}), (runner, "_resume_fails", {}),
+                          (accounts, "pick", lambda **k: 2), (accounts, "headroom", lambda slot: 80), (accounts, "note_model_out", lambda *a: None),
+                          (notices, "telegram_ok", lambda *a, **k: False), (telegram, "send", lambda *a, **k: None)):
+        monkeypatch.setattr(mod, name, to)
+    accounts._save({"2": {"email": "x@invented.example"}})  # noqa: SLF001
+    return w
+
+
+def _approved(w, how, plain=False):
+    """A chat whose approved turn is at work: (chat, turn)."""
+    w.end = ENDS[how]
+    sid = _chat(w)
+    store.set_fallback_policy(sid, "auto" if "auto" in how else "wait")
+    code, got = send(w, sid, shown(w, sid), permission_mode="acceptEdits", pick_once=True) if plain else _yes(w, sid, _look(w, sid))
+    assert code == 200, got
+    _until(lambda: _lines(w))
+    return sid, got["job_id"]
+
+
+def _ended(w, turn):
+    _go(w)
+    assert runner.get_job(turn).exited.wait(10)
+    time.sleep(0.3)             # what the end sets going starts after it
+
+
+def _due(sid):
+    limits._pending[sid]["at"] = 0  # noqa: SLF001
+    limits._fire(run=runner.start_streaming_job, notify=lambda *a, **k: None)  # noqa: SLF001
+
+
+def _resumes(w, how, sid, turn, change=lambda: None):
+    """It is cut as `how` says, with `change` before it is carried on. How each later agent was started."""
+    if how == "crash":
+        change()
+        _ended(w, turn)
+    else:
+        _ended(w, turn)
+        change()
+        if how == "restart":
+            _sql("UPDATE turns SET status='running' WHERE id=?", turn)
+            only_if._KEY = os.urandom(32)  # noqa: SLF001 — as a new process has
+            _recover(sid)
+        elif how == "login":
+            assert runner._auth_dead and runner.resume_after_login(1) in (True, False)  # noqa: SLF001
+        else:
+            assert len(_lines(w)) == 1 and limits.parked_entry(sid)["cause"] == turn        # it waits, on its own login
+            _due(sid)
+    ran(w)
+    return [x["ran"] for x in _lines(w)[1:]]
+
+
+def _said(sid):
+    t = store.turns_of(sid)[-1]
+    return t["status"], str(_until(lambda: store.events_of_turn(sid, t["id"])))      # written a moment after the end
+
+
+@pytest.mark.parametrize("how", ENDS)
+def test_carried_on_unchanged_it_runs_as_it_was_approved(cut, how):
+    w = cut
+    sid, turn = _approved(w, how)
+    assert _resumes(w, how, sid, turn) == [SAME]
+    hold = store.held_turn(turn)
+    assert hold["runs"] == store.held_turn(store.latest_turn_id(sid))["runs"]                # and holds the next one
+    assert not any(x in json.dumps(hold) for x in (w.email, "acceptEdits"))
+
+
+LATER = {**{k: v for k, v in CHANGES.items() if k != "another turn"}, "profile on another login": lambda w, sid: _profile(w, sid, account="2"),
+         "phone removed": lambda w, sid: w.trust.update(peers=[w.hub]), "phone lowered": lambda w, sid: w.phone.update(level="run"),
+         "moved": lambda w, sid: move(sid, "/shop", w.shop)}
+
+
+@pytest.mark.parametrize("change,how", [(c, h) for c in LATER for h in ("crash", "limit", "restart")]
+                         + [(c, h) for c in ("looser", "login") for h in ("limit, auto-switch", "server", "login")])
+def test_carried_on_other_than_approved_it_starts_nothing(cut, change, how):
+    w = cut
+    sid, turn = _approved(w, how)
+    assert _resumes(w, how, sid, turn, lambda: LATER[change](w, sid)) == []
+    status, said = _said(sid)
+    assert status == "error" and "Not carried on by itself" in said and "send a message to go on" in said
+    assert ("mode, model, profile, login or tools" in said) == (change not in ("phone removed", "phone lowered", "moved")), said
+    assert not limits.parked_entry(sid)
+
+
+@pytest.mark.parametrize("status", ["done", "error"])
+@pytest.mark.parametrize("how", ["restart", "limit"])
+def test_not_after_a_turn_that_came_in_between(cut, how, status):
+    w = cut
+    sid, turn = _approved(w, how)
+    assert _resumes(w, how, sid, turn, lambda: _over(sid, status=status)) == []
+    assert "Something else ran in this chat after" in _said(sid)[1]
+
+
+def test_another_turn_near_it_isnt_held_to_its_settings(cut):
+    """A desktop's own turn that a restart cuts, after an approved one that failed for good."""
+    w = cut
+    sid, turn = _approved(w, "restart")
+    _ended(w, turn)
+    _sql("UPDATE turns SET status='error' WHERE id=?", turn)
+    store.set_permission_mode(sid, "bypassPermissions")
+    own = _over(sid)
+    _sql("UPDATE turns SET status='running' WHERE id=?", own)
+    _recover(sid)
+    ran(w)
+    assert [x["ran"][0] for x in _lines(w)[1:]] == ["bypassPermissions"]
+    assert "runs" not in store.held_turn(store.latest_turn_id(sid))
+
+
+@pytest.mark.parametrize("brings", [{"account_slot": 2}, {"model": "opus"}, {"effort": "max"}, {"permission_mode": "bypassPermissions"}])
+def test_a_resume_brings_no_login_model_or_mode_of_its_own(cut, brings):
+    w = cut
+    sid, turn = _approved(w, "restart")
+    _ended(w, turn)
+    _direct(sid, ladder.ACCOUNT_NUDGE, **brings)
+    ran(w)
+    assert len(_lines(w)) == 1 and "another mode, model or login" in _said(sid)[1]
+
+
+def test_moving_it_by_hand_leaves_it_waiting(cut):
+    w = cut
+    sid, turn = _approved(w, "limit")
+    _ended(w, turn)
+    assert ladder.take(store.get_session(sid), CHAT, {"kind": "account", "slot": 2, "label": "2"}) is None
+    assert len(store.turns_of(sid)) == 2 and _resumes(w, "limit", sid, turn) == [SAME]
+
+
+@pytest.mark.parametrize("how", ["crash", "restart"])
+def test_a_message_without_a_condition_is_carried_on_as_before(cut, how):
+    w = cut
+    sid, turn = _approved(w, how, plain=True)
+    assert "runs" not in store.held_turn(turn)
+    got = _resumes(w, how, sid, turn, lambda: store.set_permission_mode(sid, "bypassPermissions"))
+    assert got == [["bypassPermissions", "None", "ambient"]]
+
+
+@pytest.mark.parametrize("cause,change,runs", [(True, None, 1), (True, "looser", 0), (True, "tighter", 0), (False, "looser", 1)])
+@pytest.mark.parametrize("by", ["mystical:goal", "mystical:checks-passed", "mystical:wait"])
+def test_what_it_left_for_later_keeps_the_settings(cut, by, cause, change, runs):
+    """Also with a turn of the desktop's in between. What came from no such turn is held to nothing."""
+    w = cut
+    sid, turn = _approved(w, "restart")
+    _ended(w, turn)
+    _over(sid)
+    if change:
+        CHANGES[change](w, sid)
+    queue_manager.enqueue(sid, text="later", prompt="later", images=[], model=None, effort=None, permission_mode=None, width=None,
+                          sel=[], surface="goal", chat_id=CHAT, project="/shop", sent_by=by, cause=turn if cause else "")
+    assert _queue_over(sid)[-1]["status"] == ("done" if runs else "failed")
+    assert [x["told"] for x in _lines(w)[1:]] == ["later"] * runs
+
+
+def test_another_chat_has_settings_of_its_own(cut):
+    w = cut
+    sid, turn = _approved(w, "crash")
+    other = chat(w, w.shop)
+    hold = store.held_turn(run_target.pass_on(turn, store.get_session(other)))
+    assert hold["own"][0] == other and "runs" not in hold and "runs" in store.held_turn(turn)
+    LATER["phone removed"](w, sid)
+    _ended(w, turn)

@@ -93,7 +93,8 @@ Example setup this was built for:
   (`send_only_if` in `features`, `bridge/only_if.py`): ask `send-target` with `only_if=1` first, read the
   page after, and send that `only_if` back with the mode shown and, for feedback, the pages' versions. A
   later turn, another mode, model, profile or login, or an edited page is refused. Chats that run on that
-  machine only.
+  machine only. What such a turn sets going by itself in its chat, a resume above all, keeps those settings
+  too: other ones by then are refused with the reason, and a usage limit moves it to no other login.
 - **Body before auth**: only a request naming a paired device with a fresh
   timestamp may send a large body; anything else is capped at 16 KB before the
   signature is checked.

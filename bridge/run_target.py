@@ -72,7 +72,8 @@ shortcut: a Butler's tasks and its words to them carry no cause yet; that is its
 (pass_on, enqueue's and start_streaming_job's `cause`). A child that still runs isn't stopped by a move.
 
 A message can also ask to run only if the chat's last turn, its settings and a design's pages are as they
-were read (`only_if`, bridge/only_if.py). Then Bound.check asks that too, each time.
+were read (`only_if`, bridge/only_if.py). Then Bound.check asks that too, each time, and what the turn sets going
+by itself in this chat is held to those settings as well (Kept.runs). Not what it gives to other chats.
 
 No grant is added: who may send is what _via_owns and the node port's level say for `run`, asked
 again at each check. A request another machine passed on (`relayed`) goes no further: one hop.
@@ -484,6 +485,8 @@ class Kept(Bound):
                          lambda s: server._via_owns(via, s), hold.get("relayed") is True)  # noqa: SLF001
         self.asker, self.own, self.turn = hold.get("asker"), hold.get("own"), hold.get("turn") or ""
         self.elsewhere = sid != (self.own[0] if self.own else hold["sid"]) or hold.get("v") != V
+        self.runs = hold.get("runs")        # the settings that were approved with it (only_if.pin)
+        self.now, self.cut = None, ""       # them as last compared; the very turn a resume carries on
 
     def check(self, cwd: "str | None" = None) -> _Look:
         try:
@@ -500,9 +503,19 @@ class Kept(Bound):
                 s = store.get_session(self.own[0])
                 if not s or _place_of(s) != self.own[1] or (cwd is not None and os.path.realpath(cwd) != _folder_of(s)):
                     raise _changed()
+            elif self.runs:
+                if self.cut:
+                    only_if.follows(self.sid, self.cut, self.began)
+                self.now = only_if.holds(at.session, self.runs)
             return at
         except Refused as e:
             raise _held(e) from e
+
+    def starts(self, model, effort, mode, slot, runtime) -> "str | None":
+        """Why its turn may not start with these: a resume brings its own login and model."""
+        if self.runs and not self.own and not (self.now and only_if.launches(self.now, model, effort, mode, slot, runtime)):
+            return str(_held(Refused("run_changed", "It would have gone on with another mode, model or login than the message was approved with.")))
+        return None
 
     def check_there(self, busy_ok: bool = False) -> _Look:
         try:
@@ -524,16 +537,18 @@ def _held(e: Refused) -> Refused:
     said = "Where this chat runs, or what that device may do, has changed." if str(e) == CHANGED \
         else str(e).split(" Nothing was sent.")[0]
     return Refused("held", f"Not carried on by itself: a paired device's message set this going. {said} "
-                   "Look at where this chat runs, then send a message to go on.")
+                   f"Look at {'its settings' if e.why in ('run_changed', 'unverifiable') else 'where this chat runs'}, "
+                   "then send a message to go on.")
 
 
 def keep(sid: str, turn: str, target: Bound) -> None:
     """`turn` starts now, held by `target`, and so is what it sets going. Written before the turn is, so
     one that was cut can't be found without it."""
     target.began = turn
+    runs = only_if.pin(target.only_if.now) if target.only_if else getattr(target, "runs", None) if not target.own else None
     store.set_held_turn(turn, sid, {"v": V, "chat": target.chat, "sid": target.sid, "via": target.via,
                                     "relayed": target.relayed, "stamp": target.stamp, "there": target.there,
-                                    "asker": target.asker,
+                                    "asker": target.asker, **({"runs": runs} if runs else {}),
                                     **({"own": target.own, "turn": target.turn} if target.own else {})})
 
 
@@ -583,6 +598,7 @@ def pass_on(turn: str, s: dict, helper: bool = False) -> str:
         raise Refused("held", "The message that started this turn came through another machine, so nobody here can ask later if "
                       "its device may still send. Nothing was sent. Tell the user to send it to that chat themselves.")
     cause = "to-" + uuid.uuid4().hex
+    hold.pop("runs", None)          # the settings of this chat, not of that one
     store.set_held_turn(cause, s["id"], {**hold, "own": [s["id"], _place_of(s)], "turn": turn})
     return cause
 
@@ -607,11 +623,31 @@ def waits(sid: str, cause: str) -> "str | None":
 def follow_on(sid: str, cause: "str | None", sent_by: "str | None", prompt: str, resume: bool = False) -> "Kept | None":
     """What holds a start that follows by itself from a held message. `cause` None: its caller doesn't
     say, which only what resumes a cut turn may."""
-    if cause is None and (resume or sent_by == "mystical:resume"
-                          or not sent_by and str(prompt or "").lstrip().startswith(_RESUMES)):
+    named = cause is not None
+    resume = resume or sent_by == "mystical:resume" or not sent_by and str(prompt or "").lstrip().startswith(_RESUMES)
+    if not named and resume:
         cause = store.held_cut(sid) or store.latest_turn_id(sid)
     hold = store.held_turn(cause)
-    return Kept(hold, sid) if hold else None
+    if not hold:
+        return None
+    kept = Kept(hold, sid)
+    if kept.runs and resume:
+        if named or cause == store.latest_turn_id(sid):
+            kept.cut = cause
+        else:
+            kept.runs = None        # a turn nearby and not the one that is resumed, which would have been named: its place alone, as ever
+    return kept
+
+
+def exact(turn: "str | None") -> dict:
+    """{"cause": turn} for what resumes that very turn, when it is held to its settings; {} for any other,
+    which stays as it is."""
+    return {"cause": turn} if (store.held_turn(turn) or {}).get("runs") else {}
+
+
+def not_resumed(job) -> bool:
+    """A resume of such a turn that was refused: it is no "Resuming", and what waits goes on waiting."""
+    return bool(getattr(getattr(job, "target", None), "by_itself", False) and job.target.runs and getattr(job, "refusal", None))
 
 
 def no_start(job) -> str:

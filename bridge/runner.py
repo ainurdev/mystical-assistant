@@ -2595,14 +2595,15 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         if not _resumable(job, sess):
             return False                          # died before init — nothing to resume
         d = limits.defer(sid, job.chat_id, cwd, model, effort,
-                         slot=job.account_slot, reset_at=_refused_reset(job))
+                         slot=job.account_slot, reset_at=_refused_reset(job), **run_target.exact(job.id))
         if d is None:
             return False                          # kept failing past resets — stay stopped
         when, first = d
         # Parked (the safety net). Now see whether the fallback ladder can do
         # better than waiting: another account. A taken rung unparks the
-        # session and announces itself, so we stay quiet then.
-        if ladder.escalate(sess, job.chat_id, dead_slot=job.account_slot, model=model, effort=effort,
+        # session and announces itself, so we stay quiet then. Not for a turn held to
+        # its settings (bridge/only_if.py): it waits for its own login.
+        if not run_target.exact(job.id) and ladder.escalate(sess, job.chat_id, dead_slot=job.account_slot, model=model, effort=effort,
                            out_of=out_of):
             return True
         if first:
@@ -2624,7 +2625,7 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         if not _resumable(job, sess):
             return False                          # died before init — nothing to resume
         d = limits.defer_server(sid, job.chat_id, cwd, model, effort,
-                                slot=job.account_slot)
+                                slot=job.account_slot, **run_target.exact(job.id))
         if d is None:
             return False                          # ladder exhausted — stay stopped
         when, attempt = d
@@ -2640,7 +2641,7 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         # The login behind this turn is dead. Resuming would re-send the same
         # prompt to the same expired token and fail identically, five times
         # over, so stop and hand back the way back in instead.
-        _auth_stop(job.chat_id, sid, job.account_slot, cwd, model, effort, reply=job.tg_live)
+        _auth_stop(job.chat_id, sid, job.account_slot, cwd, model, effort, reply=job.tg_live, **run_target.exact(job.id))
         job.told = True
         return False
     if limits.is_outdated_error(job.result or job.error_msg):
@@ -2669,12 +2670,12 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
             account_slot=slot, runtime=runtime, sent_by="mystical:resume",
             sent_why="the turn stopped on a repeated system reminder" if echoed
             else "the turn went silent and the watchdog restarted it" if job.timed_out
-            else "an error cut the turn off")
+            else "an error cut the turn off", **run_target.exact(job.id))
     except Exception as e:  # noqa: BLE001
         print(f"[auto-resume] failed for {sid}: {e}", file=sys.stderr)
         return False
-    if job2 is None:
-        return False                              # slot taken (e.g. the queue advanced)
+    if job2 is None or run_target.not_resumed(job2):
+        return False                              # slot taken (e.g. the queue advanced), or refused, which its turn says
     if echoed:
         _notify(job.chat_id, f"🔄 The turn stopped on a repeated system reminder "
                              f"— resuming {_session_label(sid)}.",
@@ -2720,7 +2721,7 @@ def _auth_kb(chat_id: int | None, slot: int) -> dict | None:
 
 def _auth_stop(chat_id: int | None, sid: str | None, slot: int | None,
                cwd: str | None = None, model: str | None = None,
-               effort: str | None = None, reply: bool = False) -> None:
+               effort: str | None = None, reply: bool = False, cause: str | None = None) -> None:
     """Report a turn its login killed, and remember it for the sign-in to resume.
 
     reply=True when this message IS the answer to a prompt sent in the chat (the
@@ -2729,7 +2730,8 @@ def _auth_stop(chat_id: int | None, sid: str | None, slot: int | None,
     slot = int(slot or accounts.DEFAULT_SLOT)
     if sid and chat_id:
         _auth_dead[slot] = {"sid": sid, "chat_id": chat_id, "cwd": cwd,
-                            "model": model, "effort": effort, "slot": slot, "since": time.time()}
+                            "model": model, "effort": effort, "slot": slot, "since": time.time(),
+                            **({"cause": cause} if cause else {})}
     text = (f"🔐 Claude's login has expired — {_session_label(sid)} is stopped. "
             "Sign in again and it picks up where it left off.")
     if reply and chat_id:
@@ -2814,12 +2816,12 @@ def resume_after_login(slot: "int | None") -> bool:
                                   session_id=e["sid"], model=e["model"],
                                   effort=e["effort"], account_slot=on,
                                   sent_by="mystical:resume", sent_why="you signed in again",
-                                  cause=store.turn_at(e["sid"], e.get("since")) or "")
+                                  cause=e.get("cause") or store.turn_at(e["sid"], e.get("since")) or "")
     except Exception as ex:  # noqa: BLE001
         print(f"[reauth] resume failed for {e['sid']}: {ex}", file=sys.stderr)
         return False
-    if job is None:
-        return False                              # slot taken — the user moved on
+    if job is None or run_target.not_resumed(job):
+        return False                              # slot taken — the user moved on; or refused, which its turn says
     if wakes.undo(e["sid"], e.get("since"), job=job):
         return False                              # its task was cancelled while this started it
     _notify(e["chat_id"], f"🔄 Signed in — resuming {_session_label(e['sid'])}.",
@@ -4682,6 +4684,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             # A teammate's device run or a session a teammate sent (bridge/device_view.py,
             # bridge/team.py): read only, on every account.
             refusal, account_slot = team.refusal(session.get("origin")), None
+        if kept and not held:
+            held = kept.starts(model, effort, perm, account_slot, runtime)
         if held:
             refusal, account_slot = held, None
         if target is not None and target.only_if:

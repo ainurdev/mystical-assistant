@@ -267,17 +267,18 @@ def _tries_locked(session_id: str) -> int:
 
 def _park_locked(session_id: str, chat_id: int, cwd, model, effort,
                  tries: int, at: float, kind: str,
-                 slot: "int | None" = None) -> None:
+                 slot: "int | None" = None, cause: "str | None" = None) -> None:
     _pending[session_id] = {"chat_id": chat_id, "cwd": cwd, "model": model,
                             "effort": effort, "tries": tries, "since": time.time(),
-                            "at": at, "kind": kind, "slot": slot}
+                            "at": at, "kind": kind, "slot": slot,
+                            **({"cause": cause} if cause else {})}     # the very turn that waits (run_target.exact)
     _save_locked()
     _arm_locked(at)
 
 
 def defer(session_id: str, chat_id: int, cwd: "str | None",
           model: "str | None" = None, effort: "str | None" = None,
-          slot: "int | None" = None, reset_at: "float | None" = None):
+          slot: "int | None" = None, reset_at: "float | None" = None, cause: "str | None" = None):
     """Park a limit-killed session for resume at reset. Returns (fire_at, first)
     — first is True on the episode's first defer (callers notify only then) —
     or None when the session exhausted MAX_TRIES (caller reports a plain error).
@@ -291,13 +292,13 @@ def defer(session_id: str, chat_id: int, cwd: "str | None",
         reset = reset_at if reset_at and reset_at > now else _reset_epoch(now, slot)
         target = (reset + RESET_BUFFER) if reset else (now + RETRY_UNKNOWN)
         _park_locked(session_id, chat_id, cwd, model, effort, tries, target,
-                     "limit", slot)
+                     "limit", slot, cause)
     return target, tries == 1
 
 
 def defer_server(session_id: str, chat_id: int, cwd: "str | None",
                  model: "str | None" = None, effort: "str | None" = None,
-                 slot: "int | None" = None):
+                 slot: "int | None" = None, cause: "str | None" = None):
     """Park a session killed by a transient API error for its next backoff step.
     Returns (fire_at, attempt) — attempt 1 fires immediately — or None once the
     ladder is exhausted (caller reports a plain error)."""
@@ -308,7 +309,7 @@ def defer_server(session_id: str, chat_id: int, cwd: "str | None",
             return None
         target = now + SERVER_BACKOFF[tries - 1]
         _park_locked(session_id, chat_id, cwd, model, effort, tries, target,
-                     "server", slot)
+                     "server", slot, cause)
     return target, tries
 
 
@@ -395,7 +396,7 @@ def _fire(run=None, notify=None) -> None:
     if notify is None:
         from bridge import telegram
         notify = telegram.send
-    from bridge import profiles, store, wakes   # lazy, like runner above
+    from bridge import profiles, run_target, store, wakes   # lazy, like runner above
     for sid, e in entries.items():
         if not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
             continue
@@ -407,7 +408,7 @@ def _fire(run=None, notify=None) -> None:
             job = run(e["chat_id"], SERVER_NUDGE if server else NUDGE, [],
                       project=e.get("cwd"), session_id=sid,
                       model=e.get("model"), effort=e.get("effort"),
-                      account_slot=slot)
+                      account_slot=slot, **({"cause": e["cause"]} if e.get("cause") else {}))
         except Exception as ex:  # noqa: BLE001
             print(f"[limits] resume failed for {sid}: {ex}", file=sys.stderr)
             continue
@@ -416,6 +417,8 @@ def _fire(run=None, notify=None) -> None:
             continue
         if wakes.undo(sid, e.get("since"), job=job):
             continue         # its task was cancelled while this started it
+        if run_target.not_resumed(job):
+            continue         # its turn says why
         if not server and e.get("tries", 1) <= 1:
             # Server-error retries announced their wait at defer time, and
             # re-probes resume silently; the normal turn-done ping lands when
