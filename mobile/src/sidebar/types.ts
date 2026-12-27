@@ -53,6 +53,10 @@ export interface Project {
   /** Its own colour, "#rrggbb" or a theme's ink, "var(--acc)"; without one it wears one of the theme's. */
   color?: string;
   logo?: ImageSourcePropType;
+  /** A place to talk ("General chat"): a folder of that desktop's own, with no repository. A chat
+   *  works in it and nowhere else, so there is no worktree to offer. Known by where that desktop
+   *  keeps those folders (ProjectInfo.kind), never by a name. */
+  talk?: true;
 }
 
 /** The desktop's lanes (dashboard lib/lanes.ts). */
@@ -133,7 +137,7 @@ export interface StartRequest {
   machine: string;
   workspace: string;
   project: string;
-  /** A new worktree on its own branch, or the project's main checkout. */
+  /** A new worktree on its own branch, or the project's main checkout. Never true for a place to talk. */
   worktree: boolean;
   text: string;
 }

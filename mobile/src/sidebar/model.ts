@@ -25,6 +25,10 @@ export const LANES: { lane: ShownLane; label: string; say: string }[] = [
 ];
 export const laneSays = (l: ShownLane): string => LANES.find((x) => x.lane === l)!.say;
 
+/** Whether a new chat gets a worktree of its own: it does unless you picked the main checkout, that
+ *  desktop can't make one for this phone, or the project has no repository to make one from. */
+export const ownWorktree = (m: Machine | null, p: Project | null, picked?: boolean): boolean => m?.canWorktree !== false && !p?.talk && picked !== false;
+
 /** One string for an id on a machine. */
 export const keyOf = (machine: string, id: string): string => `${machine}\n${id}`;
 export const chatKey = (c: ChatRef): string => keyOf(c.machine, c.id);

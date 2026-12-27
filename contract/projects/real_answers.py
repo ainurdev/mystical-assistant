@@ -251,6 +251,27 @@ ask("opening on another below admin", "POST", "workspaces/prefs", {"last": "defa
 ask("the workspaces, two of them", "GET", "workspaces", None, "admin")
 ask("a route nobody has", "GET", "git/no-such-route")
 
+# ── a place to talk: a project that is no repository ────────────────────────
+from bridge import newproject  # noqa: E402
+
+TALK = "/.mystical-chats/general-chat"
+newproject.ensure_general()                    # what the bridge does when it starts
+assert not os.path.exists(os.path.join(base, TALK[1:], ".git"))
+ask("a repository of the same name", "POST", "projects/create", {"kind": "new", "name": newproject.GENERAL})
+ask("the projects, with places to talk", "GET", "projects", None, "run")
+ask("the worktrees of a place to talk", "GET", "git/worktrees?project=%2F.mystical-chats%2Fgeneral-chat")
+ask("the branches of a place to talk", "GET", "git/branches?project=%2F.mystical-chats%2Fgeneral-chat")
+ask("a worktree of a place to talk", "POST", "git/worktree", {"project": TALK, "branch": "wt/say-hello", "parent": "", "create": True})
+talk = ask("a chat in a place to talk", "POST", "sessions", {"project": TALK}, "run")["session"]
+assert talk["cwd"] == os.path.join(base, TALK[1:])
+ran_in.clear()
+ask("its first prompt", "POST", "run", {"session_id": talk["id"], "project": TALK, "prompt": "Say hello"}, "run")
+assert ran_in == [talk["cwd"]], ran_in
+ask("that chat, opened again", "GET", f"sessions/{talk['id']}?tail=1")
+ask("a chat in a place to talk that isn't there", "POST", "sessions", {"project": "/.mystical-chats/nowhere"}, "run")
+ask("a chat outside the projects folder", "POST", "sessions", {"project": "/.mystical-chats/../../.."}, "run")
+assert not os.path.exists(os.path.join(base, ".mystical-chats", "nowhere")), "nothing is made for a folder that isn't there"
+
 # ── where a prompt runs when its folder changes ─────────────────────────────
 from bridge import queue_manager, relevance  # noqa: E402
 

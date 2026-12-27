@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEMO_PAIRING, IDS } from "../../../contract/mock/index.ts";
-import { createProjectsDemo } from "../../../contract/projects/mock.ts";
+import { createProjectsDemo, repoOf } from "../../../contract/projects/mock.ts";
 import { addRivendellJobs, demoRivendellJobs, JOBS } from "../../../contract/rivendellJobs/mock.ts";
 import { createMystical } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
@@ -165,6 +165,53 @@ test("a new chat works in exactly the checkout that was picked, or isn't made", 
   assert.deepEqual([writes("run").length, s.getSnapshot().draft.text], [had[1], "Go on"]);
   assert.equal(world.traffic.some((r) => r.path.includes("worktree/remove")), false);
   await end();
+});
+
+test("General chat, which has no repository, starts in its own folder, answers and opens again; a repository of that name still gets its worktree", async () => {
+  const demo = createProjectsDemo({ paired: ["studio", "attic"], latencyMs: 0 }), talk = "/.mystical-chats/general-chat", folder = `/home/you/work${talk}`;
+  for (const id of [studio, attic]) {
+    const there = demo.projects.get(id)!;
+    there.desktop.spec.projects.push(talk, "/general-chat"); there.desktop.spec.names = { ...there.desktop.spec.names, [talk]: "Allgemeines" };
+    there.repos.set("/general-chat", repoOf("/general-chat"));      // and none for `talk`
+  }
+  const { desktops, on, trees, writes, world, storage, end } = await phone(memory(), demo), asked: Question[] = [], say: Confirm = async (q) => { asked.push(q); return "send"; };
+  assert.deepEqual(on(studio).projects.filter((p) => p.id.endsWith("/general-chat")).map((p) => [p.name, p.talk]), [["Allgemeines", true], ["general-chat", undefined]], "by where it is, not by its name");
+  // What the sheet sent before it knew: "New worktree", every project's default.
+  const at = await desktops.start({ ...ask(studio, "Say hello", talk), worktree: true }, say);
+  assert.deepEqual([asked[0]!.project, asked[0]!.worktree, asked[0]!.talk], ["Allgemeines", null, true]);
+  assert.deepEqual([writes("sessions"), writes("run"), writes("git/worktree")], [[studio], [studio], []]);
+  assert.deepEqual(trees.get(studio)!.ranIn.at(-1), { chatId: at.id, folder });
+  const s = await desktops.sessions.session(studio, at.id);
+  const over = async (x: typeof s) => { for (let n = 0; n < 200 && !(x.getSnapshot().link === "online" && x.getSnapshot().turn.state === "ended"); n++) await new Promise((r) => setTimeout(r, 10)); };
+  await over(s);
+  assert.deepEqual([s.getSnapshot().turn.state, s.getSnapshot().rows.length > 1], ["ended", true], "the first reply is there");
+  // Opened again by a new run of the app, it goes on in the same folder.
+  await end();
+  const two = await phone(storage, demo), again = await two.desktops.sessions.session(studio, at.id);
+  assert.equal(two.on(studio).chats.find((c) => c.id === at.id)?.project, talk);
+  await over(again);
+  assert.ok(again.getSnapshot().rows.length > 1, "with what was said");
+  again.setDraft("Go on");
+  assert.equal(await again.send(), true);
+  assert.deepEqual([trees.get(studio)!.ranIn.at(-1)!.folder, writes("run").length], [folder, 2]);
+  // At "run" too, where no worktree could be asked for.
+  await two.desktops.start(ask(attic, "Say hello", talk), say);
+  assert.equal(trees.get(attic)!.ranIn.at(-1)!.folder, folder);
+  // The repository beside it is a repository.
+  await two.desktops.start({ ...ask(studio, "Round it", "/general-chat"), worktree: true }, say);
+  assert.deepEqual([asked.at(-1)!.worktree, asked.at(-1)!.talk, writes("git/worktree")], ["wt/round-it", undefined, [studio]]);
+  // Its reply lost: said as unclear, and not made or sent a second time.
+  const had = [writes("sessions").length, writes("run").length];
+  world.lose("reply", (r) => r.path === "/node/api/sessions");
+  await assert.rejects(two.desktops.start({ ...ask(studio, "Once", talk), worktree: true }, say), /may or may not have been done.* Your message wasn't sent/);
+  assert.deepEqual([writes("sessions").length, writes("run").length], [had[0]! + 1, had[1]]);
+  // Gone there, or never there: that desktop says so, and nothing is made or sent in its place.
+  const { projects } = demo.projects.get(studio)!.desktop.spec;
+  projects.splice(projects.indexOf(talk), 1);
+  await assert.rejects(two.desktops.start(ask(studio, "x", talk), say));
+  await assert.rejects(two.desktops.start(ask(studio, "x", "/.mystical-chats/nowhere"), say));
+  assert.equal(writes("run").length, had[1]);
+  await two.end();
 });
 
 test("a desktop where a change isn't over yet gets no new chat, and two of one name are told apart without a route", async () => {

@@ -1,7 +1,7 @@
 /* node --import ./shared/themes/extless.mjs --test 'mobile/src/sidebar/*.check.ts' */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ageOf, buildList, tidy, asksIn, connectionLine, countsIn, DEFAULT_PREFS, editorLine, emptyLine, pluginAsks, scopeOf, toPrefs, type Item } from "./model";
+import { ageOf, buildList, tidy, asksIn, connectionLine, countsIn, DEFAULT_PREFS, editorLine, emptyLine, ownWorktree, pluginAsks, scopeOf, toPrefs, type Item } from "./model";
 import { HOME, leaveMachine, pushSheet, showChat, showDetail, stepBack } from "./nav";
 import type { Chat, Machine, SidebarData, SidebarPrefs } from "./types";
 
@@ -28,6 +28,16 @@ test("All splits by desktop and workspace and never merges two of the same name"
   assert.deepEqual(shape(list(d, { tab: "projects" })), ["a/Default", "{a:api}", "a1", "a/Home", "{a:api}", "a2", "b/Default", "{b:api}", "b1"]);
   const keys = list(d, { tab: "projects" }).map((i) => i.key);
   assert.equal(new Set(keys).size, keys.length, "a repeated key would drop a row");
+});
+
+test("a new chat gets a worktree by default, and never in a place to talk", () => {
+  const repo = project("a"), talk = { ...repo, id: "/.mystical-chats/general-chat", talk: true as const }, low = { ...m("a"), canWorktree: false };
+  assert.deepEqual([ownWorktree(m("a"), repo), ownWorktree(m("a"), repo, false), ownWorktree(low, repo, true)], [true, false, false]);
+  assert.deepEqual([ownWorktree(m("a"), talk), ownWorktree(m("a"), talk, true)], [false, false]);
+  // The sheet keeps one pick while you go from a repository to a place to talk and back: it means nothing there, and holds again here.
+  for (const [picked, here] of [[undefined, true], [true, true], [false, false]] as const) {
+    assert.deepEqual([repo, talk, repo].map((p) => ownWorktree(m("a"), p, picked)), [here, false, here]);
+  }
 });
 
 test("one desktop lists its picked workspace, without headings", () => {

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, TextInput, View } from "react-native";
 import { useLook } from "./look";
 import { wordsInto } from "./nav";
-import { routeOf, scopeOf, workspacesOf } from "./model";
+import { ownWorktree, routeOf, scopeOf, workspacesOf } from "./model";
 import { Button, Icon, kindIcon, ProjectTile, Tap, Txt } from "./parts";
 import { Group, Label, PickRow } from "./sheets";
 import type { ChatRef, Machine, Project, Scope, SidebarData, SidebarPrefs, StartRequest } from "./types";
@@ -79,8 +79,8 @@ export function useNewChat({ data, prefs, seed, onStart, onStarted, placeOf, kep
   const machine = data.machines.find((m) => m.id === picked.machine) ?? null;
   const projects = useMemo(() => projectsOn(picked.machine, data, scope), [picked.machine, data, scope]);
   const project = projects.find((p) => p.id === picked.project) ?? null;
-  const worktree = machine?.canWorktree !== false && picked.worktree !== false;
-  const place = (machine && project && placeOf?.(machine.id, project.id)) || null;
+  const worktree = ownWorktree(machine, project, picked.worktree);
+  const place = (machine && project && !project.talk && placeOf?.(machine.id, project.id)) || null;
   const ready = !!machine && canStart(machine) && !!project && !!text.trim() && !busy;
 
   const sending = useRef(false);        // two taps in one frame both see busy as false
@@ -149,8 +149,10 @@ export function NewChatBody({ data, chat }: { data: SidebarData; chat: NewChat }
             </Group>
           ) : <Txt size={13.5} color={c.txd}>{q ? `No project on ${machine.name} matches "${find.trim()}".` : `${machine.name} has no projects yet.`}</Txt>}
           {found.length > SHOWN && <Txt size={13} color={c.txd} style={{ paddingTop: 8, paddingHorizontal: 2 }}>{`${found.length - SHOWN} more. Type a name to find one.`}</Txt>}
-          <Label>Where it edits</Label>
-          {chat.place ? (
+          <Label>{project?.talk ? "Where it works" : "Where it edits"}</Label>
+          {project?.talk ? (
+            <Txt size={13.5} color={c.txm} lead={1.45}>{`In its own folder on ${machine.name}. This is a place to talk, with no code.`}</Txt>
+          ) : chat.place ? (
             <Txt size={13.5} color={c.txm} lead={1.45}>{`In ${chat.place.main ? "the main checkout" : `the worktree ${chat.place.name}`} on ${machine.name}, as you picked beside Start.`}</Txt>
           ) : machine.canWorktree === false ? (
             <Txt size={13.5} color={c.txm} lead={1.45}>{`In the main checkout on ${machine.name}. This phone's access there doesn't include worktrees.`}</Txt>
