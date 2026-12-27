@@ -131,7 +131,7 @@ def test_the_node_keeps_the_hubs_level_for_the_hubs_session_only(monkeypatch):
     assert box["code"] == 400 and gitlevel.load()["chats"].get(theirs["id"]) is None, "nothing runs, nothing is kept"
     levels = []
     monkeypatch.setattr(runner, "start_streaming_job",
-                        lambda *a, **k: levels.append(gitlevel.resolve(theirs["id"], "/org/node-side")[0]))
+                        lambda *a, **k: k["only_session"]() and levels.append(gitlevel.resolve(theirs["id"], "/org/node-side")[0]))
     h._run(CHAT, {"session_id": theirs["id"], "git_level": "push", "prompt": "hi", "force": True})
     assert levels == ["push"], "kept before the turn starts"
 

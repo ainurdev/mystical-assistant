@@ -4539,7 +4539,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                         said_at: "float | str | None" = sender.NOW,
                         target: "run_target.Bound | None" = None,
                         cause: "str | None" = None,
-                        only_session: bool = False) -> Job | None:
+                        only_session=None) -> Job | None:
     """Acquire the busy lock and start a streaming run. Returns None if busy.
 
     Resolves (or creates) the store session and runs it in the session's own cwd
@@ -4576,8 +4576,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     cause is the turn that set this one going by itself, "" for none (run_target.follow_on): what a held
     message leads to is held as it was, whatever ran in between.
 
-    only_session: session_id is the one chat this may run in (a paired device's `run`). Not this
-    chat_id's, or gone by now, it raises run_target.Refused, never the project's latest or a new one.
+    only_session: a paired device's `run`, held to the one chat it names (dashboard/server._Paired). Called
+    before anything here touches a chat: it answers with that chat's row, its login and git level written,
+    or raises run_target.Refused. Never the project's latest or a new one.
     On another machine that goes for its session there too, once it has one (node_run._run).
 
     native_resume is boot recovery's run of a turn a restart cut: `prompt` is only
@@ -4612,11 +4613,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         project_dir, session = at.folder or config.BASE_PATH, at.session     # on another machine: not used
     else:
         project_dir = project or state.project_dir(chat_id)
-        session = store.get_session(session_id or "") if only_session else _resolve_session(
+        session = only_session() if only_session else _resolve_session(
             chat_id, project_dir, session_id=session_id, permission_mode=permission_mode,
             origin=origin, profile_id=profile_id)
-        if only_session and (not session or session["chat_id"] != chat_id):
-            raise run_target.not_here()
     if not skip_pack and (store.parse_job(session.get("job")) or {}).get("untrusted"):
         # A Rivendell session on a client's words (bridge/rivendell.py marks it): every
         # turn of it runs locked, whoever sends it, since its transcript holds that text.

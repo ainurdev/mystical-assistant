@@ -75,7 +75,8 @@ Example setup this was built for:
   sent with no session, never lands in one of those chats (`store.latest_session`).
   Only this dashboard's own chats, at admin too: `/local/run` for another owner's chat is refused as one
   that isn't there, before its login, git level or anything else is written, and a chat that goes in
-  between is refused too, never swapped for the project's latest (`_via_run_refusal`, `only_session`).
+  between is refused too, never swapped for the project's latest. The login and git level are written in the
+  step that lets the start in (`_Paired`), unless somebody picked another since the request came in.
   When the chat runs on another machine and that one lost or refuses its session, a paired device's message
   ends there: no new session, and none of the chat's history sent. This machine's own page still makes one.
 - **Where a message runs**: `/local/run` starts a turn wherever the chat points by then. A device

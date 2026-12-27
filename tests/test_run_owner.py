@@ -7,8 +7,8 @@ On invented desktops: the requests go through the port's gate and the dashboard'
 runner.start_streaming_job picks and checks the chat. Then nothing starts. The `desk` fixture stands
 in for Thread.start, so a turn is written down and ended in the test's own thread, before a worker or
 a child could be made; any other thread, child process or connection is refused and fails the test.
-So `desk.ran` is what would have been started, and where. What is past that handoff isn't covered
-here: the last look before the child, and the child.
+So `desk.ran` is what would have been started, and where. The worker's own last look before its child
+(runner._stops_moved) is asked in the same place; the rest of the worker isn't covered here.
 Run: python -m pytest tests/test_run_owner.py -q"""
 
 import json
@@ -37,10 +37,10 @@ PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 def desk(monkeypatch, tmp_path):
     """HUB, which the phone is paired with, and FAR, which HUB is paired with, sharing the test's DB.
     `ran`: the turns handed over, `prefs`: {chat: {login, git}} as it would be saved, `did`: every write
-    and start asked for, `sent`: HUB's requests to FAR, `waiting`/`last`: what happens during the
-    relevance check, and right before the start."""
+    and start asked for, `sent`: HUB's requests to FAR, `waiting`/`last`/`guard`: what happens during
+    the relevance check, right before the start, and before the worker's last look."""
     base = os.path.realpath(tmp_path / "work")
-    w = SimpleNamespace(base=base, ran=[], prefs={}, did=[], sent=[], refused=[], waiting=None, last=None, leaving=None)
+    w = SimpleNamespace(base=base, ran=[], prefs={}, did=[], sent=[], refused=[], waiting=None, last=None, leaving=None, guard=None)
     w.shop, w.tidy, w.far = (f"{base}/{x}" for x in ("shop", ".worktrees/shop/tidy", "far"))
     for d in (w.shop, w.tidy, w.far):
         os.makedirs(d)
@@ -63,6 +63,10 @@ def desk(monkeypatch, tmp_path):
         target, args = self._target, self._args
         if target is runner._run_streaming:  # noqa: SLF001
             job, prompt, _images, cwd, model, _effort, mode = args[:7]
+            job.cwd = cwd
+            once("guard")
+            if runner._stops_moved(job):  # noqa: SLF001
+                return over(job, "error")
             w.ran.append({"chat": job.store_session_id, "cwd": cwd, "told": prompt, "model": model, "mode": mode})
             over(job)
         elif target is node_run._run:  # noqa: SLF001
@@ -86,7 +90,7 @@ def desk(monkeypatch, tmp_path):
     peer = {"kind": "mine", "level": "admin", "network": "both", "paired": 1.0}
     w.phone = {"id": PHONE, "name": "Phone", "secret": "s1" * 16, **peer}
     w.hub = {"id": HUB, "name": "Hub", "secret": "s2" * 16, **peer}
-    trust = {"id": HUB, "name": "Hub", "peers": [w.phone, w.hub], "access": {"port": 8792}, "remotes": [
+    w.trust = trust = {"id": HUB, "name": "Hub", "peers": [w.phone, w.hub], "access": {"port": 8792}, "remotes": [
         {"id": FAR, "name": "Far", "secret": w.hub["secret"], "fingerprint": "00", "level": "admin", "paired": 1.0}]}
     monkeypatch.setattr(config, "BASE_PATH", base)
     monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path / "up"))
@@ -212,8 +216,7 @@ def test_passed_on_to_the_machine_it_runs_on_its_owner_counts_there_too(desk):
 @pytest.mark.parametrize("what", ["another owner's", "deleted"])
 @pytest.mark.parametrize("when", ["during the check", "right before the start"])
 def test_lost_after_it_was_let_in_it_starts_nowhere_else(desk, what, when):
-    """During the check nothing was written yet. The start itself asks once more, and by then the login and
-    git level went to the chat it was still allowed in: to no other one."""
+    """The login and git level are written in the step that lets the start in, so neither is on it."""
     w = desk
     chat(w)
     sid = chat(w, w.tidy)
@@ -222,10 +225,100 @@ def test_lost_after_it_was_let_in_it_starts_nowhere_else(desk, what, when):
             lambda: _give(sid) if what == "another owner's" else store.delete_session(sid))
     code, _got = phone(w, "POST", "run", {"session_id": sid, "project": "/shop", "prompt": "go on", "images": [PIXEL], **PREFS})
     assert (w.ran, _saved(), runner._jobs) == ([], [], {}) and code == 403  # noqa: SLF001
-    if when == "during the check":
-        assert (w.prefs, w.did) == ({}, [])
+    assert (w.prefs, w.did) == ({}, [])
+
+
+GRANTS = {"removed": lambda w: w.trust["peers"].remove(w.phone), "paired again": lambda w: w.phone.update(paired=2.0),
+          "lowered": lambda w: w.phone.update(level="run"), "shut": lambda w: w.phone.update(network="off")}
+
+
+@pytest.mark.parametrize("whose", ["the owner's chat", "its own chat"])
+@pytest.mark.parametrize("what", list(GRANTS))
+def test_access_changed_right_before_the_start(desk, what, whose):
+    w = desk
+    sid = chat(w, origin="dashboard" if whose == "the owner's chat" else f"node:{PHONE}")
+    had, w.did[:] = _all(), []
+    w.last = lambda: GRANTS[what](w)
+    code, got = phone(w, "POST", "run", {"session_id": sid, "prompt": "go on", "images": [PIXEL], "force": True, **PREFS})
+    assert (w.ran, w.prefs, w.did, _saved(), runner._jobs) == ([], {}, [], [], {}) and code == 403, got  # noqa: SLF001
+    assert _all() == had
+
+
+@pytest.mark.parametrize("then", ["refused", "let in"])
+def test_a_newer_pick_made_meanwhile_stays(desk, then):
+    """Somebody picks another login and level while the request waits: neither taken back nor written over."""
+    w = desk
+    sid = chat(w, w.tidy)
+    w.did[:] = []
+
+    def newer():
+        _sql("UPDATE sessions SET profile_id='newer-login' WHERE id=?", sid)
+        w.prefs[sid] = {"git": "off"}
+        if then == "refused":
+            _give(sid)
+    w.last = newer
+    code, _got = phone(w, "POST", "run", {"session_id": sid, "prompt": "go on", "force": True, "profile_id": "invented-login",
+                                          "git_level": "push"})
+    assert (code, len(w.ran)) == ((403, 0) if then == "refused" else (200, 1))
+    assert store.get_session(sid)["profile_id"] == "newer-login" and w.prefs[sid]["git"] == "off"
+    assert [d for d in w.did if d[0] in ("bind", "put", "levels")] == []
+
+
+def test_a_login_it_cant_have_starts_nothing_and_leaves_the_level(desk, monkeypatch):
+    w = desk
+    sid = chat(w)
+    w.did[:] = []
+    monkeypatch.setattr(profiles, "bind", lambda s, pid, scope="whole": ({"error": "no such profile"}, 404))
+    code, got = phone(w, "POST", "run", {"session_id": sid, "prompt": "go on", "force": True, **PREFS})
+    assert (code, got["error"]) == (404, "no such profile")
+    assert (w.ran, w.prefs, w.did, runner._jobs) == ([], {}, [], {})  # noqa: SLF001
+
+
+def test_a_busy_chat_keeps_what_came_with_the_message(desk):
+    """As ever: the turn at work takes that message next (node_run._join), on the level it brought."""
+    w = desk
+    sid = chat(w)
+    assert state.acquire_run(sid, CHAT)
+    try:
+        code, _got = phone(w, "POST", "run", {"session_id": sid, "prompt": "go on", "force": True, **PREFS})
+    finally:
+        state.release_run(sid)
+    assert code == 409 and w.ran == [] and w.prefs == {sid: {"login": "invented-login", "git": "push"}}
+
+
+@pytest.mark.parametrize("what", ["another owner's", "deleted", *GRANTS])
+@pytest.mark.parametrize("where", ["here", "on FAR"])
+def test_the_workers_last_look_stops_a_send(desk, where, what):
+    """`send` is asked about once more by the worker, before its child. `settle` comes after that."""
+    w = desk
+    sid = chat(w, w.tidy)
+    there = away(w, sid) if where == "on FAR" else sid
+    at = shown(w, sid)["target"]
+    w.did[:] = []
+    if what in GRANTS:
+        who = w.hub if where == "on FAR" else w.phone
+        w.guard = lambda: ({"removed": lambda: w.trust["peers"].remove(who), "paired again": lambda: who.update(paired=2.0),
+                            "lowered": lambda: who.update(level="run"), "shut": lambda: who.update(network="off")}[what])()
+        if where == "on FAR" and what == "lowered":     # HUB made that session, so it may still run in it
+            _sql("UPDATE sessions SET origin='dashboard' WHERE id=?", there)
+            at = shown(w, sid)["target"]
     else:
-        assert w.prefs == {sid: {"login": PREFS["profile_id"], "git": "push"}}
+        w.guard = lambda: _give(there) if what == "another owner's" else store.delete_session(there)
+    code, got = phone(w, "POST", "send", {"session_id": sid, "target": at, "prompt": "go on", "effort": "low"})
+    assert 400 <= code < 500 and got["why"], got
+    assert (w.ran, w.prefs) == ([], {}) and [d for d in w.did if d[0] in ("mark", "pick", "bind", "put")] == []
+
+
+@pytest.mark.parametrize("where", ["here", "on FAR"])
+def test_a_send_let_in_to_the_end_runs_once(desk, where):
+    w = desk
+    sid = chat(w, w.tidy)
+    there = away(w, sid) if where == "on FAR" else sid
+    at = shown(w, sid)["target"]
+    w.did[:] = []
+    assert phone(w, "POST", "send", {"session_id": sid, "target": at, "prompt": "go on", "effort": "low"})[0] == 200
+    assert [r["chat"] for r in w.ran] == [there]
+    assert w.prefs[sid] == {"effort": "low"} and w.did.count(("mark", there)) == (where == "on FAR")
 
 
 @pytest.mark.parametrize("level", ["admin", "run"])

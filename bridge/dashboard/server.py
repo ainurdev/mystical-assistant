@@ -219,30 +219,66 @@ def _mark_locks(via: str, sid: str, body: dict) -> None:
     butler_locks_node.mark(sid, via, mine and body.get("butler_locks") is True, body.get("butler_tests") is not False)
 
 
-def _take_over(via: str, sid: str, body: dict) -> "tuple[dict, int]":
-    """What a hub sends with its chat's turn, written to its session here right before that starts:
-    (why not, its code), or ({}, 200)."""
-    if pid := (body.get("profile_id") or "").strip():
-        # The hub's pick of this machine's profiles for its chat (node_run.
-        # set_node_profile): bind its session here to it before the turn, so the
-        # turn runs on that login. A run's profile_id otherwise only binds a new one.
-        if (rs := store.get_session(sid)) and rs.get("profile_id") != pid:
-            out, code = profiles.bind(rs, pid)
+class _Paired:
+    """A paired device's `run` for one chat, from the request to its start. What a hub sends with its chat's
+    turn is written in the very step that lets it in (__call__, the first thing runner.start_streaming_job
+    does), so a refused one leaves nothing on a chat that is gone or no longer the device's.
+    Not one transaction: the login is in the store and the git level in a file. Nothing waits in between."""
+
+    def __init__(self, chat: int, via: str, body: dict):
+        self.chat, self.via, self.body = chat, via, body
+        self.sid = (body.get("session_id") or "").strip()
+        self.grant, self.had = self._grant(), None
+        self.check()
+        self.had = self._now()
+
+    def _grant(self) -> "dict | None":
+        from bridge import node_trust
+        p = node_trust.peer(self.via)
+        return {k: p.get(k) for k in ("paired", "invite", "kind", "level", "network")} if p else None
+
+    def _now(self) -> tuple:
+        """The login and git level the chat has."""
+        return ((store.get_session(self.sid) or {}).get("profile_id") or None,
+                gitlevel.load()["chats"].get(self.sid) if self.body.get("git_level") in gitlevel.LEVELS else None)
+
+    def check(self) -> None:
+        from bridge import run_target
+        if no := _via_run_refusal(self.chat, self.via, self.sid):
+            raise no
+        if self._grant() != self.grant:
+            raise run_target.Refused("denied", "This device's access was changed. Nothing was sent.", 403)
+
+    def __call__(self) -> dict:
+        """Let it in and write what came with it. The chat's row as it is then; raises run_target.Refused.
+        A login or level somebody picked since the request came in is newer than the one it brings: it stays."""
+        from bridge import run_target
+        self.check()
+        login, level = self._now()
+        pid = (self.body.get("profile_id") or "").strip()
+        if pid and login != pid and login == self.had[0]:
+            # The hub's pick of this machine's profiles for its chat (node_run.
+            # set_node_profile): bind its session here to it before the turn, so the
+            # turn runs on that login. A run's profile_id otherwise only binds a new one.
+            out, code = profiles.bind(store.get_session(self.sid) or {}, pid)
             if code != 200:
-                return out, code
-    if body.get("git_level") in gitlevel.LEVELS:
-        # The hub's git level for its chat (node_run.git_level): this machine's hooks
-        # gate the turn, reading this machine's file, so it becomes the session's
-        # chat-scope level here, which wins over this project's and machine's.
-        try:
-            if gitlevel.load()["chats"].get(sid) != body["git_level"]:
-                gitlevel.put("chat", sid, body["git_level"])
+                raise run_target.Refused("settings", str(out.get("error") or "its profile can't be used here"), code)
+        want = self.body.get("git_level")
+        if want in gitlevel.LEVELS and level != want and level == self.had[1]:
+            # The hub's git level for its chat (node_run.git_level): this machine's hooks
+            # gate the turn, reading this machine's file, so it becomes the session's
+            # chat-scope level here, which wins over this project's and machine's.
+            self.check()        # moving a chat to another agent's profile can take a moment
+            try:
+                gitlevel.put("chat", self.sid, want)
                 from bridge import butler
-                butler.sync_levels(sid)                  # and a Butler's tasks with it
-        except ValueError:
-            pass
-    _mark_locks(via, sid, body)
-    return {}, 200
+                butler.sync_levels(self.sid)                  # and a Butler's tasks with it
+            except ValueError:
+                pass
+        _mark_locks(self.via, self.sid, self.body)
+        if not (s := store.get_session(self.sid)):
+            raise run_target.not_here()
+        return s
 
 
 def _via_owns_upload(via: str, p: str) -> bool:
@@ -3362,11 +3398,14 @@ class Handler(BaseHTTPRequestHandler):
         return self._run(chat, body, target)
 
     def _run(self, chat, body, target=None):
-        if (via := _via(self)) and (no := _via_run_refusal(chat, via, (body.get("session_id") or "").strip())):
+        from bridge import run_target
+        try:
             # Through the node port a turn runs in a session that device made here
             # (POST /local/sessions first), never a fresh one with this machine's
             # origin, nor one of this machine's own chats. Before anything below is written.
-            return self._json(no.body(), no.code)
+            paired = _Paired(chat, via, body) if (via := _via(self)) and target is None else None
+        except run_target.Refused as e:
+            return self._json(e.body(), e.code)
         if via and (there := str(body.get("cwd") or "")) and not _abs_within(there):
             # A helper whose folder here is gone (its worktree removed): a turn would fall back
             # to the project's own checkout (runner._finalize_run_context).
@@ -3385,7 +3424,7 @@ class Handler(BaseHTTPRequestHandler):
         proj = browser.rel(project_path or state.project_dir(chat))
         row = store.resolve_session(chat, proj, session_id)
         if via and target is None and row and profile_id not in (None, row.get("profile_id")):
-            row = None       # on the login it brings, bound to it below (_take_over)
+            row = None       # on the login it brings, bound to it as it starts (_Paired)
         agent = profiles.agent_for(row, profile_id, proj)
         err, model, permission_mode, effort = profiles.run_values(
             body.get("model"), body.get("permission_mode"), body.get("effort"), agent)
@@ -3432,18 +3471,9 @@ class Handler(BaseHTTPRequestHandler):
         # The hub's Butler checking in through its chat here (node_run._run). Only a paired
         # machine may say so: it hides the prompt and the quiet marker.
         follow = bool(via) and body.get("butler_follow") is True
-        from bridge import run_target
         said_by = (run_target.sender_of(body, prompt, via) if target and via
                    else "mystical:butler-follow" if follow else _said_by(self, body, prompt))
         started = None
-        if via and target is None:
-            # Asked again: it can be gone or taken back since, as the guard above takes up to 25 s. Only
-            # now is anything written for it, so a refused one leaves that chat as it was.
-            no = _via_run_refusal(chat, via, session_id or "")
-            out, code = (no.body(), no.code) if no else _take_over(via, session_id, body)
-            if code != 200:
-                runner._cleanup_uploads(job_id)
-                return self._json(out, code)
         try:
             job = runner.start_streaming_job(chat, prompt, paths, project_path, job_id=job_id,
                                              sent_by=said_by, **_said_at(self, body),
@@ -3455,7 +3485,7 @@ class Handler(BaseHTTPRequestHandler):
                                              runtime=runtime, flow=flow, bold=bold,
                                              flow_by=body.get("by") if flow else None, style=style,
                                              **({"target": target} if target else {"cause": ""}),
-                                             **({"only_session": True} if via and not target else {}))
+                                             **({"only_session": paired} if paired else {}))
             if job and target:
                 t = time.monotonic()
                 try:

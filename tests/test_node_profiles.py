@@ -115,12 +115,12 @@ def test_the_node_binds_its_session_to_the_hubs_pick_before_the_turn_or_refuses_
     monkeypatch.setattr(dash, "_via", lambda self: "dev1")
     started = []
     monkeypatch.setattr(runner, "start_streaming_job",
-                        lambda *a, **k: started.append(store.get_session(there["id"])["profile_id"]))
+                        lambda *a, **k: started.append(k["only_session"]()["profile_id"]))
     h, box = _handler()
     h._run(CHAT, {"prompt": "hi", "session_id": there["id"], "profile_id": "p_there2", "force": True})
     assert started == ["p_there2"], "bound before the turn starts"
     there = store.create_session(CHAT, "/org/repo", origin="node:dev1", profile_id="p_there1")
-    monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: pytest.fail("ran"))
+    monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: k["only_session"]() and pytest.fail("ran"))
     h, box = _handler()
     h._run(CHAT, {"prompt": "hi", "session_id": there["id"], "profile_id": "p_nope", "force": True})
     assert box["code"] == 404
