@@ -479,14 +479,15 @@ test("a look that names another chat, lacks the turn or lacks the key says nothi
 test("a yes given before the machine was known doesn't count for the card that names it", async (t) => {
   const d = await desk(t), { held, s } = await asksFar(d), before = card(s).key;
   // Tapped, and its machine comes in while the desktop is asked a last time.
-  let last: (() => void) | undefined;
-  const late = d.net.late;
-  d.net.late = (path) => (!last && /\/run\/[^/]+\?/.test(path) && now(s).busy === "answer" ? new Promise<void>((go) => { last = go; }) : late?.(path));
+  // The chat reads that turn by itself too, by the same path. So all of those reads wait: with only the first held, that could be the chat's own.
+  const last: (() => void)[] = [], late = d.net.late;
+  let holds = true;
+  d.net.late = (path) => (holds && /\/run\/[^/]+\?/.test(path) && now(s).busy === "answer" ? new Promise<void>((go) => { last.push(go); }) : late?.(path));
   const tap = s.answerPermission(before, "allow");
-  await until("the last look", () => last);
+  await until("the last look", () => last.length);
   held.shift()!();
   await until("the machine", () => title(s) === "Run this command via Cellar?");
-  last!();
+  holds = false; for (const go of last) go();
   await tap;
   assert.match(now(s).notice?.text ?? "", /changed or went away before your answer\. Nothing was sent/);
   assert.equal(d.posts("/respond").length, 0);
