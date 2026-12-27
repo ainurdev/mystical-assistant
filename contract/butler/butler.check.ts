@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, taskChat, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, taskChat, tellWord, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { BUTLER_IDS, createButlerDemo, ELSEWHERE, type ButlerDemoOptions } from "./index.ts";
 
@@ -668,4 +668,11 @@ test("Retro: every refusal and receipt says no more than is known", async () => 
   assert.match(no("unfinished"), /may have gone out.*isn't sent again/);
   assert.match(no("unknown", "dropped"), /isn't known whether the Retro was dropped/);
   assert.match(receiptWords(v, { again: true, told: true, missed: [id], outcome: null }, "Studio"), /not all of it.*1 request got no answer: “Task #1 waits for your OK”.*nothing went twice/);
+});
+
+test("a task without a chat isn't said to have one to open", async () => {
+  const s = await setup(); await s.desk.open();
+  const waits = s.now().board!.tasks.find((t) => !t.session)!;
+  assert.equal(tellWord(waits), "This task has no chat to message yet. It gets one once it starts.");
+  assert.equal(tellWord(s.task(1)), UNSUPPORTED.tell);
 });
