@@ -10,6 +10,7 @@ const WHY: Record<Extract<BoardProblem, { kind: "not_done" }>["why"], string> = 
   changed: "Nothing was sent: something changed meanwhile.",
   elsewhere: "This chat runs on another machine, and a phone can't pass through one desktop to the next. Pair this phone with that machine, or send the feedback on the desktop.",
   unclear: "It isn't clear what this chat is doing, so nothing was sent. Look again in a moment.",
+  doubt: "Nothing was sent. This phone doesn't know whether earlier feedback reached this chat, and this may have been in it. Look in the chat. Once you have looked, stop the warning here, then review again.",
   too_long: "This is too long for one message. Choose fewer comments.",
   files: "Files wait in this chat's composer, and they would go along with this message. Send or remove them first.",
   store: "This phone couldn't store, or read, its note of messages whose reply was lost, so it sent nothing.",

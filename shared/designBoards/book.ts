@@ -11,6 +11,9 @@
  *  2. A person reads that.
  *  3. `confirm` reads all of it again. Anything different, and nothing is sent: the new review comes
  *     back with what changed. Else the message goes once, by the one way the review named.
+ * What went into a turn that ran, and isn't known to be in it, isn't reviewed again: the same comments, or the same added words, wait until
+ * it is found or a person says that they looked (`dismiss`, which sends nothing). After a restart, or once this phone lost its access, nobody
+ * can say which comments those were, so then no feedback for that chat is.
  * A lost reply is looked up and never repeated. Only what was found there is called arrived, and it is
  * known by the reference the message carries, never by its words (`arrived`). Arrived means that the chat
  * holds it. That the agent read it is nothing any route says.
@@ -193,7 +196,7 @@ export interface BoardsOptions {
   now?(): number;
 }
 
-type Sent = { way: Way; text: string; known: readonly string[]; ids: { id: string; is: string }[]; board: string; title: string; mode: string | null; /** Taken as this turn, which hadn't begun yet. */ job?: string };
+type Sent = { way: Way; text: string; known: readonly string[]; ids: { id: string; is: string }[]; note: string; board: string; title: string; mode: string | null; /** Taken as this turn, which hadn't begun yet. */ job?: string };
 /** A message that left, or is about to, and isn't known to have arrived. */
 type Doubt = UnsureNote & { flying: boolean; sent: Sent | null };
 interface Desk { client: BoardsClient; lists: Map<string, ListView>; open: Set<{ gone(p: BoardProblem | null, level: Level | null): void; leave(): void; late(): void; critique(): void }>; busy: boolean; asked: Map<string, number>; /** By chat, board and page. */ critiques: Map<string, Critique> }
@@ -416,6 +419,8 @@ export function createBoards(o: BoardsOptions): Boards {
       if (!first.ok) return first;
       board = first.value.board; all = first.value.comments;
       const chosen = ids.map((id) => all.find((c) => c.id === id)).filter((c) => c !== undefined && board!.pages.some((x) => x.name === c.page)) as Comment[];
+      const doubt = open_().find(({ sent: s }) => !s || (s.way.k === "steer" && s.board === boardId && (chosen.some((c) => s.ids.some((x) => x.id === c.id && x.is === same(c))) || (!!note && note === s.note))));
+      if (doubt) { if (here(then)) put({ review: null, outcome: { k: "unsure", title: doubt.sent?.title ?? "", at: doubt.at } }); return stop("doubt"); }
       const pages: Review["pages"] = [], versions = new Map<string, number>(), hashes: string[] = [];
       // What is added is about the page on screen too, though the message doesn't name it.
       const about = (name: string) => chosen.some((c) => c.page === name) || (way.k === "turn" && (!!note || !chosen.length) && name === first.value.page);
@@ -494,7 +499,7 @@ export function createBoards(o: BoardsOptions): Boards {
       // What was read just now could only stop it. What goes is what the person read.
       const { way, text, ref } = r, to = from.to;
       if (way.k === "turn" && !to) return stop("unchecked");
-      const x: Doubt = { nodeId, chatId, at: now(), ref, flying: true, sent: { way, text, known: got.value.known, ids: r.comments.map((c) => ({ id: c.id, is: same(c) })), board: boardId, title: r.target.title, mode: r.target.mode } };
+      const x: Doubt = { nodeId, chatId, at: now(), ref, flying: true, sent: { way, text, known: got.value.known, ids: r.comments.map((c) => ({ id: c.id, is: same(c) })), note: r.note, board: boardId, title: r.target.title, mode: r.target.mode } };
       // Noted before it leaves: a phone that dies on the way still knows that something may have gone.
       doubts.push(x);
       const noted = await save_(), may = () => (!still() ? { why: "left", message: "" } as const : askGuard(o.guard, nodeId, chatId));
@@ -522,7 +527,7 @@ export function createBoards(o: BoardsOptions): Boards {
         if (a.problem.kind !== "uncertain" || slip.off) return refused(a.problem, a.why);
         return lost(then, x);
       }
-      const a = way.k === "steer" ? await app.steer(way.jobId, text)
+      const a = way.k === "steer" ? await app.steer(way.jobId, text, undefined, chatId)
         : await app.answerQuestion(way.ref, (way.ref.card.questions ?? []).map((q: Question, n) => ({ header: q.header, labels: [], ...(n === 0 ? { notes: text } : {}) })));
       if (a.ok) return done(then, x, x.sent!, way.k === "steer" ? "added" : "answered");
       return a.problem.kind === "uncertain" && !slip.off ? lost(then, x) : refused(a.problem);

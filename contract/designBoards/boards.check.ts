@@ -292,6 +292,14 @@ test("a lost reply is looked up and never sent again by itself", async () => {
     const again = o.book.open(IDS.studio, BOARD_CHATS.maker, BOARDS.shop);
     assert.equal(again.get().outcome!.k, "unsure");
     await again.refresh();
+    if (script) { // into the turn that ran: the same comment waits for a person's word, and that sends nothing. An edited one is another one.
+      assert.equal(why(await again.review([c.id], "")), "not_done doubt");
+      const other = val(await again.save({ id: "other", page: c.page, hash: again.get().now!.hash, at: null, text: "Darker" })) && again.get().comments.find((x) => x.text === "Darker")!;
+      assert.equal(val(await again.review([other.id], "")).again, true); again.closeReview();
+      again.dismiss(); assert.deepEqual([again.get().outcome, again.get().comments.some((x) => x.marked), o.sent().length], [null, false, 1]);
+      const next = val(await again.review([c.id], "")); assert.equal(next.again, false); assert.equal(val(await again.confirm(next)).k, "taken"); assert.equal(o.sent().length, 2);
+      continue;
+    }
     const second = val(await again.review([c.id], ""));
     assert.deepEqual([second.again, why(await again.confirm(second))], [true, "not_done changed"]);
     assert.equal(o.sent().length, 1);
@@ -483,7 +491,7 @@ test("the warning outlives the app, and holds nothing of the feedback", async ()
     const next = anew(o, keep), desk = next.open(IDS.studio, BOARD_CHATS.maker, BOARDS.odd);
     await settle();
     assert.deepEqual(desk.get().outcome, { k: "unsure", title: "", at: row.at });
-    assert.equal(val(await desk.review([], "Again")).again, true);
+    assert.deepEqual([why(await desk.review([], "Again")), desk.get().outcome!.k], ["not_done doubt", "unsure"]); // nothing here says what was in it
     o.clock.step(60_000);
     await desk.check();
     await settle();
@@ -495,6 +503,15 @@ test("the warning outlives the app, and holds nothing of the feedback", async ()
       assert.deepEqual([desk.get().outcome, JSON.parse(keep.text!).rows], [null, []]);
     }
   }
+});
+
+test("feedback for a running turn that nobody can vouch for outlives lost access as a warning alone, for its own chat, until a person looked", async () => {
+  const o = await open(), c = await o.comment("Brighter"); o.d.sendThere(BOARD_CHATS.maker, "long");
+  const r = val(await o.desk.review([c.id], "")); o.world.lose("request", isPath("/steer")); assert.equal(val(await o.desk.confirm(r)).k, "unsure");
+  o.book.saw(IDS.studio, "run"); await o.desk.refresh();
+  assert.deepEqual([o.desk.get().outcome!.k, why(await o.desk.review([c.id], "")), why(await o.desk.review([], "Other words")), o.sent().length], ["unsure", "not_done doubt", "not_done doubt", 1]);
+  const beside = o.book.open(IDS.studio, BOARD_CHATS.other, BOARDS.shop); await beside.refresh(); assert.notEqual(why(await beside.review([], "Hello") as never), "not_done doubt");
+  o.desk.dismiss(); assert.deepEqual([o.desk.get().outcome, o.sent().length], [null, 1]); assert.equal(val(await o.desk.review([c.id], "")).again, false);
 });
 
 test("a first use sends, and a note that can't be read stops everything and says so", async () => {

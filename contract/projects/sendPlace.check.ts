@@ -50,11 +50,11 @@ async function desk(t: TestContext, root = NEW) {
     wait.set(k, (m) => (m["error"] ? no(new Error(`${what}: ${m["error"]}`)) : ok(m["ok"])));
     p.stdin.write(`${JSON.stringify({ n: k, do: what, ...x })}\n`);
   });
-  const asks: string[] = [], sent: { path: string; body: any }[] = [], net: { lose: string; /** Right before a prompt gets there. */ before?: (() => Promise<unknown>) | undefined; edit?: (path: string, got: { status: number; body: any }) => void } = { lose: "" };
+  const asks: string[] = [], sent: { path: string; body: any }[] = [], net: { lose: string; /** Right before a prompt gets there. */ before?: (() => Promise<unknown>) | undefined; /** Which path that is, when it isn't a prompt's own. */ at?: string; edit?: (path: string, got: { status: number; body: any }) => void } = { lose: "" };
   const wire = { async request(r: { method: string; path: string; body?: unknown }) {
     if (r.method === "POST" && !/session\/(settings|choices)$|\/chat\/design/.test(r.path)) sent.push({ path: r.path.replace("/node/api/", ""), body: r.body });
     asks.push(r.path);
-    if (net.before && r.method === "POST" && /\/(run|send)$/.test(r.path)) { const go = net.before; net.before = undefined; await go(); }
+    if (net.before && r.method === "POST" && (net.at ? r.path.endsWith(net.at) : /\/(run|send)$/.test(r.path))) { const go = net.before; net.before = undefined; await go(); }
     const got = await tell("request", { method: r.method, path: r.path, body: r.body });
     if (net.lose && r.method === "POST" && r.path.endsWith(net.lose)) { net.lose = ""; throw Object.assign(new Error("no_reply"), { code: "no_reply" }); }
     net.edit?.(r.path, got);
@@ -431,6 +431,28 @@ test("P21 no answer, no place, no start yet, or another turn there: said, never 
     }
     if (OLD) { k = await make("shop", OLD); const no = await k.a.look(); assert.equal(no.ok, false); assert.match(no.problem.message, /^Hub can't check yet/, what); assert.deepEqual([k.d.ways(), await k.d.ran()], [[], []]); }
   }
+});
+
+test("P35 comments for a turn that runs: taken, refused or not known, as it is. While it isn't known the same comments go nowhere again, not to that turn and not as a new one", reviewed, async (t) => {
+  const seen: unknown[] = [], want: unknown[] = [];
+  for (const root of [NEW, ...(BEFORE ? [BEFORE] : [])]) for (const [on, how, ends, has] of [
+    ["claude", "yes", "taken", 1], ["codex", "yes", "taken", 1], ["claude", "ended", "refused", 0], ["codex", "refused", "in doubt", 0], ["codex", "no answer", "in doubt", 1],
+  ] as const) {
+    const d = await desk(t, root), chat = await d.tell("chat"), a = await asked(d, "feedback", chat), book = a.book!, name = `${root === NEW ? "new" : "before"}, ${on}, ${how}`;
+    await d.tell("works", { chat, on }); if (how !== "ended") await d.tell("steers", { how });
+    const shown = value(await a.look()); assert.equal(shown.way.k, "steer", name); if (how === "ended") { d.net.at = "/steer"; d.net.before = () => d.tell("over", { chat }); }
+    const got = await a.yes(shown), is = !got.ok ? "refused" : got.value.k === "unsure" ? "in doubt" : got.value.k, first = d.ways().length;
+    let more: unknown = "-", ran: unknown = "-", then: unknown = "-";
+    if (ends === "in doubt") {
+      const again = async () => { await book.refresh(); const r = await a.look(); if (r.ok) await a.yes(r.value, { again: true }); return r.ok ? "a review" : r.problem.kind === "not_done" && r.problem.why; };
+      const running = await again(); await d.tell("over", { chat }); const over = await again(); more = [running, over, d.ways().length - first]; ran = (await d.ran()).length;
+      // A person says that they looked. That sends nothing and marks nothing, and a new review is what sends.
+      const n = d.ways().length; book.dismiss(); await nap(50); then = [d.ways().length - n, book.get().outcome, await d.tell("marked")];
+    }
+    const last = [name, is, (await d.tell("said_to", { chat })).got.length, d.sent[0]?.body.unsure ?? "unsaid", more, ran, then]; t.diagnostic(`typed, feedback ${JSON.stringify(last)}`); seen.push(last);
+    want.push([name, ends, has, true, ends === "in doubt" ? ["doubt", "doubt", 0] : "-", ends === "in doubt" ? 0 : "-", ends === "in doubt" ? [0, null, ["open"]] : "-"]);
+  }
+  assert.deepEqual(seen, want);
 });
 
 
