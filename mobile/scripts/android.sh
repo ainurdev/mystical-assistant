@@ -91,7 +91,8 @@ build)  # build [debug|release|mock]. mock: a debug build with the sample deskto
   fi
   cd android
   # sdkDownload=false: Gradle must not add packages to the SDK by itself.
-  ./gradlew "app:assemble${variant^}" --no-daemon --console=plain -Pandroid.builder.sdkDownload=false \
+  # MYSTICAL_GRADLE: an installed Gradle in place of the wrapper, which writes beside the one it finds.
+  "${MYSTICAL_GRADLE:-./gradlew}" "app:assemble${variant^}" --no-daemon --console=plain -Pandroid.builder.sdkDownload=false \
     -PreactNativeArchitectures="${MYSTICAL_ABI:-x86_64}" -PreactNativeDevServerPort=$metro_port
   mkdir -p "$state/apk"
   cp "app/build/outputs/apk/$variant/app-$variant.apk" "$state/apk/app-$what.apk"
