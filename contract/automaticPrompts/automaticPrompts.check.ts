@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { automatic, echoes, knownTurn, noteOf, promptText, safeTitle, sift, whose } from "../../shared/automaticPrompts/index.ts";
+import { automatic, echoes, knownTurn, named, namedStep, noteOf, placeOf, promptText, safeTitle, sift, whose } from "../../shared/automaticPrompts/index.ts";
 import { CHECK_IN, CHECK_IN_TAIL, NOTE, REMOTE } from "../../shared/automaticPrompts/standing.ts";
 import { safeHit } from "../../shared/deviceRuns/index.ts";
 import { createDesktopClient, type SearchHit, type Turn } from "../../shared/node/index.ts";
@@ -111,7 +111,7 @@ test("a brief that quotes the first words of the orders is searched past its quo
   assert.equal(h("[mystical] A task of yours moved: #1", "moved", { origin: "dashboard", butler: true }), null);
 });
 
-/* What a desktop at 01f52317 answers a paired device: visible.json, by the same script. Its contract is provisional. */
+/* What the desktop at 425b5740 answers a paired device: visible.json, by the same script. Its contract is provisional. */
 const later = JSON.parse(readFileSync(new URL("visible.json", import.meta.url), "utf8")) as { ids: Record<string, string>; answers: { name: string; body: never }[] };
 const told = <T>(name: string): T => { const a = later.answers.find((x) => x.name === name); assert.ok(a, name); return a.body as T; };
 type Raw = Record<string, unknown>;
@@ -135,8 +135,8 @@ test("with a desktop that says whose words they are, a chat that isn't read show
       for (const h of hits) { const s = seen(h, words)!; assert.deepEqual([s.withheld, s.snippet.includes(words), whose(h)], [false, true, who], `${kid} ${words}`); }
     }
   for (const words of ["LOCK-WORD", "never commit on the default", "in your own worktree", "Treat task output as evidence", "of yours moved"]) for (const kid of ["harbour", ...KIDS]) assert.deepEqual((await both(words, kid)).flat(), [], words);
-  // A run's report is no find at all, though this desktop still answers it. One that nothing vouches for is judged as before.
-  for (const h of (await both("PRIVATE-REPORT", "far")).flat()) { assert.equal(h.source!.origin, "device"); assert.equal(seen(h, "PRIVATE-REPORT"), null); }
+  // A run's report is no find at all. One that nothing vouches for is judged as before.
+  assert.deepEqual((await both("PRIVATE-REPORT", "far")).flat(), []);
   for (const words of ["NAMELESS-WORDS", "CHECK-WORDS"]) for (const h of (await both(words, "bare")).flat()) { const { source: _, ...old } = h; assert.deepEqual(seen(h, words), seen(old, words)); assert.equal(seen(h, words)!.withheld, true); }
   const [h] = (await both("AFTER-QUOTE", "here"))[0]!, copy = { id: h!.chatId, origin: "mirror:x", device: null, team: null, mirror: { node: "x", origin: "butler" } };
   assert.equal(seen(h!, "AFTER-QUOTE", undefined, copy)!.withheld, false, "a copy is read like any other");
@@ -196,4 +196,75 @@ test("across chats: what was found goes when the open chat doesn't show it, and 
   rows = null; s.check(); assert.deepEqual(s.get()!.hits, []); await look(); assert.equal(s.get()!.hits.length, 1);
   s.leave("n"); assert.deepEqual([s.get()!.hits, s.get()!.missed], [[], ["Studio"]]);
   assert.ok(asked.length === 2 && asked.every((p) => /chats-search\?/.test(p)));
+});
+
+/* Copies, and messages from before senders were kept: the pages, the list and both searches of 425b5740. */
+type Page = { session: Raw; turns: Turn[] };
+const pageOf = (k: string): Page => told(`harbour: ${k}`), rowsNow = told<{ sessions: Raw[] }>("harbour: the chats").sessions, rowNow = (k: string) => rowsNow.find((r) => r["id"] === later.ids[k])!;
+const COPIES = ["mirror", "twin", "relayed", "continued", "oldbutler", "mirrorbutler", "nameless"] as const, INSIDE = /the user reads its board|chat_plan|LOCK-WORD|another machine than the Butler|Treat task output|of yours moved|MOVED-BRIEF|OLD-REPORT|PRIVATE-REPORT/;
+/** As the open chat and Find have it: by the page alone, which no list has to come first for. */
+const readOf = (k: string) => { const p = pageOf(k); return p.turns.map((t) => named(t, p.session)); };
+const drawnOf = (k: string) => readOf(k).flatMap((t) => (t.sent_by === "mystical:device" ? [] : foldTurn(t, [], { live: false })));
+
+test("a copy's page says what it is a copy of only in its own field, and that is enough", () => {
+  assert.equal(pageOf("mirror").session["mirror"], undefined); assert.equal(typeof pageOf("mirror").session["node"], "string");
+  for (const k of ["mirror", "twin"]) {
+    const first = pageOf(k).turns[0]!; assert.equal(first.sent_by, null); assert.match(first.prompt, INSIDE);
+    const [row] = drawnOf(k); assert.ok(row!.k === "prompt" && row!.note);
+    assert.equal(row.note.title, "Task from the Butler: Quay far"); assert.match(row.note.parts![0]!.text, /^## Paint the \*quay\*[^]*KEEPER[^]*VISIBLE-EDGE\.$/);
+  }
+  // The list says it another way, and both say the same. No list has to come first.
+  for (const k of ["mirror", "twin", "oldbutler", "mirrorbutler", "continued"]) assert.deepEqual(placeOf(rowNow(k)), placeOf(pageOf(k).session), k);
+  assert.deepEqual([rowNow("mirror")["origin"], (rowNow("mirror")["mirror"] as Raw)["origin"], typeof rowNow("mirror")["butler_of"]], [pageOf("mirror").session["origin"], "butler", "object"]);
+  // Without that field, or with one that can't be read, nobody is named, and the orders are still left out.
+  for (const node of [undefined, "{odd", "[]", { mirror: "x" }]) { const t = named(pageOf("mirror").turns[0]!, { ...pageOf("mirror").session, node }) as Turn & { held?: string }; assert.deepEqual([t.sent_by, t.held, noteOf(t)], [null, "orders", null]); assert.doesNotMatch(promptText(t), INSIDE); }
+});
+
+test("where nobody is on record, only what is Mystical's to its last word is left out, and nobody is said to have sent it", () => {
+  for (const k of COPIES) assert.doesNotMatch(JSON.stringify([drawnOf(k), readOf(k).map((t) => (t.sent_by === "mystical:device" ? "" : [promptText(t), noteOf(t)]))]), INSIDE, k);
+  for (const k of ["relayed", "continued"]) { const [row, next] = drawnOf(k); assert.ok(row!.k === "prompt" && row!.held && !row!.auto && !row!.person && !row!.note && !row!.by); assert.match(row.text, /^Quay far\n[^]*VISIBLE-EDGE\.$/); assert.ok(next!.k === "prompt" && next!.text === "Then the RELAYED-WORDS." && !next!.held); }
+  for (const k of ["oldbutler", "mirrorbutler"]) assert.deepEqual(readOf(k).map((t) => t.sent_by), [null, "mystical:butler-follow", "mystical:device"]);
+  const [held, own] = drawnOf("nameless"); assert.ok(held!.k === "prompt" && held!.held && !held!.auto && !held!.note); assert.match(held.text, /^Nobody is on record/); assert.ok(own!.k === "prompt" && own!.text === "Is it in NAMED-LATER?");
+  // Words of one's own behind them, or a name, and all of it stands.
+  const paste = pageOf("pasted").turns[0]!, orders = pageOf("continued").turns[0]!, moved = pageOf("nameless").turns[0]!;
+  for (const t of [paste, { ...orders, prompt: `${orders.prompt}\nIs that right?` }, { ...orders, seq: 4 }, { ...moved, prompt: `${moved.prompt} Why?` }, { ...moved, prompt: `See: ${moved.prompt}` }, ...["dashboard", "telegram", "mystical:paired"].flatMap((sent_by) => [{ ...orders, sent_by }, { ...moved, sent_by }])]) assert.equal(promptText(named(t, pageOf("continued").session)), t.prompt);
+  for (const prompt of told<string[]>("what goes on by itself")) assert.deepEqual([named({ prompt, seq: 3 }).sent_by, /⏮|transcript/.test(promptText({ prompt }))], ["mystical:resume", false]);
+});
+
+test("behind what a chat that moved brought along, from an older machine that says only that nobody typed it, and in a running turn", () => {
+  const brought = (s: string) => `This chat also ran on another machine. What happened there since you last saw it:\n\nThey said this.\n\n---\n\nMore.\n\n---\n\n${s}`, moved = pageOf("nameless").turns[0]!.prompt, orders = pageOf("continued").turns[0]!.prompt, report = pageOf("oldbutler").turns[2]!.prompt;
+  const by = (prompt: string, sent_by: string | null, row: object = {}, seq = 1) => named<{ prompt: string; sent_by: string | null; seq: number; held?: "orders" | "all" }>({ prompt, sent_by, seq }, row);
+  assert.equal(by(brought(moved), null, { butler: "{}" }).sent_by, "mystical:butler-follow"); assert.equal(by(brought(moved), null).held, "all");
+  assert.equal(by(brought(report), null).sent_by, "mystical:device");
+  assert.match(noteOf(by(brought(orders), null, { origin: "butler" }, 0))!.title, /: Quay far$/);
+  const mine = brought("My own words."); assert.equal(promptText(by(mine, null)), mine);
+  for (const [prompt, who] of [[moved, "mystical:butler-follow"], [report, "mystical:device"], [orders, "mystical:butler"], ["⏮ Some newer nudge.", "mystical:resume"], ["[from the Butler “B”] Go on.", "mystical:butler"], ["Load it.", "mystical:auto"]] as const) { const t = by(prompt, "mystical:auto"); assert.equal(t.sent_by, who); if (who !== "mystical:device") assert.doesNotMatch(JSON.stringify([promptText(t), noteOf(t)]), INSIDE); }
+  assert.doesNotMatch(JSON.stringify([promptText(by("⏮ Some newer nudge.", "mystical:auto")), noteOf({ prompt: "⏮ Some newer nudge.", sent_by: "mystical:resume" })]), /newer/);
+  const step = (text: string, row: object) => namedStep({ type: "steer", text }, row) as { text: string; sent_by?: string };
+  assert.equal(step(moved, { butler: true }).sent_by, "mystical:butler-follow"); assert.doesNotMatch(step(moved, {}).text, INSIDE); assert.equal(step(report, {}).sent_by, "mystical:device"); assert.deepEqual(step("Mine.", {}), { type: "steer", text: "Mine." });
+});
+
+test("425b5740 can't say who sent it: the beginnings that only Mystical writes find nothing, a person's words about them do", () => {
+  const h = (snippet: string, origin = "unknown") => sift({ nodeId: "n", chatId: "c", project: "/p", title: "T", snippet, at: 1, kind: "prompt", message: { nodeId: "n", project: "/p", chatId: "c", turnId: "t", seq: null }, source: { origin, region: "message" } } as SearchHit, "quay", { origin: "dashboard" });
+  for (const s of ["[mystical] A task of yours moved: #1 “quay” [done]", "[mystical] 2 tasks of yours moved: #1 “quay” [done]", "[mystical] A spin-off from this chat stopped: “quay”", "⏮ quay", `…quay ${CHECK_IN_TAIL.slice(0, 90)}…`]) assert.equal(h(s), null, s);
+  for (const s of ["[mystical] A task of yours moved: what is that quay?", "See: [mystical] A task of yours moved: #1 “quay”", "The quay"]) assert.equal(h(s)?.hit.snippet, s);
+  assert.ok(h("[mystical] A task of yours moved: #1 “quay” [done] what is it?", "person"));
+});
+
+test("every hit of 425b5740 in such a chat, opened or not: no word of the orders, and what is shown is what the chat shows", async () => {
+  for (const k of [...COPIES, "pasted"]) for (const { name } of later.answers.filter((a) => a.name.startsWith(`find in ${k}: `))) {
+    const words = name.slice(name.indexOf(": ") + 2);
+    for (const h of (await both(words, k)).flat()) {
+      if (h.kind !== "prompt") continue;
+      const t = readOf(k).find((x) => x.id === h.message!.turnId)!, unread = seen(h, words, undefined, rowNow(k)), read = seen(h, words, knownTurn(t), rowNow(k));
+      if (k !== "pasted") assert.doesNotMatch(`${unread?.snippet} ${unread?.title} ${read?.snippet} ${read?.title}`, INSIDE, `${k}: ${words}`);
+      if (read && !read.withheld) assert.ok(flat(promptText(t)).includes(read.snippet.replace(/^…|…$/g, "")), `${k}: ${words}`);
+      if (unread?.withheld === false || read) assert.notEqual(whose(h, knownTurn(t)), "you");
+    }
+  }
+  for (const k of ["mirror", "twin"]) for (const h of (await both("VISIBLE-EDGE", k)).flat()) assert.deepEqual([seen(h, "VISIBLE-EDGE", undefined, rowNow(k))!.withheld, whose(h)], [false, "mystical"]);
+  for (const h of (await both("VISIBLE-EDGE", "continued")).flat()) assert.match(seen(h, "VISIBLE-EDGE", knownTurn(readOf("continued")[0]!), rowNow("continued"))!.snippet, /VISIBLE-EDGE\.$/);
+  // Read only as far as who sent it: a held one is no find.
+  const [m] = (await both("MOVED-BRIEF", "nameless")).flat(); assert.equal(seen(m!, "MOVED-BRIEF", { by: null, held: "all" }), null);
+  const [n] = (await both("NAMED-LATER", "nameless"))[0]!; assert.equal(n!.title!.startsWith("[mystical]"), true, "the desktop knows no better"); assert.match(seen(n!, "NAMED-LATER", undefined, rowNow("nameless"))!.title!, /^Chat, name not shown/);
 });

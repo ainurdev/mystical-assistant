@@ -12,21 +12,21 @@
  */
 import type { HitOrigin, HitSource, SearchHit } from "../node/index.ts";
 import { BUTLER, FOLLOW, PAIRED, promptText, RESUME, senderOf, SPINS, type Sent } from "./note.ts";
-import { CHECK_IN, CHECK_IN_TAIL, LIMITS, NOTE, NOTE_HEAD, REMOTE, WORKTREE } from "./standing.ts";
+import { CHECK_IN, CHECK_IN_TAIL, LIMITS, NOTE, NOTE_HEAD, REMOTE, SPUN, WORKTREE } from "./standing.ts";
 
 /** The prompt a hit is in. `text`: what of it is shown, or left out where only its sender is known. */
-export interface Known { by: string | null; text?: string }
+export interface Known { by: string | null; text?: string; held?: Sent["held"] }
 /** Who sent a turn's prompt, and nothing of what it says. */
-export interface Sender { turn: string; by: string | null }
-export const knownTurn = (t: Sent): Known => ({ by: senderOf(t), text: promptText(t) });
+export interface Sender { turn: string; by: string | null; held?: Sent["held"] }
+export const knownTurn = (t: Sent): Known => ({ by: senderOf(t), text: promptText(t), ...(t.held ? { held: t.held } : {}) });
 /** From what an open chat shows. `senders`: those of the turns that no row tells of. */
 export function knownRow(rows: readonly { k: string; turn: string }[] | null | undefined, turn: string | undefined, senders: readonly Sender[] = []): Known | undefined {
-  const r = rows?.find((x) => x.k === "prompt" && x.turn === turn) as { text?: string; by?: string; person?: true } | undefined;
-  return r && typeof r.text === "string" ? { by: r.by ?? (r.person ? "dashboard" : null), text: r.text } : senders.find((x) => x.turn === turn);
+  const r = rows?.find((x) => x.k === "prompt" && x.turn === turn) as { text?: string; by?: string; person?: true; held?: true } | undefined;
+  return r && typeof r.text === "string" ? { by: r.by ?? (r.person ? "dashboard" : null), text: r.text, ...(r.held ? { held: "orders" as const } : {}) } : senders.find((x) => x.turn === turn);
 }
 
 /** `from`: who sent it, for safeHit's own `from`, where that is certain. */
-export interface Sifted { hit: SearchHit; from?: { sent_by: string } }
+export interface Sifted { hit: SearchHit; from?: { sent_by: string | null } }
 const flat = (s: string): string => s.split(/\s+/).filter(Boolean).join(" ");
 const find = (text: string, words: string): number => text.toLowerCase().indexOf(flat(words).toLowerCase());
 const AROUND = 80;
@@ -72,8 +72,9 @@ export function sift(hit: SearchHit, words: string, chat: unknown, known?: Known
   if (hit.source?.origin === "device") return null;     // a run's report: not even that it was found, whatever else is said of it
   if (hit.kind !== "prompt" && hit.kind !== "steer") return { hit };
   const sure = vouched(hit, words, known);
-  if (hit.kind === "prompt" && known) {
-    if (known.by === FOLLOW) return null;
+  // An open chat that has only seen that nobody is on record knows no more than its own row does.
+  if (hit.kind === "prompt" && known && (known.by || known.text !== undefined || known.held === "all")) {
+    if (known.by === FOLLOW || (known.held === "all" && known.text === undefined)) return null;
     const from = known.by ? { from: { sent_by: known.by } } : {};
     if (known.text === undefined) {
       // Of a turn that isn't read. Those of these two are orders to the model and nothing else.
@@ -86,15 +87,19 @@ export function sift(hit: SearchHit, words: string, chat: unknown, known?: Known
     if (known.by === "mystical:device") return { hit, ...from };
     if (at < 0) return null;
     if (!known.by && sure) return sure;
-    if (known.by !== BUTLER) return { hit, ...from };
+    if (known.by !== BUTLER && !known.held) return { hit, ...from };
     const a = Math.max(0, at - AROUND), b = Math.min(text.length, at + q + AROUND);
-    return { hit: { ...hit, snippet: `${a ? "…" : ""}${text.slice(a, b).trim()}${b < text.length ? "…" : ""}` }, from: { sent_by: BUTLER } };
+    return { hit: { ...hit, snippet: `${a ? "…" : ""}${text.slice(a, b).trim()}${b < text.length ? "…" : ""}` }, from: { sent_by: known.by } };
   }
   if (sure) return sure;
   const row = (chat ?? {}) as { origin?: unknown; butler?: unknown; mirror?: { origin?: unknown } | null }, cut = hit.snippet.startsWith("…"), s = hit.snippet.replace(/^…|…$/g, "").trim();
   // A chat that no list has, as a task's of a month ago, can be either: safeHit would only say that something was found.
-  if ((row.butler || !chat) && (CHECK_IN.test(`${s} `) || s.includes(CHECK_IN_TAIL.slice(0, 80)) || (cut && CHECK_IN_TAIL.includes(s)))) return null;
-  return hit.kind === "prompt" && (!chat || row.origin === "butler" || row.mirror?.origin === "butler") ? inTask(hit, words, s, cut) : { hit };
+  // In any other chat it is one too where the desktop can't say who sent it, as in a copy: there only a beginning that names a task counts.
+  const nobody = hit.kind === "prompt" && hit.source?.origin === "unknown", begins = CHECK_IN.test(`${s} `);
+  if (nobody && !cut && ((begins && !/ moved: (?!#\d)/.test(s.slice(0, 60))) || SPUN.test(s) || s.startsWith("⏮ "))) return null;
+  if ((row.butler || !chat || nobody) && ((begins && !nobody) || s.includes(CHECK_IN_TAIL.slice(0, 80)) || (cut && CHECK_IN_TAIL.includes(s)))) return null;
+  // At a message's own start the words show whether the orders follow. In the middle of one, only a task's chat makes that likely, or one that another machine made here.
+  return hit.kind === "prompt" && (!chat || !cut || row.origin === "butler" || row.mirror?.origin === "butler" || String(row.origin).startsWith("node:") || known?.held) ? inTask(hit, words, s, cut) : { hit };
 }
 
 /** In a task's chat, by what stands round the words. `s` ends where the orders begin, if they do in it. */

@@ -45,7 +45,7 @@ export function MessageView({ controls, message, words, desktop, onShow }: {
   const now = got?.of === key ? got : null;
   if (!now) return <Txt color={c.txd} style={{ paddingVertical: 14 }}>{`Reading it from ${desktop}…`}</Txt>;
   if (!now.found) return <Note tone="warn" action={<View style={{ flexDirection: "row" }}><Button label="Read again" onPress={() => { setGot(null); setAgain(again + 1); }} /></View>}>{now.why ?? ""}</Note>;
-  const { prompt, byMystical, paired, promptHit, parts } = now.found;
+  const { prompt, byMystical, nobody, promptHit, parts } = now.found;
   const said = promptHit ? prompt : parts.find((p) => p.hit)?.text;
   const block = (k: string, who: string, text: string, hit: boolean) => (
     <View key={k} testID={hit ? "found-message" : undefined} style={{ gap: 4, marginTop: 10, padding: 12, borderWidth: hit ? 2 : 1, borderColor: hit ? c.acc : c.line, borderRadius: theme.radius.m, backgroundColor: c.panel }}>
@@ -56,7 +56,7 @@ export function MessageView({ controls, message, words, desktop, onShow }: {
   return (
     <View>
       {onShow && said && said !== WITHHELD && <View style={{ flexDirection: "row", paddingTop: 4 }}><Button primary label="Show it in the chat" onPress={() => { if (there.current) onShow(message, said); }} /></View>}
-      {!!prompt.trim() && block("prompt", byMystical ? "Mystical sent" : paired ? "Asked" : "You asked", prompt, promptHit)}
+      {!!prompt.trim() && block("prompt", byMystical ? "Mystical sent" : nobody ? "Asked" : "You asked", prompt, promptHit)}
       {parts.map((p) => (
         <View key={p.key}>
           {p.steps > 0 && <Txt size={13} color={c.txd} style={{ paddingTop: 10, paddingHorizontal: 2 }}>{`${plural(p.steps, "step")} of work`}</Txt>}

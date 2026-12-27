@@ -5,8 +5,8 @@
  * access for this phone leaves search out, is named in `missed`, so a short list never passes
  * for all there is.
  */
-import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
-import { echoes, FOLLOW, knownRow, named, PAIRED, sift } from "../../../shared/automaticPrompts/index.ts";
+import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit, type Turn } from "../../../shared/node/index.ts";
+import { echoes, FOLLOW, knownRow, named, namedStep, PAIRED, sift, type Sent } from "../../../shared/automaticPrompts/index.ts";
 import { checkIns, hush } from "../../../shared/butlerActivity/index.ts";
 import { safeHit, safePrompt, withoutRunDetails, type Lists } from "../../../shared/deviceRuns/index.ts";
 import { frameOf } from "../../../shared/eventRows/index.ts";
@@ -119,8 +119,8 @@ export interface Found {
   prompt: string;
   /** Mystical sent the prompt, as with a device run's report or a Butler's task. */
   byMystical: boolean;
-  /** A paired device sent it: not said to be the reader's own. */
-  paired?: true;
+  /** A paired device sent it, or nobody is on record for it and not all of it is shown: not said to be the reader's own. */
+  nobody?: true;
   /** What was said in that turn up to the message. `steps`: work between, counted. `other`: added by another agent or by Mystical. `someone`: by a paired device. */
   parts: { key: string; who: "you" | "someone" | "agent" | "other"; text: string; hit: boolean; steps: number }[];
   /** The prompt itself is the hit. */
@@ -134,11 +134,11 @@ export async function readMessage(client: DesktopClient, ref: MessageRef): Promi
   if (!got.ok) return got;
   const theirs = receivedChat(got.value.session);
   if (theirs) return { ok: false, problem: { kind: "invalid", message: theirs === "unplaced" ? "This phone can't tell what this chat is. Look at it on the desktop itself." : "This is a teammate's chat. It is read on the desktop itself." } };
-  const came = got.value.turns.find((t) => t.id === ref.turnId), row = came && named(came, got.value.session);
+  const turns: (Turn & Sent)[] = got.value.turns.map((t) => named(t, got.value.session)), row = turns.find((t) => t.id === ref.turnId);
   const gone = { ok: false as const, problem: { kind: "not_found" as const, message: "that message isn't there" } };
   if (!row) return gone;
-  const all = got.value.events.filter((e) => e.turn_id === ref.turnId && (ref.seq === null || e.seq <= ref.seq));
-  const told = withoutRunDetails(row, all), { text: prompt, byMystical } = safePrompt(row), by = row.sent_by === PAIRED ? { byMystical, paired: true as const } : { byMystical }, events = checkIns(got.value.turns).has(row.id) ? hush(row, told.events).events : told.events;
+  const all = got.value.events.filter((e) => e.turn_id === ref.turnId && (ref.seq === null || e.seq <= ref.seq)).map((e) => namedStep(e, got.value.session));
+  const told = withoutRunDetails(row, all), { text: prompt, byMystical } = safePrompt(row), by = row.sent_by === PAIRED || row.held ? { byMystical, nobody: true as const } : { byMystical }, events = checkIns(turns).has(row.id) ? hush(row, told.events).events : told.events;
   if (ref.seq === null) return !prompt.trim() && row.prompt.trim() ? gone : { ok: true, value: { prompt, ...by, promptHit: true, parts: [] } };
   const parts: Found["parts"] = [];
   let steps = 0;

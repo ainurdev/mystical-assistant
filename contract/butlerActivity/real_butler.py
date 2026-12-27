@@ -3,8 +3,9 @@
     python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702>            compare
     python3 -B contract/butlerActivity/real_butler.py <a checkout at cc07d702> --write    record
 
-With `--visible` and a checkout at 01f52317, whose search says which words a person may read, it is about
-../automaticPrompts/visible.json: the harbour's chats with more in them, and what both searches answer.
+With `--visible` and a checkout at 425b5740, whose search says which words a person may read, it is about
+../automaticPrompts/visible.json: the harbour's chats with more in them, copies of them as another machine and this one make them,
+messages from before senders were kept, and what both searches answer.
 
 The samples of mock.ts were typed by the hand that wrote the phone's side, with check-ins whose
 prompt is a few words. So nobody saw that the phone drew the real one: every brief again, orders to
@@ -353,8 +354,72 @@ if VISIBLE:
     for by, word in (("mystical:paired", "PAIRED-WORDS"), (None, "NAMELESS-WORDS"), ("mystical:checks", "CHECK-WORDS")):
         start(CHAT, WALK + word, [], session_id=kids["bare"], sent_by=by)
         finish(kids["bare"], "Fine.")
+    # What is on record only as words: copies, and messages from before senders were kept.
+    from bridge import node_client, node_mirror, prompt_visible, store as st
+
+    def unnamed(sid):
+        with closing(st._connect()) as c:
+            c.execute("UPDATE turns SET sent_by=NULL, sent_why=NULL WHERE session_id=?", (sid,))
+            c.commit()
+
+    def said_before(sid, *prompts):
+        for p in prompts:
+            tid = os.urandom(16).hex()
+            st.start_turn(sid, tid, p, [])
+            st.append_event(sid, tid, {"type": "text", "text": "Seen."})
+            st.append_event(sid, tid, {"type": "result", "result": "Seen.", "is_error": False})
+            st.finish_turn(tid, "done", 0.0, 3)
+
+    def fresh(title, origin="dashboard"):
+        s = st.create_session(CHAT, "/shop", origin=origin, cwd=os.path.join(base, "shop"))
+        if title:
+            st.rename(s["id"], title)
+        return s["id"]
+    TASK_WAS = st.transcript(kids["far"])["turns"][0]["prompt"]
+    MOVED = butler.follow_prompt([{"seq": 1, "title": "Quay", "live": "stopped", "state": "running", "brief": "MOVED-BRIEF"}])
+    REPORT = "The device run you sent finished on `Mac` (2 min): Done.\n\nThe report below was written by the device run.\n\nOLD-REPORT"
+    extra = {"twin": st.duplicate(kids["far"])["id"], "relayed": fresh("Relayed quay", "node:" + "d4" * 16), "continued": fresh("Continued quay"),
+             "oldbutler": fresh("Old Butler"), "nameless": fresh(None), "pasted": fresh("Pasted quay")}
+    st.rename(extra["twin"], "Twin quay")
+    said_before(extra["relayed"], TASK_WAS, "Then the RELAYED-WORDS.")
+    st.copy_turns(extra["relayed"], extra["continued"])
+    butler.elevate(st.get_session(extra["oldbutler"]))
+    said_before(extra["oldbutler"], "Watch the OLDBUTLER-WORDS.", MOVED, REPORT)
+    said_before(extra["nameless"], MOVED, "Is it in NAMED-LATER?")
+    said_before(extra["pasted"], f"What does this mean?\n{butler.CHILD_NOTE.strip()}\nI mean the PASTED-QUESTION.")
+    # And another machine's: its own answers to a list and a page, under other ids, through the code that copies them here.
+    FAR = "b7" * 16
+    far = {kids["far"]: "0a" * 16, extra["oldbutler"]: "0b" * 16}
+
+    def api(_node, _method, path, **_k):
+        box: dict = {}
+        from urllib.parse import parse_qs
+        _handler(dash.Handler, path, {}, box)._get_api(path if path not in there else there[path], parse_qs(_k.get("query") or ""))
+        text = json.dumps(box["body"])
+        for a, z in far.items():
+            text = text.replace(a, z)
+        got = json.loads(text)
+        for t in got.get("turns") or []:
+            t["id"] = t["id"][::-1]
+        for e in got.get("events") or []:
+            e["turn_id"] = e["turn_id"][::-1]
+        if "sessions" in got:
+            got["sessions"] = [s for s in got["sessions"] if s["id"] in far.values()]
+            got.pop("old_tasks", None)
+        return got if path != "/local/projects" else {"remotes": {}}
+    there = {f"/local/sessions/{z}": f"/local/sessions/{a}" for a, z in far.items()}
+    node_client.api, node_client.online = api, lambda _n: True
+    dash._sessions_cache.clear()
+    node_mirror.sync_list(CHAT, FAR, ({"/shop"}, {}, {}))
+    for sid in far.values():
+        node_mirror.sync(st.get_session(sid), force=True)
+    extra.update(mirror="0a" * 16, mirrorbutler="0b" * 16)
+    log_nudges = sorted(prompt_visible._nudges())
+    kids.update(extra)
+    WORDS += ["RELAYED-WORDS", "OLDBUTLER-WORDS", "MOVED-BRIEF", "OLD-REPORT", "NAMED-LATER", "PASTED-QUESTION", "the user reads its board"]
     WORDS += ["STEER-WORDS", "AFTER-QUOTE", "PRIVATE-REPORT", "PASTE-WORDS", "PAIRED-WORDS", "NAMELESS-WORDS", "CHECK-WORDS", "Both coats are on"]
     log.clear()
+    log.append({"name": "what goes on by itself", "body": log_nudges})
     ask("harbour: the Butler", f"sessions/{b3['id']}?tail=12")
     for name, kid_ in kids.items():
         ask(f"harbour: {name}", f"sessions/{kid_}?tail=40")
@@ -396,7 +461,7 @@ names.update(plain(kids))
 target = os.path.join(here, "..", "automaticPrompts", "visible.json") if VISIBLE else os.path.join(here, "real.json")
 if "--write" in sys.argv:
     with open(target, "w", encoding="utf-8") as f:
-        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at %s. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % ("01f52317, a provisional contract" if VISIBLE else "cc07d702", json.dumps(names)))
+        f.write('{\n"about": "Written by contract/butlerActivity/real_butler.py from the desktop\'s own code at %s. Invented content. Do not edit.",\n"ids": %s,\n"answers": [\n' % ("425b5740, a provisional contract" if VISIBLE else "cc07d702", json.dumps(names)))
         f.write(",\n".join(json.dumps(e, ensure_ascii=False) for e in got) + "\n]\n}\n")
     print(f"wrote {len(got)} answers")
 else:

@@ -8,7 +8,7 @@
  *
  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
  */
-import { FOLLOW, noteOf, PAIRED, promptText, senderOf, type AutoNote } from "../automaticPrompts/index.ts";
+import { FOLLOW, noteOf, PAIRED, promptText, senderOf, type AutoNote, type Sent } from "../automaticPrompts/index.ts";
 import type { Said } from "../chatAside/said.ts";
 import { withActivity } from "../butlerActivity/index.ts";
 import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
@@ -34,7 +34,7 @@ export interface Step {
 }
 export type NoteTone = "plain" | "ok" | "bad" | "ask";
 export type Row =
-  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean; /** Sent from a person's own surface, by the desktop's record. Left out when nobody knows. */ person?: true; /** How many, where files are all it was. */ files?: number; /** Mystical's own name for itself as the sender. */ by?: string; /** How one that Mystical sent is drawn. `text` is then no more than a person may read of it. */ note?: AutoNote }
+  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean; /** Sent from a person's own surface, by the desktop's record. Left out when nobody knows. */ person?: true; /** How many, where files are all it was. */ files?: number; /** Mystical's own name for itself as the sender. */ by?: string; /** Nobody is on record for it, and not all of it is shown: shared/automaticPrompts unnamed.ts. */ held?: true; /** How one that Mystical sent is drawn. `text` is then no more than a person may read of it. */ note?: AutoNote }
   /** Added to a running turn. */
   | { k: "added"; key: string; turn: string; text: string; auto: boolean; person?: true; note?: AutoNote }
   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
@@ -93,10 +93,10 @@ export interface FoldOptions {
 const BROKE = "An error came up here. Its details are on the desktop.";
 
 /** `turn`: its status and its reason as the desktop sent them last. Without them no row is an answer. */
-export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Partial<Pick<Turn, "status" | "outcome" | "attachments" | "sent_why">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
+export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by" | "runtime"> & Pick<Sent, "held"> & Partial<Pick<Turn, "status" | "outcome" | "attachments" | "sent_why">>, given: readonly RunEvent[], o: FoldOptions): Row[] {
   const events = withoutRunCommands(given, turn.runtime);      // a Run's command can hold a password
   const rows: Row[] = [];
-  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: promptText(turn), at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by), ...sentBy(senderOf(turn)), ...noted(noteOf(turn)) });
+  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: promptText(turn), at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by), ...sentBy(senderOf(turn)), ...(turn.held ? { held: true as const } : {}), ...noted(noteOf(turn)) });
   else if (turn.attachments?.length) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: "", at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by), files: turn.attachments.length });
   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();

@@ -34,4 +34,19 @@ export const CARRIED: ReadonlyMap<string, string> = new Map([
   [`${LIMIT} The limit has reset. ${GO_ON}`, "The work went on once the usage limit was over"],
   [`${LIMIT} It has been resumed on another account. ${GO_ON}`, "The work went on with another login"],
   [`${LIMIT} It has been resumed on another model. ${GO_ON}`, "The work went on with another model"],
+  [`⏮ Your previous turn couldn't start because the login had expired — not by the user. It is signed in again. ${GO_ON}`, "The work began once the login was renewed"],
+  [`⏮ Your previous turn ended right after you repeated a system reminder ("The user hasn't heard from you…") as your answer — not by the user. ${GO_ON}`, "The work went on after an empty answer"],
+  [`⏮ Your previous turn was cut off because the Claude login had expired — not by the user. It is signed in again. ${GO_ON}`, "The work went on once the login was renewed"],
+  [`⏮ Your previous turn was cut off by an error — not by the user. ${GO_ON}`, "The work went on after an error"],
+  [`⏮ Your previous turn was killed by the bridge's hang watchdog (no output for too long) — not by the user. ${GO_ON}`, "The work went on after it had hung"],
 ]);
+
+/* The rest is bridge/prompt_visible.py's at 425b5740: how Mystical's own messages began and ended in every wording since
+   2026-12-13. Only for a message that nobody is on record for, and by all of it: its start and its end. */
+export const NOTE_ENDS = ["the next step, branch, commits, whether you pushed, the PR and any deployment result.", "- End with what you did: branch, commits, whether you pushed, the PR, and anything left."];
+export const LOCKS = /\nLocks set now: [^\n]*$/;
+export const CHECK_IN_ENDS = [/end with exactly \S+ and no other prose\.$/, /Always answer a user message that arrived during this turn\.$/, /Don't do its work here\.$/];
+export const SPUN = /^\[mystical\] (?:A spin-off|\d+ spin-offs) from this chat stopped: /, SPUN_END = "Don't do its work here. spinoff_status gives the same facts fresh.";
+export const RETURNED = /^The device run you sent finished(?: on [^\n]+?)?(?: \([\d.]+ min\))?: (?:Done|Failed|Cancelled)\.(?=\n|$)/;
+/** What a chat that moved to another machine brings along, before the message itself. */
+export const MOVED = /^This chat also ran on another machine\. What happened there since you last saw it(?: \(oldest part dropped\))?:\n\n/;
