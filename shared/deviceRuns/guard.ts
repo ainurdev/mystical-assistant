@@ -11,6 +11,7 @@
  * - A chat that asked for a run is somebody's ordinary chat, of any origin. It is never "hosted",
  *   and stays as writable as it was. Only the report in it is kept off the phone (sent.ts).
  */
+import { automatic, promptText, type Sent } from "../automaticPrompts/index.ts";
 import type { SearchHit } from "../node/index.ts";
 import { isHostedRun, readHosted, type HostedRun } from "./hosted.ts";
 import { readReturned } from "./sent.ts";
@@ -107,6 +108,6 @@ export function safeHit(hit: SearchHit, lists: Lists, from?: { sent_by?: string 
   return !said && /^\s*(?:…|\.\.\.)/.test(hit.snippet) ? held(CUT_SNIPPET) : { ...hit, withheld: false, opens: true };
 }
 
-/** A found message's prompt, and who it is from: the desktop's search calls every prompt "yours". */
-export const safePrompt = (turn: { prompt: string; sent_by?: string | null }): { text: string; byMystical: boolean } =>
-  turn.sent_by === "mystical:device" ? { text: returnedText(readReturned(turn.prompt)), byMystical: true } : { text: turn.prompt, byMystical: false };
+/** A found message's prompt as far as a person may read it, and who it is from: the desktop's search calls every prompt "yours". */
+export const safePrompt = (turn: Sent): { text: string; byMystical: boolean } =>
+  turn.sent_by === "mystical:device" ? { text: returnedText(readReturned(turn.prompt)), byMystical: true } : { text: promptText(turn), byMystical: automatic(turn) };

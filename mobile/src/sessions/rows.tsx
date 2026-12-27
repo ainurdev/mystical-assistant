@@ -5,7 +5,9 @@ import { fade, mix } from "../../../shared/themes";
 import type { Picture } from "../../../shared/gallery/index.ts";
 import type { Row, Step } from "../../../shared/sessions/index.ts";
 import { isActivity } from "../../../shared/butlerActivity/index.ts";
-import { ActivityCard, type Activity } from "../butlerActivity";
+import type { AutoNote } from "../../../shared/automaticPrompts/index.ts";
+import type { EventRow } from "../../../shared/eventRows/index.ts";
+import { ActivityCard, SentText, type Activity } from "../butlerActivity";
 import type { EndingContext } from "../../../shared/turnOutcomes/index.ts";
 import { AskAside } from "../chatAside";
 import { NamedFiles } from "../fileReferences";
@@ -41,6 +43,13 @@ function Said({ text, foot, wash }: { text: string; foot: string; wash: number }
       <Txt mono size={12} color={c.txd}>{foot}</Txt>
     </View>
   );
+}
+
+const sent = (row: EventRow) => (row.parts?.length ? row.parts.map((p, i) => <SentText key={i} part={p} />) : null);
+/** What Mystical sent by itself: a shut card, as the dashboard's one-line note, and never in the look of a person's own words. */
+function Auto({ row, note, foot, open, onOpen }: { row: Extract<Row, { k: "prompt" | "added" }>; note: AutoNote; foot: string; open: boolean; onOpen: (key: string) => void }) {
+  const { title, tease, why, parts } = note;
+  return <EventRowView row={{ key: row.key, turn: row.turn, kind: "butler", outcome: "none", title, note: [foot, why].filter(Boolean).join(", "), tease, parts }} open={open} onOpen={onOpen} detail={sent} />;
 }
 
 const WORD: Record<Step["state"], string> = { running: "running", done: "", failed: "failed", unknown: "end not seen" };
@@ -126,8 +135,8 @@ export const RowView = memo(function RowView(p: RowProps) {
 function Body({ row, open, onOpen, slots, onOpenChat, detail, under, activity, context, pictures }: RowProps) {
   const { c } = useLook();
   switch (row.k) {
-    case "prompt": return <Said text={row.text} foot={`${row.files ? `${row.files === 1 ? "1 file" : `${row.files} files`}, ` : ""}${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
-    case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
+    case "prompt": return row.note ? <Auto row={row} note={row.note} foot={`${clockOf(row.at)}, sent by Mystical`} open={open} onOpen={onOpen} /> : <Said text={row.text} foot={`${row.files ? `${row.files === 1 ? "1 file" : `${row.files} files`}, ` : ""}${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+    case "added": return row.note ? <Auto row={row} note={row.note} foot="Added by Mystical" open={open} onOpen={onOpen} /> : <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
     case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /><AskAside text={row.text} said={row.said} /></View>;
     case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;
     case "event": return isActivity(row.row) ? <ActivityCard row={row.row} open={open} onOpen={onOpen} activity={activity} /> : <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} under={under} />;

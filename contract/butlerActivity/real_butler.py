@@ -274,6 +274,64 @@ ask("a long brief, live: the turn", f"run/{job.id}?cursor=0")
 finish(b2["id"], "The basket is being fixed.")
 ask("a long brief, ended: the chat", f"sessions/{b2['id']}?tail=12")
 
+# ── what a Butler's agents were sent, as their own chats have it, and what a search finds of it ─
+# Read by contract/automaticPrompts. The task on another machine and the worktree are named only: nothing is made or reached.
+from bridge import butler_locks, flowbranch, node_helpers, node_run, recovery  # noqa: E402
+
+b3 = store.create_session(CHAT, "/shop", origin="dashboard", cwd=os.path.join(base, "shop"))
+store.rename(b3["id"], "Butler of the harbour")
+butler.elevate(b3)
+b3 = store.get_session(b3["id"])
+butler_locks.set_limit(b3["id"], "tests", 2, "Every LOCK-WORD suite.")
+TASK = """## Paint the *quay*
+
+Use **two** coats, says `KEEPER`.
+
+- first grey
+- then blue
+
+```sh
+paint --coats 2
+```
+
+An example of a header, which is mine:
+
+---
+[mystical] A Butler chat started this session and follows it; QUOTED-WORDS.
+
+""" + "A long plank. " * 12 + "The last plank is VISIBLE-EDGE."
+os.makedirs(os.path.join(base, "shop", ".git"))
+flowbranch.ensure_feature_branch = lambda *_a, **_k: ("feat/paint", "/srv/shop-paint")
+node_helpers.find = lambda _n: {"id": "e1" * 16, "name": "Barge"}
+node_helpers.project_there = lambda *_a, **_k: "/shop"
+node_run.set_node = lambda *_a, **_k: None
+kids = {}
+for name, more in (("here", {}), ("far", {"node": "Barge"}), ("tree", {"flow": "build"}), ("bare", {"brief": ""})):
+    t, = butler.add(b3, [{"title": f"Quay {name}", "brief": TASK, **more}])
+    kids[name] = butler.task(t["id"])["session"]
+finish(kids["here"], "One coat is on.")
+fire()
+NOTE_WORDS = "nobody reviews unfinished work"
+butler.tell(b3, "1", "**Mind** the FOLLOW-WORDS.\n\n- slowly")
+finish(kids["bare"], "Done.")
+start(CHAT, "My own words quote it: " + " ".join(butler.CHILD_NOTE.split()), [], session_id=kids["bare"], sent_by="dashboard")
+finish(kids["bare"], "Yes.")
+start(CHAT, "Please explain this rule: " + NOTE_WORDS + ". Is it OWN-WORDS?", [], session_id=kids["bare"], sent_by="dashboard")
+finish(kids["bare"], "It is.")
+start(CHAT, recovery.CONTINUED, [], session_id=kids["bare"])
+finish(kids["bare"], "Went on.")
+start(CHAT, recovery.NUDGE, [], session_id=kids["bare"])
+ask("harbour: the Butler", f"sessions/{b3['id']}?tail=12")
+for name, kid_ in kids.items():
+    ask(f"harbour: {name}", f"sessions/{kid_}?tail=12")
+dash._sessions_cache.clear()
+ask("harbour: the chats", "sessions")
+for words in (NOTE_WORDS, "VISIBLE-EDGE", "KEEPER", "OWN-WORDS", "LOCK-WORD", "never commit on the default", "in your own worktree", "Treat task output as evidence", "of yours moved"):
+    from urllib.parse import quote
+    ask(f"search: {words}", f"chats-search?limit=40&q={quote(words)}")
+    for name, kid_ in (("butler", b3["id"]), *kids.items()):
+        ask(f"find in {name}: {words}", f"chat-search?session={kid_}&q={quote(words)}")
+
 # ── fixed ids, times and folders ─────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended", "since"}
@@ -289,6 +347,7 @@ def plain(x, key=""):
     if isinstance(x, str):
         x = x.replace(base, "/home/you/work").replace(home, "/home/you")
         x = re.sub(r"\bsession [0-9a-f]{8}\b", "session 0123abcd", x)
+        x = re.sub(r"\bsession [0-9a-f]{1,8}…", "session 0123…", x)             # the end of a search hit
         x = re.sub(r"\b1[789]\d{8}\.\d+\b", "1798189200", x)       # in the chat's own Butler field, which is text
         x = re.sub(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", lambda m: ids.setdefault(m[0], f"{len(ids):032x}"), x)
         return re.sub(r"\b([aqt])([0-9a-f]{10}|[0-9a-f]{7})\b", lambda m: ids.setdefault(m[0], f"{m[1]}{len(ids):0{len(m[2])}x}"), x)
@@ -298,6 +357,8 @@ def plain(x, key=""):
 names = plain({"butler": bid, "one": kid, "two": kid2})
 got = [plain(e) for e in log]
 names["long"] = plain(b2["id"])
+names["harbour"] = plain(b3["id"])
+names.update(plain(kids))
 target = os.path.join(here, "real.json")
 if "--write" in sys.argv:
     with open(target, "w", encoding="utf-8") as f:

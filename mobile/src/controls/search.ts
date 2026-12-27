@@ -6,6 +6,8 @@
  * for all there is.
  */
 import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
+import { FOLLOW, knownRow, sift } from "../../../shared/automaticPrompts/index.ts";
+import { checkIns, hush } from "../../../shared/butlerActivity/index.ts";
 import { safeHit, safePrompt, withoutRunDetails, type Lists } from "../../../shared/deviceRuns/index.ts";
 import { frameOf } from "../../../shared/eventRows/index.ts";
 import { provenHit, WITHHELD, withoutFailures, type Seen } from "../../../shared/turnOutcomes/index.ts";
@@ -82,7 +84,9 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
             const workspace = spaceOf(h);
             if (h.nodeId !== m.id || (scope.machine !== null && scope.workspace !== null && workspace !== scope.workspace)) continue;
             // Whose chat it is comes first; the other only takes more away. Nothing below reads `h` again but for its ids.
-            const safe = safeHit(h, o.lists), s = !safe || safe.withheld ? safe : provenHit(safe, o.seen);
+            const own = sift(h, words, (o.lists(h.nodeId) ?? []).find((c) => (c as { id?: unknown }).id === h.chatId), knownRow(o.seen?.(h.nodeId, h.chatId), h.message?.turnId));
+            if (!own) continue;
+            const safe = safeHit(own.hit, o.lists, own.from), s = !safe || safe.withheld ? safe : provenHit(safe, o.seen);
             if (!s) continue;
             found.set(s.message ? messageKey(s.message) : `${h.nodeId}/${h.chatId}`, {
               machine: h.nodeId, id: h.chatId, workspace, project: s.project ?? "", title: s.title ?? "Untitled chat", at: s.at ?? 0, snippet: s.snippet,
@@ -100,8 +104,9 @@ export function createTranscriptSearch(o: { client(nodeId: string): DesktopClien
 
 /** A message with what stands round it in its turn. */
 export interface Found {
+  /** Empty for a check-in's, which nobody is shown. */
   prompt: string;
-  /** Mystical sent the prompt, as with a device run's report. */
+  /** Mystical sent the prompt, as with a device run's report or a Butler's task. */
   byMystical: boolean;
   /** What was said in that turn up to the message. `steps`: work between, counted. `other`: added by another agent or by Mystical. */
   parts: { key: string; who: "you" | "agent" | "other"; text: string; hit: boolean; steps: number }[];
@@ -120,21 +125,22 @@ export async function readMessage(client: DesktopClient, ref: MessageRef): Promi
   const gone = { ok: false as const, problem: { kind: "not_found" as const, message: "that message isn't there" } };
   if (!row) return gone;
   const all = got.value.events.filter((e) => e.turn_id === ref.turnId && (ref.seq === null || e.seq <= ref.seq));
-  const { turn, events } = withoutRunDetails(row, all), { byMystical } = safePrompt(row);
-  if (ref.seq === null) return { ok: true, value: { prompt: turn.prompt, byMystical, promptHit: true, parts: [] } };
+  const told = withoutRunDetails(row, all), { text: prompt, byMystical } = safePrompt(row), events = checkIns(got.value.turns).has(row.id) ? hush(row, told.events).events : told.events;
+  if (ref.seq === null) return !prompt.trim() && row.prompt.trim() ? gone : { ok: true, value: { prompt, byMystical, promptHit: true, parts: [] } };
   const parts: Found["parts"] = [];
   let steps = 0;
   // Without an error's words too, by the row as it came.
   for (const e of withoutFailures(row, events, { cut: true }) as typeof all) {
     const x = e as { sent_by?: unknown; text?: unknown; result?: unknown }, hit = e.seq === ref.seq;
     const said = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null, text = hit && said === "" ? WITHHELD : said;
+    if (e.type === "steer" && x.sent_by === FOLLOW) continue;
     if (typeof text !== "string" || !text.trim()) { if (e.type === "tool") steps++; continue; }
     // The last thing said comes a second time as the result.
     if (hit && parts.at(-1)?.text.trim() === text.trim()) { parts.at(-1)!.hit = true; continue; }
-    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type !== "steer" ? "agent" : x.sent_by === "mystical:device" || frameOf(text) ? "other" : "you", text, hit, steps });
+    parts.push({ key: messageKey({ ...ref, seq: e.seq }), who: e.type !== "steer" ? "agent" : (typeof x.sent_by === "string" && x.sent_by.startsWith("mystical:")) || frameOf(text) ? "other" : "you", text, hit, steps });
     steps = 0;
   }
-  return parts.some((p) => p.hit) ? { ok: true, value: { prompt: turn.prompt, byMystical, promptHit: false, parts } } : gone;
+  return parts.some((p) => p.hit) ? { ok: true, value: { prompt, byMystical, promptHit: false, parts } } : gone;
 }
 
 /** `text` cut where the words are, for marking them. */
