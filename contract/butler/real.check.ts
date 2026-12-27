@@ -498,8 +498,10 @@ async function retro({ far = false, task = false } = {}) {
 
 test("Retro, exact: it is sent once as it was read, what was left stays open, and a lost reply is no second send", async () => {
   for (const far of [false, true]) {
-    const s = await retro({ far, task: !far }), name = nameOf(s.seen())!;
+    const s = await retro({ far, task: !far }), name = nameOf(s.seen())!, counts = s.seen().retro!.pictures;
     assert.equal(name.butler, s.own);
+    // A desktop from before it counted pictures says nothing of them, here or in its receipt. One that does says so in both.
+    if (counts !== undefined) assert.deepEqual(counts, { count: 0, limit: 8, ready: true });
     if (!far) assert.equal(s.seen().items[0]!.answerable, true, "a request is in it, and nobody decided it");
     s.p.losing((r) => r.path.endsWith("retro/send"));
     assert.equal(await s.d.sendRetro(s.seen()), false);
@@ -512,7 +514,7 @@ test("Retro, exact: it is sent once as it was read, what was left stays open, an
     assert.match(msg!.text, far ? /LEFT OPEN \(2/ : /LEFT OPEN \(3/);
     // The very same request once more, as a tap from an older screen would: the desktop gives the first one's receipt.
     const again = await createButlerClient(s.p.link, HERE).sendRetro(s.id, name);
-    assert.deepEqual(again, { ok: true, value: { again: true, told: true, missed: [], outcome: "sent", pictures: { saved: 0, sent: 0, items: {} } } });
+    assert.deepEqual(again, { ok: true, value: { again: true, told: true, missed: [], ...(counts ? { outcome: "sent", pictures: { saved: 0, sent: 0, items: {} } } : { outcome: null }) } });
     assert.equal((await s.told()).length, 1);
     if (!far) assert.deepEqual(await at("taken", { butler_id: s.id, seq: 1 }), [], "the task's request still waits");
   }
