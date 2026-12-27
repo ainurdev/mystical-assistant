@@ -115,6 +115,9 @@ export interface PhoneControls {
 const NO_NOTE = "This phone can't read its note of the flows and reviews it started, so it doesn't know whether one was started here.";
 const NOT_READ = "This phone hasn't read yet whether a flow or review was started here. Messages wait until it has. If this stays, close the app and open it again.";
 
+/** A queued prompt's own id, new for every one. */
+const newRequest = (): string => `q-${Date.now().toString(36)}-${Array.from({ length: 4 }, () => Math.floor(Math.random() * 2 ** 32).toString(36).padStart(7, "0")).join("")}`;
+
 export function createPhoneControls(o: {
   app: Mystical;
   picker?: FilePicker;
@@ -182,7 +185,12 @@ export function createPhoneControls(o: {
   const name = (nodeId: string) => desks.get(nodeId)?.info.name ?? "The desktop";
 
   const deskAt = (nodeId: string) => { let s = said.get(nodeId); if (!s) said.set(nodeId, s = createStore<Desktop | null>(desks.get(nodeId) ?? null)); return s; };
-  const heard = (nodeId: string, desk: Desktop | null) => { if (desk) desks.set(nodeId, desk); else desks.delete(nodeId); said.get(nodeId)?.set(desk); };
+  const rowsOn = (desk: Desktop | null | undefined) => !!desk && controlRights(desk.rights.level).queue && desk.features.has("run_target") && desk.features.has("queue_rows");
+  const heard = (nodeId: string, desk: Desktop | null) => {
+    const was = desks.get(nodeId);
+    // Less access than before, or another kind of queue: what was read of them goes, and so does an answer still on its way.
+    if (was && (!desk || !controlRights(desk.rights.level).queue || rowsOn(was) !== rowsOn(desk))) for (const [key, q] of queues) if (key.startsWith(`${nodeId}/`)) q.clear();
+    if (desk) desks.set(nodeId, desk); else desks.delete(nodeId); said.get(nodeId)?.set(desk); };
   const barredNow: PhoneControls["barred"] = (nodeId, chat, desk = desks.get(nodeId) ?? null) => {
     const row = chat && rowAt(nodeId, chat.id).get(); // a page's chat leaves `mirror` out
     return barredBy(desk, chat && { ...chat, origin: chat.origin ?? row?.origin, mirror: chat.mirror ?? row?.mirror }, me, name(nodeId));
@@ -232,7 +240,7 @@ export function createPhoneControls(o: {
     heard(nodeId, null);
     for (const [key, r] of rows) if (key.startsWith(`${nodeId}/`)) r.set(null);
     for (const key of [...movedAt.keys()]) if (key.startsWith(`${nodeId}/`)) movedAt.delete(key);
-    for (const key of [...queues.keys()]) if (key.startsWith(`${nodeId}/`)) queues.delete(key);
+    for (const [key, q] of [...queues]) if (key.startsWith(`${nodeId}/`)) { q.clear(); queues.delete(key); }
   }
   function client(nodeId: string) {
     const of = o.app.desktop(nodeId), had = clients.get(nodeId);
@@ -254,6 +262,8 @@ export function createPhoneControls(o: {
           const lost = "permissionMode" in pick && pick.permissionMode !== "plan" ? startHeld(nodeId, chatId) : null;
           return lost ? { ok: false, problem: { kind: "invalid", message: lost } } : base.controls.choose(chatId, pick);
         },
+        lineAdd: runs(base.controls.lineAdd), lineRetry: runs(base.controls.lineRetry), lineStart: runs(base.controls.lineStart),
+        async lineMove(chat, item, to, target) { return off(chat.id) ?? off(to.id) ?? carry1(nodeId, to.id, () => base.controls.lineMove(chat, item, to, target)); },
         async moveQueued(chat, item, to) { return off(chat.id) ?? off(to.id) ?? carry1(nodeId, to.id, () => base.controls.moveQueued(chat, item, to)); },
         async chooseProfile(chat, profile, opts) {
         const why = await barred(nodeId, chat.id, profile);
@@ -303,7 +313,8 @@ export function createPhoneControls(o: {
       const age = ageOf(nodeId), over = () => out.has(nodeId) || age !== ageOf(nodeId), { controls } = client(nodeId);
       const mine = Object.fromEntries(Object.entries(controls).map(([k, f]) => [k, async (...a: unknown[]) => (over() ? { ok: false, problem: { kind: "refused", why: "unpaired", message: "" } } : (f as (...a: unknown[]) => unknown)(...a))])) as unknown as typeof controls;
       queues.set(key, q = createQueue({ controls: mine, desktop: () => name(nodeId), row: async (c) => (over() ? null : read(nodeId, c)), blocked: (to) => stopped(nodeId, (to ?? chat).id),
-        target: (to) => (over() ? { state: "unknown" } : o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat)), ...(o.stopRoute ? { stopRoute: async () => (over() ? "plain" : o.stopRoute!(nodeId, chat.id)) } : {}),
+        target: (to) => (over() ? { state: "unknown" } : o.queueTarget(nodeId, to ?? rowAt(nodeId, chat.id).get() ?? chat)), port: { nodeId, on: () => !over() && rowsOn(desks.get(nodeId)), newId: newRequest,
+          where: async (chatId) => (over() ? { ok: false, problem: { kind: "refused", why: "unpaired", message: "" } } : client(nodeId).sendTarget(chatId)) }, ...(o.stopRoute ? { stopRoute: async () => (over() ? "plain" : o.stopRoute!(nodeId, chat.id)) } : {}),
         chat: { id: chat.id, project: chat.project, origin: chat.origin ?? row?.origin, mirror: chat.mirror ?? row?.mirror, node: chat.node || row?.node || null } }));
     }
     return q;

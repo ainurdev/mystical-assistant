@@ -756,6 +756,14 @@ export function createSession(o: SessionDeps): HeldSession {
   /** An agent has worked in it. A turn that is only on record, or ended with an error alone, may never have reached its machine. */
   const worked = (run: Pick<Run, "events" | "status">) => run.status === "done" || run.events.some((e) => WORK.has(e.type));
 
+  /** These words may wait in the desktop's queue, held to one place, and nothing can prove that they don't. So they go nowhere again. */
+  function inLine(): boolean {
+    if (!draft.unsure?.queue || !draft.unsure.held) return false;
+    say("warn", `Nothing was sent. ${name()} may have queued this message already, and that can't be ruled out. Look at its queue and at the chat. To write another one, change the words here.`);
+    changed();
+    return true;
+  }
+
   /** What became of a prompt that may have been sent. Reads only. True: it is there. */
   async function lookForDraft(): Promise<"there" | "not_seen" | "unknown" | "alike"> {
     const u = draft.unsure;
@@ -825,7 +833,7 @@ export function createSession(o: SessionDeps): HeldSession {
 
   async function send(how: { force?: boolean; shown?: string | null; place?: string | null } = {}): Promise<boolean> {
     const text = draft.text;
-    if (!text.trim() || !ready()) return false;
+    if (!text.trim() || !ready() || inLine()) return false;
     const bound = placed();
     if (bound && !sameplace(how.place)) return false;
     busy = "send"; notice = null; held = null;
@@ -889,7 +897,7 @@ export function createSession(o: SessionDeps): HeldSession {
 
   async function add(how: { shown?: string | null } = {}): Promise<boolean> {
     const text = draft.text, jobId = turn.id;
-    if (!text.trim() || !ready()) return false;
+    if (!text.trim() || !ready() || inLine()) return false;
     if (turn.state !== "live" || turn.lingering || !jobId || !live) { say("warn", "That turn has ended. Send it as a new message."); changed(); return false; }
     busy = "add"; notice = null;
     changed();
@@ -940,7 +948,7 @@ export function createSession(o: SessionDeps): HeldSession {
     busy = "queue"; notice = null;
     changed();
     if (!(await agreed(how.shown, true))) return false;
-    if (!(await mark({ at: clock.now(), known: knownTurns(), queue: true })) || noQueue() || !mayLeave()) {
+    if (!(await mark({ at: clock.now(), known: knownTurns(), queue: true, ...(desktop?.features.has("queue_rows") ? { held: true as const } : {}) })) || noQueue() || !mayLeave()) {
       unmark(undefined);
       busy = null;
       changed();

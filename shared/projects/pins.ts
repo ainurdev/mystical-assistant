@@ -317,7 +317,7 @@ export function pinWorktrees(link: NodeLink, store?: PinStore): Pins {
         if (t.folder && body.cwd && body.cwd !== t.folder) return { status: 410, body: { error: `This chat works in ${t.folder}, not in ${String(body.cwd)}. Nothing was sent.`, why: "moved" } };
         if (at) out = { ...req, body: { ...body, cwd: at } };
       }
-      if (post && sub === "send") {
+      if (post && (sub === "send" || sub === "send/queue")) { // both name their place themselves: this is only the phone's own agreement to a move
         const t = await run(nodeId, String(body?.session_id ?? "").trim());
         if (!t.ok && t !== AWAY) return { status: 410, body: { error: t.message, why: t.why } };
       }

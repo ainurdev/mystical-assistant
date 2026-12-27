@@ -12,9 +12,12 @@
  * instead. Reading, editing, ordering, removing and pausing stay. So does stopping: the prompts
  * that wait can then start by themselves, which the screen says beside it. Only where a chat has
  * helpers, and its end could set off more than its own queue, `stopRoute` sends it to a review first.
+ *
+ * A desktop that lists `queue_rows` does hold a waiting prompt to its place. There all of it goes by rows.ts instead.
  */
 import { checkQueued, type Attachment, type Chat, type ControlProblem, type ControlResult, type QueueChat, type QueueItem, type QueueSnapshot, type SessionControls } from "../../../shared/node/index.ts";
 import type { QueueOutcome } from "../../../shared/sessions/index.ts";
+import { createRows, EMPTY, type RowsPort, type Shown } from "./rows.ts";
 import { createStore, type Store } from "./store.ts";
 import { elsewhere, folderWords, noPaths, sayControl, shutOut, takes } from "./words.ts";
 
@@ -36,6 +39,8 @@ export interface QueueView {
   /** The row being changed. */
   busy: string | null;
   note: QueueNote | null;
+  /** With `queue_rows`: where a prompt queued now would run. Null: not known, or that desktop can't say. */
+  to: { key: string; words: string } | null;
 }
 /** Whether a prompt queued in a chat is sure to run in that chat's own folder. */
 export type QueueTarget = { state: "exact" } | { state: "worktree" | "unknown"; why?: string };
@@ -88,7 +93,13 @@ export interface Queue extends Store<QueueView> {
   /** Once more. `withoutFiles`: the person said it may go without the files it had. */
   again(item: QueueItem, o: { withoutFiles: boolean }): Promise<void>;
   /** Into another chat of that desktop. `to`: its row as the person saw it, its mode above all. */
-  toChat(item: QueueItem, to: Chat): Promise<void>;
+  toChat(item: QueueItem, to: Chat, key?: string): Promise<void>;
+  /** With `queue_rows`: where it would run in that chat, to be shown before the yes, whose `key` goes back with it. Null: that desktop can't say. */
+  placeFor(to: Chat): Promise<Shown> | null;
+  /** What `to` was on screen, by its key. `put` goes there or nowhere. */
+  saw(key: string | null): void;
+  /** Forgets all of it. An answer still on its way is thrown away. */
+  clear(): void;
   /** Behind the composer's Queue button. Never called twice for one tap. */
   put(text: string, files: Attachment[], still?: () => boolean): Promise<QueueOutcome>;
   dismiss(): void;
@@ -101,16 +112,17 @@ export const waitingIn = (q: QueueSnapshot | null): QueueItem[] => q?.items.filt
 const GUARD_MS = 30_000;
 const has = (q: QueueSnapshot, id: string) => q.items.find((i) => i.id === id);
 
-export function createQueue(o: { controls: SessionControls; chat: QueueChat; desktop: () => string; row(chat: Chat): Promise<Chat | null>;
+export interface QueueOptions { controls: SessionControls; chat: QueueChat; desktop: () => string; row(chat: Chat): Promise<Chat | null>;
   /** Why nothing may run in this chat, or in that one, whatever its folder. */
   blocked(to?: Chat): string | null;
   /** The guard, for this chat or for the one a prompt goes to. */
   target(to?: Chat): QueueTarget | Promise<QueueTarget>;
   /** Asked before each stop: shared/team's own. Without it only a helper's row is held back. */
   stopRoute?(): Promise<"plain" | "review">;
-}): Queue {
+}
+export function createQueue(o: QueueOptions & { port?: RowsPort }): Queue {
   const { controls, chat } = o, name = o.desktop;
-  const store = createStore<QueueView>({ list: null, held: null, fits: null, unfit: null, resumes: "yes", problem: null, reading: false, busy: null, note: null });
+  const store = createStore<QueueView>(EMPTY), rows = o.port && createRows({ ...o, port: o.port }, store), on = () => (rows && o.port!.on() ? rows : null);
   /** Goes up with every write's start and end, and with every read. */
   let turn = 0;
   const put = (part: Partial<QueueView>) => store.set({ ...store.get(), ...part });
@@ -171,8 +183,9 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
     return p;
   }
 
-  return {
+  const old: Queue = {
     get: store.get, subscribe: store.subscribe,
+    placeFor: () => null, saw() {}, clear() { turn++; store.set(EMPTY); },
     async read(anew = false) {
       if (store.get().busy) return;
       if (anew) put({ fits: null, unfit: null });
@@ -293,5 +306,15 @@ export function createQueue(o: { controls: SessionControls; chat: QueueChat; des
           : `No answer came back, and ${name()}'s queue couldn't be read. It may have been queued.` };
     },
     dismiss() { put({ note: null }); },
+  };
+  if (!rows) return old;
+  const none = async () => {};
+  return { ...old,
+    clear() { old.clear(); rows.clear(); }, saw: rows.saw, placeFor: (to) => on()?.placeFor(to) ?? null,
+    read: (anew) => (on() ?? old).read(anew), recheck: () => (on() ?? old).recheck(), edit: (item, text) => (on() ?? old).edit(item, text), remove: (item) => (on() ?? old).remove(item),
+    sendNow: (item) => (on() ?? old).sendNow(item), again: (item, how) => on()?.again(item) ?? old.again(item, how), toChat: (item, to, key) => (on() ?? old).toChat(item, to, key),
+    pause: () => (on() ?? old).pause(), resume: () => (on() ?? old).resume(), clearOwn: (ids) => (on() ?? old).clearOwn(ids), put: (text, files, still) => (on() ?? old).put(text, files, still),
+    // No route there names the row as it was read for these, so they aren't offered (`can`).
+    move: (item, way) => (on() ? none() : old.move(item, way)), first: (item) => (on() ? none() : old.first(item)), stop: async (item) => (on() ? null : old.stop(item)),
   };
 }

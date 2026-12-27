@@ -246,7 +246,7 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
   }
   const controls = createControls({
     nodeId,
-    ask: (m, sub, check, body) => call(m, `/node/api/${sub}`, check, body),
+    ask: (m, sub, check, body) => call(m, `/node/api/${sub}`, check, body), has: (f) => features.has(f),
     ...(bytes ? { async bytes(sub, maxBytes) {
       try {
         const got = await bytes({ nodeId, path: `/node/api/${sub}`, maxBytes });
