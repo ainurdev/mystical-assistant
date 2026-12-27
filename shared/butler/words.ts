@@ -7,6 +7,7 @@ export function sayTrouble(p: ButlerProblem, desktop: string): string {
       switch (p.why) {
         case "experimental_off": return `Butlers are switched off on ${desktop}. Turn them on there, under Settings, Experimental.`;
         case "not_butler": return "This chat isn't a Butler.";
+        case "not_started": return "This Butler runs on another machine, and starts there with your first message.";
         case "butler_offline": return `This Butler lives on another machine, and ${desktop} can't reach it now.`;
         default: return `Mystical on ${desktop} is too old for this. Update it there.`;
       }

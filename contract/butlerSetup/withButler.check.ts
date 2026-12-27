@@ -63,3 +63,17 @@ test("a new Butler opens on #71's board, empty", async () => {
   await desk.open();
   assert.deepEqual([desk.getSnapshot().board?.tasks, desk.getSnapshot().access.act], [[], true]);
 });
+
+test("one that runs on another machine: not begun is no former Butler, and its role stays the desktop's to change", async () => {
+  const x = await setup("studio", BUTLER_IDS.butler);
+  for (const far of ["new", "a1".repeat(16)]) {
+    x.studio.far = far;
+    await x.desk.open();
+    assert.deepEqual([x.desk.getSnapshot().board!.butler.former, x.desk.getSnapshot().access.act], [false, true]);
+    assert.deepEqual(whys(await x.s.reviewRole(BUTLER_IDS.butler)), ["other_machine"]);
+  }
+  x.studio.far = "new"; x.studio.steppedDown = true;
+  await x.desk.open();
+  assert.deepEqual([x.desk.getSnapshot().board, x.desk.getSnapshot().access.act], [null, false]);
+  assert.deepEqual(x.posts(), []);
+});

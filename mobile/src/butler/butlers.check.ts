@@ -46,16 +46,18 @@ test("what holds the Butler's chat holds the work it would start, and never a De
   assert.equal(s.posts().length, 2);
 });
 
-test("a Butler in a worktree, or in a folder nobody can tell, starts nothing from here", async () => {
+// The desktop gives each a folder by itself: contract/butler/real.check.ts has where they start.
+test("the folder of the Butler's own chat holds back none of its starts, but still an automation's or a flow's", async () => {
   for (const state of ["worktree", "unknown"] as const) {
     const s = await setup(), rec = s.now().recs.value!.cards[0]!.rows[0]!;
     s.at.target = { state };
-    assert.equal(await s.desk.startRecs([rec]), false);
-    assert.match(s.now().notice!.text, /could run in another folder/);
-    assert.deepEqual(s.posts(), []);
-    s.at.target = { state: "exact" };
-    assert.equal(await s.desk.startRecs([rec]), true);
-    assert.deepEqual(s.posts(), ["butler/recs/start"]);
+    s.studio.seed.retro = { retro: null, items: [] }; // one that is open keeps a second from starting
+    assert.equal(await s.desk.startRecs([rec]), true, s.now().notice?.text);
+    assert.equal(await s.desk.setTask(s.task(6), "queued"), true, s.now().notice?.text);
+    assert.equal(await s.desk.startRetro("open"), true, s.now().notice?.text);
+    assert.deepEqual(s.posts(), ["butler/recs/start", "butler/task", "butler/retro/start"]);
+    const got = await s.controls.starting(S, B, async () => assert.fail("it isn't let through"));
+    assert.ok("held" in got && /could run in another folder/.test(got.held));
   }
 });
 

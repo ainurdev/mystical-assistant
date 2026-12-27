@@ -8,8 +8,9 @@
 **Done in the app** (`mobile/src/shell/App.tsx` and `Chat.tsx`), with four differences from the list below:
 
 - The engine gets `controls.app` and the guarded link, never the bare one, and `starting: controls.starting`: what holds
-  a chat's prompts (a change of login under way, a folder that can't be told, a worktree of its own) also holds the
-  tasks, recommendations and Retros its Butler would start. Answers, cancels and notes go on.
+  a chat's prompts (a change of login under way, a prompt whose fate isn't known) also holds the tasks, recommendations
+  and Retros its Butler would start. Answers, cancels and notes go on. The folder of the Butler's own chat holds back none
+  of them: the desktop starts a task in the task's project, or a new worktree of it, and a Retro in no project at all.
 - A request is the chat's own card (`LiveCard`, sessions/Cards.tsx) with #86's rules, and the desk asks the same rules
   again before anything leaves. It reads the card again only while its explanation is still on the way.
 - A pinned Butler is one row in the sidebar, on top. When its own chat waits for you, that row says so.
@@ -81,6 +82,7 @@ Add `createButlerDemo`, `attachButlers`, `MockButler`, `Harbor release` and `the
 ```sh
 tsc -p contract/butler/tsconfig.json      # strict, noUncheckedIndexedAccess
 node --test contract/butler/butler.check.ts
+node --test contract/butler/real.check.ts   # against the bridge's own code, offline; BUTLER_DESKTOP=<checkout> for another one
 ```
 
 ## On an emulator
@@ -110,6 +112,14 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 14. **Layout.** Largest text size, 320 dp wide: scroll a long command to its last line before Allow.
     Keyboard open on a card's text field and on the last Retro answer, TalkBack through step 2, and
     Back from a card, a task and the panel.
+15. **What a task waits for.** `studio.change(5, { state: "running", wait: { kind: "checks", checks: [{ id: "a", command: "npm test" }, { id: "b", command: "npm run build", held_up: "waiting" }], then: "Publish the prices." } })`.
+    Task #5 shows both commands under "Waiting for", the second as not started, and "Then: Publish the prices."
+16. **History.** Put the first follow-up off with Later, reopen it, then Show the history: "Opened again" above "Put off".
+17. **Due.** `studio.seed.due = [{ id: "d1", title: "Close the old pier page?" }]`. Retro shows it as due, with no button of its own.
+    With `studio.seed.retro.retro!.state = "dismissed"` the board's Retro row says so as well.
+18. **Not begun elsewhere.** `studio.far = "new"`: an empty board, and Pin or Unpin works. `studio.far = "a1".repeat(16)`: the
+    tasks are there, and it still works. On a fresh mock, `studio.far = "new"; studio.steppedDown = true`, then Unpin within
+    four seconds: nothing is sent, and the board goes. The same with only `steppedDown`: nothing is sent, the board is read only.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -135,7 +145,8 @@ protection for the desktop.
 | run or guest, any other Butler | nothing. It isn't asked about | nothing |
 | not paired | nothing | nothing |
 
-A Butler another machine made is read only at every level. Experimental off: nothing is read, and the tab says where to turn it on.
+A copy of another machine's Butler (`origin: mirror:…`) is read only at every level. One that another device made *on this
+desktop* (`node:…`) is this desktop's own, and goes by the table. Experimental off: nothing is read, and the tab says where to turn it on.
 
 **Before anything is fetched or shown**, and again before each write: the desktop is asked who it is
 and what this phone's level is, then for the chat's own row. At `run` there is no row to
@@ -174,15 +185,30 @@ sends nothing to an agent. Sending the Retro is left to the desktop.
 **The chat's prompts and queue** aren't touched here: the Butler's screens send no prompt, so there is no
 `pick_once` to pass on, and a Butler's automatic messages show only in the chat.
 
+**A Butler whose turns run on another machine** has nothing there before its first message: the desktop answers every read
+with an empty board, which isn't a former Butler's. It answers the same for an ordinary chat over there, and for one that was
+stepped down, so the empty board proves nothing: only the chat's own row (`GET sessions/<id>`) says whether it is a Butler. The
+row keeps that as JSON text with a `since`, or null (`storedButler`); the chat list has a boolean instead (`isButlerRow`), which
+opens a tab and grants nothing. The row is read again before every write, whatever the board. Unless it says Butler, no board,
+empty or full, has buttons or sends anything, Pin included. A row that comes in after a newer one is dropped,
+and one that can't be read stops the write. From its first turn on, its board carries the id it has over there. The
+desktop passes its parts and board writes on, so those work, but not its overlaps (409). Its tasks' chats and turns aren't on
+this desktop, so their requests can't be answered from the phone: the board shows them as waiting, and says to answer on
+the desktop. Its chats here can only be copies, so none is asked whether a request still waits: the board is.
+
 ## What the routes can't do yet
 
 Left to the desktop, and said so on screen:
 
 - **`butler/respond` names a task and a request, not the turn.** Request ids repeat between turns.
-  It isn't used. So a card of a task on a third machine, or at `run`, can't be answered on the board. Wanted: `job_id`.
+  It also doesn't ask whose device it is. It isn't used. So a card of a Butler that runs on a third machine, or at `run`,
+  can't be answered on the board. Wanted: `job_id`, a 409 when it isn't that task's newest turn, and `_via_owns`.
 - **`butler/tell`** can turn into the answer to a question nobody saw. Wanted: a mode that only messages.
 - **`butler/clear`** hides whatever is finished by then. Wanted: the task ids.
 - **`butler/retro/submit` and `/dismiss`** name no Retro, and a submit answers live cards. Wanted: the Retro's id, and each card's turn.
+- **What a task waits for** comes in detail for checks only. For a pull request, CI, a timer, a port, a lock or another chat the
+  board has a label and nothing more, and the label is what shows. Wanted: `wait` for those kinds too.
+- **Due Retro items** come as at most 20 titles, without their dates, and only a new Retro takes them up.
 - **`butler/locks`** takes no version; **`butler/add`** no key. Designs, `butler/dismiss` (hiding a shortcut) and icons aren't here either.
 
 Open under what is here:

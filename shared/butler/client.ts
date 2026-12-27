@@ -16,12 +16,13 @@
  * drop this when shared/node is next touched.
  */
 import { problemOf, type ErrorBody, type Method, type NodeLink, type Problem } from "../node/index.ts";
-import { asBoard, isObject, type Board, type FollowUps, type Overlap, type Pin, type Recs, type RetroDraft, type RetroItem, type RetroScope, type RetroView, type UpdateMode, type Updates } from "./wire.ts";
+import { asBoard, isObject, isStub, type Board, type FollowUps, type Overlap, type Pin, type Recs, type RetroDraft, type RetroItem, type RetroScope, type RetroView, type UpdateMode, type Updates } from "./wire.ts";
 
 export type ButlerProblem =
   | Problem
-  /** Trying again won't help by itself. butler_offline: the Butler lives on a third machine, which doesn't answer. */
-  | { kind: "unavailable"; why: "desktop" | "experimental_off" | "not_butler" | "butler_offline"; message: string };
+  /** Trying again won't help by itself. butler_offline: the Butler lives on a third machine, which doesn't answer.
+   *  not_started: it has nothing there before its first message. */
+  | { kind: "unavailable"; why: "desktop" | "experimental_off" | "not_butler" | "butler_offline" | "not_started"; message: string };
 export type ButlerResult<T> = { ok: true; value: T } | { ok: false; problem: ButlerProblem };
 
 /** What the phone leaves to the desktop, in words for the person. */
@@ -35,6 +36,9 @@ export const UNSUPPORTED = {
   designs: "Open designs on the desktop.",
   add: "To hand over new work, write to the Butler in its chat.",
 } as const;
+
+/** For a request the board still lists while its turn isn't on this desktop. Never for one that is over. */
+export const answerThere = (seq: number, desktop: string): string => `#${seq} still waits for an answer, but this phone can't give it: its turn runs on another machine. Answer it on ${desktop}'s own board.`;
 
 export interface FollowSave { source: string; title: string; owes: "you" | "agent" }
 
@@ -101,6 +105,8 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     if (got.status !== 200) return { ok: false, problem: refusal(got.status, got.body, write, denied404) };
     if (isObject(got.body) && got.body.butler === null) return { ok: false, problem: { kind: "unavailable", why: "not_butler", message: "This chat isn't a Butler." } };
     const value = isObject(got.body) ? read(got.body) : null;
+    // Asked for a part of a Butler that hasn't begun, the desktop answers with its empty board.
+    if (value === null && isObject(got.body) && isStub(got.body)) return { ok: false, problem: { kind: "unavailable", why: "not_started", message: typeof got.body.note === "string" ? got.body.note : "" } };
     return value === null ? { ok: false, problem: { kind: write ? "uncertain" : "desktop", message: "an answer this app can't read" } } : { ok: true, value };
   }
   const as = <T>(...lists: string[]) => (b: Record<string, unknown>): T | null => (lists.every((k) => Array.isArray(b[k])) ? (b as T) : null);

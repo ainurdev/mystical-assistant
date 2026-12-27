@@ -176,7 +176,7 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
     const board = asRoleBoard(got.value);
     return board && (board.state === "none" || board.id === chatId) ? { ok: true, value: board } : no({ kind: "desktop", message: "an answer this app can't read" });
   }
-  const roleOf = (b: SetupResult<RoleBoard>): Role | null => (b.ok ? (b.value.state === "butler" ? "butler" : "chat") : null);
+  const roleOf = (b: SetupResult<RoleBoard>): Role | null => (b.ok && b.value.state !== "unstarted" ? (b.value.state === "butler" ? "butler" : "chat") : null);
 
   // ── A new one ──────────────────────────────────────────────────────────────
 
@@ -216,7 +216,8 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
   async function settle(c: RoleRow, heard: boolean, runs: RunsOn): Promise<NewOutcome> {
     if (c.butler !== true) return { state: "ordinary", made: asMade(c) };
     const board = await boardOf(c.id);
-    if (board.ok && board.value.state !== "butler") return { state: "ordinary", made: asMade(c) };
+    // The row just said that it is a Butler. An empty board from a machine it hasn't begun on doesn't deny that.
+    if (board.ok && board.value.state !== "butler" && board.value.state !== "unstarted") return { state: "ordinary", made: asMade(c) };
     const differs = (c.agent || "claude") !== runs.agent || (c.account || "") !== runs.account || (c.profile_id || null) !== (runs.profile?.id ?? null) || (runs.mode !== null && c.permission_mode !== runs.mode);
     return { state: "made", made: asMade(c), heard, seen: board.ok, differs };
   }
@@ -244,7 +245,7 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
     // As in #102: the bot's own chats have no origin, and "bridge" is an editor's chat gone on with. Both rows say that they are no teammate's.
     else if (!(origin === `node:${me}` || (origin !== null && TALKED_IN.test(origin)) || ((origin === null || origin === "bridge") && c.origin !== undefined && c.device === null && c.team === null)))
       block("unconfirmed", "This phone can't tell what kind of chat this is. Change it on the desktop.");
-    if (c.node) block("other_machine", "This chat's turns run on another machine, so its role is kept in two places. Change it on the desktop.");
+    if (c.node) out.push(ELSEWHERE);
     if (c.archived) block("belongs", "This chat is archived. Reopen it first.");
     if (c.missing) block("belongs", "The folder of this chat's project is gone. Put that right on the desktop first.");
     return out;
@@ -273,6 +274,8 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
     ]);
     if (closed) return ended();
     if (!board.ok) return board;
+    // The list was read a moment before: since then its turns were sent to another machine.
+    if (board.value.state === "unstarted") return blocked(ELSEWHERE);
     const b = board.value, is: Role = b.state === "butler" ? "butler" : "chat", to = wanted ?? (is === "butler" ? "chat" : "butler");
     if (typeof c.butler !== "boolean" || c.butler !== (is === "butler")) return no({ kind: "desktop", message: "The desktop's list and this chat's board don't agree on whether it is a Butler. Look again in a moment." });
     if (to === is) return stale(is === "butler" ? "This chat is a Butler already." : "This chat isn't a Butler any more.");
@@ -382,4 +385,5 @@ export function createButlerSetup({ link, desktop, deviceId, local, held, now = 
   };
 }
 
+const ELSEWHERE: Block = { why: "other_machine", message: "This chat's turns run on another machine, so its role is kept in two places. Change it on the desktop." };
 const notAble = (agent: string): Block => ({ why: "agent", message: `It would run on ${agent}, which can't keep a Butler's instructions. Pick a Claude or Codex profile first.` });

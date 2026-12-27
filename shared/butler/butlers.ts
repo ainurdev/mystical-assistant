@@ -37,13 +37,17 @@ const wall: Clock = {
 };
 
 /**
- * What makes new work begin over there goes through the app's own gate first: a Butler hands its agent, login, mode
- * and folder on to the tasks it starts, so what holds its chat's prompts holds these. Answers and board edits don't.
+ * What makes new work begin over there goes through the app's own gate first: a Butler hands its agent, login and mode
+ * on to the tasks it starts, so what holds its chat's prompts holds these. Answers and board edits don't.
+ *
+ * Its folder it doesn't hand on, so "own": the desktop starts a task in the task's project, or in a new worktree of it
+ * (butler._start), files a recommendation under the Butler's project (butler_recs.start), and gives a Retro's reviewer
+ * an empty temporary folder (retro_review). Where the Butler's own chat works changes none of it.
  */
-export type Starting = <T>(nodeId: string, chatId: string, act: () => Promise<T>) => Promise<{ held: string } | { did: T }>;
+export type Starting = <T>(nodeId: string, chatId: string, act: () => Promise<T>, folder: "own") => Promise<{ held: string } | { did: T }>;
 export function gated(b: ButlerClient, starting: Starting): ButlerClient {
   const go = async <T>(chatId: string, act: () => Promise<ButlerResult<T>>): Promise<ButlerResult<T>> => {
-    const got = await starting(b.nodeId, chatId, act);
+    const got = await starting(b.nodeId, chatId, act, "own");
     return "did" in got ? got.did : { ok: false, problem: { kind: "invalid", message: got.held } };
   };
   return { ...b,

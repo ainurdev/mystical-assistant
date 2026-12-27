@@ -49,7 +49,8 @@ export interface Task {
   pr: PullRequest | null;
   /** The last line of its last message. */
   line: string;
-  wait?: { kind: string; checks: { id: string; command: string }[]; then: string };
+  /** What it ended its turn to wait for, and what it does after. Only checks: any other wait has `label` alone. `held_up`: not begun yet. */
+  wait: { checks: { id: string; command: string; held_up: string }[]; then: string } | null;
   /** Only on a cancelled task that ran on another machine. */
   cancel?: { state: "confirmed" | "asking" | "unreachable" | "refused" | "older"; line: string };
   /** Whole, as they came: shared/designBoards reads them (readTaskDesigns). `session` is the chat that made it. */
@@ -65,15 +66,20 @@ export interface Limit { name: string; limit: number; note: string; used: number
 export interface Limits { locks: Limit[]; unenforced: { node: string; name: string; why: string; tasks: number[] }[] }
 
 export interface Board {
-  /** `former`: it is an ordinary chat again, and this is what its board was. Only to read. */
-  butler: { id: string; title: string; name: string; busy: boolean; pinned: boolean; former: boolean };
+  /**
+   * `former`: it is an ordinary chat again, and this is what its board was. Only to read.
+   * `unstarted`: it runs on another machine, which has nothing of it before its first message. The desk (desk.ts)
+   * lets it act only when the chat's row says too that it is a Butler.
+   */
+  butler: { id: string; title: string; name: string; busy: boolean; pinned: boolean; former: boolean; unstarted: boolean };
   tasks: Task[];
   max_running: number | null;
   updates: { unread: number; highlight?: string } | null;
   /** Null for a device that may not read the chat, and from an older desktop. */
   followups: { yours: number; agents: number; later: number; first?: string } | null;
   locks: Limits | null;
-  retro: { id?: string; seq?: number; state?: "building" | "ready"; total?: number; handled?: number; due?: { id: string; title: string }[] } | null;
+  retro: { id?: string; seq?: number; state?: "building" | "ready"; total?: number; handled?: number; /** Set aside in an earlier one, and their time has come. At most 20. They come without a Retro too. */
+    due: { id: string; title: string }[] } | null;
   /** The Butler's machine is too old for a Retro: why. */
   retro_off: string | null;
   /** Finished tasks put away by themselves. */
@@ -114,11 +120,14 @@ export interface Recs { cards: { id: string; rows: Rec[] }[]; can_start: boolean
 export interface Passage { session: string | null; turn: string | null; seq: number | null; quote: string; at: number }
 export interface FollowUp {
   id: string; kind: string; owes: "you" | "agent"; state: "open" | "later" | "resolved"; title: string; why: string;
-  until: number | null; at: number; raised: number; result: string | null; again: boolean; back: boolean; in_retro: boolean;
+  until: number | null; at: number; raised: number; result: string | null; /** Who resolved it: "agent" for an agent. */ by?: string; again: boolean; back: boolean; in_retro: boolean;
   task: { seq: number; title: string; session: string | null; archived: boolean } | null;
   asks: (Passage & { task: number | null; by: string })[];
   changed: { task: number; state: string; moved: boolean; updates: number; last: Passage | null }[];
+  /** What was done with it, oldest first. */
+  log?: { at: number; act: string; text: string | null; until: number | null }[];
 }
+/** Everything open or put off, and one page of the resolved: those after the first `skip`. `more`: the `skip` of the next page. */
 export interface FollowUps { items: FollowUp[]; resolved: number; skip: number; more?: number }
 
 export interface OverlapSide { id: string; seq: number; title: string; state: string; session: string; node_name: string; branch: string }
@@ -136,6 +145,8 @@ export interface RetroItem {
   presets: { label: string; description: string; recommended: boolean }[];
   state: "open" | "answered" | "done" | "later" | (string & {});
   picks: number[]; none: boolean; reply: string; updated: number;
+  /** While it is set aside: a time as text, or "next" for the next Retro. */
+  later_until?: string | null;
 }
 export interface RetroView {
   retro: { id: string; seq: number; state: "building" | "ready" | "submitted" | "dismissed"; can_stop?: boolean; lede: string; note: string } | null;
@@ -165,24 +176,32 @@ function asTask(r: Raw): Task | null {
     plan: plan ? { done: count(plan.done), total: count(plan.total),
       steps: list(plan.steps).map((s) => ({ id: text(s.id), title: text(s.title), status: text(s.status) || "pending", note: text(s.note),
         substeps: list(s.substeps).map((x) => ({ title: text(x.title), status: text(x.status) || "pending" })) })) } : null,
+    wait: isObject(r.wait) && r.wait.kind === "checks" && r.live === "waiting"
+      ? { then: text(r.wait.then), checks: list(r.wait.checks).filter((c) => !!text(c.command)).map((c) => ({ id: text(c.id), command: text(c.command), held_up: text(c.held_up) })) } : null,
     // A card without its request or its turn can't be told from another, so it isn't one to offer.
     cards: list(r.cards).filter((c) => !!text(c.request_id) && !!text(c.job_id) && !!text(c.kind)) as unknown as BoardCard[],
   };
 }
 
+/**
+ * What a desktop answers on every Butler read for a chat on another machine that hasn't had its first turn there
+ * (butler._stub_board). It too has no `since`, but a real board, a former Butler's as well, counts every state.
+ * An ordinary chat over there gets the same answer: only the chat's own row says that it is a Butler.
+ */
+export const isStub = (b: Raw): boolean => isObject(b.butler) && b.butler.since == null && isObject(b.counts) && !Object.keys(b.counts).length;
 /** The board, or null when `b` isn't one. A row that can't be told from another is left out. */
 export function asBoard(b: Raw): Board | null {
   if (!isObject(b.butler) || typeof b.butler.id !== "string" || !Array.isArray(b.tasks)) return null;
   const locks = isObject(b.locks) ? b.locks : null, health = isObject(b.health) ? b.health : {};
   return {
-    butler: { id: b.butler.id, title: text(b.butler.title) || "Butler", name: text(b.butler.name), busy: b.butler.busy === true, pinned: b.butler.pinned === true, former: typeof b.butler.since !== "number" },
+    butler: { id: b.butler.id, title: text(b.butler.title) || "Butler", name: text(b.butler.name), busy: b.butler.busy === true, pinned: b.butler.pinned === true, former: typeof b.butler.since !== "number" && !isStub(b), unstarted: isStub(b) },
     tasks: list(b.tasks).map(asTask).filter((t): t is Task => t !== null),
     max_running: typeof b.max_running === "number" ? b.max_running : null,
     updates: isObject(b.updates) ? { unread: count(b.updates.unread), ...(text(b.updates.highlight) ? { highlight: text(b.updates.highlight) } : {}) } : null,
     followups: isObject(b.followups) ? (b.followups as unknown as Board["followups"]) : null,
     locks: locks ? { unenforced: list(locks.unenforced) as unknown as Limits["unenforced"],
       locks: list(locks.locks).map((l) => ({ ...(l as unknown as Limit), held: list(l.held) as unknown as Slot[], waiting: list(l.waiting) as unknown as Slot[], lost: list(l.lost) as unknown as Slot[] })) } : null,
-    retro: isObject(b.retro) ? (b.retro as Board["retro"]) : null,
+    retro: isObject(b.retro) ? { ...(b.retro as object), due: list(b.retro.due).filter((d) => !!text(d.id) && !!text(d.title)).map((d) => ({ id: text(d.id), title: text(d.title) })) } : null,
     retro_off: text(b.retro_off) || null, archived: count(health.archived), note: text(b.note),
   };
 }

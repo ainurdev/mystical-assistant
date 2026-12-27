@@ -1,0 +1,338 @@
+"""The bridge's own Butler behind its own node port, for real.check.ts to talk to.
+
+    python3 -B contract/butler/real_desktop.py [a checkout, default this one]
+
+The mock in this folder was written by the hand that wrote the client, so the two agreeing
+proves little. This answers one JSON line with one JSON line: `ask` goes through the real gate
+(node_peer._Handler._handle) and the real dashboard routes, on an invented Butler; anything
+else in `do` is what somebody does at the desktop, by the code that does it there.
+
+Real: the level check, whose chat it is, the board, its cards, updates, recommendations,
+follow-ups, Retro, the job's snapshot. Not real: the signature (the phone is let in by hand),
+the agent (a job with a stand-in process that takes what is written to it) and the model behind
+the Retro's reviewer, which finds nothing. Which folder either is given is the bridge's own choice.
+
+A Butler whose turns run on another machine lives here too, behind the same store: what is `away`
+can only be found while that other machine is the one asked (`there`), as over the real wire.
+
+It opens no port, and a connection to anywhere raises. HOME, the state and the projects are an
+empty temp folder and PATH is empty, so nothing of this machine's Mystical is read or found.
+"""
+
+import json
+import os
+import socket
+import sys
+import tempfile
+
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(here))
+tmp = tempfile.TemporaryDirectory(prefix="mystical-butler-")
+base = os.path.realpath(os.path.join(tmp.name, "work"))
+shop = os.path.join(base, "shop")
+for d in (shop, os.path.join(base, "notes", ".git"), os.path.join(tmp.name, "bin"), os.path.join(tmp.name, "state")):
+    os.makedirs(d)
+for k in [k for k in os.environ if k not in ("LANG", "LC_ALL", "TZ")]:
+    del os.environ[k]                       # a developer's shell carries the live bridge's settings
+os.environ.update(
+    HOME=tmp.name, PATH=os.path.join(tmp.name, "bin"), TMPDIR=tmp.name, BASE_PATH=base,
+    BRIDGE_DB=os.path.join(tmp.name, "state", "bridge.db"), ACCOUNTS_DIR=os.path.join(tmp.name, "accounts"),
+    CLAUDE_BIN=os.path.join(tmp.name, "no-claude"), CODEX_HOME=os.path.join(tmp.name, "codex"),
+    TELEGRAM_BOT_TOKEN="12345:TESTTOKEN", ALLOWED_CHAT_IDS="555", DASH_TOKEN="test", MCP_SERVERS="",
+    EXPLAIN_COMMANDS_ENABLE="0", MYSTICAL_UX_DIR=os.path.join(tmp.name, "ux"))
+
+
+def _no_network(*_a, **_k):
+    raise OSError("this check goes nowhere")
+
+
+socket.socket.connect = socket.socket.connect_ex = _no_network
+socket.create_connection = socket.getaddrinfo = _no_network
+out, sys.stdout = sys.stdout, sys.stderr     # what the bridge prints isn't an answer
+sys.path.insert(0, root)
+
+from bridge import (butler, butler_recs, chatplan, check_waits, config, council, experimental, node_client, node_peer, node_run,  # noqa: E402
+                    node_trust, retro, runner, store)
+from bridge.dashboard import server as dash  # noqa: E402
+
+store.init()
+CHAT = config.DASH_CHAT_ID
+PHONE, OTHER, HERE = "f0" * 16, "0e" * 16, "5d" * 16
+peer = {"id": PHONE, "name": "Phone", "kind": "mine", "level": "admin", "network": "both"}
+on = {"experimental": True}
+experimental.enabled = lambda: on["experimental"]
+store.default_disabled_tools = lambda: []
+runner.notify_awaiting = lambda *a, **k: None
+node_trust.verify = lambda *a, **k: dict(peer) if peer else None
+node_trust.peer = lambda dev: dict(peer) if peer and dev == PHONE else None
+node_trust.touch_peer = lambda *a, **k: None
+node_trust.node_id = lambda: HERE
+node_trust.own_addresses = lambda: {}
+node_trust.read = lambda: {"remotes": [{"id": OTHER, "name": "Attic"}], "peers": [], "name": "Studio"}
+butler.DEBOUNCE_S = 3600.0       # a Butler's own check-in would start a turn nobody asked for here
+reviewers = []
+
+
+def _reviewer(cwd):
+    """Where the model that makes a Retro is started, and what it finds in there."""
+    real = os.path.realpath(cwd)
+    reviewers.append({"cwd": real, "files": os.listdir(real),
+                      "in_projects": real == base or real.startswith((base + os.sep, os.path.join(os.path.realpath(tmp.name), "trees") + os.sep))})
+    return json.dumps({"items": [], "keep": []})
+
+
+runner.run_blocking = lambda chat_id, prompt, *a, cwd=None, **k: (_reviewer(cwd), None, None, False)
+council.seat_agent = lambda agent, acct, prompt, cwd, *a, **k: {"ok": True, "text": _reviewer(cwd)}
+
+
+class Child:
+    """Stands where the agent's process would: it takes what is written, and does nothing."""
+
+    def __init__(self):
+        self.stdin, self.closed, self.got = self, False, []
+
+    def write(self, s): self.got.append(s)
+    def flush(self): pass
+    def close(self): pass
+    def poll(self): return None
+    def terminate(self): pass
+    kill = terminate
+
+
+def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=None, **k):
+    if runner.live_job(session_id):
+        return None
+    job = runner.Job(job_id or os.urandom(16).hex(), chat_id, session_id)
+    job.proc, job.cwd = Child(), project or shop
+    if there:
+        away.add(session_id)
+    with runner._jobs_lock:
+        runner._jobs[job.id] = job
+    store.start_turn(session_id, job.id, prompt, image_paths)
+    return job
+
+
+runner.start_streaming_job = start
+# Events go to the store at once, by the bridge's own writer, not when its thread gets to them.
+runner._journal_q = type("Now", (), {"put": staticmethod(runner._journal_one)})
+
+
+def _handler(cls, path, headers, box):
+    h = cls.__new__(cls)
+    h.path, h.headers = path, headers
+    h._json = lambda obj, code=200: box.update(status=code, body=json.loads(json.dumps(obj)))
+    h._send = lambda data, code=200, ctype="", cache="": box.update(status=code, body=None)
+    return h
+
+
+def _forward(method, local, body, box):
+    from urllib.parse import parse_qs, urlparse
+    h, u = _handler(dash.Handler, local, {"X-Mystical-Via-Node": PHONE}, box), urlparse(local)
+    if method == "GET":
+        h._get_api(u.path, parse_qs(u.query))
+    else:
+        h._post_api(u.path, json.loads(body or b"{}"))
+
+
+away, there = set(), []
+_get_session = store.get_session
+store.get_session = lambda sid, *a, **k: None if sid in away and not there else _get_session(sid, *a, **k)
+
+
+def _attic(node, method, path, body=None, timeout=0, query=""):
+    """node_client.api: the other machine's own routes, which know its own chats."""
+    from urllib.parse import parse_qs
+    box = {}
+    h = _handler(dash.Handler, path, {}, box)
+    there.append(1)
+    try:
+        if method == "GET":
+            h._get_api(path, parse_qs(query))
+        else:
+            h._post_api(path, body or {})
+    finally:
+        there.pop()
+    if box["status"] != 200:
+        raise node_client.NodeError((box["body"] or {}).get("error") or "no", box["status"])
+    return box["body"]
+
+
+node_client.api = _attic
+
+
+def ask(method, path, body=None):
+    box = {}
+    h = _handler(node_peer._Handler, path, {}, box)
+    h.route, h._gate = "lan", lambda: True
+    h._body = lambda cap=0: json.dumps(body).encode() if body is not None else b""
+    h._forward = lambda m, local, b, p: _forward(m, local, b, box)
+    h._handle(method)
+    return box
+
+
+# ── At the desktop ───────────────────────────────────────────────────────────
+
+def _task(bid, seq):
+    return butler.find(bid, f"#{seq}", history=True)
+
+
+def _job(bid, seq):
+    return runner.live_job(_task(bid, seq)["session"])
+
+
+def make(origin="dashboard", far=False, title="Harbor release", worktree=False, plain=False):
+    """A Butler somebody made: `origin` says where, `far` that its turns run on another machine,
+    `worktree` that its chat works in a folder of its own. `plain`: a chat that isn't a Butler."""
+    cwd = os.path.join(tmp.name, "trees", "harbor") if worktree else shop
+    os.makedirs(cwd, exist_ok=True)
+    s = store.create_session(CHAT, "/shop", origin=origin, cwd=cwd)
+    store.rename(s["id"], title)
+    if far:
+        node_run.set_node(store.get_session(s["id"]), OTHER, "/shop")
+    if not plain:
+        butler.elevate(store.get_session(s["id"]), by="you")
+    return s["id"]
+
+
+def send_away(butler_id):
+    """Somebody at the desktop picks another machine for its turns."""
+    node_run.set_node(store.get_session(butler_id), OTHER, "/shop")
+
+
+def begin(butler_id):
+    """Its first turn on the other machine, which makes the Butler that runs there. Returns that one's id."""
+    rid = make(title="Harbor release")
+    away.add(rid)
+    node_run.remember_remote(butler_id, OTHER, rid)
+    return rid
+
+
+def plan(butler_id, seq, steps):
+    """The plan its agent writes with chat_plan."""
+    chatplan.tool(store.get_session(_task(butler_id, seq)["session"]), {"action": "set", "steps": steps})
+
+
+def wait(butler_id, seq, commands, then, held=""):
+    """Its agent ended its turn to wait for these checks. `held`: why the last one hasn't begun."""
+    s = store.get_session(_task(butler_id, seq)["session"])
+    ids = [check_waits.start(s, c) for c in commands]
+    for i in ids[:-1] if held else ids:
+        check_waits.began(i)
+    if held:
+        check_waits.queued(ids[-1], held)
+    return check_waits.add(s, {"checks": ids, "then": then})
+
+
+def set_aside(butler_id, title, until):
+    """An item of a Retro that is over, put off until then."""
+    retro.start(store.get_session(butler_id), "open")
+    reviewed()
+    rid = retro.latest(butler_id)["id"]
+    with retro._c() as c:
+        iid = retro._insert(c, rid, 0, {"section": "choices", "kind": "choice", "title": title}, "model")
+        c.commit()
+    retro.save(store.get_session(butler_id), {"item": iid, "later_until": until})
+    retro.dismiss(store.get_session(butler_id))
+    return iid
+
+
+def reviewed():
+    """Every run of the Retro's reviewer so far, once none is under way."""
+    import time
+    until = time.time() + 20
+    while retro._workers and time.time() < until:
+        time.sleep(0.05)
+    return [{**r, "gone": not os.path.exists(r["cwd"])} for r in reviewers]
+
+
+def folder(butler_id, seq):
+    """Where that task's agent was started, under the projects' folder."""
+    return "/" + os.path.relpath(_job(butler_id, seq).cwd, base)
+
+
+def add(butler_id, tasks):
+    return [t["id"] for t in butler.add(store.get_session(butler_id), tasks, by="you")]
+
+
+def card(butler_id, seq, rid, tool="Bash", input=None):  # noqa: A002
+    runner._handle_control_request(_job(butler_id, seq), {"request_id": rid, "request": {
+        "subtype": "can_use_tool", "tool_name": tool, "input": input or {"command": "npm test"}}})
+
+
+def say(butler_id, seq, text):
+    _job(butler_id, seq).add({"type": "text", "text": text})
+
+
+def finish(butler_id, seq, result):
+    job = _job(butler_id, seq)
+    job.add({"type": "result", "result": result, "cost": 0.0, "elapsed": 3, "is_error": False})
+    job.status, job.result, job.cost, job.elapsed = "done", result, 0.0, 3
+    store.finish_turn(job.id, "done", 0.0, 3)
+    job.exited.set()
+    job.proc = None
+    return job.id
+
+
+def again(butler_id, seq, prompt="Go on"):
+    """Its chat's next turn, as when somebody writes there."""
+    return start(CHAT, prompt, [], session_id=_task(butler_id, seq)["session"]).id
+
+
+def answer(butler_id, seq, rid, behavior="allow", answers=None):
+    """Answered on the board there, by butler/respond."""
+    return butler.respond(store.get_session(butler_id), {"task": _task(butler_id, seq)["id"], "request_id": rid,
+                                                         "behavior": behavior, "answers": answers})[1]
+
+
+def taken(butler_id, seq):
+    """What reached the task's agent, as its process would read it."""
+    sid = _task(butler_id, seq)["session"]
+    return [json.loads(line) for j in list(runner._jobs.values()) if j.store_session_id == sid and j.proc for line in j.proc.got]
+
+
+def recommend(butler_id, items):
+    from types import SimpleNamespace
+    job = SimpleNamespace(id=os.urandom(16).hex(), events=[], add=lambda ev: None, store_session_id=butler_id)
+    return [r["id"] for r in butler_recs.propose(store.get_session(butler_id), job, items, strict=False)[0]]
+
+
+def mode(butler_id, to, seq=0):
+    store.set_permission_mode(_task(butler_id, seq)["session"] if seq else butler_id, to)
+
+
+def set_task(butler_id, seq, state):
+    butler.update(store.get_session(butler_id), f"#{seq}", state)
+
+
+def step_down(butler_id):
+    butler.step_down(store.get_session(butler_id))
+
+
+def level(to):
+    """This phone's access there, or null: it isn't paired any more."""
+    peer.clear()
+    if to:
+        peer.update(id=PHONE, name="Phone", kind="mine", level=to, network="both")
+
+
+def switch(to):
+    on["experimental"] = to
+
+
+OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
+                               begin, plan, folder, reviewed, wait, set_aside, send_away)}
+for line in sys.stdin:
+    req = json.loads(line)
+    if req.get("butler_id") in away:
+        there.append(1)             # somebody at that machine
+    try:
+        res = {"ok": OPS[req.pop("do")](**req)}
+    except Exception as e:  # noqa: BLE001 — a fixture that went wrong fails the check that asked for it
+        import traceback
+        traceback.print_exc()
+        res = {"error": repr(e)}
+    there.clear()
+    out.write(json.dumps(res) + "\n")
+    out.flush()
+tmp.cleanup()
+os._exit(0)      # the bridge's own threads would hold the process

@@ -1,6 +1,6 @@
 /* The task board and one task. */
 import { Linking, View } from "react-native";
-import { cardLine, checksWord, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, overlapsOf, planWord, UNSUPPORTED, type Task } from "../../../shared/butler/index.ts";
+import { answerThere, cardLine, checksWord, finished, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, overlapsOf, planWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
 import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
 import { TaskDesigns } from "../designBoards";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
@@ -33,7 +33,7 @@ export function TaskView({ id }: { id: string }) {
   const { c } = useLook(), { desk, now, name, openChat } = usePanel(), dead = useDead();
   const t = now.board?.tasks.find((x) => x.id === id);
   if (!t) return <Hint>This task isn't on the board any more.</Hint>;
-  const look = lookOf(t), after = t.after ? now.board?.tasks.find((x) => x.id === t.after) : undefined, clash = overlapsOf(now.overlap.value, t.id);
+  const look = lookOf(t), wait = waitOf(t), after = t.after ? now.board?.tasks.find((x) => x.id === t.after) : undefined, clash = overlapsOf(now.overlap.value, t.id);
   const facts: [string, string][] = [
     ["Project", t.project_name || t.project], ["Runs on", t.node_name || name], ["Branch", t.branch], ["Waits for", after ? `#${after.seq} ${after.title}` : ""], ["Changed", t.updated ? when(t.updated) : ""],
   ];
@@ -46,9 +46,16 @@ export function TaskView({ id }: { id: string }) {
       {t.cards.map((k) => (
         <Box key={`${k.job_id}/${k.request_id}`} hot>
           <Txt lead={1.4} color={c.txb}>{cardLine(k)}</Txt>
-          {now.access.answer ? <Buttons><Button label="Read and answer" primary grow disabled={dead} onPress={() => void desk.openCard(t, k)} /></Buttons> : <Hint icon="lock">{UNSUPPORTED.answerTask}</Hint>}
+          {now.access.answer && now.elsewhere ? <Hint icon="monitor">{answerThere(t.seq, name)}</Hint> : now.access.answer ? <Buttons><Button label="Read and answer" primary grow disabled={dead} onPress={() => void desk.openCard(t, k)} /></Buttons> : <Hint icon="lock">{UNSUPPORTED.answerTask}</Hint>}
         </Box>
       ))}
+      {wait && (
+        <View>
+          <Label>Waiting for</Label>
+          {wait.checks.map((k, i) => <Txt key={i} selectable mono size={13} lead={1.5} color={c.txh}>{k}</Txt>)}
+          {!!wait.then && <Txt selectable lead={1.45} style={{ paddingTop: 6 }}>{`Then: ${wait.then}`}</Txt>}
+        </View>
+      )}
       {!!t.session && openChat && <Buttons><Button label="Open its chat" grow onPress={() => openChat({ id: t.session!, title: t.session_title || t.title, seq: t.seq, project: t.project })} /></Buttons>}
       {!!t.session && !openChat && <Hint icon="lock">{`This phone's access on ${name} doesn't include reading its chat.`}</Hint>}
       {!!t.brief && <View><Label>What was asked</Label><Txt selectable lead={1.45}>{t.brief}</Txt></View>}
@@ -57,16 +64,7 @@ export function TaskView({ id }: { id: string }) {
         <View>
           <Label>{`Plan, ${planWord(t.plan)}`}</Label>
           <Group>
-            {t.plan.steps.map((s, i) => {
-              const done = s.status === "completed", on = s.status === "in_progress", word = done ? "Done" : on ? "Now" : s.status === "skipped" ? "Skipped" : "To do";
-              return (
-                <View key={s.id || i} accessible accessibilityLabel={`${word}: ${s.title}`} style={{ flexDirection: "row", alignItems: "center", gap: 11, minHeight: 44, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
-                  {done ? <Icon name="check" size={16} color={c.ok} /> : <View style={{ width: 16, alignItems: "center" }}><LookDot look={on ? "working" : "queued"} /></View>}
-                  <Txt color={on ? c.txb : done ? c.txm : c.tx} style={{ flex: 1 }}>{s.title}</Txt>
-                  <Txt size={12.5} color={c.txd}>{word}</Txt>
-                </View>
-              );
-            })}
+            {t.plan.steps.map((s, i) => <PlanStep key={s.id || i} s={s} first={!i} />)}
           </Group>
         </View>
       )}
@@ -91,6 +89,31 @@ export function TaskView({ id }: { id: string }) {
   );
 }
 
+const STEP_WORD: Record<string, string> = { completed: "Done", in_progress: "Now", skipped: "Skipped" };
+const stepWord = (status: string) => STEP_WORD[status] ?? "To do";
+
+/** One step as the agent keeps it: what it found, and what the step is made of. */
+function PlanStep({ s, first }: { s: Step; first: boolean }) {
+  const { c } = useLook(), done = s.status === "completed", on = s.status === "in_progress";
+  const said = [`${stepWord(s.status)}: ${s.title}`, s.note, ...s.substeps.map((x) => `${stepWord(x.status)}: ${x.title}`)].filter(Boolean).join(". ");
+  return (
+    <View accessible accessibilityLabel={said} style={{ flexDirection: "row", gap: 11, minHeight: 44, paddingHorizontal: 12, paddingVertical: 11, borderTopWidth: first ? 0 : 1, borderTopColor: c.line }}>
+      <View style={{ width: 16, height: 20, alignItems: "center", justifyContent: "center" }}>{done ? <Icon name="check" size={16} color={c.ok} /> : <LookDot look={on ? "working" : "queued"} />}</View>
+      <View style={{ flex: 1, gap: 4 }}>
+        <Txt color={on ? c.txb : done ? c.txm : c.tx}>{s.title}</Txt>
+        {!!s.note && <Txt size={13} lead={1.4} color={c.txm}>{s.note}</Txt>}
+        {s.substeps.map((x, i) => (
+          <View key={i} style={{ flexDirection: "row", gap: 8 }}>
+            <Txt size={13} color={x.status === "in_progress" ? c.txb : c.txm} style={{ flex: 1 }}>{x.title}</Txt>
+            <Txt size={12.5} color={c.txd}>{stepWord(x.status)}</Txt>
+          </View>
+        ))}
+      </View>
+      <Txt size={12.5} color={c.txd}>{stepWord(s.status)}</Txt>
+    </View>
+  );
+}
+
 function Actions({ t }: { t: Task }) {
   const { desk, now, name } = usePanel();
   const again = t.state === "failed" || t.state === "cancelled";
@@ -99,7 +122,7 @@ function Actions({ t }: { t: Task }) {
       <Buttons>
         {!finished(t) && <Sure label="Mark done" ask={`Mark #${t.seq} done? Tasks that wait for it can start. Its chat isn't stopped.`} yes="Mark it done" onYes={() => void desk.setTask(t, "done")} />}
         {!finished(t) && <Sure label="Cancel task" ask={`Cancel #${t.seq}? Its running turn stops, and tasks that wait for it don't start.`} yes="Cancel the task" onYes={() => void desk.setTask(t, "cancelled")} />}
-        {again && <Sure label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat and works on ${t.node_name || name}.`, modeWord(now.mode, t.node_name || name)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
+        {again && <Sure label="Run it again" ask={[`Run #${t.seq} again from the start? It gets a new chat, in ${t.project_name || t.project} on ${t.node_name || name}.`, modeWord(now.mode, t.node_name || name)].filter(Boolean).join(" ")} yes="Run it again" onYes={() => void desk.setTask(t, "queued")} />}
       </Buttons>
       {!finished(t) && <Hint>{UNSUPPORTED.tell}</Hint>}
     </View>
