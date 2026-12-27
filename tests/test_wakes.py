@@ -731,6 +731,10 @@ def test_a_late_cancel_leaves_a_later_attempts_wait_there(far):
     far.pair.up = False
     far.session(far.there["id"])
     _cancel(far.c)
+    # You come back a minute after the cancel. It gets there as how long ago it was, so with no gap at all a slow
+    # machine's delay on the way put it after your turn (load over 100, 2026-12-27).
+    for r in check_waits._d["far"].values():
+        r["at"] -= 60
     mine = far.q.turn(far.there["id"], None, "carry on after all")
     assert "Waiting for" in far.timed(far.there)
     far.pair.up = True
