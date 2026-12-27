@@ -3,6 +3,7 @@
    end without moving what you read. Whether it follows what is new: follow.ts. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, View, type FlatListInstance, type ViewProps } from "react-native";
+import { guidanceOf } from "../../../shared/cardDetails/index.ts";
 import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
 import { emptyWords } from "../../../shared/sessions/index.ts";
 import { foldKey, shownRows } from "../../../shared/butlerActivity/index.ts";
@@ -74,7 +75,9 @@ export function Transcript({ session, now, desktop, events, activity, limitRow =
   useEffect(() => { if (sends) place.sent(height); }, [place, sends]); // eslint-disable-line react-hooks/exhaustive-deps -- a screen that turns is no Send
   // A screen reader presses without a touch, so a card says it here as well.
   const flip = useCallback((key: string) => { place.pressed(); setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }); }, [place]);
-  const live = liveLine(now, desktop), missed = useAim(list, data, place.aimed);
+  const line = liveLine(now, desktop), missed = useAim(list, data, place.aimed);
+  // A question to answer here says itself that it waits, right under this. Any other card, or none, leaves it to this line.
+  const card = now.cards[0]?.ref.card, live = line?.lane === "ask" && access === "drive" && card?.kind === "question" && !guidanceOf(card, desktop) ? null : line;
   const top = now.older !== "none" || access === "none" ? null
     : now.history === "last_turn" ? `This phone's access on ${desktop} doesn't include the history of a chat. Only what it saw itself is here.`
       : now.madeHere ? `Started on this phone. ${desktop} doesn't notify you about it, and doesn't carry it on after a restart.` : null;

@@ -12,6 +12,7 @@ import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words
 import { SendRunNote } from "../deviceRuns";
 import { Button, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import { askFirst } from "./askFirst";
+import { choiceWidth, fitsHead } from "./cardRoom";
 import { TAP } from "./glyph";
 import { Markdown } from "./Markdown";
 import { clockOf } from "./rows";
@@ -29,7 +30,9 @@ function AskButton({ label, disabled, onPress }: { label: string; disabled: bool
   );
 }
 
-function Shell({ kind, view, count, folded, tall, typing = false, title, children, foot, onSeen }: {
+function Shell({ kind, view, count, folded, tall, typing = false, title, ask, children, foot, onSeen }: {
+  /** What is asked, where it is short enough to stand beside the fold: `children` don't say it then. */
+  ask?: string;
   kind: string; view: CardView; count: number; folded: boolean; title: string; children: ReactNode; foot: ReactNode;
   /** It has a screen to itself: no composer or transcript under it. */
   tall?: boolean;
@@ -59,7 +62,10 @@ function Shell({ kind, view, count, folded, tall, typing = false, title, childre
       borderTopLeftRadius: theme.radius.l, borderTopRightRadius: theme.radius.l, backgroundColor: c.panel }}>
       <View accessibilityLiveRegion="assertive" style={{ flexDirection: "row", alignItems: "center", gap: 9, minHeight: TAP, paddingLeft: 14 }}>
         <LaneDot lane="ask" />
-        <Txt size={13} w="700" color={c.ask} lines={2} style={{ flex: 1 }}>{shut ? title : `${kind}${count > 1 ? `, 1 of ${count}` : ""}${at}`}</Txt>
+        <View style={{ flex: 1, paddingVertical: ask && !shut ? 4 : 0 }}>
+          <Txt size={13} w="700" color={c.ask} lines={2}>{shut ? title : `${kind}${count > 1 ? `, 1 of ${count}` : ""}${at}`}</Txt>
+          {!!ask && !shut && <Txt size={16} w="700" color={c.txb} lead={1.35}>{ask}</Txt>}
+        </View>
         <IconButton icon={shut ? "chevron-right" : "chevron-down"} label={shut ? "Show the whole card" : "Fold the card"} onPress={() => setMine(!shut)} />
       </View>
       {!shut && (
@@ -70,7 +76,7 @@ function Shell({ kind, view, count, folded, tall, typing = false, title, childre
             <View style={{ gap: 8 }} onLayout={(e) => look({ need: e.nativeEvent.layout.y + e.nativeEvent.layout.height })}>{children}</View>
             {!!view.note && <Txt size={13.5} lead={1.4} color={c.warn}>{view.note}</Txt>}
           </ScrollView>
-          {!!foot && <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 13 }}>{foot}</ScrollView>}
+          {!!foot && <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: ask ? 6 : 10, paddingBottom: ask ? 8 : 13 }}>{foot}</ScrollView>}
         </>
       )}
     </View>
@@ -154,8 +160,10 @@ function Permission({ view, session, now, desktop, count, folded, words, tall, o
 export interface Pick { labels: string[]; notes: string }
 
 function Questions({ view, session, now, desktop, count, folded, kept, tall }: CardProps) {
-  const { c, theme, face } = useLook(), [typing, type] = useTyping(folded);
+  const { c, theme, face, width, scale } = useLook(), [typing, type] = useTyping(folded);
   const armed = useArmed(), wait = busyWord(view, desktop), questions = view.ref.card.questions ?? [];
+  // Over the chat it is about, it takes no more of that than it needs. With a screen to itself there is room.
+  const head = !tall && questions.length === 1 && fitsHead(questions[0]!.question, width, scale);
   const [picks, setPicks] = useState<Pick[]>(() => questions.map((_, i) => kept?.picks[i] ?? { labels: [], notes: "" }));
   const keep = kept?.keep;
   useEffect(() => { keep?.(picks); }, [keep, picks]);
@@ -163,7 +171,7 @@ function Questions({ view, session, now, desktop, count, folded, kept, tall }: C
   const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim()) && !picks.some((p) => p.notes.trim() && refuseText(p.notes));
   const send = () => void session.answerQuestion(view.key, questions.map((q, i) => ({ header: q.header, labels: picks[i]?.labels ?? [], ...(picks[i]?.notes.trim() ? { notes: picks[i].notes.trim() } : {}) })));
   return (
-    <Shell kind="Question" view={view} count={count} folded={folded} tall={tall} typing={typing} title={questions[0]?.question ?? "Question"} foot={
+    <Shell kind={tall ? "Question" : "Question waiting"} view={view} count={count} folded={folded} tall={tall} typing={typing} title={tall ? questions[0]?.question ?? "Question" : `Question waiting: ${questions[0]?.question ?? ""}`} ask={head ? questions[0]!.question : undefined} foot={
       <View style={{ flexDirection: "row" }}>
         <AskButton label={wait ?? (full ? "Send answer" : questions.length > 1 ? "Answer each one first" : "Pick one to answer")} disabled={!!wait || !full || !armed || now.link !== "online" || !!now.busy} onPress={send} />
       </View>}>
@@ -171,14 +179,14 @@ function Questions({ view, session, now, desktop, count, folded, kept, tall }: C
         const p = picks[i] ?? { labels: [], notes: "" }, key = asksForSecret(q), wrong = p.notes.trim() ? refuseText(p.notes) : null;
         return (
           <View key={i} accessibilityRole={q.multiSelect ? undefined : "radiogroup"} style={{ gap: 7, marginTop: i ? 10 : 0 }}>
-            <Txt size={16} w="700" color={c.txb} lead={1.35}>{q.question}</Txt>
+            {!head && <Txt size={16} w="700" color={c.txb} lead={1.35}>{q.question}</Txt>}
             {q.multiSelect && <Txt size={13} color={c.txd}>Pick one or more.</Txt>}
-            {q.options.map((o) => {
+            {q.options.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>{q.options.map((o) => {
               const on = p.labels.includes(o.label);
               return (
                 <Tap key={o.label} role={q.multiSelect ? "checkbox" : "radio"} state={{ checked: on }} disabled={!!wait} label={o.description ? `${o.label}, ${o.description}` : o.label}
                   onPress={() => set(i, { labels: q.multiSelect ? (on ? p.labels.filter((l) => l !== o.label) : [...p.labels, o.label]) : [o.label] })}
-                  style={{ flexDirection: "row", gap: 12, minHeight: TAP, paddingHorizontal: 12, paddingVertical: 11, borderWidth: 1, borderColor: on ? c.ask : c.line2, borderRadius: theme.radius.s, backgroundColor: on ? mix(c.ask, 0.12, c.panel2) : c.panel2 }}>
+                  style={{ flexBasis: tall ? "100%" : choiceWidth(q.options, scale), flexGrow: 1, flexShrink: 1, maxWidth: "100%", flexDirection: "row", gap: 12, minHeight: TAP, paddingHorizontal: 12, paddingVertical: tall ? 11 : 7, borderWidth: 1, borderColor: on ? c.ask : c.line2, borderRadius: theme.radius.s, backgroundColor: on ? mix(c.ask, 0.12, c.panel2) : c.panel2 }}>
                   <View style={{ width: 20, height: 20, borderRadius: q.multiSelect ? 5 : 10, borderWidth: on ? 6 : 2, borderColor: on ? c.ask : c.txl }} />
                   <View style={{ flex: 1, gap: 2 }}>
                     <Txt color={c.txb}>{o.label}</Txt>
@@ -187,7 +195,7 @@ function Questions({ view, session, now, desktop, count, folded, kept, tall }: C
                   </View>
                 </Tap>
               );
-            })}
+            })}</View>}
             {key ? <Txt testID="no-keys" size={13.5} lead={1.4} color={c.txm}>{`Type a key only on ${desktop}. Pick a choice here, or answer there.`}</Txt> : <TextInput value={p.notes} editable={!wait} onFocus={type} onChangeText={(notes) => set(i, { notes })} multiline placeholder="Or say it in your own words" placeholderTextColor={c.txd}
               accessibilityLabel={`Your own words for: ${q.question}`}
               style={[{ minHeight: TAP, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15, color: c.txb, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel2 }, face("400")]} />}
