@@ -7,6 +7,7 @@ pipe outright) and that a doubled OSC-8 hyperlink comes back as one URL.
 
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -162,3 +163,28 @@ def test_a_refused_login_reports_the_reason_not_the_cursor_escape(monkeypatch, t
     err = mcp.begin_login("attio", timeout=10)["error"]
     assert "Dynamic Client Registration rejected" in err
     assert "\x1b" not in err and "25h" not in err
+
+
+@pytest.fixture
+def late_reader(monkeypatch):
+    """A busy machine: the CLI is gone before the thread that reads it gets to run."""
+    pump = mcp._Login._pump
+    monkeypatch.setattr(mcp._Login, "_pump", lambda self: (self.proc.wait(), time.sleep(0.3), pump(self)))
+
+
+def test_a_refusal_read_after_the_cli_is_gone_is_still_the_reason(monkeypatch, tmp_path, late_reader):
+    script = _stub(tmp_path, REFUSED_STUB)
+    real = mcp.subprocess.Popen
+    monkeypatch.setattr(mcp.subprocess, "Popen", lambda argv, **kw: real([sys.executable, script], **kw))
+    monkeypatch.setattr(toolsets, "servers", lambda refresh=False: SAMPLE)
+    assert "Dynamic Client Registration rejected" in mcp.begin_login("attio", timeout=10)["error"]
+
+
+def test_a_failure_that_exits_0_never_reads_as_signed_in(monkeypatch, tmp_path, late_reader):
+    script = _stub(tmp_path, REFUSED_STUB.replace("sys.exit(1)", "sys.exit(0)"))
+    real = mcp.subprocess.Popen
+    monkeypatch.setattr(mcp.subprocess, "Popen", lambda argv, **kw: real([sys.executable, script], **kw))
+    login = mcp._Login("attio")
+    login.proc.wait()
+    assert login.done() and not login.ok()
+    login.close()

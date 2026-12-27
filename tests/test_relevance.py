@@ -182,9 +182,9 @@ def test_the_check_is_left_out_of_the_run_calls_time(monkeypatch):
     monkeypatch.setattr(relevance, "check_relevance", lambda *a, **k: time.sleep(0.3) or {
         "related": True, "reason": "", "suggested_title": None})
     h, _box = _handler()
-    h._t0 = time.monotonic()                 # what parse_request sets, the request's start
+    h._t0 = t0 = time.monotonic()            # what parse_request sets, the request's start
     h._run(907, {"prompt": LONG, "session_id": s["id"]})
-    assert time.monotonic() - h._t0 < 0.2
+    assert 0.3 <= h._t0 - t0 <= time.monotonic() - t0       # the start moved on by the check, and no further than now
 
 
 def test_session_shows_as_checking_while_the_check_runs(monkeypatch):

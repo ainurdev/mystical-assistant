@@ -562,12 +562,12 @@ def test_a_poll_looks_up_each_fact_and_reads_no_history(b, monkeypatch):
                       (tid, sid, 10 + n, "I will do it" if n % 10 == 0 else report(FAILED), now, now, "dashboard" if n % 10 == 0 else None))
             c.execute("INSERT INTO butler_memory VALUES(?,?,NULL,?,'commitment',?,'q',?,NULL)", (f"{sid}m{n}", sid, f"T{n}", tid, now))
         c.execute("COMMIT")
-        ran = []
+        ran, work = [], []
         c.set_trace_callback(ran.append)
-        t0 = time.perf_counter()
+        c.set_progress_handler(lambda: work.append(1), 100)      # SQLite's own steps, in hundreds: the same on any machine
         rows = fu.items(c, sid)
-        took = time.perf_counter() - t0
+        c.set_progress_handler(None, 0)
         c.set_trace_callback(None)
         plans = {str([r[3] for r in c.execute("EXPLAIN QUERY PLAN " + q)]) for q in set(ran) if " events " in q or " turns " in q}
-    assert len(rows) == 30 and took < .5, took
+    assert len(rows) == 30 and len(work) < 500, len(work)      # 111 now; reading the 5,000 checks per fact would be over 15,000
     assert not [q for q in ran if "'checks'" in q] and plans and "SCAN" not in str(plans), plans

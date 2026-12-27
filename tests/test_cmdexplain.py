@@ -608,12 +608,23 @@ def test_claude_answering_any_other_way_is_a_failure(tmp_path, monkeypatch, home
 
 def test_a_hanging_cli_is_killed_with_everything_it_started(tmp_path):
     pidfile = tmp_path / "pid"
-    exe = _script(tmp_path, f"import subprocess\np = subprocess.Popen(['sleep', '60'])\nopen({str(pidfile)!r}, 'w').write(str(p.pid))\ntime.sleep(60)")
-    for kw, why in (({"timeout": 1.0, "cancel": Never()}, "too long"), ({"timeout": 30, "cancel": After(1.0)}, "wanted")):
+    exe = _script(tmp_path, f"import subprocess\np = subprocess.Popen(['sleep', '300'])\n"
+                            f"open({str(pidfile)!r} + '.new', 'w').write(str(p.pid))\n"
+                            f"os.replace({str(pidfile)!r} + '.new', {str(pidfile)!r})\ntime.sleep(300)")
+
+    def run(why, timeout, cancel):
         t0 = time.monotonic()
         with pytest.raises(cmdexplain.Failed, match=why):
-            cmdexplain._run([exe], stdin="x" * 300_000, cwd=str(tmp_path), env=dict(os.environ), **kw)
-        assert time.monotonic() - t0 < 5
+            cmdexplain._run([exe], stdin="x" * 300_000, cwd=str(tmp_path), env=dict(os.environ), timeout=timeout, cancel=cancel)
+        assert time.monotonic() - t0 < 200          # killed: neither it nor its sleep ran to its end
+    for why in ("too long", "wanted"):
+        pidfile.unlink(missing_ok=True)
+        if why == "wanted":
+            run(why, 120, SimpleNamespace(is_set=pidfile.exists))      # no longer wanted once it is up
+        for secs in (1, 5, 25, 120) if why == "too long" else ():
+            run(why, secs, Never())
+            if pidfile.exists():                    # a busy machine can take longer than that to start it
+                break
         pid = int(pidfile.read_text())
 
         def gone():

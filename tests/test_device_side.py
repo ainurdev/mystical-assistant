@@ -19,6 +19,7 @@ import subprocess
 import time
 import types
 import urllib.error
+from types import SimpleNamespace
 
 import pytest
 
@@ -568,14 +569,21 @@ def test_the_report_is_the_last_json_object_after_the_prose():
         assert ds.parse_report(claude) == ("", []), claude
 
 
-def test_a_hostile_result_is_read_in_bounded_time():
+def test_a_hostile_result_is_read_in_bounded_time(monkeypatch):
     """Each "{" tried is a JSON parse, and a failed one counts the lines up to it:
     over all 16 MB a run can hand back, a result of "{"s would hold the run's
     thread for a day. Only the tail Rivendell would take is looked in."""
     hostile = "{" * 200_000 + '{"a":' * 1_000           # 19 s unbounded on an M-series Mac, and quadratic
-    t0 = time.monotonic()
-    assert ds.parse_report(json.dumps({"result": hostile})) == (hostile, [])
-    assert time.monotonic() - t0 < 5
+    parse, seen = json.JSONDecoder().raw_decode, []
+
+    def spy(s, i):
+        assert len(s) <= ds._RESULT_MAX                 # each parse gets the tail alone, never the whole text
+        seen.append(i)
+        return parse(s, i)
+    with monkeypatch.context() as m:
+        m.setattr(json, "JSONDecoder", lambda: SimpleNamespace(raw_decode=spy))
+        assert ds.parse_report(json.dumps({"result": hostile})) == (hostile, [])
+    assert 0 < len(seen) == len(set(seen)) <= ds._RESULT_MAX        # and starts once per "{" in it
     text = "x" * 30_000 + '\n{"summary": "Login works.", "screens": []}'
     assert ds.parse_report(json.dumps({"result": text})) == ("Login works.", [])
 

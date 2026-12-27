@@ -30,6 +30,7 @@ every call is an argv list.
 import os
 import pty
 import re
+import select
 import shlex
 import subprocess
 import threading
@@ -147,25 +148,31 @@ class _Login:
     def __init__(self, name: str):
         self.name = name
         self.buf = bytearray()
-        master, slave = pty.openpty()
-        self.master = master
+        # Our copy of the slave stays open until its output is read: macOS drops what nobody has
+        # read yet when the last one closes, which took a quick refusal's reason with it.
+        self.master, slave = pty.openpty()
+        self._slave, self._closing = slave, False
         try:
             self.proc = subprocess.Popen(
                 [claude_bin(), "mcp", "login", name, "--no-browser"],
                 stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
-        finally:
+        except OSError:
             os.close(slave)
-        threading.Thread(target=self._pump, daemon=True).start()
+            os.close(self.master)
+            raise
+        self._reader = threading.Thread(target=self._pump, daemon=True)
+        self._reader.start()
 
     def _pump(self) -> None:
-        while True:
-            try:
-                chunk = os.read(self.master, 4096)
-            except OSError:                          # child closed the pty
-                break
-            if not chunk:
-                break
-            self.buf += chunk
+        try:
+            while not self._closing:
+                gone = self.proc.poll() is not None      # asked first: what it wrote before is there to read
+                if select.select([self.master], [], [], 0.1)[0]:
+                    self.buf += os.read(self.master, 4096)
+                elif gone:
+                    break
+        finally:
+            os.close(self._slave)
 
     def url(self) -> "str | None":
         m = _OSC8.search(bytes(self.buf))
@@ -186,7 +193,7 @@ class _Login:
             url = self.url()
             if url:
                 return url
-            if self.proc.poll() is not None:
+            if self.done():
                 return self.url()
             time.sleep(0.1)
         return self.url()
@@ -201,7 +208,13 @@ class _Login:
         return _PROMPT.sub("", lines[-1]).strip() if lines else ""
 
     def done(self) -> bool:
-        return self.proc.poll() is not None
+        """The CLI is gone and what it said is read: on a busy machine it can exit before the
+        reader runs, and its reason for failing would be missed. Bounded, for a child of its
+        own that keeps writing."""
+        if self.proc.poll() is None:
+            return False
+        self._reader.join(2)
+        return True
 
     def ok(self) -> bool:
         """Exit code alone isn't enough -- the CLI prints "Couldn't complete
@@ -211,6 +224,8 @@ class _Login:
     def close(self) -> None:
         if self.proc.poll() is None:
             self.proc.kill()
+        self._closing = True
+        self._reader.join(2)                         # off the pty before its number can be reused
         try:
             os.close(self.master)
         except OSError:
