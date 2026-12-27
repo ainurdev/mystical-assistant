@@ -176,6 +176,97 @@ def test_the_limit_is_resized_while_they_wait(k):
     until(k.idle)
 
 
+# --- waiting for room (wait_until) ------------------------------------------------------------------
+
+@pytest.fixture
+def room(k, monkeypatch):
+    """room.cmd exits 0 once room.open() was called, and room.asked() counts how often it was tried."""
+    monkeypatch.setattr(locks, "ROOM_S", 0.05)
+    flag, tries = k.go / "room", k.go / "tries"
+    return SimpleNamespace(cmd=f"echo x >> {tries}; [ -e {flag} ] || {{ echo load 14; exit 1; }}",
+                           open=lambda: flag.write_text(""), shut=flag.unlink,
+                           asked=lambda: len(tries.read_text().split()) if tries.exists() else 0)
+
+
+def test_a_check_that_waits_for_room_holds_up_nobody_and_keeps_its_place(k, room):
+    """2026-12-27: a check slept in its only slot for 21 of 27 minutes, until the laptop was quiet. Three waited."""
+    k.limit(1)
+    a, b, c = k.agent(), k.agent(), k.agent()
+    said = k.run(a, "picky", wait_until=room.cmd)
+    until(lambda: said.out)
+    assert "Nothing runs yet" in said.out and "`tests` slot" in said.out and k.id("picky") in said.out
+    until(lambda: k.lock()["waiting"])
+    k.run(b, "two")
+    until(lambda: k.started() == ["two"])                           # the slot was free for it
+    k.run(c, "three")
+    until(lambda: len(k.lock()["waiting"]) == 2)
+    room.open()
+    until(lambda: [x["position"] for x in k.lock()["waiting"]] == [1, 2])      # back in line, before the later one
+    assert k.lock()["waiting"][0]["session"] == a.sid
+    k.finish("two")
+    until(lambda: k.started() == ["two", "picky"])
+    k.finish("picky", "three")
+    until(k.idle)
+    assert most(k.log()) == 1 and k.state("picky") == "passed"
+
+
+def test_room_is_looked_at_again_when_the_slot_comes(k, room):
+    k.limit(1)
+    k.run(k.agent(), "one")
+    until(lambda: k.started() == ["one"])
+    room.open()
+    k.run(k.agent(), "picky", wait_until=room.cmd)
+    until(lambda: k.lock()["waiting"])
+    room.shut()                                                     # there was room when it asked, not when its turn comes
+    k.run(k.agent(), "three")
+    until(lambda: len(k.lock()["waiting"]) == 2)
+    k.finish("one")
+    until(lambda: k.started() == ["one", "three"])
+    k.finish("three")
+    room.open()
+    until(lambda: k.started() == ["one", "three", "picky"])
+    k.finish("picky")
+    until(k.idle)
+
+
+def test_a_cancelled_task_that_waits_for_room_never_runs(k, room):
+    k.limit(1)
+    a = k.agent()
+    k.run(a, "picky", wait_until=room.cmd)
+    until(lambda: room.asked() > 1)
+    a.job.interrupt = lambda: a.job.end("stopped") or True
+    butler.update(k.w.b, str(a.seq), "cancelled")
+    until(k.idle)
+    room.open()
+    time.sleep(0.2)
+    assert k.started() == [] and k.state("picky") == "cancelled"
+
+
+def test_room_that_never_comes_is_said_and_gives_the_slot_on(k, room, monkeypatch):
+    monkeypatch.setattr(gt, "_ROOM_MAX_S", 0.3)
+    k.limit(1)
+    k.run(k.agent(), "picky", wait_until=room.cmd)
+    until(lambda: k.said)
+    assert "load 14" in k.said[0][1] and "didn't pass or fail" in k.said[0][1] and k.state("picky") == "lost"
+    said = k.run(k.agent(), "typo", wait_until="/no/such/script")   # no use to ask that for an hour
+    until(lambda: said.out)
+    assert "/no/such/script" in said.out and "gave no verdict" in said.out
+    until(k.idle)
+    assert k.started() == []
+
+
+def test_without_a_butler_it_waits_for_room_too(k, room):
+    from bridge import gateway
+    plain = store.create_session(CHAT, "/shop", cwd=k.w.world.shop)
+    said = k.run(gateway.issue(plain["id"]), "plain", wait_until=room.cmd)
+    until(lambda: said.out)
+    assert k.started() == [] and "Nothing runs yet" in said.out
+    room.open()
+    until(lambda: k.started() == ["plain"])
+    k.finish("plain")
+    until(k.idle)
+
+
 # --- the slot is the process's ------------------------------------------------------------------
 
 def test_the_slot_outlives_the_call_and_the_turn(k):

@@ -142,8 +142,9 @@ a permission or answer already sent to a task. butler_retro_result has the submi
 - Limits: butler_locks caps how many tasks do one kind of thing at once (tests at 2, api:example.com \
 at 3). Set one when the user asks, in their numbers, or yourself when tasks would overload the machine \
 or a service, and tell them. Everything is unlimited until then. Never lift a limit the user set \
-without their word. run_checks keeps to a `tests` limit by itself; for any other name say what it is: \
-agents ask for a slot, it doesn't block a network call.
+without their word. run_checks keeps to a `tests` limit by itself. When a brief says to test only on a quiet \
+machine, say to pass that as run_checks' wait_until, never as a wait inside the command, which \
+holds the slot. For any other name say what it is: agents ask for a slot, it doesn't block a network call.
 - Tasks that may overlap: butler_status, your briefing and follow-ups name tasks that changed the same \
 files. It is a potential conflict, never proof of one, and some of it is marked uncertain or old: say so. \
 Before work from two of them is put together, tell the task that does it which files and which other \
@@ -166,9 +167,11 @@ Keep secrets out. If urgent, explain the impact and raise a decision card immedi
 wait_for (find_tools) so the session wakes when it ends, and end your turn.
 - Your Butler can limit an operation across its agents at any time, also mid-task (locks like `tests` or \
 `api:example.com`). run_checks waits for its slot of `tests` by itself: take none for it, and run tests \
-through it. Before a heavy build, a test run outside it, or a call to an outside API, look with use_lock \
-(action=list). If a lock names that operation: acquire, run it only once you hold it, and release right \
-after, also when it failed. If it's full, end your turn: you keep your place and are woken. Never loop, \
+through it. If tests must wait for something else first, like a quiet machine, give run_checks that as \
+wait_until: a wait inside the command holds the slot while others stand in line. Before a heavy build, \
+a test run outside it, or a call to an outside API, look with use_lock (action=list). If a lock names that operation: acquire, run it only once you hold it, and release right \
+after, also when it failed. Never hold one while you wait for something else: look once, and if it can't start, \
+release and try again later. If it's full, end your turn: you keep your place and are woken. Never loop, \
 and never take a lock for work it doesn't name. No use_lock tool, or it can't reach the Butler's machine: \
 don't run what a lock names, and say so.
 - When only a run_checks result is left, call wait_for with kind checks and the id it gave you, then \
@@ -1383,7 +1386,7 @@ def describe(r: dict) -> str:
     head = f"#{r['seq']} “{r['title']}” [{r['live'] or r['state']}]"
     bits = [r["label"]] if r.get("label") else []
     if r.get("wait"):
-        for word, line in (("still running", False), ("not started, in line for a slot", True)):
+        for word, line in (("still running", False), ("not started, waiting for a slot or for room", True)):
             if some := [f"`{c.get('command')}`" for c in r["wait"]["checks"] if bool(c.get("held_up")) is line]:
                 bits.append(f"{word}: " + ", ".join(some))
         bits.append(f"then: {r['wait']['then']}")

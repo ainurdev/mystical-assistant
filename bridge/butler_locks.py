@@ -25,6 +25,11 @@ Who holds a slot, so none leaks:
   check (check_slot)    one process, from before its launch to its true end, whatever happens to the
                         turn that asked. Its pid and start time are kept, so after a restart here a
                         process that survived keeps its slot and one that didn't gives it back.
+                        One that needs more than a slot, a quiet machine say, brings `ready`. It is asked
+                        when the slot comes, since an answer from before the line is old by then. On a no the
+                        check steps aside (waiting and `asleep`): the slot goes to the next in line, and
+                        the check keeps its place for when the answer is yes. A command that slept until the
+                        laptop was quiet once held an only slot for 27 minutes, 21 of them asleep (2026-12-27).
 A cancelled task (wakes.py) is in no line. The word that a slot is free goes out after the change that offered it,
 on a thread, so a close can come between: _wake looks again once the word is out and takes it back when its offer
 is gone, and _drop takes back one that still waits in the queue. A place left by a crash in the middle of a
@@ -59,6 +64,7 @@ WAIT_MAX_S = 40            # one acquire call: Kimi Code ends an MCP call at 60 
 OFFER_S = 300
 LOST_SHOWN_S = 6 * 3600    # a slot given up on a machine that went silent stays on the board this long at most
 SWEEP_S, SWEEP_ORPHANS_S = 60, 5
+ROOM_S = 15                # how often a check that waits for room (check_slot's `ready`) looks again
 EVENTS_KEEP = 500          # per Butler
 WAKE_BY = "mystical:wait"  # who says a slot is free (bridge/wakes.py)
 _BOOT = uuid.uuid4().hex   # this process: a row of another one is checked before it is trusted
@@ -406,10 +412,45 @@ def _say(on_state, what: str) -> None:
         print(f"[butler_locks] state: {e!r}", file=sys.stderr)
 
 
-def check_slot(session_id: str, key: str, *, name: str = TESTS, label: str = "", on_state=None, alive=None) -> CheckSlot:
+def _aside(i: int) -> None:
+    """A check that has its slot but can't use it yet: the next in line gets it, and its place is kept."""
+    with _tx() as (c, after):
+        r = _get(c, i)
+        if r:
+            c.execute("UPDATE butler_lock_slots SET state='waiting', asleep=1, granted=NULL WHERE id=?", (i,))
+            _event(c, after, r["butler"], r["name"], "lapsed", r)
+            _promote(c, after, r["butler"], r["name"])
+
+
+def _back(i: int) -> None:
+    """In line again, at its old place. _await comes next: it takes this call off _blocked."""
+    with _tx() as (c, after):
+        _blocked[i] = _blocked.get(i, 0) + 1
+        r = _get(c, i)
+        if r:
+            c.execute("UPDATE butler_lock_slots SET asleep=0 WHERE id=?", (i,))
+            _promote(c, after, r["butler"], r["name"])
+
+
+def _until_ready(ready, here) -> None:
+    """Ask `ready` every ROOM_S until it says yes. Cancelled once here() is False."""
+    while True:
+        until = time.monotonic() + ROOM_S
+        while (left := until - time.monotonic()) > 0:
+            if not here():
+                raise Cancelled("cancelled before it started")
+            time.sleep(min(left, 1.0))
+        if ready():
+            return
+
+
+def check_slot(session_id: str, key: str, *, name: str = TESTS, label: str = "", on_state=None, alive=None,
+               ready=None) -> CheckSlot:
     """Wait for a slot for one check process, for as long as it takes, and return it. Blocks: call it on the
     check's own thread, never in a tool call. `key` is this check's own id, never used twice.
-    `on_state("waiting" | "unreachable")` says why it is held up, once per change. `alive()` is asked once its
+    `ready()` says whether it may start now, apart from the slot. It is asked while it has one, so it must be quick;
+    on a no the slot goes to others and it is asked every ROOM_S. What it raises ends the wait, and comes out here.
+    `on_state("waiting" | "unreachable" | "room")` says why it is held up, once per change. `alive()` is asked once its
     place is taken: a cancel marks the check first and then looks for its place, so one of the two sees the other.
     Raises Cancelled (cancel_check, or its task was closed) or Unreachable: launch nothing on either."""
     from bridge import butler, butler_locks_node
@@ -422,20 +463,48 @@ def check_slot(session_id: str, key: str, *, name: str = TESTS, label: str = "",
     if _rows("kind='check' AND key=?", (key,)):
         raise Refused("That check has a slot or a place in line already.")
     top = butler_locks_node.relayed(s)
+    wanted = alive or (lambda: True)
     if top:
-        return butler_locks_node.check(top, name, key, label[:200], on_state, alive)
+        while True:
+            slot = butler_locks_node.check(top, name, key, label[:200], on_state, alive)
+            try:
+                if ready is None or ready():
+                    return slot
+            except BaseException:
+                slot.release()
+                raise
+            # shortcut: it loses its place in line, since the hub knows a check only as in line or gone. Enough while
+            # few tasks run on a paired machine; keeping it needs a word of its own in the locks/calls protocol.
+            slot.release()
+            _say(on_state, "room")
+            _until_ready(ready, wanted)
     t = owner(s)
     boss = t["butler"] if t else s["id"] if butler.is_butler(s) else None   # a Butler's own check counts too
     if boss is None:
+        if ready is not None and not ready():
+            _say(on_state, "room")
+            _until_ready(ready, wanted)
         return CheckSlot(None)
     i = _enter(s, boss, t["id"] if t else None, name, "check", key, label[:200])
     if alive is not None and not alive():
         cancel_check(key)
     elif any(r["state"] == "waiting" for r in _rows("id=?", (i,))):
         _say(on_state, "waiting")
-    if _await(i, None) is None:
-        raise Cancelled("cancelled before it started")
-    return CheckSlot(i)
+    slot = CheckSlot(i)
+    try:
+        while _await(i, None) is not None:
+            if ready is None or ready():
+                return slot         # a cancel meanwhile took the row away: launch() sees that
+            _aside(i)
+            _say(on_state, "room")
+            _until_ready(ready, lambda: bool(_rows("id=?", (i,))))
+            _back(i)
+            if any(r["state"] == "waiting" for r in _rows("id=?", (i,))):
+                _say(on_state, "waiting")
+    except BaseException:
+        slot.release()
+        raise
+    raise Cancelled("cancelled before it started")
 
 
 def cancel_check(key: str) -> bool:

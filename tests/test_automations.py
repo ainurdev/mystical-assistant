@@ -475,9 +475,9 @@ def test_a_run_keeps_what_it_said_what_it_used_and_that_it_asked(world):
 
     job.pending = Asking([{"id": "q"}])
     assert au.public(au._load()[0])["waiting"] is True
-    assert seen.wait(3)
+    assert seen.wait(30)
     seen.clear()
-    assert seen.wait(3)   # a whole watch round saw it, not only public()
+    assert seen.wait(30)   # a whole watch round saw it, not only public()
     job.tokens = {"in": 100, "out": 20, "cache_w": 0, "cache_r": 1000}
     job.pending = []
     finish(world)

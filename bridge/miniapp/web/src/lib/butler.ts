@@ -84,7 +84,7 @@ export interface ButlerTask {
   line: string;
   own_checkout: boolean | null;
   /** Only while it waits for its own checks (`live` waiting; bridge/check_waits.py). */
-  wait?: { kind: "checks"; checks: { id: string; command: string; since?: number; held_up?: "waiting" | "unreachable" }[]; then: string; since: number | null };
+  wait?: { kind: "checks"; checks: { id: string; command: string; since?: number; held_up?: "waiting" | "unreachable" | "room" }[]; then: string; since: number | null };
   /** Only on a cancelled task that ran on another machine: whether that one confirmed that its checks
    *  can't wake the task. `label` says it in words when it hasn't. */
   cancel?: { state: "confirmed" | "asking" | "unreachable" | "refused" | "older"; line: string };

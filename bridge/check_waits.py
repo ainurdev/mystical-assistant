@@ -165,8 +165,9 @@ def wanted(cid: str) -> bool:
 
 
 def queued(cid: str, why: str) -> None:
-    """Its process can't start yet: `waiting` for a free slot of its Butler's `tests`, or that Butler's machine
-    is `unreachable` (bridge/butler_locks.py). The board says so, not that checks run."""
+    """Its process can't start yet: `waiting` for a free slot of its Butler's `tests`, that Butler's machine
+    is `unreachable`, or its own wait_until says no: `room`
+    (bridge/butler_locks.py). The board says so, not that checks run."""
     with _lock:
         _load()
         r = _d["checks"].get(cid)
@@ -709,7 +710,8 @@ def _view(sid: str) -> "dict | None":
 def label(w: "dict | None") -> str:
     """What a waiting chat reads, from its _view: checks that run, or ones that can't start yet."""
     why = {c.get("held_up") for c in (w or {}).get("checks") or [{}]}
-    return LABEL if None in why else "Waiting for its Butler's machine" if "unreachable" in why else "Waiting for a test slot"
+    return LABEL if None in why else "Waiting for its Butler's machine" if "unreachable" in why else \
+        "Waiting for room to run its checks" if "room" in why else "Waiting for a test slot"
 
 
 def active() -> dict:

@@ -409,7 +409,8 @@ USE_LOCK = _t("use_lock", "Your Butler can limit how many agents do one thing at
               "an operation a lock names: acquire, and run it only once the answer says you hold it. Then release at "
               "once, also when it failed. If it's full you keep your place in line: end your turn and you're woken when "
               "it's your turn, never loop. A slot is yours for this turn only and goes back when the turn ends, so "
-              "keep the operation inside it. Calling twice is safe. Work no lock names needs none.",
+              "keep the operation inside it. Never wait for something else, like a quiet machine, while you hold one: look "
+              "once, and if it can't start, release and try again later. Calling twice is safe. Work no lock names needs none.",
               {"action": {"type": "string", "enum": ["list", "acquire", "release", "cancel"], "description": "list: the limits "
                           "now, and what you hold. cancel: leave the line."},
                "name": {"type": "string", "description": "The lock, as list shows it."},
