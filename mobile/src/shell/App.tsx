@@ -634,7 +634,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
                   <WithPins boards={pinned} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
                   <WithFound jumps={jumps} desktops={desktops} lists={placed.rows} at={at} desktop={nameAt(at.ref.machine)} front={!nav.state.detail && !nav.state.sheets.length && !linkUp && !covered}>
                   <WithAside aside={aside} desktops={desktops} at={at} desktop={nameAt(at.ref.machine)}>
-                  <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
+                  <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.oldTasks?.length ? [...data.chats, ...data.oldTasks] : data.chats }}
                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title || undefined })} />
                   </WithAside>
                   </WithFound>
