@@ -51,7 +51,8 @@ What follows is how it was planned, for a branch that has these folders and not 
    ```
 
    `rowOf={(id) => placed.row(at.ref.machine, id) as Chat | null}`, the desktop's own list row, is for a Butler that runs on
-   another machine: only that row can say that its task's chat has a copy here. Without it no copy is offered. Not in the app yet.
+   another machine: only that row can say that its task's chat has a copy here. Without it no copy is offered. The app gives none while the phone
+   may not see everything there.
 
    `markdown` is optional: without it an agent's text shows as it was written. Import `Markdown`
    from `../sessions/Markdown` (its index doesn't export it).

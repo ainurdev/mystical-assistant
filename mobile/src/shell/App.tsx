@@ -650,7 +650,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
                 </WithBackground>
               ),
               detail: (tab, at) => (tab === BUTLER_TAB.key
-                ? <ButlerBoards {...boardsAt(at)}><ButlerTab may={full(at.ref.machine)} onRole={(c, to) => panels.open({ k: "role", ...c, to })} nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} /></ButlerBoards>
+                ? <ButlerBoards {...boardsAt(at)}><ButlerTab may={full(at.ref.machine)} rowOf={(id) => (full(at.ref.machine) ? placed.row(at.ref.machine, id) as Chat | null : null)} onRole={(c, to) => panels.open({ k: "role", ...c, to })} nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} onOpenChat={nav.openChat} markdown={(text) => <Markdown text={text} />} /></ButlerBoards>
                 : tab === DESIGNS_TAB.key
                 ? <DesignsTab {...boardsAt(at)} />
                 : tab === DOCS_TAB
