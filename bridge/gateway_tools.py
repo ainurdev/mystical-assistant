@@ -142,8 +142,9 @@ CHECKS = _t("run_checks", "Run this project's tests or checks and record the res
             "background and the result arrives as a message unless it finishes within seconds. When only that "
             "result is left, call wait_for with kind checks and the id you get, then end your turn. Set `command` "
             "once for a project and it's remembered. It runs in the chat's folder (its worktree): for a subfolder "
-            "use `cd sub && …`, and join several checks with `&&`. Under a Butler that limits `tests` it waits for its "
-            "turn by itself, so take no lock for it.",
+            "use `cd sub && …`, and join several checks with `&&`. The full log is kept and its path comes with the "
+            "result, so don't pipe into `tail` or `grep`: that hides the exit code. Under a Butler that limits "
+            "`tests` it waits for its turn by itself, so take no lock for it.",
             {"command": {"type": "string", "description": "Leave out to use the project's own or a detected one."},
              "baseline": {"type": "boolean", "description": "True: record these failures as the known ones. Only "
                           "on a clean base branch, or when the user says so."}})
@@ -650,18 +651,40 @@ def detect_command(root: str) -> "str | None":
     return None
 
 
-_FAIL_LINE = re.compile(r"^(?:FAILED|ERROR)\s+(\S+)|^\s*(?:FAIL|✕|×)\s+(.+?)\s*$|^--- FAIL: (\S+)", re.M)
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_COUNTED = (r"\d+ (?:passed|failed|skipped|deselected|xfailed|xpassed|warnings?|errors?|rerun|flaky|interrupted|"
+            r"did not run|subtests (?:passed|failed|skipped))")
+# A runner's own summary, whole lines only: a check prints text of its own, and "1 failed" in it is no result.
+_SUMMARY = re.compile(
+    rf"^[= \t]*({_COUNTED}(?:, {_COUNTED})*)(?: in [\d.]+s)?(?: \([^()\n]*\))?[= \t]*$"      # pytest, Playwright (a line per count)
+    r"|^[ \t]*Tests:?[ \t]+(\d+ (?:passed|failed|skipped|todo|expected fail)\b.*)$"         # vitest, jest; not their count of files
+    r"|^test result: \w+\. (\d+ passed; .*)$", re.M)                                       # cargo, one per binary
+_NODE_SUMMARY = re.compile(r"^[ℹ#] tests \d+\n(?:[ℹ#] suites \d+\n)?[ℹ#] pass (\d+)\n[ℹ#] fail (\d+)\n"
+                           r"[ℹ#] cancelled (\d+)\n[ℹ#] skipped (\d+)$", re.M)              # node --test, spec and TAP
+_FAIL_LINE = re.compile(r"^(?:FAILED|ERROR)[ \t]+(\S+)|^[ \t]*(?:FAIL|✕|×)[ \t]+(.+?)[ \t]*$|^--- FAIL: (\S+)"
+                        r"|^[ \t]*✖ (.+ \([\d.]+m?s\))$|^[ \t]*not ok \d+ - (?!.* # (?:TODO|SKIP))(.+)$", re.M)
+_TOOK = re.compile(r"\s+(?:\([\d.]+ ?m?s\)|\d+ms)$|\t[\d.]+s$")     # in a name, it would make a known failure look new
 
 
 def parse_output(out: str) -> dict:
-    """Numbers and failing names from the common runners' output. What it can't read
-    stays None and the exit code speaks for itself."""
-    tail = out[-20000:]
-    nums = {}
-    for key in ("passed", "failed", "skipped"):
-        found = re.findall(rf"(\d+)\s+{key}", tail)
-        nums[key] = int(found[-1]) if found else None
-    names = sorted({next(g for g in m.groups() if g) for m in _FAIL_LINE.finditer(tail)})[:200]
+    """Numbers and failing names from the common runners' output, added up when several ran. What it
+    can't read stays None and the exit code speaks for itself. All of it is read: node --test prints its
+    failures after its summary, and another runner may follow."""
+    out = _ANSI.sub("", out)
+    nums = {"passed": None, "failed": None, "skipped": None}
+
+    def add(key, n):
+        if n or key == "passed":            # a zero of the others is left out, as pytest does
+            nums[key] = (nums[key] or 0) + n
+    for m in _SUMMARY.finditer(out):
+        for n, key in re.findall(r"(\d+) (passed|failed|skipped|ignored)\b", next(g for g in m.groups() if g)):
+            add("skipped" if key == "ignored" else key, int(n))
+    for m in _NODE_SUMMARY.finditer(out):
+        passed, failed, cancelled, skipped = map(int, m.groups())
+        add("passed", passed)
+        add("failed", failed + cancelled)
+        add("skipped", skipped)
+    names = sorted({_TOOK.sub("", next(g for g in m.groups() if g)) for m in _FAIL_LINE.finditer(out)})[:200]
     return {**nums, "failures": names}
 
 
