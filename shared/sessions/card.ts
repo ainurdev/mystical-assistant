@@ -8,7 +8,7 @@ export interface Asking {
   /** Set in the mono face: a command or its input. A plan is prose. */
   mono: boolean;
   cwd?: string;
-  /** Which machine it is for, when that isn't the desktop or isn't known. */
+  /** What is known of the machine it is for, when that isn't the desktop itself. */
   where?: string;
   /** The agent's own reason. */
   why?: string;

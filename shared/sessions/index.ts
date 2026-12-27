@@ -287,6 +287,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     removed(nodeId, why) { for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },
     async forget(nodeId) {
       era++; elsewhere.delete(nodeId);
+      for (const { session } of open.values()) if (session.nodeId !== nodeId) session.paired(nodeId);
       for (const key of [...theirs.keys()]) if (key.startsWith(`${nodeId}/`)) theirs.delete(key);
       for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); tell(); await x.session.close(); }
       const s = shelves.get(nodeId) ?? shelfOf(nodeId);

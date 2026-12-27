@@ -21,7 +21,7 @@
  * `gen` numbers the current picture. Whatever comes back for an older one is thrown away.
  */
 import { explanationOf, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
-import { checkCard, placeOfTurn, sameCard, type Card, type CardRef, type Desktop, type DesktopClient, type Place, type QuestionAnswer, type Result } from "../node/index.ts";
+import { checkCard, placeOfTurn, sameCard, type Card, type CardRef, type Desktop, type DesktopClient, type Place, type QuestionAnswer, type Ran, type Result } from "../node/index.ts";
 import { butlerAccess, NO_ACCESS, type ButlerAccess } from "./access.ts";
 import { finished, sourceKey } from "./board.ts";
 import type { ButlerClient, ButlerProblem, ButlerResult } from "./client.ts";
@@ -38,7 +38,7 @@ export interface OpenCard {
   task: { id: string; seq: number; title: string; session: string };
   /** What its chat was set to when this was read. An Allow under another mode or profile is another decision. */
   under: string;
-  /** Where the turn that asks runs, by its own row. Its name is the board's, and only for that very machine. */
+  /** Where the turn that asks went, by its own row. Its name is the board's as last read, and only for that very machine. */
   place: Place;
   ref: CardRef;
   state: "open" | "sending" | "checking";
@@ -135,6 +135,7 @@ const retroStamp = (i: RetroItem) => [i.id, i.retro, i.title, i.body, i.presets,
 const recsIn = (r: Recs): Rec[] => r.cards.flatMap((c) => c.rows);
 /** Past every event: a turn's cards without its transcript. */
 const NO_EVENTS = 1_000_000_000;
+const MOVED = "no longer says the same about the machine it is for. Read it again.";
 const CHANGED = "It changed before this left, so nothing was sent. This is how it stands now.";
 const OTHER_MODE = "The Butler's permission mode changed since you read this, and a new task takes it over. Nothing was sent.";
 const DID: Record<TaskAct, string> = { done: "marked done", cancelled: "cancelled", queued: "queued to run again" };
@@ -172,6 +173,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     set({ board, readAt: clock.now() / 1000, link: "online", problem: null, ...(board.butler.former ? { access: { ...now.access, act: false, answer: false } } : {}),
       ...(gone ? { card: null, notice: { tone: "plain" as const, text: `#${card.task.seq}'s request is no longer open.` } } : {}) });
   }
+  /** The name is the board's as last read, and only while it has the task on that very machine. */
+  const placeOf = (ran: Ran, taskId: string): Place => placeOfTurn(ran, d.nodeId, (id) => { const t = now.board?.tasks.find((x) => x.id === taskId); return t?.node === id ? t.node_name : null; });
   function failed(problem: ButlerProblem): void {
     // What was read may stay on screen, with its age, only while it is still ours to see and merely can't be read again.
     const quiet = problem.kind === "unreachable" || problem.kind === "desktop" || (problem.kind === "unavailable" && problem.why === "butler_offline");
@@ -259,6 +262,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const at = now.card;
     if (g !== gen || at?.state !== "open" || now.busy || explanationOf(at.ref.card)?.state !== "loading") return;
     const got = await whole(at.task.session, at.ref.jobId, at.ref.card);
+    // Read before its machine was known, or for another one: that look at it is over, and so is any yes it led to.
+    if (g === gen && now.card === at && !now.busy && got.ok && !same(placeOf(got.ran, at.task.id), at.place)) return set({ card: null, notice: { tone: "warn", text: `#${at.task.seq}'s request ${MOVED}` } });
     if (g !== gen || now.card !== at || now.busy || !got.ok || got.under !== at.under || !sameCard({ ...at.ref, card: got.card }, at.ref) || !sameAsk(got.card, at.ref.card)) return;
     set({ card: { ...at, ref: { ...at.ref, card: got.card } } });
   }
@@ -367,7 +372,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
    * newest one of the very chat the task runs in, and still running: request ids come back
    * in later turns, and a task that was started again has another chat.
    */
-  async function whole(session: string, jobId: string, like: Card): Promise<{ ok: true; card: Card; under: string; ran: unknown } | { ok: false; why: "over" | "changed" | "closed"; problem?: ButlerProblem }> {
+  async function whole(session: string, jobId: string, like: Card): Promise<{ ok: true; card: Card; under: string; ran: Ran } | { ok: false; why: "over" | "changed" | "closed"; problem?: ButlerProblem }> {
     const page = await d.chat(session, { tail: 1, cursor: NO_EVENTS });
     if (!page.ok) return { ok: false, why: "closed", problem: page.problem };
     const { session: row, turns } = page.value, turn = turns.at(-1);
@@ -376,7 +381,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     if (!run.ok) return { ok: false, why: "closed", problem: run.problem };
     const now_ = run.value.pending.filter((c) => isCard(c) && c.request_id === like.request_id);
     const card = now_.length === 1 && same(shows(now_[0]!), shows(like)) ? now_[0]! : null;
-    return card ? { ok: true, card, under: JSON.stringify([row.permission_mode ?? null, row.profile_id ?? null]), ran: turn.runtime } : { ok: false, why: run.value.pending.length ? "changed" : "over" };
+    return card ? { ok: true, card, under: JSON.stringify([row.permission_mode ?? null, row.profile_id ?? null]), ran: { runtime: turn.runtime, node: row.node } } : { ok: false, why: run.value.pending.length ? "changed" : "over" };
   }
 
   const show = (task: OpenCard["task"], ref: CardRef, under: string, place: Place) => set({ card: { key: `card-${++shown}`, task, ref, under, place, state: "open" } });
@@ -400,6 +405,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         const at_ = await whole(task.session, ref.jobId, ref.card);
         if (!at_.ok) return at_.problem ? `Nothing was sent. ${sayTrouble(at_.problem, name())}` : at_.why === "over" ? `#${task.seq}'s request is no longer open, so nothing was sent.` : `#${task.seq} asks something else now, so nothing was sent.`;
         if (!sameCard({ ...ref, card: at_.card }, ref) || !sameAsk(at_.card, ref.card)) return `#${task.seq}'s request changed, so nothing was sent. Read it again.`;
+        if (!same(placeOf(at_.ran, task.id), at.place)) return `Nothing was sent. #${task.seq}'s request ${MOVED}`;
         return at_.under === at.under ? null : `#${task.seq}'s chat was set to another permission mode or profile since you read this, so nothing was sent. Read it again.`;
       },
       send() { left = true; return send(ref); },
@@ -479,7 +485,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
       if (g !== gen) return;
       set({ busy: null });
       if (!got) return;
-      if (got.ok) show({ id: task.id, seq: task.seq, title: task.title, session }, { chatId: session, jobId: card.job_id, card: got.card }, got.under, placeOfTurn(got.ran, d.nodeId, (id) => (id === task.node ? task.node_name : null)));
+      if (got.ok) show({ id: task.id, seq: task.seq, title: task.title, session }, { chatId: session, jobId: card.job_id, card: got.card }, got.under, placeOf(got.ran, task.id));
       // A 404: its turn runs through another machine, or it is over.
       else if (got.problem) say(got.problem.kind === "not_found" ? `This request can't be answered from here. Open the task's chat, or answer it on ${name()}.` : sayTrouble(got.problem, name()), "warn");
       else { say(got.why === "over" ? `#${task.seq}'s request is no longer open.` : `#${task.seq} asks something else now.`); await readBoard(); }

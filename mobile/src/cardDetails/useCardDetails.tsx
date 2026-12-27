@@ -34,7 +34,7 @@ export function useCardDetails(card: Card, desktop: string, asked: Asking, words
   const say = d.noWords ? "" : words.text.trim(), wrong = say ? refuseText(say) : null, plan = card.tool_name === "ExitPlanMode";
   return {
     ...d, words, onRead, wrong, noDeny: !!wrong,
-    title: d.guidance?.title ?? (d.command?.ask ? `${place.at === "unknown" ? "" : `${onPlace(place, desktop).trim().replace("on", "On")}: `}${d.command.ask}` : asked.title),
+    title: d.guidance?.title ?? (d.command?.ask ? `${place.at === "unknown" ? "" : `${onPlace(place, desktop).trim().replace(/^./, (x) => x.toUpperCase())}: `}${d.command.ask}` : asked.title),
     noAllow: d.guidance ? null : d.refuse ?? (long && !read ? "Read the command to its end before you allow it." : say ? "Your words only go with a Deny. Clear them to allow it." : null),
     deny: plan ? (say ? "Keep planning, with these words" : "Keep planning") : say ? "Deny with these words" : "Deny",
     say: say ? say.slice(0, MOST_WORDS) : undefined,

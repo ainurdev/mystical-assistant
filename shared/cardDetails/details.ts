@@ -17,7 +17,7 @@
  *  - Three kinds wait: permission, question, secret. Computer use comes as a question with a
  *    `computer` field, and a server's sign-in as a permission for its tool.
  */
-import { placeName, UNKNOWN_PLACE, type Card, type CardRef, type Place, type QuestionAnswer } from "../node/index.ts";
+import { onPlace, placeName, UNKNOWN_PLACE, type Card, type CardRef, type Place, type QuestionAnswer } from "../node/index.ts";
 import { commandOf, isUnclear, type Command } from "./shell.ts";
 
 /** Fields the desktop sends that shared/node's Card doesn't name. Read one by one: nothing here trusts their shape. */
@@ -127,7 +127,7 @@ export function guidanceOf(card: Card, desktop: string, place: Place = UNKNOWN_P
   const computer = computerIn(card);
   if (computer) {
     return {
-      kind: "computer", title: `The agent wants to control apps on ${machine}`, why: computer.why,
+      kind: "computer", title: `The agent wants to control apps${onPlace(place, desktop)}`, why: computer.why,
       steps: [open, "Check which apps it names, and choose Allow apps or Deny there.", `Stay near ${here ? "it" : machine}: Esc on that computer stops it at any time.`],
       care: "This phone can't show or stop what it does there, so it can only deny it.",
     };
