@@ -38,7 +38,7 @@ async function setup(t: TestContext) {
   t.after(() => x.end());
   await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(/^Fix the wind arrow/) && x.has(/^Laptop jars/), "the lists");
   const label = (n: { props: Record<string, unknown> }) => String(n.props["accessibilityLabel"] ?? "");
-  return { ...x, went, label, marked: () => x.nodes().filter((n) => label(n) === MARK).length, runs: () => world.traffic.filter((r) => r.method === "POST" && /\/run$/.test(r.path)),
+  return { ...x, went, label, marked: () => x.nodes().filter((n) => label(n) === MARK).length, runs: () => world.traffic.filter((r) => r.method === "POST" && /\/api\/(run|send)$/.test(r.path)),
     warnings: () => x.nodes().filter((n) => n.props["testID"] === "turn-warning"), bar: () => { const n = x.field("found-jump"); return n ? x.words(n) : ""; },
     out: () => JSON.stringify([x.texts(), x.nodes().map((n) => [n.props["accessibilityLabel"], n.props["accessibilityHint"]]), x.said, x.logged, [...x.kept]]),
     async across(words: string) { (x.nodes().findLast((k) => typeof k.props["onChangeText"] === "function")!.props["onChangeText"] as (s: string) => void)(words); await wait(700); await x.settle(); } };

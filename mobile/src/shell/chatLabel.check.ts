@@ -8,6 +8,7 @@ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS } from "../../../contr
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
 import { desktopSteps as browserSteps } from "../../../shared/browserView/index.ts";
 import { stopWays } from "../../../shared/computerStatus/index.ts";
+import { addSendTargets } from "../../../contract/projects/sendMock.ts";
 import { createBoards, desktopSteps as boardSteps, feedbackGate, outcomeLine } from "../../../shared/designBoards/index.ts";
 import { createMystical, withholdReceived, type Chat } from "../../../shared/node/index.ts";
 import { pinWorktrees } from "../../../shared/projects/index.ts";
@@ -29,7 +30,7 @@ function setup(job: object) {
   const world = createMockWorld(specs, { latencyMs: 0 });
   for (const name of ["studio", "laptop"] as const) { const { grant, code } = DEMO_PAIRING[name]; world.desktop(IDS[name]).openCode(grant, code, true); world.pairNow(IDS[name], grant); }
   world.desktop(L).setLevel("admin");
-  addProjects(world, demoProjects()); addBoards(world);
+  addProjects(world, demoProjects()); addBoards(world); addSendTargets(world);
   const storage = memory(), gate = feedbackGate(quietLink(world.link)), placed = withholdReceived(gate.link), link = ruleless(pinWorktrees(placed, storage).link);
   const controls = createPhoneControls({ app: createMystical({ link, pairing: world.pairing }), queueTarget: () => ({ state: "exact" }), lists: placed.rows }), { app } = controls;
   const sessions = createSessions({ app, storage, jobOf: jobChat }), boards = createBoards({ link, gate, desktop: (id) => app.desktop(id), keep: storage, guard: { blocked: (n, c) => controls.blocked(n, c), tray: (n, c) => controls.trays.of(n, c).get() } });
@@ -41,7 +42,7 @@ function setup(job: object) {
     sessions.release(s);
     return { raw: now.title, listed: chat?.title, tab: openLabel(now, controls.rowOf(node, id).get(), { chat, ref: { title: now.title } }) };
   };
-  return { world, controls, boards, label, runs: () => world.traffic.filter((r) => r.path.endsWith("/run")).length };
+  return { world, controls, boards, label, runs: () => world.traffic.filter((r) => /\/(run|send)$/.test(r.path)).length };
 }
 
 test("a job's chat has the sidebar's name in the three tabs, and an ordinary one its own", async () => {

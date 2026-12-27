@@ -12,6 +12,7 @@ import { elsewhere } from "../../mobile/src/controls/words.ts";
 import { createMystical } from "../../shared/node/index.ts";
 import { createSessions, placeWords, type Snapshot } from "../../shared/sessions/index.ts";
 import { createDemoWorld, IDS } from "../mock/index.ts";
+import { placeOn } from "./sendMock.ts";
 
 type Obj = Record<string, any>;
 const { desktop: D, other: OTHER, cases } = JSON.parse(readFileSync(new URL("./placed.json", import.meta.url), "utf8")) as { desktop: string; other: string; cases: Record<string, { list: Obj | null; page: { body: Obj } }> };
@@ -34,7 +35,7 @@ async function open(t: TestContext, row: Obj | null, level: "admin" | "work" = "
   t.after(() => s.close());
   const until = async (ok: () => boolean, what: string) => { for (let i = 0; i < 400 && !ok(); i++) await wait(); assert.ok(ok(), what); };
   await until(() => now().link === "online" && now().access !== "unknown", "the chat");
-  const left = () => world.traffic.filter((r) => r.method === "POST" && /\/(run|enqueue|steer)$/.test(r.path)).map((r) => r.path.split("/").at(-1));
+  const left = () => world.traffic.filter((r) => r.method === "POST" && /\/(run|send|enqueue|steer)$/.test(r.path)).map((r) => r.path.split("/").at(-1));
   /** As ComposerControls and Limits decide whether to show the queue. */
   const shown = (x: Snapshot = now()) => !!x.chat && !!x.desktop && controlRights(x.desktop.rights.level).queue && !x.noQueue && !elsewhere(x.chat);
   return { world, s, now, until, left, shown, place: async (to: Obj) => { set.row = to; await s.open(); await until(() => now().link === "online" && now().chat?.node === to.node, "read again"); } };
@@ -90,14 +91,15 @@ test("P02 a chat that moves while the phone looks is judged by its new place, an
 test("P03 words for the turn of a task on another machine go into that turn, once, and into no queue", async (t) => {
   const k = await open(t, page("on the desktop"));
   k.s.setDraft("long");
-  assert.equal(await k.s.send(), true);
+  await k.until(() => !!placeOn(k.s), "where it runs");
+  assert.equal(await k.s.send({ place: placeOn(k.s) }), true);
   await k.until(() => k.now().turn.state === "live", "it works");
   await k.place(page("on the other machine, a Butler's task"));
   await k.until(() => k.now().turn.state === "live", "it still works");
   k.s.setDraft("Also this");
   assert.equal(await k.s.queue(async () => assert.fail("asked to queue")), false);
   assert.equal(await k.s.add(), true);
-  assert.deepEqual(k.left(), ["run", "steer"]);
+  assert.deepEqual(k.left(), ["send", "steer"]);
 });
 
 test("P04 the Session tab says where it works, by a list's row and by a page's", () => {
@@ -118,6 +120,6 @@ test("P04 the Session tab says where it works, by a list's row and by a page's",
   assert.equal(placeWords(null, D, NAME).on, "Not known here");
   // The tab says these words and has no rule of its own.
   const tab = readFileSync(new URL("../../mobile/src/sessions/SessionDetail.tsx", import.meta.url), "utf8");
-  assert.match(tab, /placeWords\(now\.chat, nodeId, name\)/);
+  assert.match(tab, /placeWords\(now\.chat, nodeId, name, now\.place\?\.state === "known"\)/);
   assert.doesNotMatch(tab, /chat\??\.node/);
 });

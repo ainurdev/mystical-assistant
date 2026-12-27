@@ -158,7 +158,7 @@ test("neither the login record nor the paired list read: it says that it can't c
   const no = saidNo(await k.teamOn(S).prepare({ chatId: NOTES }, { do: "stop", who: { id: NOTES, name: "main" }, job: next }));
   assert.ok(no.startsWith(`Not stopped, because this can start work again. ${UNCONFIRMED}`), no);
   assert.equal(k.kept.has(HOLDS_KEY), false, "and nothing was written over what is there");
-  assert.deepEqual(k.world.traffic.filter((r) => /api\/run$|profiles|notices$|interrupt/.test(r.path) && r.method === "POST").map((r) => r.path.split("/api/")[1]), ["notices", `run/${job}/interrupt`]);
+  assert.deepEqual(k.world.traffic.filter((r) => /api\/(run|send)$|profiles|notices$|interrupt/.test(r.path) && r.method === "POST").map((r) => r.path.split("/api/")[1]), ["notices", `run/${job}/interrupt`]);
 });
 
 test("no flow starts in a chat while words to its agents are on their way", async () => {
@@ -167,7 +167,7 @@ test("no flow starts in a chat while words to its agents are on their way", asyn
   const no = await k.controls.begin(S, { chatId: NOTES, prompt: "x" } as Parameters<typeof k.controls.begin>[1]);
   assert.equal(no.ok, false); assert.match(no.ok ? "" : no.problem.message, /on its way there/); assert.equal(k.controls.startOf(S, NOTES), null);
   arrive(); await going;
-  assert.equal(k.world.traffic.some((r) => /api\/run$/.test(r.path)), false);
+  assert.equal(k.world.traffic.some((r) => /api\/(run|send)$/.test(r.path)), false);
 });
 
 test("the app gives every part the same holds", () => {

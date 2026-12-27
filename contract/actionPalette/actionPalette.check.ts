@@ -3,6 +3,7 @@
    steps between. Needs #62's app beside it. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { placeOn } from "../../contract/projects/sendMock.ts";
 import { build, createModelHandoff, DESKTOP_ONLY, find, press, say, TAKE_MS, type Entry, type Lists, type Place } from "../../shared/actionPalette/index.ts";
 import { createMystical } from "../../shared/node/index.ts";
 import { createSessions, type KeyValue } from "../../shared/sessions/index.ts";
@@ -116,7 +117,7 @@ test("a card, a running turn, a message in doubt, files, and another agent each 
   assert.equal(sub({ runs: null }), say.noAgent);
   assert.match(sub({ runs: { agent: "codex", account: "" } }), /^Codex runs/);
   k.session.setDraft("approve");
-  void k.session.send({ shown: k.session.getSnapshot().mode.key });
+  void k.session.send({ place: placeOn(k.session), shown: k.session.getSnapshot().mode.key });
   await k.clock.pass(3000);
   assert.equal(k.session.getSnapshot().cards.length, 1, "a real card of the mock");
   assert.equal(one(build(k.place()), "compact").sub, say.card);

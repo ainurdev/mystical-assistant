@@ -149,6 +149,6 @@ test("the app hears of an access before the parts that ask about it, and the dev
   const inOrder = (s: string, of: string[]) => { const at = of.map((x) => { const i = s.indexOf(x); assert.ok(i >= 0, x); return i; }); assert.deepEqual(at, [...at].sort((a, b) => a - b)); };
   inOrder(app, ["= followAccess(", "createAutos({", "= access.barred;", "notices.shut(id, bar)", "watchStanding("]);
   assert.match(app, /locked: access\.locked \}\)/); assert.equal(app.match(/createSettingsBook\(link\)/g)!.length, 1);
-  inOrder(mock, ["addProjects(world", "addTools(world)", "addProviders(world)", "demoChatManagement(world)", "addAutomations(world", "addButlerSetup(world", "extras = addSettings(world)", "demoGitLevels(world, extras)", "addFlows(world)", "addNotices(world", "addLessons(world)", "new MockAside(", "addTeam(world", "addLimits(world)", "addUsage(world)", "demoAutoCompact(world)", "sameFigures(world"]);
+  inOrder(mock, ["addProjects(world", "addTools(world)", "addProviders(world)", "demoChatManagement(world)", "addAutomations(world", "addButlerSetup(world", "extras = addSettings(world)", "demoGitLevels(world, extras)", "addFlows(world)", "addNotices(world", "addLessons(world)", "new MockAside(", "addTeam(world", "addLimits(world)", "addUsage(world)", "demoAutoCompact(world)", "addSendTargets(world)", "sameFigures(world"]);
   assert.ok(!/\badd[A-Z]\w*\(world/.test(mock.slice(mock.indexOf("sameFigures(world"))), "nothing after it");
 });

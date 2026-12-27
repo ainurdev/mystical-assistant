@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
@@ -58,7 +59,7 @@ async function desk(t: TestContext, level = "admin") {
   const sessions = createSessions({ app, storage, everyMs: 1000, newKey: () => `draft-${String(++key).padStart(6, "0")}`, clock: { now: Date.now, sleep: (ms) => nap(ms / 100) as Promise<void> } });
   await tell("level", { level });
   const open = async (chatId: string) => { const s = await sessions.session(NODE, chatId); await until("the chat", () => s.getSnapshot().link === "online"); return s; };
-  const posts = (end: string) => sent.filter((x) => x.path.endsWith(end));
+  const posts = (end: string) => sent.filter((x) => x.path.endsWith(end)), prompts = () => sent.filter((x) => /\/api\/(run|send)$/.test(x.path));
   const lane = async (id: string) => { const l = await sessions.chats(NODE); assert.ok(l.ok); return l.value.chats.find((c) => c.id === id)?.lane; };
   async function made() {
     const got = await sessions.start({ nodeId: NODE, project: "/shop", text: "Tidy the basket", confirm: async (s) => s.send({ shown: s.getSnapshot().mode.key }) });
@@ -72,9 +73,13 @@ async function desk(t: TestContext, level = "admin") {
   };
   /** Nothing went out but the read that is a POST: what a chat is set to. */
   const quiet = () => assert.deepEqual(sent.filter((x) => !x.path.endsWith("/session/settings") || Object.keys(x.body).join() !== "session_id"), []);
-  return { tell, net, posts, sessions, open, lane, made, NODE, others, quiet, board };
+  return { tell, net, posts, prompts, sessions, open, lane, made, NODE, others, quiet, board };
 }
 type Desk = Awaited<ReturnType<typeof desk>>;
+/** A reply to prose is a message like any other, so it needs a desktop that holds one to its place. On an older one nothing is sent: sendPlace.check.ts, P12d. */
+const held = { skip: existsSync(`${process.env["MYSTICAL_DESKTOP"] ?? fileURLToPath(new URL("../..", import.meta.url))}/bridge/run_target.py`) ? false : "MYSTICAL_DESKTOP names no desktop with run_target" };
+/** With the tap goes the place on the screen. */
+async function placeOf(s: ChatSession): Promise<{ place: string }> { await until("where it runs", () => now(s).place?.state === "known"); const { place } = now(s); assert.ok(place?.state === "known"); return { place: place.key }; }
 const COLOUR = { question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cool" }] };
 const asks = (d: Desk, id: string, questions: unknown[], chat?: string) => d.tell("agent", { chat, line: { type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input: { questions } } } });
 const wants = (d: Desk, id: string, command: string, chat?: string) => d.tell("agent", { chat, line: { type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command, description: "An invented command" } } } });
@@ -176,72 +181,74 @@ test("Mystical's own card (Codex): questions without a header each get their ans
   assert.deepEqual(run.body.events.find((e: Said) => e["type"] === "question_answered").answers, answers, "on record as sent");
 });
 
-test("a Yes to an answer's last words is a message and never allows anything", async (t) => {
+test("a Yes to an answer's last words is a message and never allows anything", held, async (t) => {
   const d = await desk(t), s = await d.made(), chat = s.chatId;
   await says(d, "The file is left over. Shall I remove it?", chat);
   await until("the question", () => now(s).asked);
-  const { key } = now(s).asked!, before = d.posts("/run").length;
+  const at = await placeOf(s), { key } = now(s).asked!, before = d.prompts().length;
   await d.tell("turn", { chat, prompt: "Go on" });
   await wants(d, "p-1", "rm basket.tmp", chat);
-  assert.equal(await s.reply(key, "Yes"), false, "an approval waits there by now");
+  assert.equal(await s.reply(key, "Yes", at), false, "an approval waits there by now");
   await until("the approval", () => now(s).cards.length);
   assert.equal(now(s).asked, null, "never beside a card");
-  assert.equal(await s.reply(key, "Yes"), false);
-  assert.deepEqual([d.posts("/respond").length, d.posts("/run").length, (await d.tell("heard", { chat })).pending], [0, before, 1]);
+  assert.equal(await s.reply(key, "Yes", at), false);
+  assert.deepEqual([d.posts("/respond").length, d.prompts().length, (await d.tell("heard", { chat })).pending], [0, before, 1]);
   await s.answerPermission(card(s).key, "deny");
   await says(d, "It stays. Shall I go on?", chat);
   await until("the next question", () => now(s).asked);
-  assert.equal(await s.reply(now(s).asked!.key, "Yes"), true);
-  const { body } = d.posts("/run").at(-1)!;
+  assert.equal(await s.reply(now(s).asked!.key, "Yes", await placeOf(s)), true);
+  const { body } = d.prompts().at(-1)!;
   assert.deepEqual([body.prompt, "behavior" in body, "request_id" in body, "answers" in body, d.posts("/respond").length], ["Yes", false, false, false, 1]);
 });
 
-test("a question in an answer's last words: shown, in the Needs you lane, a reply is one message, and it is no card", async (t) => {
+test("a question in an answer's last words: shown, in the Needs you lane, a reply is one message, and it is no card", held, async (t) => {
   for (const [level, kind] of [["run", "made"], ["work", "made"], ["admin", "made"], ["admin", "butler"]] as const) {
     const d = await desk(t, level), s = kind === "made" ? await d.made() : await d.open((await d.tell("butler_chat")).butler), chat = s.chatId;
     if (kind === "butler") await d.tell("turn", { chat, prompt: "Go on" });
     await says(d, WAYS, chat);
     await until(`the question (${level}, ${kind})`, () => now(s).asked);
-    const q = now(s).asked!;
+    const at = await placeOf(s), q = now(s).asked!;
     assert.deepEqual([q.question, q.options, now(s).cards], ["Which one do you prefer?", ["A · Rewrite it", "B · Patch it"], []]);
     assert.equal(await d.lane(chat), "ask");
-    const before = d.posts("/run").length;
+    const before = d.prompts().length;
     await s.answerPermission(q.key, "allow");
     await s.answerQuestion(q.key, [{ header: "", labels: [q.options[1]!] }]);
-    assert.deepEqual([d.posts("/respond").length, d.posts("/run").length], [0, before], "its key opens no card");
+    assert.deepEqual([d.posts("/respond").length, d.prompts().length], [0, before], "its key opens no card");
     s.setDraft("half a thought");
-    assert.equal(await s.reply(q.key, q.options[1]!), false);
+    assert.equal(await s.reply(q.key, q.options[1]!, at), false);
     assert.equal(now(s).draft.text, "half a thought");
     s.setDraft("");
-    const [one, two] = await Promise.all([s.reply(q.key, q.options[1]!), s.reply(q.key, q.options[1]!)]);
+    const [one, two] = await Promise.all([s.reply(q.key, q.options[1]!, at), s.reply(q.key, q.options[1]!, at)]);
     assert.deepEqual([one, two, now(s).asked, now(s).draft.text], [true, false, null, ""]);
-    assert.deepEqual(d.posts("/run").slice(before).map((x) => x.body.prompt), ["B · Patch it"]);
-    assert.equal(await s.reply(q.key, q.options[1]!), false, "a stale key");
+    assert.deepEqual(d.prompts().slice(before).map((x) => x.body.prompt), ["B · Patch it"]);
+    assert.equal(await s.reply(q.key, q.options[1]!, at), false, "a stale key");
     assert.equal(await d.lane(chat), "work");
   }
 });
 
-test("such a question answered on the desktop first: the reply isn't sent", async (t) => {
+test("such a question answered on the desktop first: the reply isn't sent", held, async (t) => {
   const d = await desk(t), s = await d.made(), chat = s.chatId;
   await says(d, WAYS, chat);
   await until("the question", () => now(s).asked);
-  const { key } = now(s).asked!, before = d.posts("/run").length;
+  const at = await placeOf(s), { key } = now(s).asked!, before = d.prompts().length;
   await d.tell("turn", { chat, prompt: "A · Rewrite it" });
-  assert.equal(await s.reply(key, "B · Patch it"), false);
-  assert.equal(d.posts("/run").length, before);
+  assert.equal(await s.reply(key, "B · Patch it", at), false);
+  assert.equal(d.prompts().length, before);
   await until("the new turn", () => now(s).turn.state === "live" && !now(s).asked);
   assert.equal(now(s).draft.text, "");
 });
 
-test("a reply whose own answer is lost stays one message", async (t) => {
+test("a reply whose own answer is lost stays one message", held, async (t) => {
   const d = await desk(t), s = await d.made();
   await says(d, WAYS, s.chatId);
   await until("the question", () => now(s).asked);
   const before = (await d.tell("heard", { chat: s.chatId })).turns;
-  d.net.loseReplyTo = "/run";
-  await s.reply(now(s).asked!.key, "A · Rewrite it");
-  await until("the turn", () => now(s).turn.state === "live" && !now(s).draft.text);
-  assert.equal((await d.tell("heard", { chat: s.chatId })).turns, before + 1);
+  d.net.loseReplyTo = "/api/send";
+  await s.reply(now(s).asked!.key, "A · Rewrite it", await placeOf(s));
+  await until("the turn", () => now(s).turn.state === "live" && !now(s).busy).catch(async (e) => { const n = now(s); throw new Error(`${e.message} now: ${JSON.stringify([n.turn.state, n.busy, n.link, n.notice?.text, n.draft, d.prompts().length, n.place?.state, (await d.tell("heard", { chat: s.chatId })).turns, before])}`); });
+  // Its words wait in the message box, as nobody can tell whose those in the chat are. Nothing sends them again.
+  await nap(300);
+  assert.deepEqual([(await d.tell("heard", { chat: s.chatId })).turns, d.posts("/send").length, now(s).draft.text, !!now(s).draft.unsure], [before + 1, 1, "A · Rewrite it", true]);
 });
 
 test("dropping it starts nothing, and the desktop stops waiting too", async (t) => {
@@ -249,10 +256,10 @@ test("dropping it starts nothing, and the desktop stops waiting too", async (t) 
   await says(d, "All tests pass. Shall I commit it?", s.chatId);
   await until("the question", () => now(s).asked);
   assert.deepEqual(now(s).asked!.options, ["Yes", "No"]);
-  const before = d.posts("/run").length;
+  const before = d.prompts().length;
   await s.dropAsked(now(s).asked!.key);
   assert.equal(now(s).asked, null);
-  assert.deepEqual([d.posts("/run").length, d.posts("/dismiss-ask").length, await d.lane(s.chatId)], [before, 1, "idle"]);
+  assert.deepEqual([d.prompts().length, d.posts("/dismiss-ask").length, await d.lane(s.chatId)], [before, 1, "idle"]);
 });
 
 test("the phone reads such a question as the dashboard does", async () => {

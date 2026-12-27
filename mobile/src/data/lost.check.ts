@@ -22,7 +22,7 @@ async function setup() {
   await desktops.refresh();
   const open = async (id: string, chat: string = C) => { const s = await desktops.sessions.session(id, chat); await breathe(); return s; };
   const asked = (chat: string = C) => world.traffic.filter((r) => r.nodeId === S && r.path.includes(`sessions/${chat}`)).length;
-  return { world, desktops, open, asked, held, also, hold: () => { hold = true; }, chats, runs: () => world.traffic.filter((r) => r.path.endsWith("/run")).length };
+  return { world, desktops, open, asked, held, also, hold: () => { hold = true; }, chats, runs: () => world.traffic.filter((r) => /\/api\/(run|send)$/.test(r.path)).length };
 }
 /** All a screen could draw, read out or go to. */
 const holds = (s: ChatSession) => { const { rows, pictures, runs, cards, older } = s.getSnapshot(), r = s.record(); return [rows.length, pictures.length, runs, cards.length, older, r.rows.length, r.turns.length, r.stored.length]; };

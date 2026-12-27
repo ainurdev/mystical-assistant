@@ -5,6 +5,7 @@
  * written before some of its requests. The mock is played against both,
  * the reader reads it, and the rest is behaviour against the mock.
  */
+import { addSendTargets } from "../projects/sendMock.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -140,8 +141,9 @@ const FREE: SendGuard = { blocked: () => null, tray: () => EMPTY };
 /** AsyncStorage's two, in memory. */
 const disk = (text: string | null = null): UnsureStore & { text: string | null } => ({ text, async getItem(k) { assert.equal(k, UNSURE_KEY); return this.text; }, async setItem(_k, v) { this.text = v; } });
 async function open(chat: string = BOARD_CHATS.maker, board: string = BOARDS.shop, more: Partial<BoardsOptions> = {}) {
-  const clock = manualClock(), { world, boards } = createBoardsDemo({ clock, latencyMs: 0 }), sent = () => world.traffic.filter((r) => /\/(run|respond|steer)$/.test(r.path));
+  const clock = manualClock(), { world, boards } = createBoardsDemo({ clock, latencyMs: 0 }), sent = () => world.traffic.filter((r) => /\/(run|send|respond|steer)$/.test(r.path));
   let n = 0;
+  addSendTargets(world);
   const gate = feedbackGate(world.link);
   const book: Boards = createBoards({ link: gate.link, gate, guard: FREE, keep: disk(), desktop: (nodeId) => createDesktopClient(gate.link, nodeId), newId: () => `phone-key-${++n}`, now: () => clock.now(), ...more });
   const desk: BoardDesk = book.open(IDS.studio, chat, board);
@@ -273,12 +275,14 @@ test("into a running turn, and as the answer to a waiting question", async () =>
 });
 
 test("a lost reply is looked up and never sent again by itself", async () => {
-  for (const [script, end] of [["", "/run"], ["long", "/steer"]] as const) for (const lost of ["reply", "request"] as const) {
+  for (const [script, end] of [["", "/send"], ["long", "/steer"]] as const) for (const lost of ["reply", "request"] as const) {
     const o = await open(), c = await o.comment("Brighter");
     if (script) o.d.sendThere(BOARD_CHATS.maker, script);
     const r = val(await o.desk.review([c.id], ""));
     o.world.lose(lost, isPath(end));
-    const got = val(await o.desk.confirm(r));
+    let got = val(await o.desk.confirm(r));
+    // A new turn counts once it has worked: one that was refused at the last moment is on record too.
+    if (!script && lost === "reply") { assert.deepEqual([got.k, o.desk.get().comments[0]!.marked], ["unsure", false]); o.clock.step(60_000); await o.desk.check(); got = o.desk.get().outcome!; }
     assert.deepEqual([got.k, o.sent().length, o.desk.get().comments[0]!.marked], lost === "reply" ? ["found", 1, true] : ["unsure", 1, false], `${end} ${lost}`);
     if (lost === "reply") continue;
     await o.desk.check();
@@ -299,7 +303,7 @@ test("a lost reply is looked up and never sent again by itself", async () => {
 test("the desktop asks whether it belongs in the chat: nothing started, and a word of its own sends it", async () => {
   const o = await open(), c = await o.comment("Brighter"), real = o.d.handle.bind(o.d);
   // The mock holds a prompt that begins with "held", and this one begins with the board.
-  o.d.handle = (from, m, p, b) => (p.endsWith("/api/run") && !(b as Body).force ? { status: 200, body: { suggest_new: true, reason: "Another subject.", suggested_title: "x" } } : real(from, m, p, b));
+  o.d.handle = (from, m, p, b) => (p.endsWith("/api/send") && !(b as Body).force ? { status: 200, body: { suggest_new: true, reason: "Another subject.", suggested_title: "x" } } : real(from, m, p, b));
   const r = val(await o.desk.review([c.id], ""));
   assert.equal(why(await o.desk.confirm(r)), "not_done changed");
   const held = o.desk.get().review!;
@@ -373,9 +377,9 @@ test("the same words from another sender, or of an older turn, are not this mess
   for (const [what, put, want] of cases) {
     const o = await open(), c = await o.comment("Brighter"), r = val(await o.desk.review([c.id], ""));
     let text = "";
-    between(o, (p, b, real) => { if (!p.endsWith("/api/run")) return real(); text = b.prompt; put(o, text, r.ref); return { status: 502, body: { error: "no answer" } }; });
-    const got = val(await o.desk.confirm(r));
-    assert.deepEqual([text === r.text, got.k, o.sent().length, o.desk.get().comments[0]!.marked, o.mock.writes.some((w) => w.startsWith("sent"))], [true, want, 1, want === "found", want === "found"], what);
+    between(o, (p, b, real) => { if (!p.endsWith("/api/send")) return real(); text = b.prompt; put(o, text, r.ref); return { status: 502, body: { error: "no answer" } }; });
+    assert.equal(val(await o.desk.confirm(r)).k, "unsure", what); o.clock.step(60_000); await o.desk.check();
+    assert.deepEqual([text === r.text, o.desk.get().outcome!.k, o.sent().length, o.desk.get().comments[0]!.marked, o.mock.writes.some((w) => w.startsWith("sent"))], [true, want, 1, want === "found", want === "found"], what);
     await o.desk.check();
     assert.equal(o.sent().length, 1, what);
   }
@@ -386,16 +390,16 @@ test("the same words from another sender, or of an older turn, are not this mess
   await o.desk.refresh();
   const two = val(await o.desk.review([c.id], ""));
   assert.deepEqual([one.ref === two.ref, two.text.replace(two.ref, one.ref) === one.text], [false, true]);
-  o.world.lose("request", isPath("/run"));
+  o.world.lose("request", isPath("/send"));
   assert.equal(val(await o.desk.confirm(two)).k, "unsure");
 });
 
 test("a word of the desktop about another chat, a mode that isn't the reviewed one, and files in the composer", async () => {
   const o = await open(), c = await o.comment("Brighter"), r = val(await o.desk.review([c.id], ""));
-  between(o, (p, _b, real) => { const got = real(); return p.endsWith("/api/run") ? { ...got, body: { ...got.body, session_id: BOARD_CHATS.other } } : got; });
-  assert.deepEqual([val(await o.desk.confirm(r)).k, o.mock.writes.some((w) => w.startsWith("sent")), o.sent().length], ["astray", false, 1]);
+  between(o, (p, _b, real) => { const got = real(); return p.endsWith("/api/send") ? { ...got, body: { ...got.body, session_id: BOARD_CHATS.other } } : got; });
+  assert.deepEqual([val(await o.desk.confirm(r)).k, o.mock.writes.some((w) => w.startsWith("sent")), o.sent().length], ["unsure", false, 1], "an answer about another chat says nothing of this one");
   const m = await open(), n = await m.comment("Brighter"), s = val(await m.desk.review([n.id], ""));
-  between(m, (p, _b, real) => { const got = real(); if (p.endsWith("/api/run")) (m.d.turnsOf(BOARD_CHATS.maker).at(-1) as Body).permission_mode = "bypassPermissions"; return got; });
+  between(m, (p, _b, real) => { const got = real(); if (p.endsWith("/api/send")) (m.d.turnsOf(BOARD_CHATS.maker).at(-1) as Body).permission_mode = "bypassPermissions"; return got; });
   assert.equal((val(await m.desk.confirm(s)) as Body).ran, "bypassPermissions");
   let files: readonly unknown[] = [];
   const f = await open(undefined, undefined, { guard: { ...FREE, tray: () => ({ ...EMPTY, files }) } }), g = await f.comment("Brighter"), q = val(await f.desk.review([g.id], ""));
@@ -418,7 +422,7 @@ test("only the comments that were sent, as they were sent, are marked", async ()
     between(o, (p, b, real) => {
       if (at === "marking" && p.endsWith("design-comments") && b.sent) change(rows, c.id);
       const got = real();
-      if (at === "sent" && p.endsWith("/api/run")) change(rows, c.id);
+      if (at === "sent" && p.endsWith("/api/send")) change(rows, c.id);
       return got;
     });
     const got = val(await o.desk.confirm(r)) as Body;
@@ -470,7 +474,7 @@ test("the warning outlives the app, and holds nothing of the feedback", async ()
   for (const lost of ["reply", "request"] as const) {
     const keep = disk(), o = await open(undefined, undefined, { keep }), c = await o.comment("Private words"), r = val(await o.desk.review([c.id], "A private note"));
     let atSend: string | null = null, dead = true;
-    between(o, (p, _b, real) => { if (dead && p.endsWith("/api/run")) { atSend = keep.text; if (lost === "reply") real(); return { status: 502, body: { error: "x" } }; } return dead && atSend && /\/api\/sessions\//.test(p) ? { status: 502, body: { error: "x" } } : real(); });
+    between(o, (p, _b, real) => { if (dead && p.endsWith("/api/send")) { atSend = keep.text; if (lost === "reply") real(); return { status: 502, body: { error: "x" } }; } return dead && atSend && /\/api\/sessions\//.test(p) ? { status: 502, body: { error: "x" } } : real(); });
     assert.equal(val(await o.desk.confirm(r)).k, "unsure");
     const row = { nodeId: IDS.studio, chatId: BOARD_CHATS.maker, at: o.clock.now(), ref: r.ref }, note = JSON.stringify({ v: 1, rows: [row] });
     assert.deepEqual([atSend, keep.text], [note, note]);
@@ -480,6 +484,7 @@ test("the warning outlives the app, and holds nothing of the feedback", async ()
     await settle();
     assert.deepEqual(desk.get().outcome, { k: "unsure", title: "", at: row.at });
     assert.equal(val(await desk.review([], "Again")).again, true);
+    o.clock.step(60_000);
     await desk.check();
     await settle();
     if (lost === "reply") assert.deepEqual([desk.get().outcome, JSON.parse(keep.text!).rows, o.sent().length, o.desk.get().comments[0]!.marked], [{ k: "found", title: "", marks: "unknown" }, [], 1, false]);
@@ -538,7 +543,7 @@ test("an unpaired desktop's notes go, and no late write brings them back", async
     let go = () => {}, waits = when === "writing";
     keep.setItem = async (k, v) => { if (waits) { waits = false; await new Promise<void>((r) => { go = r; }); } await write(k, v); };
     const o = await open(undefined, undefined, { keep }), c = await o.comment("Brighter"), r = val(await o.desk.review([c.id], ""));
-    if (when === "sending") between(o, (p, _b, real) => { if (!p.endsWith("/api/run")) return real(); o.book.forget(IDS.studio); return { status: 502, body: { error: "x" } }; });
+    if (when === "sending") between(o, (p, _b, real) => { if (!p.endsWith("/api/send")) return real(); o.book.forget(IDS.studio); return { status: 502, body: { error: "x" } }; });
     const going = o.desk.confirm(r);
     if (when === "writing") { await settle(); o.book.forget(IDS.studio); go(); }
     await going;
@@ -559,12 +564,12 @@ const REFUSE: [string, Partial<{ blocked: unknown; tray: unknown }>, string][] =
   ["no tray", { tray: undefined }, "guard"], ["half a tray", { tray: { files: [] } }, "guard"]];
 
 test("every way out is guarded: at the review, after its reads, after the note, and as the message leaves", async () => {
-  for (const [way, script, end] of [["turn", "", "/run"], ["steer", "long", "/steer"], ["answer", "question", "/respond"]] as const) for (const [what, state, want] of REFUSE) for (const when of ["review", "reads", "note", "wire"]) {
+  for (const [way, script, end] of [["turn", "", "/send"], ["steer", "long", "/steer"], ["answer", "question", "/respond"]] as const) for (const [what, state, want] of REFUSE) for (const when of ["review", "reads", "note", "wire"]) {
     const f = fakeControls(), keep = disk(), write = keep.setItem.bind(keep), turn_ = () => Object.assign(f.s, state);
     let armed = false, calls = 0;
     keep.setItem = async (k, v) => { await write(k, v); if (armed && when === "note") turn_(); };
     const clock = manualClock();
-    const { world, boards } = createBoardsDemo({ clock, latencyMs: 0 }), gate = feedbackGate(world.link), d = world.desktop(IDS.studio);
+    const { world, boards } = createBoardsDemo({ clock, latencyMs: 0 }), gate = (addSendTargets(world), feedbackGate(world.link)), d = world.desktop(IDS.studio);
     // As #62's link that keeps chats in their folders: it reads once more before the message goes on.
     const slow = { ...gate.link, request: async (q: LinkRequest) => { if (armed && q.path.endsWith("/chat/design") && when === "reads") turn_(); if (q.path.endsWith(end)) { calls++; await settle(); if (when === "wire") turn_(); } return gate.link.request(q); } };
     const book = createBoards({ link: slow, gate, guard: f.guard, keep, desktop: (id) => createDesktopClient(slow, id), now: () => clock.now() }), desk = book.open(IDS.studio, BOARD_CHATS.maker, BOARDS.shop);
@@ -581,24 +586,24 @@ test("every way out is guarded: at the review, after its reads, after the note, 
       assert.equal(why(await desk.confirm(r)).startsWith("not_done"), true, name);
     }
     await settle();
-    assert.deepEqual([world.traffic.filter((q) => /\/(run|steer|respond|enqueue)$/.test(q.path)).length, calls, d.turnsOf(BOARD_CHATS.maker).length, desk.get().outcome, JSON.parse(keep.text ?? '{"rows":[]}').rows], [0, when === "wire" ? 1 : 0, had, null, []], name);
+    assert.deepEqual([world.traffic.filter((q) => /\/(run|send|steer|respond|enqueue)$/.test(q.path)).length, calls, d.turnsOf(BOARD_CHATS.maker).length, desk.get().outcome, JSON.parse(keep.text ?? '{"rows":[]}').rows], [0, when === "wire" ? 1 : 0, had, null, []], name);
     assert.ok(boards);
   }
 });
 
 test("the gate lets one message through once, as it was reviewed, and leaves all others alone", async () => {
   const out: Body[] = [], gate = feedbackGate({ request: async (q) => { out.push(q as Body); return { status: 200, body: {} }; } });
-  const text = "Words\n\n(Feedback reference ref-0001)", base = { session_id: "c", project: "/shop", prompt: text, pick_once: true };
-  const hand = (more: Body = {}) => { const slip = { nodeId: "n", chatId: "c", ref: "ref-0001", text, way: { k: "turn", mode: "default", folder: "/f" }, may: () => null, used: false, off: null, ...more } as Parameters<typeof gate.hand>[0]; gate.hand(slip); return slip; };
+  const text = "Words\n\n(Feedback reference ref-0001)", base = { session_id: "c", prompt: text, pick_once: true, permission_mode: "default", target: { v: 1, stamp: "s" }, only_if: { v: 1, turn: "t", at: "a", runs: "r" } };
+  const hand = (more: Body = {}) => { const slip = { nodeId: "n", chatId: "c", ref: "ref-0001", text, way: { k: "turn", mode: "default", target: { v: 1, stamp: "s" }, onlyIf: { v: 1, turn: "t", at: "a", runs: "r" } }, may: () => null, used: false, off: null, ...more } as Parameters<typeof gate.hand>[0]; gate.hand(slip); return slip; };
   const post = async (path: string, body: Body, nodeId = "n") => (await gate.link.request({ nodeId, method: "POST", path: `/node/api/${path}`, body })).status;
-  for (const [what, path, body, node] of [["a file", "run", { ...base, images: ["data:"] }], ["another chat", "run", { ...base, session_id: "d" }], ["another desktop", "run", base, "m"], ["other words", "run", { ...base, prompt: `More\n${text}` }],
-    ["a profile", "run", { ...base, profile_id: "p" }], ["a mode of its own", "run", { ...base, permission_mode: "bypassPermissions" }], ["without pick_once", "run", { ...base, pick_once: undefined }], ["another folder", "run", { ...base, cwd: "/g" }],
+  for (const [what, path, body, node] of [["a file", "send", { ...base, images: ["data:"] }], ["another chat", "send", { ...base, session_id: "d" }], ["another desktop", "send", base, "m"], ["other words", "send", { ...base, prompt: `More\n${text}` }],
+    ["a profile", "send", { ...base, profile_id: "p" }], ["a mode of its own", "send", { ...base, permission_mode: "bypassPermissions" }], ["without pick_once", "send", { ...base, pick_once: undefined }], ["another folder", "send", { ...base, cwd: "/g" }], ["another place", "send", { ...base, target: { v: 1, stamp: "t" } }], ["another turn", "send", { ...base, only_if: { ...base.only_if, turn: "u" } }], ["nothing it depends on", "send", { ...base, only_if: undefined }], ["no mode", "send", { ...base, permission_mode: undefined }], ["no place", "run", { ...base, target: undefined }], ["the route no place holds", "run", base],
     ["another route", "run/aaaaaaaa/steer", { text }], ["the queue", "queue/enqueue", { session_id: "c", text }]] as [string, string, Body, string?][]) {
     hand();
     assert.deepEqual([await post(path, body, node), out.length], [410, 0], what);
   }
   const slip = hand();
-  assert.deepEqual([await post("run", { ...base, cwd: "/f" }), await post("run", base), slip.used, out.length, out[0]!.body.permission_mode], [200, 410, true, 1, "default"]);
+  assert.deepEqual([await post("send", base), await post("send", base), slip.used, out.length, out[0]!.body.permission_mode], [200, 410, true, 1, "default"]);
   hand({ way: { k: "answer", jobId: "j", requestId: "q" } });
   assert.deepEqual([await post("run/j/respond", { request_id: "other", answers: [{ notes: text }] }), await post("run/j/respond", { request_id: "q", answers: [{ notes: text }] })], [410, 200]);
   // Answers, denials and messages of the app's own, with files too, go as they came.
@@ -609,10 +614,10 @@ test("the gate lets one message through once, as it was reviewed, and leaves all
 });
 
 test("no message runs in a mode nobody reviewed", async () => {
-  // Switched at the desk after the last read: the turn runs in the reviewed one, and the chat keeps the new one.
+  // The reviewed mode goes along, for this turn alone. The desktop refuses it when the chat is in another by then (sendPlace.check.ts, P27).
   const o = await open(), c = await o.comment("Brighter"), r = val(await o.desk.review([c.id], ""));
   let mode = "";
-  between(o, (p, b, real) => { if (p.endsWith("/api/run")) mode = `${b.permission_mode} ${b.pick_once}`; return real(); });
+  between(o, (p, b, real) => { if (p.endsWith("/api/send")) mode = `${b.permission_mode} ${b.pick_once}`; return real(); });
   assert.deepEqual([(val(await o.desk.confirm(r)) as Body).ran, mode], [null, `${r.target.mode} true`]);
   // Not known: the running turn began in another one or in Plan, or the desktop names none.
   const turnIn = (mode: string | undefined, chat = "auto") => async () => {

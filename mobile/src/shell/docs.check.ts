@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { addSendTargets, placeOn } from "../../../contract/projects/sendMock.ts";
 import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, manualClock } from "../../../contract/mock/index.ts";
 import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
 import { addProjects, demoProjects } from "../../../contract/projects/mock.ts";
@@ -24,6 +25,7 @@ async function setup(chat: string = DOC_CHATS.main) {
   world.pairNow(S, grant);
   addProjects(world, demoProjects());
   addDocs(world, clock.now);
+  addSendTargets(world);
   let down = false;
   const wire: NodeLink = { ...world.link, async request(r) { if (down && r.method === "POST") throw Object.assign(new Error("lost"), { code: "no_reply" }); return world.link.request(r); } };
   const pins = pinWorktrees(withholdReceived(quietLink(wire)), storage), link = ruleless(pins.link), app = createMystical({ link, pairing: world.pairing });
@@ -67,8 +69,9 @@ test("a message on its way, and one whose reply was lost, keep it out, also with
   await k.trays.carry(S, DOC_CHATS.main, "x", async () => { assert.equal(put(k), "occupied", "files on their way"); }, () => "unsure");
   assert.equal(put(k), "occupied", "files in doubt");
   k.trays.clear(S, DOC_CHATS.main);
+  for (let i = 0; i < 200 && !placeOn(k.s); i++) await new Promise((r) => setImmediate(r));
   k.s.setDraft("run it"); k.lose(true);
-  const going = k.s.send();
+  const going = k.s.send({ place: placeOn(k.s) });
   assert.equal(put(k), "occupied", "sending");
   await going;
   const { draft } = k.s.getSnapshot();

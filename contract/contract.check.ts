@@ -49,7 +49,7 @@ test("pairing over each network grants what the code said, and leaks no token", 
     const desk = val(await app.desktop(got.value.id).connect());
     assert.equal(desk.rights.level, grant.level);
     assert.equal(desk.perDeviceNetwork, n !== "tower");
-    assert.equal(desk.features.size, 0);
+    assert.deepEqual([...desk.features], ["run_target", "send_only_if"], "what addSendTargets adds, and nothing proposed");
     assert.equal(val(await app.desktop(got.value.id).projects()).projects.length > 0, true);
   }
   assert.ok(!JSON.stringify(await app.machines()).includes("mock-route-token"));

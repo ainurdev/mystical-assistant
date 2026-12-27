@@ -6,6 +6,7 @@ import type { Profile } from "../../shared/node/controls.ts";
 import type { Feature } from "../../shared/node/proposed.ts";
 import type { RunEvent, StoredEvent, Turn } from "../../shared/node/wire.ts";
 import type { DesktopSpec, Grant, MockChat } from "./desktop.ts";
+import { addSendTargets } from "../projects/sendMock.ts";
 import { createMockWorld, type MockWorld, type MockWorldOptions } from "./world.ts";
 
 /** Seconds since the epoch: 25 December 2026, 08:00 UTC. */
@@ -99,5 +100,6 @@ export function createDemoWorld(o: MockWorldOptions & { paired?: DemoName[]; pro
     world.desktop(IDS[n]).openCode(grant, code, true);
     if ((o.paired ?? ["studio", "laptop"]).includes(n)) world.pairNow(IDS[n], grant);
   }
+  addSendTargets(world);
   return world;
 }

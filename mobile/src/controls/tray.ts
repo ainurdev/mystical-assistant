@@ -202,11 +202,11 @@ export function withFiles(client: DesktopClient, trays: Trays): DesktopClient & 
       const { chatId } = input;
       // Kept over a second try: the first one's turn is still the new one.
       if (trays.of(nodeId, chatId).get().doubt === null) {
-        if (read.has(chatId)) before.set(chatId, turnsIn(chatId)); else before.delete(chatId);
+        if (read.has(chatId) && !input.target) before.set(chatId, turnsIn(chatId)); else before.delete(chatId);
       }
       const got = await trays.carry(nodeId, chatId, input.prompt,
         (files) => client.send(files.length ? { ...input, files: [...(input.files ?? []), ...files] } : input),
-        (r) => (!r.ok ? fateOf(r.problem) : r.value.state === "started" ? "sent" : "kept"));
+        (r) => (!r.ok ? fateOf(r.problem) : r.value.state !== "started" ? "kept" : r.value.unconfirmed ? "unsure" : "sent"));
       if (isRefused(got)) return no(got);
       if (got.ok && got.value.state === "started") chats.set(got.value.jobId, got.value.chatId);
       return got;

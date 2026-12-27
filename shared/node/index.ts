@@ -12,4 +12,5 @@ export { FLOW_TRIMS, refuseFlow, type FlowRun, type FlowStart } from "./flow.ts"
 export { helperCard, startsHelpers, type HelperBar, type HelperCard, type HelperGap, type HelperStart, type HelperTarget, type HelperTask } from "./helpers.ts";
 export { onPlace, placeName, placeNote, placeOfTurn, UNKNOWN_PLACE, type Place, type Ran } from "./place.ts";
 export * from "./recover.ts";
+export type { Condition, Destination, OnlyIf, OnlyIfDesign, SendTarget, SendWhere, UnsentWhy } from "./target.ts";
 export { PROTOCOL, type Feature } from "./proposed.ts";

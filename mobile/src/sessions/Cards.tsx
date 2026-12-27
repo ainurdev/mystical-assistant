@@ -231,9 +231,9 @@ export function LiveCard({ words, ...p }: Omit<CardProps, "words"> & { /** Kept 
 function AskedInAnswer({ asked, session, now, desktop, folded }: { asked: Asked; session: ChatSession; now: Snapshot; desktop: string; folded: boolean }) {
   const { c, theme, height } = useLook(), armed = useArmed();
   const typed = !!now.draft.text.trim(), dead = !armed || now.link !== "online" || !!now.busy, choices = asked.options.filter((x) => x !== NOTHING);
-  const { key: shown } = now.mode;
+  const { key: shown } = now.mode, place = now.place?.state === "known" ? now.place.key : null;
   const reply = (text: string) => {
-    const go = () => void session.reply(asked.key, text, { shown }), words = firstReview(now, desktop);
+    const go = () => void session.reply(asked.key, text, { shown, place }), words = firstReview(now, desktop);
     if (words) askFirst(desktop, words, go); else go();
   };
   return (
@@ -244,7 +244,7 @@ function AskedInAnswer({ asked, session, now, desktop, folded }: { asked: Asked;
         {!folded && (
           <>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {choices.map((x) => <Button key={x} label={x} grow disabled={dead || typed} onPress={() => reply(x)} />)}
+              {choices.map((x) => <Button key={x} label={x} grow disabled={dead || typed || (!!now.place && !place)} onPress={() => reply(x)} />)}
               <Button label={asked.options.includes(NOTHING) ? NOTHING : "Dismiss"} grow disabled={dead} onPress={() => void session.dropAsked(asked.key)} />
             </View>
             <Txt size={13} lead={1.4} color={c.txd}>{typed && choices.length ? "Send your own words below, or clear them to use a reply here." : `${choices.length ? "A reply is sent as a message. Or write your own below." : "Write your answer below."} ${asked.options.includes(NOTHING) ? "No" : "Dismiss"} only closes this.`}</Txt>
@@ -266,7 +266,7 @@ export function Held({ session, now, desktop, onElsewhere, busy }: { session: Ch
   if (!now.held) return null;
   const dead = busy || !!now.busy || now.link !== "online", { key } = now.mode;
   // Its mode had its yes before the desktop held it. An editor at the chat may be news since then.
-  const force = () => void session.send({ force: true, shown: key }), words = now.mode.editor && now.elsewhere ? firstReview(now, desktop) : null, go = () => (words ? askFirst(desktop, words, force) : force());
+  const place = now.place?.state === "known" ? now.place.key : null, force = () => void session.send({ force: true, shown: key, place }), words = now.mode.editor && now.elsewhere ? firstReview(now, desktop) : null, go = () => (words ? askFirst(desktop, words, force) : force());
   return (
     <View accessibilityLiveRegion="polite" style={{ marginHorizontal: 10, marginBottom: 8, padding: 14, gap: 10, borderWidth: 1, borderColor: fade(c.warn, 0.5), borderRadius: theme.radius.l, backgroundColor: c.panel }}>
       <Txt w="600" color={c.txb}>{`Not sent. ${desktop} thinks this belongs in a new chat.`}</Txt>

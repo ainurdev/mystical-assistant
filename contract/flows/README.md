@@ -69,7 +69,7 @@ type SendOutcome = { state: "started"; chatId; turnId? } | { state: "held"; reas
 With #68's `flow` on `SendInput`. An older `send` would drop the field and send the words as an ordinary prompt:
 
 ```ts
-session: { prompt: promptThrough(d, blocked, newKey), flow: flowThrough(d, (i) => d.send(i), blocked, newKey) }
+session: { prompt: promptThrough(d, blocked, newKey, place), flow: flowThrough(d, (i) => d.send(i), blocked, newKey) }
 ```
 
 - **A yes to a flow isn't one to its words alone.** When flows go off between the desktop's check and the start, it runs the words as an ordinary prompt and answers the same. That turn still has the preset's mode, so a chat in Plan can run them in Bypass. `plan.fallback` has the exact words, the mode of that turn and the chat's mode after it, and the review shows all three with what they mean. If the turn may do more than the chat does, or anything at all, `commit` wants `plain: true` beside `free`. Without it nothing is sent, and a new mode, preset or prompt ends the yes. A mode this app has no words for stays with the desktop. `flowThrough` refuses such a send by itself too, unless `plainOk` came along.

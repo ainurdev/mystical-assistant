@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
+import { addSendTargets, isPrompt, placeOn } from "../projects/sendMock.ts";
 import { copyTitle, createChatMover, WORKTREE_MOVE, type CopyMoveAction, type CopyMoveOutcome, type CopyMoveResult } from "../../shared/chatCopyMove/index.ts";
 import type { ChatManager } from "../../shared/chatManagement/index.ts";
 import { createDesktopClient, createMystical, type LinkRequest, type NodeLink } from "../../shared/node/index.ts";
@@ -39,6 +40,7 @@ afterEach(async () => { await Promise.all(opened.splice(0).map((s) => s.suspend(
 /** The app's own parts in its own order, on the mock. */
 function demo() {
   const clock = manualClock(), { world, projects } = createProjectsDemo({ clock, latencyMs: 0 }), managed = addChatManagement(world), desks = demoCopyMove(world, projects);
+  addSendTargets(world);
   const kept = new Map<string, string>();
   const storage: KeyValue = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
   const pins = pinWorktrees(world.link, storage), controls = createPhoneControls({ app: createMystical({ link: ruleless(pins.link), pairing: world.pairing }), queueTarget: queueTargetFrom(pins), now: () => clock.now() });
@@ -163,19 +165,25 @@ test("M04 a move is for a chat whose folder is gone, shows both places, and the 
   assert.ok(o.state === "moved" && o.asReviewed && !o.ready && !o.read && o.chat.chatId === GONE_CHAT, "what was written for the old folder isn't agreed to with the move");
   assert.deepEqual(d.posts(), [[`sessions/${GONE_CHAT}/move`, { project: "/notes" }]]);
   assert.equal(d.desk.turnsOf(GONE_CHAT)[0]!.prompt, `Look at ${BASE}/notes/shelves.txt`);
-  const kept = () => [s.getSnapshot().draft.text, d.trays.of(IDS.studio, GONE_CHAT).get().files.length], runs = () => d.posts().filter(([p]) => p === "run").length;
+  const kept = () => [s.getSnapshot().draft.text, d.trays.of(IDS.studio, GONE_CHAT).get().files.length], runs = () => d.world.traffic.filter(isPrompt).length;
   assert.deepEqual(kept(), ["Not sent yet", 1]);
   // A deliberate Send is held by #70: nothing leaves, and both stay.
   await s.open();
-  await s.send();
+  const looked = async () => { for (let i = 0; i < 200 && (s.getSnapshot().place ?? { state: "asking" }).state === "asking"; i++) await new Promise((ok) => setTimeout(ok, 10)); };
+  await looked();
+  await s.send({ place: placeOn(s) });
   assert.deepEqual([runs(), ...kept()], [0, "Not sent yet", 1]);
-  assert.match(JSON.stringify(s.getSnapshot()), /works in another folder now/);
+  assert.match(s.getSnapshot().notice!.text, /This chat moved since this phone last wrote in it\. Agree to its new folder/);
   // What the Project tab does: it shows the folder, and a person agrees. That sends nothing either.
   const now = await d.pins.mayRun(IDS.studio, GONE_CHAT);
   assert.ok(!now.ok && now.why === "moved" && now.now?.folder === `${BASE}/notes`);
   assert.ok((await d.pins.accept(IDS.studio, GONE_CHAT, now.now)).ok);
   assert.deepEqual([runs(), ...kept()], [0, "Not sent yet", 1]);
-  assert.equal(await s.send(), true);
+  // The line above the message still says no, so the next tap on Send only asks again where it runs. The one after it goes there.
+  await looked();
+  if (!placeOn(s)) { assert.equal(await s.send({ place: null }), false); await looked(); }
+  assert.deepEqual([runs(), ...kept()], [0, "Not sent yet", 1]);
+  assert.equal(await s.send({ place: placeOn(s) }), true);
   assert.deepEqual([runs(), ...kept()], [1, "", 0], "one Send, with its file");
   assert.equal(d.desk.turnsOf(GONE_CHAT).at(-1)!.prompt, "Not sent yet");
   await s.suspend();
@@ -385,7 +393,7 @@ test("M13 a move agrees to its folder only when nothing waits here, and then a S
   await s.open();
   d.there.chat(GONE_CHAT).project = "/shop"; d.places.moveChat(GONE_CHAT, `${BASE}/shop`);
   s.setDraft("For the notes");
-  await s.send();
+  await s.send({ place: placeOn(s) });
   assert.equal(d.posts().length, 1, "no message left");
   assert.equal(s.getSnapshot().draft.text, "For the notes");
   await s.suspend();

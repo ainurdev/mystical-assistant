@@ -28,6 +28,7 @@ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, manualClock } from ".
 import { addProfiles } from "../profiles/mock.ts";
 import { addTeam, HELPERS } from "../team/mock.ts";
 import { addProjects, demoProjects } from "./mock.ts";
+import { addSendTargets } from "./sendMock.ts";
 
 type Obj = Record<string, any>;
 type Place = "main" | "worktree" | "returned" | "within";
@@ -46,6 +47,7 @@ async function phone() {
   const projects = addProjects(world, demoProjects()).get(S)!; addProfiles(world);
   const team = addTeam(world, undefined, clock)(S), flows = addFlows(world, undefined, clock)(S), limits = addLimits(world); stopLimitChats(limits, nowS);
   const autosThere = addAutomations(world, Object.fromEntries(Object.entries(demoAutomations()).map(([id, d]) => [id, { ...d, cwds: {}, trees: {} }])), clock).get(S)!;
+  addSendTargets(world);
   const nodes = new Map<string, string>(), cwds = new Map<string, string>(), out: LinkRequest[] = [];
   const wire: NodeLink = { ...world.link, async request(r) {
     if (r.method === "POST" && !/preview$|session\/settings$|session\/choices$/.test(r.path)) out.push(r);
@@ -109,7 +111,7 @@ test("S03 an offered review is one prompt, so it goes", async () => {
     const k = await phone(); k.put(NOTES, "/notes", where);
     const seen = val(val(await k.flows.open({ chatId: NOTES })).offer as never) as never;
     assert.equal(said(await k.flows.commit(val(await k.flows.prepare({ chatId: NOTES }, { do: "offer", seen })), YES)), "ok", where);
-    assert.deepEqual([k.sent(), (k.out[0]!.body as Obj).flow], [["run"], undefined], where);
+    assert.deepEqual([k.sent(), (k.out[0]!.body as Obj).flow, (k.out[0]!.body as Obj).only_if.turn], [["send"], undefined, k.desk.turnsOf(NOTES).at(-2)!.id], where);
   }
 });
 

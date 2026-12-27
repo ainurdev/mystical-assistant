@@ -55,6 +55,7 @@ import { addProfiles } from "../../../contract/profiles/mock.ts";
 import { addDocs, withDocs } from "../../../contract/projectDocs/mock.ts";
 import { addMaps } from "../../../contract/projectMap/world.ts";
 import { addProjects, demoProjects, repoOf, treeOf } from "../../../contract/projects/mock.ts";
+import { addSendTargets } from "../../../contract/projects/sendMock.ts";
 import { addReleaseNotes } from "../../../contract/releaseNotes/mock.ts";
 import { addSettings } from "../../../contract/settings/mock.ts";
 import { addUsage } from "../../../contract/usage/mock.ts";
@@ -192,7 +193,9 @@ const limits = addLimits(world);
 stopLimitChats(limits, Date.now() / 1000);
 // The last of all, after the bell too, whose route the answers to a limit share. Both read the chats as the others left them.
 const usage = addUsage(world), compacts = demoAutoCompact(world);
-sameFigures(world, usage, compacts);
+// In front of every route that takes a prompt: a message to an open chat goes where the phone said it would.
+addSendTargets(world);
+sameFigures(world, usage, compacts);        // reads the list as all the others left it
 /** Two commands of the reading list run at Studio, and its turn waits for them. */
 let waitsIn: string | null = null;
 

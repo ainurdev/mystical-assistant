@@ -38,7 +38,7 @@ async function asked(word: string) {
   const sessions = createSessions({ app, storage, clock, newKey: () => `draft-${String(++n).padStart(4, "0")}` }), s: ChatSession = await sessions.session(IDS.studio, IDS.shortChat);
   await clock.pass(500);
   s.setDraft(word);
-  void s.send();
+  const { place } = s.getSnapshot(); void s.send({ place: place?.state === "known" ? place.key : null });
   await clock.pass(2000);
   const see = () => s.getSnapshot(), sent = () => world.traffic.filter((r) => r.path.endsWith("/respond")).map((r) => r.body as Record<string, unknown>);
   assert.equal(see().cards.length, 1, `${word}: a card waits`);

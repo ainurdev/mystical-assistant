@@ -34,7 +34,7 @@ async function setup(t: TestContext, { hide = false, more }: { hide?: boolean; m
   const chat = async (name: RegExp) => { await x.tap(name); await x.until(() => !!x.field("composer"), "the chat"); };
   const tab = async (name: string) => { if (x.has("About this chat")) await x.tap("About this chat"); await x.until(() => x.has(name), name); await x.tap(name); await wait(50); await x.settle(); };
   const job = async () => { await x.tap(/^Plugins/); await x.until(() => x.has(new RegExp(`^${NAME}`)), "the job"); await chat(new RegExp(`^${NAME}`)); };
-  return { ...x, out, heads, chat, tab, job, runs: () => world.traffic.filter((r) => r.path.endsWith("/run")).length };
+  return { ...x, out, heads, chat, tab, job, runs: () => world.traffic.filter((r) => /\/api\/(run|send)$/.test(r.path)).length };
 }
 
 test("the three tabs draw and read out the job's safe name, and no step tells a person to look for it as a title", async (t) => {

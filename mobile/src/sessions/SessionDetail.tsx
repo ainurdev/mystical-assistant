@@ -21,7 +21,7 @@ export function SessionDetail({ nodeId, chatId, machineName, above, children }: 
   const { c } = useLook();
   const at = useChatSession(nodeId, chatId);
   if (!at.session) return null;
-  const { now } = at, name = now.desktop?.info.name ?? machineName ?? "The desktop", place = placeWords(now.chat, nodeId, name);
+  const { now } = at, name = now.desktop?.info.name ?? machineName ?? "The desktop", place = placeWords(now.chat, nodeId, name, now.place?.state === "known");
   const rows: [string, string][] = [
     ["Runs on", now.received ? name : place.on], ["Connection", LINK[now.link]], ["Project", now.project?.replace(/^\//, "") || "Not known yet"],
     ...(now.chat?.branch ? [["Branch", now.chat.branch] as [string, string]] : []),

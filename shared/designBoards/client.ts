@@ -17,7 +17,7 @@ export type BoardProblem =
   /** The desktop has no such board, or no such version. */
   | { kind: "gone"; what: "board" | "version"; message: string }
   /** Stopped on this phone: nothing was sent. */
-  | { kind: "not_done"; why: "left" | "busy" | "changed" | "elsewhere" | "unclear" | "too_long" | "full" | "files" | "store" | "folder" | "held" | "guard" | "mode" | "critique"; message: string };
+  | { kind: "not_done"; why: "left" | "busy" | "changed" | "elsewhere" | "unclear" | "too_long" | "full" | "files" | "store" | "folder" | "held" | "guard" | "mode" | "critique" | "place" | "unchecked"; message: string };
 export type BoardResult<T> = { ok: true; value: T } | { ok: false; problem: BoardProblem };
 
 export const no = (problem: BoardProblem): { ok: false; problem: BoardProblem } => ({ ok: false, problem });

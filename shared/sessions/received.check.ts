@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMockWorld, demoDesktops, IDS } from "../../contract/mock/index.ts";
 import { addReceived, DEVICE_RUN, MARK, TEAM_CHAT } from "../../contract/mock/received.ts";
+import { addSendTargets, placeOn } from "../../contract/projects/sendMock.ts";
 import { createSessions, type KeyValue } from "./index.ts";
 import { createMystical, readOnly, received, RECEIVED_REFUSAL, rights, withholdReceived, type NodeLink } from "../node/index.ts";
 import { threadOf } from "../teamShares/index.ts";
@@ -16,6 +17,7 @@ function setup(guarded = true, bend: (path: string, body: any) => void = () => {
   addReceived(specs.find((d) => d.id === IDS.studio)!);
   laptop.chats.push({ ...laptop.chats[0]!, chat: { ...laptop.chats[0]!.chat, id: TEAM_CHAT, title: "An ordinary one" } }); // the same id, and its own chat there
   const clock = { now: () => T0, sleep: () => new Promise<void>(() => {}) }, world = createMockWorld(specs, { clock, latencyMs: 0 }), data = new Map<string, string>();
+  addSendTargets(world);
   world.pairNow(IDS.studio, { network: "lan", level: "admin", kind: "mine" });
   world.pairNow(IDS.laptop, { network: "tailscale", level: "admin", kind: "mine" });
   const bent: NodeLink = { async request(r) { const got = await world.link.request(r), body = JSON.parse(JSON.stringify(got.body)); bend(r.path, body); return { ...got, body }; } };
@@ -86,7 +88,7 @@ test("the same id on another desktop is that desktop's own chat, and takes a mes
   await breathe();
   b.setDraft("go on");
   assert.deepEqual([a.getSnapshot().access, b.getSnapshot().access, a.getSnapshot().draft.text], ["received", "drive", ""]);
-  assert.equal(await b.send({ shown: b.getSnapshot().mode.key }), true);
+  assert.equal(await b.send({ place: placeOn(b), shown: b.getSnapshot().mode.key }), true);
   assert.deepEqual(k.writes().map((r) => r.nodeId), [IDS.laptop]);
   await sessions.suspend();
 });

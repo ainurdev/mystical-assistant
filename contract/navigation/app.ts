@@ -14,6 +14,7 @@ import { DEMO_PAIRING, demoDesktops, createMockWorld, IDS, type MockWorld } from
 import { addNextSteps } from "../nextSteps/mock.ts";
 import { addProfiles } from "../profiles/mock.ts";
 import { addProjects, demoProjects } from "../projects/mock.ts";
+import { addSendTargets } from "../projects/sendMock.ts";
 import { createFabric, type Node } from "../screenRecovery/fabric.ts";
 import type { PhoneControls } from "../../mobile/src/controls/phone.ts";
 import type { PictureClipboard } from "../../mobile/src/shell/paste.ts";
@@ -38,7 +39,7 @@ export function twinWorld(): MockWorld {
   const world = createMockWorld(specs, { latencyMs: 0 });
   for (const name of ["studio", "laptop"] as const) world.pairNow(IDS[name], DEMO_PAIRING[name].grant);
   world.desktop(IDS.laptop).setLevel("admin");
-  addProjects(world, demoProjects()); addProfiles(world); addNextSteps(world);
+  addProjects(world, demoProjects()); addProfiles(world); addNextSteps(world); addSendTargets(world);
   return world;
 }
 

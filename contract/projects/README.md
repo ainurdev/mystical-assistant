@@ -168,6 +168,47 @@ Only that 403 lets a saved pin stand. No answer, a 404 or a 500 stops the prompt
 
 For #69: hide what `mayQueue` refuses, and offer to send when the turn has ended. `controls` gives `{ kind: "queue", why: "folder_queue", message }`. Turn that into a plain refusal that keeps the words, not into "unsure".
 
+### A message held to its place
+
+A typed message to a chat that is there already goes by `GET send-target` and `POST send` (`shared/node/target.ts`, `bridge/run_target.py` at 5d0e1c4c, which no desktop has yet), and never by `run`. The node port checks the signature and the level, and passes `/node/api/<x>` on as `/local/<x>`: that is all the mapping there is. The line over the message box says machine, project, branch and folder. `Snapshot.place.key` goes back with the tap, and the desktop's own target with the message.
+
+- Nothing goes without a place on screen. It is forgotten on a pause, a lost link, a change of access and every new read of the chat.
+- Support is what `send-target` answers for that chat. `run_target` on `/node/info` only picks the words of a refusal. An older desktop answers 403 or 404 there, so its chats say "Update Mystical on …" before anything is typed, and take no typed message from here. Only the first message of a chat this phone just made still goes by `run`, as do the flows, offered reviews and design reviews, with the checks above and the gap they always had: `run` goes wherever the chat points once the desktop gets to it.
+- Only the words, files and "here anyway" go along. The desktop refuses any setting, sender or `auto` beside them.
+- A phone at `run` isn't told the folder: the line says so, and nothing is filled in from memory. The target holds to the folder all the same.
+- A machine behind the desktop starts nothing by itself for a passed-on message. The line of a Butler there says it, the Session tab for any chat there, and a turn that was held back for it ends in "Waits for you".
+- `started: false` is neither sent nor refused: the words stay until that very turn has worked. A lost answer is asked after, never sent again by itself. A turn with the same words is no proof that it is yours, so it doesn't clear them.
+
+`sendPlace.check.ts` runs all of it against two desktops of the real code (`real_send.py`): `MYSTICAL_DESKTOP=<a checkout with only_if>` and `MYSTICAL_DESKTOP_BEFORE=<one with run_target alone>`. Without them only the older desktop is checked.
+
+Queue is a button only where that desktop's queue can keep the folder. Elsewhere a line says why before any tap (`no-queue`), and Add and Stop stay.
+
+**An offered review and feedback on a design** (P18, P19, P21) are messages to an existing chat too, and went by `run`: moved, sent out, on another branch or shut out while on its way, each ran somewhere else and answered 200. Both go by `send` now, with the target of the place their own page shows, asked again at the yes. Feedback keeps its reviewed mode and its reference: no desktop here keeps a `key`, so a lost one is looked up by that reference, and a turn counts only once it has worked.
+
+**Both also depend on what was reviewed** (P26 to P33), on a desktop that lists `send_only_if` beside `run_target` (`bridge/only_if.py`, checked at 19c6e7c5, which no desktop has yet). Before anything on their page is read, the phone asks `send-target?session_id=…&only_if=1` and keeps that first word: the chat's newest turn (null when it has none, which isn't the same as none said) and the desktop's seals of that turn and of how the next one runs, its login too. The yes sends that word back with the mode on the page and `pick_once`, and for feedback the board and the name, version and hash of each page it is about. Everything is asked again at the yes, and a difference only stops it. Then the desktop compares, up to the first start of the turn. Nothing is saved on the chat.
+
+- **Refused, with nothing sent:** a desktop that doesn't list both or answers anything but exactly that word (P25, P28), a chat on another machine, another agent's, an editor's, or one whose login has no address, a page at an address or one that can't be read, and any chosen drawing, with words or without (P32): the message only points to its marks, which can change. A drawing that isn't chosen stops nothing, and into a running turn or as an answer one goes as before. The page says to do it on the desktop. Comments are on its board. What was added on the phone isn't, and the line says so.
+- **Frozen:** the words of the message, and in them those of the chosen comments and where they are. A comment changed after the last look isn't in them: the reviewed words go, and the changed comment stays open (P29).
+- **Not held:** a picture, stylesheet or script a page points to (P29 shows it), the comments as the board has them by then, and for an offered review every file: the agent reads them as they are when it starts. Both pages say so before the yes, and the review's shows every word the agent gets (P33). The model isn't on the page, though a changed one is refused, and so is a changed default mode in a chat with none of its own (P31).
+- **What such a turn sets going later** (a resume, a check's end) is that desktop's to hold. Nothing here checks it.
+- **An editor's chat** (P30): the desktop's reader of its transcript has no offers, so none shows. One that did is refused like its feedback.
+- **Refused at the last moment:** the desktop has taken it by then, so the chat can show a turn that ended with why. The phone says that it doesn't know, looks that very turn up, and never sends again by itself. That turn is the chat's newest then, so the offer is gone from the phone.
+
+**Before that** (P23, P24, comparison only, on `MYSTICAL_DESKTOP_BEFORE`): `send` with no mode runs in whatever the chat is in by then, also in a looser one than the page said, and with a mode over a tighter one set meanwhile. A turn that came and went, another model and another page aren't noticed.
+
+**A flow's start still goes by `run`** (P20 shows the gap): `send` refuses `flow`, `by` and `bold` with `not_plain`. It would need a start held to a target that also says which flow it replaces, for its first turn and for each step it starts later.
+
+**For the shared mock:** `addSendTargets(world)` in `sendMock.ts`, once per world and after `addProjects` and every other `add…(world)` that stands in front of `handle`: it reads the chat's folder and starts the turn through them. In `createDemoWorld`, `twinWorld` and `mobile/src/dev/mock.tsx`. Until a mock has it, a check that writes in an existing chat finds "It isn't known where this chat runs" and nothing sent, as the mock answers 501. A check that counts `run` for such a message counts `send` then. `older = "paired"` and `"behind"` are the older ones.
+
+**A reply to prose** (`session.reply`, not in this tree): it is an ordinary message, so it takes the same way. `AskedInAnswer` passes `place` from `now.place` as the composer does, and has its replies off until that is known. In `reply`, between `stillAsked` and `putDraft`:
+
+```ts
+busy = null;
+if (placed() && !sameplace(how.place)) return false;   // before its words are put in the box
+```
+
+with `place?: string | null` in its options, which `send(how)` then gets. P12 has the reply that goes, the one without a place, and the stale one. Card answers name their request and stay as they are. `paired(other)` calls `unplace()` and `void seek()` when `turnsOn(chat, client.nodeId) !== "here"`, as the pairing is part of the target.
+
 ### Order of putting it together
 
 1. #68 at `73070bfb`, then these three folders.

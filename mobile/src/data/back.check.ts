@@ -2,6 +2,7 @@
    their access as it does; the chat's own two tries are long over by then. The clock moves only when told. All of it is invented. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { addSendTargets, placeOn } from "../../../contract/projects/sendMock.ts";
 import { IDS } from "../../../contract/mock/index.ts";
 import type { MockChat } from "../../../contract/mock/desktop.ts";
 import { createProjectsDemo } from "../../../contract/projects/mock.ts";
@@ -22,6 +23,7 @@ function handClock() {
 /** `butler`: the short chat is one, as its desktop's row says. */
 async function setup({ butler = false } = {}) {
   const clock = handClock(), { world } = createProjectsDemo({ paired: ["studio", "laptop"], latencyMs: 0, clock }), kept = new Map<string, string>(), chats = (id: string) => world.desktop(id)["chats"] as Map<string, MockChat>;
+  addSendTargets(world);
   if (butler) Object.assign(chats(S).get(C)!.chat, { butler: 1 });
   chats(L).set(C, structuredClone(chats(S).get(C)!));             // the same id on another desktop
   const real = world.link.request.bind(world.link), on: { also: ((r: LinkRequest, go: () => Promise<LinkResponse>) => Promise<LinkResponse>) | null } = { also: null };
@@ -50,7 +52,7 @@ for (const butler of [true, false]) test(`a long outage, and ${butler ? "a Butle
   const k = await setup({ butler }), s = await k.open(); s.setDraft("my own words");
   await k.outage(600_000); assert.deepEqual([see(s).link, k.state()], ["offline", "offline"]); assert.ok(see(s).rows.length, "silence takes nothing away");
   k.back(); const n = k.reads(); await k.pass(10_000);
-  assert.deepEqual([k.state(), see(s).link, see(s).problem, k.reads() - n, see(s).draft.text, k.posts("/run")], ["online", "online", null, 1, "my own words", 0]);
+  assert.deepEqual([k.state(), see(s).link, see(s).problem, k.reads() - n, see(s).draft.text, k.posts("/run") + k.posts("/send")], ["online", "online", null, 1, "my own words", 0]);
   await k.sessions.suspend();
 });
 
@@ -69,7 +71,7 @@ test("a card that came while the desktop was away is shown once it is back, and 
 
 test("a question answered at the desktop during the outage doesn't come back, and no answer is replayed", async () => {
   const k = await setup(), s = await k.open(), desk = k.world.desktop(S);
-  s.setDraft("question"); const sent = s.send(); await k.pass(3_000); assert.equal(await sent, true);
+  s.setDraft("question"); const sent = s.send({ place: placeOn(s) }); await k.pass(3_000); assert.equal(await sent, true);
   const [card] = see(s).cards; assert.equal(card?.ref.card.kind, "question");
   k.on.also = async (r, go) => { if (r.path.endsWith("/respond")) { k.quiet(); throw Object.assign(new Error("the connection dropped"), { code: "no_reply" }); } return go(); };
   void s.answerQuestion(card!.key, [{ header: "Basket", labels: ["Nothing"] }]); await k.pass(60_000); k.on.also = null;
@@ -84,11 +86,12 @@ test("a question answered at the desktop during the outage doesn't come back, an
 test("a message whose reply was lost is looked for when the desktop is back, and never sent again", async () => {
   for (const arrived of [true, false]) {
     const k = await setup(), s = await k.open(); let runs = 0;
-    k.on.also = async (r, go) => { if (r.path.endsWith("api/run")) { runs++; if (arrived) await go(); k.quiet(); throw Object.assign(new Error("the connection dropped"), { code: "no_reply" }); } return go(); };
-    s.setDraft("say hello"); void s.send(); await k.pass(60_000);
+    k.on.also = async (r, go) => { if (/api\/(run|send)$/.test(r.path)) { runs++; if (arrived) await go(); k.quiet(); throw Object.assign(new Error("the connection dropped"), { code: "no_reply" }); } return go(); };
+    s.setDraft("say hello"); void s.send({ place: placeOn(s) }); await k.pass(60_000);
     assert.deepEqual([see(s).link, see(s).draft.text, !!see(s).draft.unsure, see(s).busy], ["offline", "say hello", true, null]);
     k.back(); await k.pass(40_000);
-    assert.deepEqual([see(s).link, runs, see(s).draft.text, !!see(s).draft.unsure, k.world.desktop(S).turnsOf(C).filter((t) => t.prompt === "say hello").length], arrived ? ["online", 1, "", false, 1] : ["online", 1, "say hello", true, 0]);
+    assert.deepEqual([see(s).link, runs, see(s).draft.text, !!see(s).draft.unsure, k.world.desktop(S).turnsOf(C).filter((t) => t.prompt === "say hello").length], ["online", 1, "say hello", true, arrived ? 1 : 0]);
+    assert.equal(/it can't be told whether it is yours/.test(see(s).notice?.text ?? ""), arrived, "the same words there have no id of ours");
     await k.sessions.suspend();
   }
 });
@@ -136,8 +139,8 @@ test("in the background nothing is opened, a look from before counts for nothing
 
 test("a chat in the middle of a write is left to it, and opened at a later look", async () => {
   const k = await setup(), s = await k.open(); let go!: () => void; const held = new Promise<void>((ok) => { go = ok; }); let hold = true, runs = 0;
-  k.on.also = async (r, on) => { if (r.path.endsWith("api/run")) runs++; if (hold && r.path.endsWith("session/settings")) { hold = false; await held; } return on(); };
-  s.setDraft("say hello"); const sent = s.send({ shown: see(s).mode.key }); await k.pass(500); assert.equal(see(s).busy, "send");
+  k.on.also = async (r, on) => { if (/api\/(run|send)$/.test(r.path)) runs++; if (hold && r.path.endsWith("session/settings")) { hold = false; await held; } return on(); };
+  s.setDraft("say hello"); const sent = s.send({ place: placeOn(s), shown: see(s).mode.key }); await k.pass(500); assert.equal(see(s).busy, "send");
   k.quiet(); void s.open(); await k.pass(30_000); k.back(); await k.pass(20_000); assert.deepEqual([see(s).link, see(s).busy], ["offline", "send"]);
   go(); await k.pass(20_000); assert.deepEqual([await sent, runs, see(s).link, see(s).draft.text, see(s).draft.unsure], [false, 0, "online", "say hello", undefined], "a tap from before the outage sends nothing after it");
   await k.sessions.suspend();
@@ -153,7 +156,7 @@ test("what this phone may no longer do stays shut: off the list, at Run and back
     await k.pass(30_000);
     assert.deepEqual([see(s).access === "none" || how === "anew", see(s).cards.length, k.reads() - n], [true, 0, how === "gone" ? 1 : 0], how);
     if (how === "run") { desk.setLevel("admin"); await k.pass(30_000); assert.deepEqual([see(s).access, see(s).rows.length, k.reads() - n], ["none", 0, 0], "opened again by a person, or not at all"); }
-    assert.equal(k.posts("/run"), 0); await k.sessions.suspend();
+    assert.equal(k.posts("/run") + k.posts("/send"), 0); await k.sessions.suspend();
   }
 });
 
@@ -179,12 +182,12 @@ test("after the outage a message can be sent again by a tap, the card is on the 
     const k = await setup({ butler: true }), s = await k.open(), desk = k.world.desktop(S);
     const words = () => { const { problem, notice } = see(s), at = k.desktops.data().machines.find((m) => m.id === S)!; said.push(problem ? sayProblem(problem, "Studio") : "", notice?.text ?? "", at.trouble ?? ""); }, off = s.subscribe(words);
     s.setDraft("my own words"); k.on.also = async (r, go) => { if (r.nodeId === S) throw Object.assign(new Error(RAW), code ? { code } : {}); return go(); };
-    await k.pass(20_000); void s.send({ shown: see(s).mode.key }); await k.pass(60_000); assert.equal(see(s).link, "offline");
+    await k.pass(20_000); void s.send({ place: placeOn(s), shown: see(s).mode.key }); await k.pass(60_000); assert.equal(see(s).link, "offline");
     k.on.also = null; await k.pass(10_500);
     /** What ChatBody.tsx's Send goes by, beside the files that wait. */
     const free = () => { const x = see(s); return [x.link, x.access, x.busy, x.turn.state === "unclear", !!x.draft.unsure, x.draft.text]; };
     assert.deepEqual(free(), ["online", "drive", null, false, false, "my own words"]);
-    const sent = s.send({ shown: see(s).mode.key }); await k.pass(1_000); assert.deepEqual([await sent, k.posts("api/run"), see(s).draft.text], [true, 1, ""]);
+    const sent = s.send({ place: placeOn(s), shown: see(s).mode.key }); await k.pass(1_000); assert.deepEqual([await sent, k.posts("api/send"), see(s).draft.text], [true, 1, ""]);
     await k.pass(20_000); k.on.also = async (r, go) => { if (r.nodeId === S) throw Object.assign(new Error(RAW), code ? { code } : {}); return go(); };
     await k.pass(30_000); desk.sendThere(C, "question"); await k.pass(60_000); k.on.also = null;
     // At the very look at which the list first says that it waits, the chat has the card.
@@ -212,7 +215,7 @@ for (const how of ["Try again", "another network"] as const) test(`a look hangs 
   const h = hanging(k); k.back(); void k.desktops.refresh(); await k.pass(5_000); assert.deepEqual([k.state(), h.sent], ["offline", 1]); h.on = false;
   const n = k.reads(), other = k.world.traffic.filter((r) => r.nodeId === L).length;
   if (how === "Try again") k.desktops.retry(S); else await moved(k);
-  await k.pass(1_000); assert.deepEqual([k.state(), see(s).link, k.reads() - n, see(s).draft.text, k.posts("api/run"), h.now], ["online", "online", 1, "my own words", 0, 1]);
+  await k.pass(1_000); assert.deepEqual([k.state(), see(s).link, k.reads() - n, see(s).draft.text, k.posts("api/send"), h.now], ["online", "online", 1, "my own words", 0, 1]);
   if (how === "Try again") assert.equal(k.world.traffic.filter((r) => r.nodeId === L).length, other, "only that desktop");
   const seen = k.desktops.data(), { rows } = see(s); await k.pass(45_000);
   assert.deepEqual([h.now, k.state(), see(s).link, k.desktops.data().chats === seen.chats, see(s).rows === rows], [0, "online", "online", true, true]); await k.sessions.suspend();
@@ -230,7 +233,7 @@ test("taps while everything hangs open the chat again no more often than the lis
   const k = await setup(), s = await k.open(); s.setDraft("my own words"); await k.outage(); k.polls(false); k.back(); const h = hanging(k);
   for (let i = 0; i < 20; i++) { k.desktops.retry(S); await k.pass(500); } assert.ok(h.most <= 4, `${h.most} at once: two looks and two of the chat`);
   h.on = false; await k.pass(50_000); await k.desktops.refresh(); await k.pass(10_000); await k.desktops.refresh(); await k.pass(500);
-  assert.deepEqual([k.state(), see(s).link, see(s).draft.text, k.posts("api/run")], ["online", "online", "my own words", 0]); await k.sessions.suspend();
+  assert.deepEqual([k.state(), see(s).link, see(s).draft.text, k.posts("api/send")], ["online", "online", "my own words", 0]); await k.sessions.suspend();
 });
 
 /** Holds Studio's next answer to `path`, as it was given then, until let go. */
@@ -293,14 +296,14 @@ for (const ms of [6_000, 9_000, 14_000]) test(`queued prompts run back to back i
   console.log(`SLOW ${ms / 1000}s: ${k.state()} after ${took}s, ${needed || h.asked} list reads, ${online} chat reads said online`);
   assert.deepEqual([k.state(), needed, see(s).link], ["online", 1, "online"]); assert.ok(took <= 10 + ms / 1000 + 1, `${took} s`); assert.ok(online > 4, "the chats did reload meanwhile");
   for (let n = 0; n < 60; n++) { desk.sendThere(C, "say hello"); await k.pass(1_000); assert.equal(k.state(), "online"); }
-  assert.ok(h.asked <= 1 + k.ticks() - t0, `${h.asked}: the first, and no more than one for each tick of the timer`); assert.equal(k.posts("api/run"), 0); seen(); off.forEach((f) => f()); await k.sessions.suspend();
+  assert.ok(h.asked <= 1 + k.ticks() - t0, `${h.asked}: the first, and no more than one for each tick of the timer`); assert.equal(k.posts("api/send"), 0); seen(); off.forEach((f) => f()); await k.sessions.suspend();
 });
 
 test("Try again tapped every other second on a slow desktop still gets to an answer, and a network that changes once does too", async () => {
   const k = await setup(), s = await k.open(); s.setDraft("my own words"); await k.outage(); k.back(); const h = slow(k, 14_000);
   const took = await until(k, (n) => { if (n % 2 === 0) k.desktops.retry(S); }); assert.ok(took <= 25 && h.asked <= 2, `${took} s, ${h.asked} reads`);
   await k.outage(); k.back(); h.asked = 0; const again = await until(k, (n) => { if (n === 12) void moved(k); }); assert.ok(again <= 12 + 15 && h.asked <= 2, `${again} s, ${h.asked} reads`);
-  await k.pass(20_000); assert.deepEqual([see(s).link, see(s).draft.text, k.posts("api/run")], ["online", "my own words", 0]); await k.sessions.suspend();
+  await k.pass(20_000); assert.deepEqual([see(s).link, see(s).draft.text, k.posts("api/send")], ["online", "my own words", 0]); await k.sessions.suspend();
 });
 
 test("a chat that gets through while a look hangs works at once, and leaves the look to its end", async () => {

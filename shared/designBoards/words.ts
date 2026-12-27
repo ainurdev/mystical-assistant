@@ -18,11 +18,13 @@ const WHY: Record<Extract<BoardProblem, { kind: "not_done" }>["why"], string> = 
   mode: "It can't be told which permission mode this would run in, so nothing was sent. Wait for the running turn to end or pick the mode in the chat, then review again. Or send the feedback on the desktop.",
   folder: "The folder this chat works in is gone, and the desktop would run it somewhere else. Look at the chat on the desktop.",
   critique: "Nothing was asked.",
+  place: "It isn't known where this chat runs, so nothing was sent.",
+  unchecked: "This desktop can't check yet that what you reviewed is still so when the message starts a turn there. Nothing was sent. Send the feedback on the desktop.",
   full: "This board has 300 comments, which is as many as it keeps. Remove some first.",
 };
 export function sayBoardProblem(p: BoardProblem, desktop: string): string {
   switch (p.kind) {
-    case "not_done": return (p.why === "changed" || p.why === "held" || p.why === "critique") && p.message ? p.message : WHY[p.why];
+    case "not_done": return (p.why === "changed" || p.why === "held" || p.why === "critique" || p.why === "place" || p.why === "unchecked") && p.message ? p.message : WHY[p.why];
     case "gone": return p.what === "version" ? "The desktop doesn't keep that version any more. It keeps the last 30." : `${desktop} has no such board. It may have been removed there.`;
     case "unavailable":
       if (!("why" in p)) return `${desktop} can't do this.`;
@@ -70,6 +72,12 @@ export function wayLine(r: Review): string {
   if (r.way.k === "answer") return "The chat waits for an answer. This goes to it as the answer to its question, and no option is chosen.";
   if (r.way.k === "steer") return `The chat is working. This goes into the running turn${r.way.cards ? ", which waits for an approval first" : ""}.`;
   return "This starts a new turn in the chat, and the agent begins to work.";
+}
+/** What is held until a new turn starts, and what isn't. Null: this starts none. */
+export function checkedLine(r: Review): string | null {
+  if (r.way.k !== "turn") return null;
+  const one = r.pages.length === 1;
+  return `The agent works with the files as they are when it starts.${r.pages.length ? ` ${r.target.desktop} checks then that the HTML of ${one ? "the page" : "these pages"} is still what you reviewed. Pictures, styles and other files ${one ? "it uses" : "they use"} aren't checked, and can have changed.` : ""}`;
 }
 export const sendLabel = (r: Review): string => (r.held !== null ? "Send here anyway" : r.again ? "Send again anyway" : r.way.k === "answer" ? "Send as the answer" : r.way.k === "steer" ? "Add to the running turn" : "Send and start a turn");
 export const changedLine = (r: Review): string | null => (r.changed.length ? `Nothing was sent. Since you looked, this changed: ${r.changed.join(", ")}. Read it again below.` : null);

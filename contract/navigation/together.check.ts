@@ -102,7 +102,7 @@ test("a pasted picture goes to the chat it was pasted in, also when a link leads
   await x.tap(/^Laptop/); await x.tap("Open on Laptop", 2); await x.until(() => !!x.field("composer"), "the twin"); await x.settle();
   assert.equal(x.controls.trays.of(IDS.laptop, C).get().files.length, 0);
   assert.equal(x.controls.trays.of(S, C).get().files.length, 1);
-  assert.ok(x.writes().every((r) => r.nodeId === S && !/\/run$/.test(r.path)), "only the look at its own desktop");
+  assert.ok(x.writes().every((r) => r.nodeId === S && !/\/api\/(run|send)$/.test(r.path)), "only the look at its own desktop");
 });
 
 test("a chat at a usage limit, and a change of login that may still arrive: a model row kept from before picks nothing", async (t) => {
@@ -173,7 +173,7 @@ test("a Paste in the message box: only there, for its own chat, through a link, 
   await x.until(() => x.field("composer") !== undefined && x.draft() !== "my words" && x.draft() !== "my words.", "the twin"); only("the twin");
   one.end(); await x.until(() => tray(S).length === 1, "the picture in its own chat");
   assert.deepEqual([tray(IDS.laptop), x.clip.reads], [[], 0], "the clipboard itself is never read for it");
-  assert.ok(x.writes().every((r) => r.nodeId === S && !/\/run$/.test(r.path)));
+  assert.ok(x.writes().every((r) => r.nodeId === S && !/\/api\/(run|send)$/.test(r.path)));
 
   // Studio lets this phone in no more: a Paste kept from its chat isn't even read.
   x.world.desktop(S).removeDevice(); await x.refresh();

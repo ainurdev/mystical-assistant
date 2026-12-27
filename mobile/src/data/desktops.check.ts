@@ -1,6 +1,7 @@
 /* npm run check, in mobile/. The real client and chat engine over contract/'s pretend desktops. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { addSendTargets, placeOn } from "../../../contract/projects/sendMock.ts";
 import { DEMO_PAIRING, IDS } from "../../../contract/mock/index.ts";
 import { createProjectsDemo, repoOf } from "../../../contract/projects/mock.ts";
 import { addRivendellJobs, demoRivendellJobs, JOBS } from "../../../contract/rivendellJobs/mock.ts";
@@ -16,6 +17,7 @@ function memory(): KeyValue & { data: Map<string, string> } {
   return { data, getItem: async (k) => data.get(k) ?? null, setItem: async (k, v) => { data.set(k, v); }, removeItem: async (k) => { data.delete(k); }, getAllKeys: async () => [...data.keys()] };
 }
 async function phone(storage = memory(), demo = createProjectsDemo({ paired: ["studio", "laptop", "attic"], latencyMs: 0 })) {
+  addSendTargets(demo.world);
   const { world, projects } = demo, pins = pinWorktrees(world.link, storage), app = createMystical({ link: pins.link, pairing: world.pairing }), desktops = createDesktops(app, storage, { link: pins.link, everyMs: 5 });
   await desktops.refresh();
   const on = (id: string) => ({ machine: desktops.data().machines.find((m) => m.id === id), chats: desktops.data().chats.filter((c) => c.machine === id), projects: desktops.data().projects.filter((p) => p.machine === id) });
@@ -161,8 +163,8 @@ test("a new chat works in exactly the checkout that was picked, or isn't made", 
   // And its chat there gets nothing either, while Stop would still go.
   const s = await desktops.sessions.session(studio, a.id);
   s.setDraft("Go on");
-  assert.equal(await s.send(), false);
-  assert.deepEqual([writes("run").length, s.getSnapshot().draft.text], [had[1], "Go on"]);
+  assert.equal(await s.send({ place: placeOn(s) }), false);
+  assert.deepEqual([writes("run").length, writes("send").length, s.getSnapshot().draft.text], [had[1], 0, "Go on"]);
   assert.equal(world.traffic.some((r) => r.path.includes("worktree/remove")), false);
   await end();
 });
@@ -192,8 +194,9 @@ test("General chat, which has no repository, starts in its own folder, answers a
   await over(again);
   assert.ok(again.getSnapshot().rows.length > 1, "with what was said");
   again.setDraft("Go on");
-  assert.equal(await again.send(), true);
-  assert.deepEqual([trees.get(studio)!.ranIn.at(-1)!.folder, writes("run").length], [folder, 2]);
+  for (let n = 0; n < 200 && !placeOn(again); n++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(await again.send({ place: placeOn(again) }), true);
+  assert.deepEqual([trees.get(studio)!.ranIn.at(-1)!.folder, writes("run").length, writes("send").length], [folder, 1, 1]);
   // At "run" too, where no worktree could be asked for.
   await two.desktops.start(ask(attic, "Say hello", talk), say);
   assert.equal(trees.get(attic)!.ranIn.at(-1)!.folder, folder);
@@ -274,9 +277,9 @@ test("a tap on a job's row opens that very chat of that desktop, and its row say
   sessions.release(one); sessions.release(two);
   // The same rows, tapped after what this phone may do there changed.
   demo.world.desktop(studio).setLevel("work"); demo.world.desktop(laptop).setLevel("run");
-  const [low, shut] = [await tap(rows[0]!), await tap(rows[1]!)]; low.setDraft("Go on"); assert.equal(await low.send(), false);
+  const [low, shut] = [await tap(rows[0]!), await tap(rows[1]!)]; low.setDraft("Go on"); assert.equal(await low.send({ place: placeOn(low) }), false);
   assert.deepEqual([low, shut].map((s) => [s.getSnapshot().access, s.getSnapshot().turn.state, s.getSnapshot().rows.length > 0]), [["read", "ended", true], ["none", "none", false]]);
   sessions.release(low); demo.world.desktop(studio).removeDevice();
-  const out = await tap(rows[0]!); assert.deepEqual([out.getSnapshot().link, out.getSnapshot().rows.length, p.writes("run")], ["offline", 0, []]);
+  const out = await tap(rows[0]!); assert.deepEqual([out.getSnapshot().link, out.getSnapshot().rows.length, [...p.writes("run"), ...p.writes("send")]], ["offline", 0, []]);
   await p.end();
 });

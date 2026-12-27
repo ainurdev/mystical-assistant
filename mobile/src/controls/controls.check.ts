@@ -133,7 +133,7 @@ test("files: after a lost reply they never ride along with another message", asy
   assert.equal(tray().files.length, 0, "unpairing drops them");
 });
 
-test("files reach the desktop through the chat engine itself", async () => {
+test("files reach the desktop through the chat engine itself", async (t) => {
   const { controls, posts, clock: at } = await setup();
   // The mock's time stands still, so the turn stays live; the engine's waits give the test its turn.
   const clock = { now: at.now, sleep: () => new Promise<void>((ok) => { setTimeout(ok, 5); }) };
@@ -141,11 +141,14 @@ test("files reach the desktop through the chat engine itself", async () => {
   const storage = { getItem: async (k: string) => kept.get(k) ?? null, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
   const sessions = createSessions({ app: controls.app, storage: storage as never, clock });
   const s = await sessions.session(S, C);
+  t.after(() => s.close()); // an open chat goes on asking, so a failed line below would keep this file from ending
   for (let i = 0; i < 200 && s.getSnapshot().link !== "online"; i++) await new Promise((ok) => setTimeout(ok, 5));
   await controls.trays.add(S, C, [png()]);
   s.setDraft("long look");
-  assert.equal(await s.send(), true);
-  assert.equal((posts("run")[0]!.body as { images: string[] }).images.length, 1);
+  for (let i = 0; i < 200 && s.getSnapshot().place?.state !== "known"; i++) await new Promise((ok) => setTimeout(ok, 5));
+  const { place } = s.getSnapshot(); assert.ok(place?.state === "known");
+  assert.equal(await s.send({ place: place.key }), true);
+  assert.equal((posts("api/send")[0]!.body as { images: string[] }).images.length, 1);
   await controls.trays.add(S, C, [png("two.png")]);
   s.setDraft("Queue this");
   assert.equal(await s.queue(controls.put), true);
@@ -212,6 +215,25 @@ test("queue: first, stop, run again without its file, and into another chat", as
   assert.equal(posts("queue/retry").length, 0, "not without a word about its file");
   await q.again(at("long"), { withoutFiles: true });
   assert.equal(at("long").status, "queued");
+});
+
+test("queue: a refused Run again is one write, isn't tried again, and is never called done", async () => {
+  // A bare 404: this phone may not do that any more. A 409 has its reason, from a desktop that may still be asked.
+  for (const [status, body] of [[404, { error: "not found" }], [404, {}], [409, { error: "This chat is in a turn.", why: "busy" }], [409, { error: "Something else changed there." }]] as const) {
+    const { controls, clock, desk, row, posts } = await setup();
+    const chat = await row(C), q = controls.queue(S, chat), name = `${status} ${JSON.stringify(body)}`;
+    await controls.put({ nodeId: S, chat, text: "long" }); await q.read();
+    const at = () => q.get().list?.items.find((i) => i.text === "long");
+    await q.stop(at()!); clock.step(400); await q.read();
+    const was = at()!; assert.ok(takes(was, "retry"), `${name}: the button is there`);
+    const real = desk.handle.bind(desk);
+    desk.handle = (from, method, path, sent) => (method === "POST" && path.endsWith("/queue/retry") ? { status, body } : real(from, method, path, sent));
+    await q.again(was, { withoutFiles: true });
+    const said = q.get().note?.text ?? "";
+    for (let i = 0; i < 5; i++) { clock.step(5_000); await q.read(); }
+    assert.equal(posts("queue/retry").length, 1, name); assert.ok(said && !/again\b.*(started|queue)|in the queue again|running now/i.test(said), `${name}: ${said}`);
+    assert.equal(q.get().busy, null); assert.ok(!["queued", "running"].includes(at()?.status ?? "over"), name);
+  }
 });
 
 test("queue: Mystical's own rows are only read, whatever the desktop says they take", async () => {

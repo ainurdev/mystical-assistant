@@ -21,7 +21,7 @@ async function written(t: TestContext) {
   await calm(); await x.type("composer", DRAFT); await x.until(() => !!x.grab(/^Send to Studio/), "Send");
   const box = () => { const f = x.field("composer"); return f ? f.props["value"] ?? f.props["text"] : null; };
   const reads = () => world.traffic.filter((r) => r.nodeId === S && r.path.includes(IDS.shortChat)).length;
-  return { ...x, held, calm, refresh, box, reads, may: (to: "work" | "run" | "admin") => world.desktop(S).setLevel(to), sent: () => x.writes().filter((r) => /\/run$/.test(r.path)).length };
+  return { ...x, held, calm, refresh, box, reads, may: (to: "work" | "run" | "admin") => world.desktop(S).setLevel(to), sent: () => x.writes().filter((r) => /\/api\/(run|send)$/.test(r.path)).length };
 }
 
 for (const read of ["before", "still under way"] as const) test(`the chat left open: from Work back to full access, heard with the read of the lowering ${read === "before" ? "done" : read}`, async (t) => {
@@ -91,8 +91,8 @@ for (const newer of ["nothing newer", "Work again", "removed", "another machine"
   if (newer === "Run, then full access again") { d.setLevel("admin"); await lists.refresh(); }
   for (const go of held.go.splice(0)) go();
   if (newer === "nothing newer") return until(() => drives() && now().draft.text === DRAFT, "full access and the text");
-  await wait(150); const before = world.traffic.filter((r) => /\/run$|enqueue$/.test(r.path)).length;
+  await wait(150); const before = world.traffic.filter((r) => /\/api\/(run|send)$|enqueue$/.test(r.path)).length;
   assert.equal(await s.send(), false, "no Send"); assert.equal(await s.queue(async () => { assert.fail("asked to queue"); }), false, "nor the queue");
-  assert.equal(world.traffic.filter((r) => /\/run$|enqueue$/.test(r.path)).length, before); assert.equal(now().draft.text, DRAFT, "the draft stays");
+  assert.equal(world.traffic.filter((r) => /\/api\/(run|send)$|enqueue$/.test(r.path)).length, before); assert.equal(now().draft.text, DRAFT, "the draft stays");
   if (newer.startsWith("Run")) assert.deepEqual([now().access, now().rows.length], ["none", 0], "nor the text");
 });

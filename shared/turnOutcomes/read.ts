@@ -22,9 +22,9 @@ export const CODES = ["delivered", "interrupted", "timeout", "restarted", "agent
 export type Code = (typeof CODES)[number];
 /**
  * newer: the desktop gave a reason this app has no words for. mixed: its row says that the turn finished and that
- * it failed. unsaid: it failed, and nothing here tells why. unseen: it is over, and no end is on record.
+ * it failed. held: what a paired device's message had set going wasn't carried on (bridge/run_target.py, Kept). unsaid: it failed, and nothing here tells why. unseen: it is over, and no end is on record.
  */
-export type Cause = Code | "newer" | "mixed" | "unsaid" | "unseen";
+export type Cause = Code | "held" | "newer" | "mixed" | "unsaid" | "unseen";
 
 export interface TurnEnding {
   turn: string;
@@ -64,6 +64,8 @@ type Fields = Record<string, unknown>;
 const fields = (x: unknown): Fields => (typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Fields) : {});
 const str = (x: unknown): string => (typeof x === "string" ? x : "");
 
+/** The desktop's own sentence, in front of why. */
+const HELD = /^Not carried on by itself:/;
 const AGENT = /^(?:codex|kimi)(?![a-z])/;
 /** How a program's error begins when it takes the place of an answer (outcomes._ERROR_HEAD). Of any length: past 300 characters the desktop takes it for an answer. */
 const HEAD = /^(?:API Error\b|Failed to authenticate|❌|⏱)/;
@@ -151,6 +153,8 @@ export function endingOf(turn: EndedTurn, events: readonly RunEvent[], o: Ending
     const form = bad && formOf(bad.words, other || turn.runtime === undefined, seen.refused);
     return form ? end(form, "guessed") : end("unsaid", "none");
   };
+  // Its row says "crashed", as for every message it has no pattern for. Nothing ran, so nothing crashed.
+  if (o.state === "over" && turn.status !== "done" && !seen.answer && seen.bad && HELD.test(seen.bad.words)) return end("held", "recorded");
   if (o.state === "lingering") return seen.bad ? guess() : null;
   if (o.row === "phone") return seen.bad || seen.stopped ? guess() : seen.ended ? null : end("unseen", "none");
   switch (turn.status) {

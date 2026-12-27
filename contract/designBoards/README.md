@@ -77,6 +77,7 @@ Wanted later, not now: `maxBytes` on `NodeLink.request`. An answer with a page c
 
 - **Inert.** No web view. `parse` and `draw` make boxes, words and pictures from a bounded subset of HTML and CSS, and React Native's own views draw them. Scripts, handlers, links, forms, frames, imports, fonts and addresses are dropped. Only numbers, percentages, `rgba()` and fixed words reach a style. No request is made for anything in a page.
 - **It is a likeness**, and the screen says so and what is missing. It isn't a check of the design's last pixel.
+- **Feedback that starts a turn** depends on all of its review, by the desktop's own check (`contract/projects/README.md`, P26 to P29). Where that can't be had it is refused and names the desktop. To a running turn, or as the answer to its question, it goes as before.
 - **Feedback** has a review with the desktop, project, chat, turn state, permission mode, versions and the exact words. The confirm reads all of it again; anything different sends nothing and shows a new review that names it. It goes out once, by the one way shown: a new turn, into the running turn, or as the answer to a waiting question.
 - **A lost reply** is looked up, never repeated (next section). Sending again takes its own review and button.
 - **Comments** carry an id made here, so trying again can't double one. A comment changed at the desk meanwhile isn't overwritten.
@@ -95,7 +96,7 @@ Each review makes a random reference, and the message ends with `(Feedback refer
 | The mark's reply lost | taken or found, and the marks aren't known | not known |
 
 - "Taken" and "found" mean that the chat holds the message. No route says that the agent read it.
-- `checkSend` isn't used: without a run key it goes by the words. With C4's `run_key` the key is asked instead, and it is the same reference.
+- `checkSend` isn't used: it goes by the words, and a message held to a place (`send`) takes no key. A lost one is found by its reference, in a turn that has worked.
 - **Marks.** After the message is taken, the comments are read again. One is marked only if its id is there once and everything but its mark is as it was reviewed. A comment edited in the moment between that read and the mark is seen in the mark's answer, and the screen says that its new words read as sent. It isn't put back, since that could undo a newer edit.
 - **After a restart** the phone has the desktop's id, the chat's id, the time and the reference: no words, title or board. It warns in every board of that chat, and "Look in the chat again" searches for the reference. If it is found, no comments are marked, because the phone no longer knows which they were. The row is written before the message leaves; if that fails, nothing is sent. "I looked, stop warning" and unpairing remove it.
 
@@ -164,7 +165,7 @@ All three ways out (`run`, `steer`, `respond`) ask the guard four times: at the 
 
 ## Limits
 
-- Drawing on a page and changing values are done at the desktop. Such comments show here and go along in feedback.
+- Drawing on a page and changing values are done at the desktop. Such comments show here and go along in feedback, but a chosen drawing starts no new turn: nothing holds its marks (`contract/projects/README.md`).
 - Pages at an address and the shared browser are named, not opened.
 - Not drawn: svg, canvas, video, web fonts, gradients (their first colour), shadows, transforms, overlap (`position: absolute` stands in line), and grid areas or spans.
 - 6,000 elements are read and 1,500 parts drawn; past that the page says it is cut. Work is capped too, at 60,000 steps of reading and 3,000,000 looks at styles, whatever the page holds. In Node the worst 2 MB page of the checks takes about a quarter of a second. On a phone's JS thread it hasn't been measured; `MAX_LOOKS` in `css.ts` is the number to lower.

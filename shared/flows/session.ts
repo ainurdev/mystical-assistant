@@ -7,13 +7,15 @@
  * fields from efc5c8a6 on. On an older one `flow` stays unset, and the screens say so: that `send`
  * would drop them and let the words go as an ordinary prompt.
  */
-import { ASKS_NOTHING, type DesktopClient, type SendResult } from "../node/index.ts";
+import { ASKS_NOTHING, type DesktopClient, type Condition, type SendResult, type SendTarget } from "../node/index.ts";
 import type { Ask } from "./ask.ts";
 
 export interface PromptSend {
   nodeId: string; chatId: string; project: string; prompt: string;
   /** The mode that was read there a moment ago and that the person said yes to. Null: they said yes to one nobody knows. */
   mode: string | null;
+  /** They also said yes to a mode without a limit. */
+  free?: boolean;
 }
 export interface FlowSend extends PromptSend {
   flow: string;
@@ -62,7 +64,8 @@ export type SendOutcome =
   | { state: "not_sent"; message: string }
   /** It may have arrived. Nobody sends it again by itself. */
   /** `key`: the draft's key, only when it went along to a desktop that keeps keys, so that it can be asked for. */
-  | { state: "unsure"; message: string; key?: string };
+  /** `turnId`: the desktop took it as this turn, and didn't say yet that it began. It may still refuse it. */
+  | { state: "unsure"; message: string; key?: string; turnId?: string };
 export interface SessionPort {
   /** An ordinary prompt. Has to refuse while the app's own guard for that chat does (mode unread, agent moving). */
   prompt?(s: PromptSend): Promise<SendOutcome>;
@@ -80,14 +83,19 @@ export function flowBody(s: FlowSend): Record<string, string | true> {
  * The ordinary prompt over a DesktopClient's own `send`, for an app without anything better.
  * `blocked`: why nothing may go to that chat now, or null (mobile/src/controls' modes.blocked). It is
  * asked right before the send, and without one nothing is sent.
+ * `place`: the target of the place the person said yes to, and that desktop's word for the turn and settings they read
+ * (shared/node/target.ts). Without both nothing is sent either: a mode alone would undo a tighter one set there meanwhile.
  */
-export function promptThrough(desktop: DesktopClient, blocked: (chatId: string) => string | null, newKey: () => string): NonNullable<SessionPort["prompt"]> {
+export function promptThrough(desktop: Pick<DesktopClient, "nodeId" | "send">, blocked: (chatId: string) => string | null, newKey: () => string, place: (chatId: string) => { target: SendTarget; onlyIf: Condition } | null): NonNullable<SessionPort["prompt"]> {
   return async (s) => {
     if (s.nodeId !== desktop.nodeId) return { state: "not_sent", message: "That chat is on another desktop." };
+    if (!s.mode) return { state: "not_sent", message: "Nobody can say which mode this would run in, so nothing was sent." };
     const why = held(blocked, s.chatId);
     if (why) return { state: "not_sent", message: why };
+    const to = place(s.chatId);
+    if (!to) return { state: "not_sent", message: "It isn't known where this chat runs, so nothing was sent." };
     const key = newKey();
-    return outcome(await desktop.send({ chatId: s.chatId, project: s.project, prompt: s.prompt, key }), key);
+    return outcome(await desktop.send({ chatId: s.chatId, project: s.project, prompt: s.prompt, key, target: to.target, onlyIf: to.onlyIf, permissionMode: s.mode, confirmed: s.free === true }), key);
   };
 }
 
@@ -112,6 +120,7 @@ export function flowThrough(desktop: Pick<DesktopClient, "nodeId">, send: (i: Fl
   };
 }
 function outcome(got: SendResult, key: string): SendOutcome {
+  if (got.ok && got.value.state === "started" && got.value.unconfirmed) return { state: "unsure", message: "That desktop took it, but doesn't say yet that the work began.", turnId: got.value.jobId };
   if (got.ok) return got.value.state === "started" ? { state: "started", chatId: got.value.chatId, turnId: got.value.jobId } : { state: "held", reason: got.value.reason };
   const p = got.problem;
   return p.kind === "uncertain" ? { state: "unsure", message: p.message, ...("keyed" in p && p.keyed ? { key } : {}) } : { state: "not_sent", message: p.message };

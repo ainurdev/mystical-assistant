@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ASIDE, asideChats, MockAside } from "../../contract/chatAside/mock.ts";
 import { createDemoWorld, createMockWorld, demoDesktops, IDS } from "../../contract/mock/index.ts";
+import { addSendTargets } from "../../contract/projects/sendMock.ts";
 import { createMystical } from "../node/index.ts";
 import { foldTurn, joinLive } from "./fold.ts";
 import { asking, blocksOf, createSessions, sayMode, type ChatSession, type KeyValue, type Snapshot } from "./index.ts";
@@ -45,16 +46,25 @@ function memory(): KeyValue & { data: Map<string, string>; broken: boolean } {
 }
 function setup(o: Parameters<typeof createDemoWorld>[0] = {}, storage = memory(), specs?: ReturnType<typeof demoDesktops>) {
   const clock = handClock(), world = specs ? createMockWorld(specs, { clock, latencyMs: 0 }) : createDemoWorld({ clock, latencyMs: 0, ...o }), app = createMystical(world);
+  addSendTargets(world);
   const links: string[] = [];
   let n = 0;
   const start = () => createSessions({ app, storage, clock, newKey: () => `draft-${String(++n).padStart(4, "0")}`, onLink: (id, s) => links.push(`${id === IDS.studio ? "studio" : id}:${s}`) });
   /** Asking for a chat's settings is a POST too, and saves nothing. */
   const asks = (r: { path: string; body?: unknown }) => r.path.endsWith("session/settings") && Object.keys(r.body as object).length === 1;
   const posts = (end = "") => world.traffic.filter((r) => r.method === "POST" && r.path.endsWith(end) && !asks(r)).length;
-  return { clock, world, app, storage, links, posts, start, sessions: start() };
+  /** Messages that left. Only a new chat's first one may go by `run`, which no place holds, and one with a profile, which no open chat of the app sends. */
+  const prompts = () => {
+    const all = world.traffic.filter((r) => r.method === "POST" && /\/api\/(run|send)$/.test(r.path)), had = new Set<string>();
+    for (const r of all) { const id = (r.body as { session_id: string }).session_id; assert.ok(r.path.endsWith("/send") || "profile_id" in (r.body as object) || (!had.has(id) && made(id)), "a message to an open chat went by run"); had.add(id); }
+    return all.length;
+  }, before = new Set([...world.desktops.values()].flatMap((d) => [...d["chats"].keys()])), made = (id: string) => !before.has(id);
+  return { clock, world, app, storage, links, posts, prompts, start, sessions: start() };
 }
 type Kit = ReturnType<typeof setup>;
 const see = (s: ChatSession): Snapshot => s.getSnapshot();
+/** The place on the screen, as the message box hands it over with a tap. */
+const here = (s: ChatSession): string | null => { const { place } = see(s); return place?.state === "known" ? place.key : null; };
 const texts = (s: ChatSession) => see(s).rows.filter((r) => r.k === "text").map((r) => (r as { text: string }).text);
 async function opened(k: Kit, chatId: string = IDS.shortChat, nodeId: string = IDS.studio) {
   const s = await k.sessions.session(nodeId, chatId);
@@ -63,7 +73,7 @@ async function opened(k: Kit, chatId: string = IDS.shortChat, nodeId: string = I
 }
 async function say(k: Kit, s: ChatSession, text: string, ms = 3000) {
   s.setDraft(text);
-  const sent = s.send();
+  const sent = s.send({ place: here(s) });
   await k.clock.pass(ms);
   return sent;
 }
@@ -156,7 +166,7 @@ test("away and back: no old card, no answer sent, and the turn from its start", 
   await k.sessions.suspend();
   assert.equal(see(s).cards.length, 0);
   await s.answerPermission(old.key, "allow");
-  await s.send();
+  await s.send({ place: here(s) });
   const sent = k.posts();
   await k.clock.pass(60_000);
   k.sessions.resume();
@@ -189,7 +199,11 @@ test("a prompt without a reply is looked for and never sent twice by itself", as
   for (const proposed of [undefined, ["run_key" as const]]) {
     const k = setup({ proposed }), s = await opened(k), desk = k.world.desktop(IDS.studio);
     k.world.lose("reply");
-    assert.equal(await say(k, s, "long one"), true, "found there");
+    assert.equal(await say(k, s, "long one"), false);
+    // The same words are there, with no id of ours: they stay here, and a person decides (sendPlace.check.ts, P08).
+    assert.match(see(s).notice!.text, /^No answer came back\. A message with these words is in the chat, but it can't be told whether it is yours/);
+    assert.deepEqual([see(s).draft.text, !!see(s).draft.unsure, k.prompts()], ["long one", true, 1]);
+    s.setDraft("");
     assert.equal(desk.turnsOf(IDS.shortChat).length, 2);
     assert.equal(see(s).turn.state, "live");
     void s.stop();
@@ -200,37 +214,38 @@ test("a prompt without a reply is looked for and never sent twice by itself", as
     assert.equal(await say(k, s, "long two"), false);
     assert.ok(see(s).draft.unsure);
     assert.equal(see(s).draft.text, "long two");
-    const sent = k.posts("/run"), key = see(s).draft.key;
+    const sent = k.prompts(), key = see(s).draft.key;
     await k.clock.pass(20_000);
-    assert.equal(k.posts("/run"), sent, "waiting sent nothing");
-    const again = s.send();
+    assert.equal(k.prompts(), sent, "waiting sent nothing");
+    const again = s.send({ place: here(s) });
     await k.clock.pass(1000);
     assert.equal(await again, true);
-    assert.equal(k.posts("/run"), sent + 1);
+    assert.equal(k.prompts(), sent + 1);
     assert.equal(desk.turnsOf(IDS.shortChat).length, 3);
-    if (proposed) assert.equal((k.world.traffic.filter((r) => r.path.endsWith("/run")).at(-1)?.body as { key?: string }).key, key);
+    assert.equal(see(s).draft.key === key, false, "the next message is another one"); // `send` takes no key, so the look is all that keeps it from going twice
   }
 });
 
-test("killed while sending: the draft comes back in doubt, and the look finds the turn", async () => {
+test("killed while sending: the draft comes back in doubt, and the look finds the same words but never says whose they are", async () => {
   const k = setup(), s = await opened(k);
   let stored = "";
   const request = k.world.link.request;
-  k.world.link.request = async (r) => { if (r.path.endsWith("/run")) stored = [...k.storage.data.values()].join(); return request(r); };
+  k.world.link.request = async (r) => { if (/\/api\/(run|send)$/.test(r.path)) stored = [...k.storage.data.values()].join(); return request(r); };
   await say(k, s, "long one");
   assert.match(stored, /"unsure"/, "marked before it left");
   const [key] = [...k.storage.data.keys()];
   k.storage.data.set(key!, stored);
   k.sessions = k.start(); // a new process
   const back = await opened(k);
-  assert.equal(see(back).draft.text, "");
+  assert.deepEqual([see(back).draft.text, !!see(back).draft.unsure], ["long one", true]);
+  assert.match(see(back).notice!.text, /it can't be told whether it is yours/);
   assert.equal(see(back).turn.state, "live");
-  assert.equal(k.posts("/run"), 1);
+  assert.equal(k.prompts(), 1, "and it isn't sent again");
 
   const k2 = setup(), s2 = await opened(k2);
   k2.storage.broken = true;
   assert.equal(await say(k2, s2, "hello"), false);
-  assert.equal(k2.posts("/run"), 0, "nothing leaves that couldn't be marked");
+  assert.equal(k2.prompts(), 0, "nothing leaves that couldn't be marked");
   assert.equal(see(s2).draft.text, "hello");
 });
 
@@ -252,7 +267,7 @@ test("adding to a turn, stopping it, and a prompt the desktop holds back", async
   assert.equal(await say(k, s, "held subject"), false);
   assert.ok(see(s).held);
   assert.equal(see(s).draft.unsure, undefined);
-  const forced = s.send({ force: true });
+  const forced = s.send({ force: true, place: here(s) });
   await k.clock.pass(500);
   assert.equal(await forced, true);
 });
@@ -289,10 +304,10 @@ test("at run: only this pairing's own chats, their newest turn, and nothing afte
   const made = await going;
   assert.ok(made.ok && !made.sent, "no mode was shown, so nothing went out");
   const chatId = made.ok ? made.chatId : "";
-  assert.equal(k.posts("/run"), 0);
+  assert.equal(k.prompts(), 0);
   const fresh = await opened(k, chatId, IDS.attic);
   assert.equal(see(fresh).draft.text, "approve");
-  const first = fresh.send();
+  const first = fresh.send({ place: here(fresh) });
   await k.clock.pass(3000);
   assert.equal(await first, true);
   const list = await k.sessions.chats(IDS.attic);
@@ -333,7 +348,7 @@ test("lowered to run while a chat of the desktop's is open: what was read goes f
   assert.ok(see(s).rows.length);
   k.world.desktop(IDS.studio).setLevel("run");
   await k.clock.pass(20_000);
-  assert.deepEqual([see(s).access, see(s).rows, see(s).cards, see(s).draft.text, await s.send(), k.posts()], ["none", [], [], "after lowering", false, 0]);
+  assert.deepEqual([see(s).access, see(s).rows, see(s).cards, see(s).draft.text, await s.send({ place: here(s) }), k.posts()], ["none", [], [], "after lowering", false, 0]);
 });
 
 test("the desktop out of reach: two quiet tries, then it says so; only its own word means removed", async () => {
@@ -352,7 +367,7 @@ test("the desktop out of reach: two quiet tries, then it says so; only its own w
   k.sessions.retry(IDS.studio);
   await k.clock.pass(500);
   assert.equal(see(s).link, "online");
-  assert.equal(k.posts("/run"), 0);
+  assert.equal(k.prompts(), 0);
   k.world.desktop(IDS.studio).removeDevice();
   await s.open();
   assert.equal(k.links.at(-1), "studio:removed");
@@ -415,7 +430,7 @@ test("a first prompt goes out only in the mode that was shown", async () => {
     await k.clock.pass(3000);
     const made = await going;
     assert.ok(made.ok);
-    assert.deepEqual([made.sent, made.mode, k.posts("/run")], [goes, mode, goes ? 1 : 0]);
+    assert.deepEqual([made.sent, made.mode, k.prompts()], [goes, mode, goes ? 1 : 0]);
     const s = await opened(k, made.chatId, nodeId);
     assert.deepEqual([see(s).mode.id, see(s).draft.text], [mode, goes ? "" : "Look at it"]);
   }
@@ -475,23 +490,23 @@ test("a mode that a profile decides is known, and a prompt never leaves in anoth
     shown = see(s).mode.key;
     // Someone at the desktop moves the chat to Bypass while the question is on screen.
     await k.app.desktop(IDS.laptop).controls.choose(s.chatId, { permissionMode: "bypassPermissions", confirmed: true });
-    return s.send({ shown });
+    return s.send({ place: here(s), shown });
   } });
   await k.clock.pass(3000);
   const made = await going;
   assert.deepEqual(asked, ["default"], "the chat's page names no mode; asked apart, the desktop does");
   assert.ok(made.ok && !made.sent);
-  assert.equal(k.posts("/run"), 0);
+  assert.equal(k.prompts(), 0);
   const s = await opened(k, made.chatId, IDS.laptop);
   assert.deepEqual([see(s).mode.id, see(s).draft.text], ["bypassPermissions", "Look at it"]);
-  const again = s.send({ shown: see(s).mode.key });
+  const again = s.send({ place: here(s), shown: see(s).mode.key });
   await k.clock.pass(1000);
-  assert.deepEqual([await again, k.posts("/run")], [true, 1], "seen now, so the next tap sends it");
+  assert.deepEqual([await again, k.prompts()], [true, 1], "seen now, so the next tap sends it");
 });
 
 test("the list says what isn't known: a new word for a state, and a message in doubt", async () => {
   const k = setup(), s = await opened(k);
-  k.world.lose("request", (r) => r.path.endsWith("/run"));
+  k.world.lose("request", (r) => /\/api\/(run|send)$/.test(r.path));
   await say(k, s, "Was this heard?");
   const ask = k.world.link.request.bind(k.world.link);
   k.world.link.request = async (r) => {
@@ -518,11 +533,11 @@ test("Ask first picked by hand over a Bypass profile holds for one prompt after 
   for (const text of ["First", "Second"]) {
     assert.equal(see(s).mode.id, "default");
     s.setDraft(text);
-    const sent = s.send({ shown: see(s).mode.key });
+    const sent = s.send({ place: here(s), shown: see(s).mode.key });
     await k.clock.pass(6000);
     assert.equal(await sent, true);
   }
-  const runs = k.world.traffic.filter((r) => r.path.endsWith("/api/run")).map((r) => r.body as Record<string, unknown>);
+  const runs = k.world.traffic.filter((r) => /\/api\/(run|send)$/.test(r.path)).map((r) => r.body as Record<string, unknown>);
   assert.deepEqual(runs.map((b) => [b.prompt, b.pick_once, "profile_id" in b]), [["First", true, false], ["Second", true, false]]);
 });
 
@@ -532,7 +547,7 @@ test("a refused send that moved the chat to a profile: the mode is unknown, then
     const made = await at.createChat({ project });
     assert.ok(made.ok);
     await at.controls.choose(made.value.id, { permissionMode: "default" });
-    const go = k.sessions.start({ nodeId, project, text: "approve it", confirm: async (s) => { await at.controls.choose(s.chatId, { permissionMode: "default" }); await s.recheck(); return s.send({ shown: see(s).mode.key }); } });
+    const go = k.sessions.start({ nodeId, project, text: "approve it", confirm: async (s) => { await at.controls.choose(s.chatId, { permissionMode: "default" }); await s.recheck(); return s.send({ place: here(s), shown: see(s).mode.key }); } });
     await k.clock.pass(4000);
     const got = await go;
     assert.ok(got.ok && got.sent);
@@ -554,14 +569,16 @@ test("a refused send that moved the chat to a profile: the mode is unknown, then
     assert.equal(k.posts("/respond"), 0, "a tap on the old card answers nothing");
     assert.equal(see(s).mode.id, "bypassPermissions");
     assert.equal(see(s).draft.text, "And then this");
-    const runs = k.posts("/api/run"), sent = s.send({ shown: before });
+    // Its turn is still at work, so the words would go into that one: a message of its own has no place to go to yet.
+    const out = () => [k.prompts(), k.posts("/steer")], none = out(), sent = s.add({ shown: before });
     await k.clock.pass(500);
-    assert.deepEqual([await sent, k.posts("/api/run")], [false, runs]);
+    assert.deepEqual([await sent, out()], [false, none]);
+    assert.match(see(s).notice!.text, /^Not sent: /);
     // The desktop can't be asked: not known, and nothing leaves by itself.
     k.world.lose("request", (r) => r.path.endsWith("session/settings"));
-    const blind = s.send({ shown: see(s).mode.key });
+    const blind = s.add({ shown: see(s).mode.key });
     await k.clock.pass(200);
-    assert.deepEqual([await blind, k.posts("/api/run"), see(s).draft.text], [false, runs, "And then this"]);
+    assert.deepEqual([await blind, out(), see(s).draft.text], [false, none, "And then this"]);
     assert.match(see(s).notice!.text, /permission mode couldn't be read/);
   }
 });
@@ -573,7 +590,7 @@ test("a failed look at the mode is no yes: nothing leaves until one succeeds, an
   const go = k.sessions.start({ nodeId: IDS.attic, project: "/backups", text: "Say hello", confirm: async (made) => { s = made; return false; } });
   await k.clock.pass(2000);
   await go;
-  const send = async () => { const sent = s.send({ shown: see(s).mode.key }); await k.clock.pass(1000); return [await sent, k.posts("/api/run")]; };
+  const send = async () => { const sent = s.send({ place: here(s), shown: see(s).mode.key }); await k.clock.pass(1000); return [await sent, k.prompts()]; };
   assert.deepEqual([see(s).mode.id, see(s).mode.failed], [null, true]);
   assert.equal(sayMode(null, "Attic", see(s).mode).tone, "unread");
   assert.deepEqual(await send(), [false, 0]);
@@ -608,7 +625,7 @@ test("another login under the same mode is another choice, for a message, a stee
     assert.deepEqual([await yes, count()], [true, before + 1]);
   };
   s.setDraft("long");
-  await moved(() => s.send({ shown: see(s).mode.key }), () => k.posts("/api/run"));
+  await moved(() => s.send({ place: here(s), shown: see(s).mode.key }), () => k.prompts());
   s.setDraft("And the maps");
   await moved(() => s.add({ shown: see(s).mode.key }), () => k.posts("/steer"));
   s.setDraft("Then the photos");
@@ -621,7 +638,7 @@ test("another login that the open chat took in by itself is told before anything
   const login = (account: string) => ({ id: `p_${account || 1}`, name: `Login ${account || 1}`, agent: "claude", account, model: "", mode: "default", effort: "" }), one = login(""), two = login("2");
   studio.spec.profiles = [...studio.spec.profiles ?? [], one, two];
   const put = async (p: typeof one) => { const l = await at.chats(); assert.ok(l.ok && (await at.controls.chooseProfile(l.value.sessions.find((c) => c.id === IDS.shortChat)!, p)).ok); };
-  const send = async () => { const go = s.send({ shown: see(s).mode.key }); await k.clock.pass(500); return go; };
+  const send = async () => { const go = s.send({ place: here(s), shown: see(s).mode.key }); await k.clock.pass(500); return go; };
   await put(one);
   const read = s.recheck({ decided: true });
   await k.clock.pass(500);
@@ -630,21 +647,21 @@ test("another login that the open chat took in by itself is told before anything
   await k.clock.pass(60_000);
   assert.deepEqual([see(s).mode.id, see(s).mode.who?.account], ["default", "2"], "taken in while nobody did anything");
   s.setDraft("Hello");
-  assert.deepEqual([await send(), k.posts("/api/run"), see(s).draft.text], [false, 0, "Hello"]);
+  assert.deepEqual([await send(), k.prompts(), see(s).draft.text], [false, 0, "Hello"]);
   assert.match(see(s).notice!.text, /another agent, login or profile/);
-  assert.deepEqual([await send(), k.posts("/api/run")], [true, 1]);
+  assert.deepEqual([await send(), k.prompts()], [true, 1]);
   await k.clock.pass(9000);
   await put(one);                                   // here, after a review
   const again = s.recheck({ decided: true });
   await k.clock.pass(500);
   await again;
   s.setDraft("And on");
-  assert.deepEqual([await send(), k.posts("/api/run")], [true, 2]);
+  assert.deepEqual([await send(), k.prompts()], [true, 2]);
 });
 
 test("at run a desktop doesn't tell the agent: ordinary messages go, and what it does tell is compared", async () => {
   const k = setup({ paired: ["attic"] }), at = k.app.desktop(IDS.attic);
-  const go = k.sessions.start({ nodeId: IDS.attic, project: "/backups", text: "Say hello", confirm: (s) => s.send({ shown: see(s).mode.key }) });
+  const go = k.sessions.start({ nodeId: IDS.attic, project: "/backups", text: "Say hello", confirm: (s) => s.send({ place: here(s), shown: see(s).mode.key }) });
   await k.clock.pass(9000);
   const got = await go;
   assert.ok(got.ok && got.sent);
@@ -653,12 +670,12 @@ test("at run a desktop doesn't tell the agent: ordinary messages go, and what it
   const shown = see(s).mode.key;
   await at.controls.choose(got.chatId, { model: "opus" });
   s.setDraft("Again");
-  const no = s.send({ shown });
+  const no = s.send({ place: here(s), shown });
   await k.clock.pass(500);
-  assert.deepEqual([await no, k.posts("/api/run")], [false, 1]);
-  const yes = s.send({ shown: see(s).mode.key });
+  assert.deepEqual([await no, k.prompts()], [false, 1]);
+  const yes = s.send({ place: here(s), shown: see(s).mode.key });
   await k.clock.pass(500);
-  assert.deepEqual([await yes, k.posts("/api/run")], [true, 2]);
+  assert.deepEqual([await yes, k.prompts()], [true, 2]);
 });
 
 test("the same chat id on two desktops: a yes for one is none for the other", async () => {
@@ -671,9 +688,9 @@ test("the same chat id on two desktops: a yes for one is none for the other", as
   for (const s of [a, b]) {
     const other = s === a ? b : a;
     s.setDraft(`For ${s.nodeId}`);
-    const no = s.send({ shown: see(other).mode.key });
+    const no = s.send({ place: here(s), shown: see(other).mode.key });
     await k.clock.pass(500);
-    assert.deepEqual([await no, k.posts("/api/run"), see(other).draft.text.includes(s.nodeId)], [false, 0, false]);
+    assert.deepEqual([await no, k.prompts(), see(other).draft.text.includes(s.nodeId)], [false, 0, false]);
   }
 });
 
@@ -698,7 +715,7 @@ test("a draft is there again after the app was killed, in its own desktop's chat
   assert.notEqual(see(a2).draft.key, key);
   await k.sessions.forget(IDS.studio);
   const [a3, b3] = [await at(IDS.studio), await at(IDS.laptop)];
-  assert.deepEqual([see(a3).draft.text, see(b3).draft.text, k.posts("/run")], ["", "other words", 0]);
+  assert.deepEqual([see(a3).draft.text, see(b3).draft.text, k.prompts()], ["", "other words", 0]);
 });
 
 test("a chat from an editor has no known mode until one is picked by hand", async () => {
@@ -725,7 +742,7 @@ test("an editor's chat takes the desktop's own mode with its first message, over
   k.world.pairNow(IDS.studio, { network: "lan", level: "admin", kind: "mine" });
   const s = await opened(k, IDS.editorChat);
   s.setDraft("Turn it round");
-  const sent = s.send({ shown: see(s).mode.key });
+  const sent = s.send({ place: here(s), shown: see(s).mode.key });
   await k.clock.pass(3000);
   assert.equal(await sent, true);
   const { mode, chat } = see(s);
@@ -738,7 +755,7 @@ test("a chat the list leaves out is still known by its own profile, or not sent 
   const s = await opened(k), { mode } = see(s);
   assert.deepEqual([mode.who?.agent, mode.failed], ["claude", false]);
   s.setDraft("Hello");
-  const sent = s.send({ shown: mode.key });
+  const sent = s.send({ place: here(s), shown: mode.key });
   await k.clock.pass(1000);
   assert.equal(await sent, true);
   const { profiles } = d.controls;

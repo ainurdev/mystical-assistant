@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
+import { addSendTargets, isPrompt, placeOn } from "../../contract/projects/sendMock.ts";
 import { createTrays } from "../../mobile/src/controls/tray.ts";
 import { createDesktops } from "../../mobile/src/data/desktops.ts";
 import { HOME, pushSheet, showChat, stepBack, type NavState } from "../../mobile/src/sidebar/nav.ts";
@@ -38,7 +39,8 @@ async function phone() {
   const world = createMockWorld(specs, { latencyMs: 0 });
   for (const [name, id] of [["studio", S], ["laptop", L], ["attic", A]] as const) world.pairNow(id, DEMO_PAIRING[name].grant);
   addProjects(world, demoProjects());
-  const runs = addDeviceRuns(world), storage = memory(), rows = keepRows(pinWorktrees(withholdReceived(world.link), storage).link), app = createMystical({ link: rows.link, pairing: world.pairing });
+  const runs = addDeviceRuns(world); addSendTargets(world);
+  const storage = memory(), rows = keepRows(pinWorktrees(withholdReceived(world.link), storage).link), app = createMystical({ link: rows.link, pairing: world.pairing });
   const desktops = createDesktops(app, storage, { link: rows.link, everyMs: 5 });
   await desktops.refresh();
   const time = { now: Date.now() }, now = () => time.now, holds = createHolds(now), place = (id: string, chat: string) => chatAt(id, chat, rows.of).k === "ordinary";
@@ -168,12 +170,12 @@ test("L07 something is open: the link is refused, not kept, and what is open sta
 test("L08 drafts, files, a message that may have been sent and a waiting card are there after a link's chat", async (t) => {
   const { world, desktops, inbox, time } = await phone(), { sessions } = desktops, trays = createTrays(), ids = [IDS.longChat, IDS.editorChat] as const;
   t.after(() => sessions.suspend());
-  const [a, b] = [await sessions.session(S, ids[0]), await sessions.session(S, ids[1])], runsOf = () => world.traffic.filter((r) => r.path === "/node/api/run").length;
-  await until(() => [a, b].every((s) => s.getSnapshot().link === "online" && s.getSnapshot().mode.key));
+  const [a, b] = [await sessions.session(S, ids[0]), await sessions.session(S, ids[1])], runsOf = () => world.traffic.filter(isPrompt).length;
+  await until(() => [a, b].every((s) => s.getSnapshot().link === "online" && s.getSnapshot().mode.key && placeOn(s)));
   await trays.add(S, ids[0], [{ name: "a.txt", mime: "text/plain", size: 2, read: async () => "aGk=" }]);
-  world.lose("request", (r) => r.path === "/node/api/run");
-  a.setDraft("Say hello"); await a.send({ shown: a.getSnapshot().mode.key });
-  b.setDraft("approve this"); await b.send({ shown: b.getSnapshot().mode.key });
+  world.lose("request", (r) => r.path === "/node/api/send");
+  a.setDraft("Say hello"); await a.send({ place: placeOn(a), shown: a.getSnapshot().mode.key });
+  b.setDraft("approve this"); await b.send({ place: placeOn(b), shown: b.getSnapshot().mode.key });
   await until(() => b.getSnapshot().cards.length === 1);
   const unsure = a.getSnapshot().draft, sent = runsOf(), cardOf = b.getSnapshot().cards[0]!.ref;
   assert.ok(unsure.unsure, "nobody knows if it arrived");

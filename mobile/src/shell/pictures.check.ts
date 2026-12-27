@@ -42,7 +42,7 @@ function setup() {
   const desk = createPasteDesk({ link, trays, clipboard: { async picture() { clip.reads++; await clip.hold; const b = clip.now; return b === null ? null : { name: "pasted.png", mime: "image/png", read: () => b }; } } });
   const pictures = createPictures({ link });
   const open = async (nodeId = S, chatId: string = C) => { const s = await sessions.session(nodeId, chatId); await until(() => s.getSnapshot().link === "online", "opens"); return s; };
-  const ups = () => world.traffic.filter((r) => r.path.endsWith("chat-images/upload")).map((r) => r.nodeId), sent = () => world.traffic.filter((r) => /api\/run$|\/steer$|enqueue$/.test(r.path)).length;
+  const ups = () => world.traffic.filter((r) => r.path.endsWith("chat-images/upload")).map((r) => r.nodeId), sent = () => world.traffic.filter((r) => /api\/(run|send)$|\/steer$|enqueue$/.test(r.path)).length;
   const step = (at = HERE) => desk.of(at.nodeId, at.chatId).get()?.step ?? null;
   return { world, studio, app, link, trays, sessions, clip, desk, pictures, open, ups, sent, step, storage };
 }

@@ -54,7 +54,7 @@ socket.create_connection = socket.getaddrinfo = _nowhere
 subprocess.run = subprocess.Popen = subprocess.check_output = _no_process
 sys.path.insert(0, root)
 
-from bridge import butler, config, experimental, gateway, models, node_peer, node_run, node_trust, queue_manager, relevance, runner, store  # noqa: E402
+from bridge import butler, config, experimental, gateway, git, models, node_peer, node_run, node_trust, queue_manager, relevance, runner, store  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 store.init()
@@ -67,6 +67,12 @@ node_trust.verify = lambda *a, **k: dict(peer)
 node_trust.peer = lambda dev: dict(peer) if dev == PHONE else None
 node_trust.touch_peer = lambda *a, **k: None
 relevance.should_check = lambda *a, **k: False
+git._run = lambda *a, **k: (128, "", "no repository")     # the invented folders are none
+try:
+    from bridge import run_target
+    run_target.outcome = lambda *a, **k: True             # Child is there at once
+except ImportError:
+    pass
 
 
 class Child:

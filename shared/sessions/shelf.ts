@@ -30,6 +30,10 @@ export interface Unsure {
   keyed?: boolean;
   /** It was added to this running turn, which held `had` messages with the same words. */
   steer?: { turn: string; had: number };
+  /** It was held to one place. A turn with its words is then no proof: anyone can have written them, and a turn is there before its machine has said yes. */
+  held?: true;
+  /** With `held`: that turn, once known. */
+  job?: string;
   /** It went to the desktop's queue, where this engine can't look. */
   queue?: true;
 }

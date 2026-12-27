@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMockWorld, demoDesktops, IDS } from "../mock/index.ts";
 import { addReceived, TEAM_CHAT } from "../mock/received.ts";
+import { addSendTargets } from "../projects/sendMock.ts";
 import { createMystical, withholdReceived } from "../../shared/node/index.ts";
 import { closedFor, createPinBoards, placeOf, rowPin } from "../../shared/messagePins/index.ts";
 import { createSessions, type ChatSession } from "../../shared/sessions/index.ts";
@@ -18,7 +19,7 @@ async function setup() {
   };
   const specs = withPins(demoDesktops());
   addReceived(specs.find((d) => d.id === IDS.studio)!);
-  const world = createMockWorld(specs, { clock, latencyMs: 0 }), pins = addPins(world).get(IDS.studio)!;
+  const world = createMockWorld(specs, { clock, latencyMs: 0 }), pins = addPins(world).get(IDS.studio)!; addSendTargets(world);
   world.pairNow(IDS.studio, { kind: "mine", level: "admin", network: "both" } as never);
   const link = withholdReceived(world.link), app = createMystical({ link, pairing: world.pairing }), kept = new Map<string, string>();
   const storage = { getItem: async (k: string) => kept.get(k) ?? null, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
@@ -55,7 +56,7 @@ test("each row the app shows leads to its own event and back, and none of an unp
 test("a turn that runs, the same turn once it is over, and an editor's own turn beside it", async () => {
   const k = await setup(), s = await k.open(PIN_CHATS.adopted), b = await k.board(s);
   s.setDraft("long one");
-  const sent = s.send();
+  const { place } = s.getSnapshot(), sent = s.send({ place: place?.state === "known" ? place.key : null });
   await k.pass(3000);
   assert.equal(await sent, true);
   const id = s.getSnapshot().turn.id!, of = () => { const r = k.record(s); return s.getSnapshot().rows.filter((x) => x.turn === id && x.k === "text").map((x) => rowPin(r, x)); };
