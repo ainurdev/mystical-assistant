@@ -1,6 +1,6 @@
 /* What the Butler's screens are made of. */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { TextInput, View } from "react-native";
+import { ScrollView, TextInput, View } from "react-native";
 import type { ButlerDesk, ButlerProblem, DeskSnapshot, Look as TaskLook, TaskChat } from "../../../shared/butler/index.ts";
 import { sayTrouble } from "../../../shared/butler/index.ts";
 import type { Part } from "../../../shared/eventRows/index.ts";
@@ -125,13 +125,18 @@ export function Hint({ icon, children }: { icon?: IconName; children: string }) 
   );
 }
 
-/** The panel's own line: what the last tap came to. It stays until it is put away. */
+/**
+ * The panel's own line: what the last tap came to. It stays until it is put away. Where it can't have its full height it scrolls, with the
+ * button beside it. It gives way twice as readily as the offline line, which is shorter and has its button inside.
+ */
 export function Notice() {
   const { c } = useLook(), { now, desk } = usePanel();
   if (!now.notice) return null;
   return (
-    <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", paddingLeft: 14, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.panel2 }}>
-      <Txt size={13.5} lead={1.4} color={now.notice.tone === "warn" ? c.warn : c.txm} style={{ flex: 1, paddingVertical: 8 }}>{now.notice.text}</Txt>
+    <View testID="butler-notice" accessibilityLiveRegion="polite" style={{ flexShrink: 2, overflow: "hidden", flexDirection: "row", alignItems: "center", paddingLeft: 14, borderTopWidth: 1, borderTopColor: c.line, backgroundColor: c.panel2 }}>
+      <ScrollView persistentScrollbar style={{ flex: 1, alignSelf: "stretch" }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }}>
+        <Txt size={13.5} lead={1.4} color={now.notice.tone === "warn" ? c.warn : c.txm} style={{ paddingVertical: 8 }}>{now.notice.text}</Txt>
+      </ScrollView>
       <IconButton icon="x" size={18} label="Dismiss this note" onPress={desk.dismissNotice} />
     </View>
   );

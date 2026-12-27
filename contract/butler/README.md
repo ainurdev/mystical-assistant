@@ -166,6 +166,11 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 35. **A task run again under an open question.** `const attempts = addAttempts(world, IDS.studio)` where the pretend desktops are made. Open #4, tap
     Cancel task, then `attempts.again(studio.task(4).id)`: within about 4 seconds the question closes by itself and nothing was sent. Cancel it anew:
     "#4 cancelled." Without `addAttempts`: none of the three buttons, and a note to use the desktop.
+36. **No room.** Largest text, with and without a connection (`world.down.add("lan")` and the same for `"tailscale"`, back with `world.down.clear()`), at 840×1800 and at 320 dp wide.
+    Send a Retro with `studio.delivery = { state: "failed", why: <400 characters, the most that is shown> }`, go back to the board, take the connection away. The list keeps
+    about two fifths of the panel. The offline line and the notice each scroll to their last word, "Try again" and the cross can be tapped, and
+    "Stop being a Butler" covers nothing. Scroll the list half way: it stays there while it is read again, and as either line comes, goes or
+    grows. The same with a request open, with the keyboard up in a Retro's answer, and with TalkBack. At ordinary text size it looks as before.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
