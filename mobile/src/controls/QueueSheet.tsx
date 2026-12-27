@@ -5,6 +5,7 @@ import { TextInput, View } from "react-native";
 import type { Chat, QueueItem } from "../../../shared/node/index.ts";
 import { withoutReport } from "../../../shared/deviceRuns/index.ts";
 import { sayMode } from "../../../shared/sessions/index.ts";
+import { makerLabel } from "../shell/chatLabel.ts";
 import { Button, Icon, Label, Tap, Txt, useLook } from "../sidebar";
 import { LinkRow, Note, Sheet, TAP, useStore } from "./parts";
 import { ownEnded, waitingIn, type Queue } from "./queue.ts";
@@ -14,6 +15,8 @@ import { plural, takes } from "./words.ts";
 const EVERY_MS = 4000;
 /** Chats offered to move a prompt to. */
 const MOST = 20;
+/** By the sidebar's rule: a chat's own title can be the start of a message that isn't for show. */
+const nameOf = (x: Chat): string => makerLabel(x, x.title ?? "") || "Untitled chat";
 
 /** A second question, about one row. `chats`: null while they are read. */
 type Sure = { id: string; what: "remove" | "stop" | "again" | "pause" | "clear" } | { id: string; what: "move"; chats: Chat[] | null; why?: string; to?: Chat; /** Where it would run there. Undefined: that desktop can't say. Null: asked. */ at?: Shown | null };
@@ -84,10 +87,10 @@ export function QueueSheet({ queue, desktop, open, first, live, mode, others, on
     let body;
     if (s.what === "move") {
       const { to, chats, why, at } = s;
-      body = to ? ask(`Move it to "${to.title || "Untitled chat"}"? It starts there at once when that chat is free. Mode there: ${sayMode(to.permission_mode, desktop, { agent: to.agent }).label}. ${sayMode(to.permission_mode, desktop, { agent: to.agent }).text}${at === undefined ? "" : ` ${at ? at.words : `Asking ${desktop} where it would run…`}`}`, "Keep it here", "Move it", held || (at !== undefined && !at?.ok), () => void queue.toChat(i, to, at?.ok ? at.key : undefined)) : (
+      body = to ? ask(`Move it to "${nameOf(to)}"? It starts there at once when that chat is free. Mode there: ${sayMode(to.permission_mode, desktop, { agent: to.agent }).label}. ${sayMode(to.permission_mode, desktop, { agent: to.agent }).text}${at === undefined ? "" : ` ${at ? at.words : `Asking ${desktop} where it would run…`}`}`, "Keep it here", "Move it", held || (at !== undefined && !at?.ok), () => void queue.toChat(i, to, at?.ok ? at.key : undefined)) : (
         <>
           <Txt size={14} lead={1.45} color={c.txm}>{why ?? (!chats ? "Reading the other chats…" : chats.length ? "To which chat?" : "This project has no other chat there.")}</Txt>
-          {!!chats?.length && <View style={box}>{chats.slice(0, MOST).map((x, n) => <LinkRow key={x.id} first={!n} label={sayMode(x.permission_mode, desktop, { agent: x.agent }).label} value={x.title || "Untitled chat"} onPress={() => void choose(s, x)} />)}</View>}
+          {!!chats?.length && <View style={box}>{chats.slice(0, MOST).map((x, n) => <LinkRow key={x.id} first={!n} label={sayMode(x.permission_mode, desktop, { agent: x.agent }).label} value={nameOf(x)} onPress={() => void choose(s, x)} />)}</View>}
           {(chats?.length ?? 0) > MOST && <Txt size={13} color={c.txd}>{`Only the first ${MOST} are shown.`}</Txt>}
           <View style={{ flexDirection: "row" }}><Button label="Keep it here" onPress={() => setSure(null)} /></View>
         </>

@@ -12,6 +12,7 @@ import { plainTitle, type Chat } from "../../../shared/node/index.ts";
 import type { Part } from "../../../shared/eventRows/index.ts";
 import { boardLine, dueLine, openRecs, readOnlyWord, sayTrouble, taskChat } from "../../../shared/butler/index.ts";
 import { Button, CoveredCtx, Group, Icon, Label, Tap, Txt, useLook, type OpenChat } from "../sidebar";
+import { makerLabel } from "../shell/chatLabel.ts";
 import { Buttons, Hint, Notice, Panel, Row, Sure, TAP, Trouble, usePanel, when, type PanelCtx } from "./bits";
 import { Card } from "./Card";
 import { useButler, useButlers } from "./context";
@@ -26,8 +27,8 @@ export interface ButlerPanelProps {
   machineName?: string;
   /** Opens a task's chat: the sidebar's nav.openChat. */
   onOpenChat: (chat: OpenChat) => void;
-  /** This desktop's list row of a chat, as last read. Only for a Butler that runs on another machine: without it no copy of its tasks' chats is offered. */
-  rowOf?: (chatId: string) => Pick<Chat, "id" | "origin" | "mirror"> | null | undefined;
+  /** This desktop's list row of a chat, as last read. Without it no copy of its tasks' chats is offered for a Butler that runs on another machine, and a chat goes by its task's name. */
+  rowOf?: (chatId: string) => Chat | null | undefined;
   /** How the app draws an agent's Markdown. Without it the text is shown as it was written. */
   markdown?: (text: string) => ReactNode;
   /** How the app draws what was said to an agent, to read only: #168's SentText. Without it that is shown as it was written. */
@@ -45,6 +46,7 @@ export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, rowOf, ma
   const ctx = useMemo<PanelCtx | null>(() => (!now || !desk ? null : {
     desk, now, name, markdown, drawSent,
     chatOf: (id) => taskChat(now, id, rowOf?.(id)),
+    chatName: (t) => makerLabel((t.session && rowOf?.(t.session)) || null, t.session_title) || t.title,
     openChat: !now.access.openTasks ? null : (t) => {
       const is = taskChat(now, t.id, rowOf?.(t.id));
       if (!is) return;

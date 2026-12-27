@@ -31,7 +31,7 @@ export function TaskList({ onTask }: { onTask: (id: string) => void }) {
 }
 
 export function TaskView({ id }: { id: string }) {
-  const { c } = useLook(), { desk, now, name, openChat, chatOf, drawSent } = usePanel(), dead = useDead();
+  const { c } = useLook(), { desk, now, name, openChat, chatOf, chatName, drawSent } = usePanel(), dead = useDead();
   const t = now.board?.tasks.find((x) => x.id === id);
   if (!t) return <Hint>This task isn't on the board any more.</Hint>;
   const chat = chatOf(t.session ?? ""), asked = briefOf(t);
@@ -59,7 +59,7 @@ export function TaskView({ id }: { id: string }) {
         </View>
       )}
       {!!t.session && openChat && !chat && <Hint icon="monitor">{NO_CHAT_HERE}</Hint>}
-      {!!t.session && openChat && !!chat && <Buttons><Button label={chat === "copy" ? "Read the copy of its chat" : "Open its chat"} grow onPress={() => openChat({ id: t.session!, title: t.session_title || t.title, seq: t.seq, project: t.project })} /></Buttons>}
+      {!!t.session && openChat && !!chat && <Buttons><Button label={chat === "copy" ? "Read the copy of its chat" : "Open its chat"} grow onPress={() => openChat({ id: t.session!, title: chatName(t), seq: t.seq, project: t.project })} /></Buttons>}
       {!!t.session && openChat && chat === "copy" && <Hint>{COPY_HERE}</Hint>}
       {!!t.session && !openChat && <Hint icon="lock">{`This phone's access on ${name} doesn't include reading its chat.`}</Hint>}
       {asked && (
@@ -92,7 +92,7 @@ export function TaskView({ id }: { id: string }) {
       </View>
       {!!t.designs?.length && (openChat && chat && readTaskDesigns(t.designs).length
         // Feedback goes to the chat that made the design, never to the Butler.
-        ? <View><Label>Designs</Label><TaskDesigns designs={t.designs} chatTitle={(chat) => (chat === t.session ? t.session_title || t.title : null)} /></View>
+        ? <View><Label>Designs</Label><TaskDesigns designs={t.designs} chatTitle={(chat) => (chat === t.session ? chatName(t) : null)} /></View>
         : <Hint icon="monitor">{UNSUPPORTED.designs}</Hint>)}
       {now.access.act && <Actions key={JSON.stringify([t.id, t.attempt, t.session, t.state, t.live])} t={t} />}
     </View>

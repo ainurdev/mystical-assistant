@@ -1,7 +1,7 @@
 /* What the Butler's screens are made of. */
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { ScrollView, TextInput, View } from "react-native";
-import type { ButlerDesk, ButlerProblem, DeskSnapshot, Look as TaskLook, TaskChat } from "../../../shared/butler/index.ts";
+import type { ButlerDesk, ButlerProblem, DeskSnapshot, Look as TaskLook, Task, TaskChat } from "../../../shared/butler/index.ts";
 import { sayTrouble } from "../../../shared/butler/index.ts";
 import type { Part } from "../../../shared/eventRows/index.ts";
 import { mix } from "../../../shared/themes";
@@ -19,6 +19,8 @@ export interface PanelCtx {
   openChat: ((chat: { id: string; title: string; seq: number; project?: string; target?: { turn: string; seq: number | null; q: string } }) => void) | null;
   /** What such a chat is on this desktop. Null: nothing this phone can open, so no button leads there. */
   chatOf: (id: string) => TaskChat;
+  /** What to call a task's chat: as the sidebar does, or by the task when this phone has no row of it. */
+  chatName: (t: Task) => string;
   markdown?: (text: string) => ReactNode;
   drawSent?: (part: Part) => ReactNode;
 }
