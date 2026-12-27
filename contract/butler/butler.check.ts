@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, sayTrouble, type ButlerDesk, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, groupOf, lineOf, LOOK_WORD, lookOf, sayTrouble, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { BUTLER_IDS, createButlerDemo, type ButlerDemoOptions } from "./index.ts";
 
@@ -252,7 +252,7 @@ test("a lost answer is looked up, never sent again", async () => {
     s.world.lose(what, respond);
     assert.equal(await s.desk.answerPermission(s.now().card!.key, "allow"), false);
     assert.equal(s.posts().length, 1);
-    assert.match(said(s.desk), what === "reply" ? /isn't known.*shows that it was answered/ : /isn't known.*still waits/);
+    assert.match(said(s.desk), what === "reply" ? /isn't known.*shows that it was answered/ : /isn't known.*still lists it as waiting.*may yet arrive/);
     assert.equal(s.now().card, null);
     await s.desk.openCard(s.task(1), s.task(1).cards[0] ?? { request_id: "req-1", kind: "permission", job_id: "0".repeat(32) });
     assert.equal(!!s.now().card, what === "request");
@@ -280,7 +280,7 @@ test("a switch to Bypass settles the open card, before the tap or while it trave
     return plain(q);
   };
   assert.equal(await r.desk.answerPermission(r.now().card!.key, "deny"), false);
-  assert.match(said(r.desk), /^Not done.*was answered. It doesn't say by whom/);
+  assert.match(said(r.desk), /^Studio didn't confirm this.*isn't known whether it counted.*was answered. It doesn't say by whom/);
   assert.equal(r.posts().filter(respond).length, 1);
 });
 
@@ -395,4 +395,120 @@ test("a Butler on another machine: before its first turn, and after, in the mock
   s.studio.far = "a1".repeat(16);
   assert.equal(await s.desk.setPinned(false), true);
   assert.deepEqual([s.now().problem, s.now().elsewhere, s.now().board!.tasks.length], [null, true, 6]);
+});
+
+const WORDS: Draft = { say: "Use the staging bucket instead", picks: [] };
+/** Task #1's approval on screen, with a reason typed on it. */
+async function typed() {
+  const s = await setup(), openIt = () => s.desk.openCard(s.task(1), s.task(1).cards[0]!), key = () => s.now().card!.key;
+  await s.desk.open();
+  await openIt();
+  assert.equal(s.desk.draftOf(key()), null);
+  s.desk.keepDraft(key(), WORDS);
+  return { ...s, openIt, key, answers: () => s.posts().filter(respond) };
+}
+
+test("a typed reason is there again after an answer that got lost, for that same request, and nothing leaves by itself", async () => {
+  const s = await typed(), first = s.key();
+  s.world.lose("request", respond);
+  assert.equal(await s.desk.answerPermission(first, "deny", WORDS.say), false);
+  assert.equal(s.now().card, null, "the buttons are spent");
+  assert.equal(s.desk.draftOf(first), null, "and no card on screen has them");
+  await s.openIt();
+  assert.notEqual(s.key(), first);
+  assert.deepEqual(s.desk.draftOf(s.key()), WORDS);
+  assert.match(s.now().card!.note ?? "", /may still arrive/);
+  s.desk.keepDraft(first, { say: "from a card that is gone", picks: [] });
+  assert.deepEqual(s.desk.draftOf(s.key()), WORDS);
+  assert.equal(s.answers().length, 1);
+  // The person's own second tap, and with it the words are done.
+  assert.equal(await s.desk.answerPermission(s.key(), "deny", WORDS.say), true);
+  assert.equal(s.answers().length, 2);
+  s.clock.step(5000);
+  await s.desk.open();
+  await s.openIt();
+  assert.deepEqual([s.desk.draftOf(s.key()), s.now().card!.note], [null, undefined], "the next request starts empty");
+});
+
+test("typed words outlive a refusal before anything left, and a connection that broke", async () => {
+  const s = await typed();
+  assert.ok((await s.desktop.controls.choose(BUTLER_IDS.publish, { permissionMode: "plan" })).ok);
+  s.clock.step(400);
+  assert.equal(await s.desk.answerPermission(s.key(), "deny", WORDS.say), false);
+  assert.match(said(s.desk), /another permission mode.*nothing was sent/);
+  await s.openIt();
+  assert.deepEqual([s.desk.draftOf(s.key()), s.now().card!.note, s.answers().length], [WORDS, undefined, 0]);
+
+  const down = await typed();
+  down.world.down.add("lan");
+  assert.equal(await down.desk.answerPermission(down.key(), "deny", WORDS.say), false);
+  assert.match(said(down.desk), /Nothing was sent/);
+  await down.desk.open();
+  assert.deepEqual([down.now().link, down.now().card], ["offline", null]);
+  down.world.down.delete("lan");
+  await down.desk.open();
+  await down.openIt();
+  assert.deepEqual([down.desk.draftOf(down.key()), down.answers().length], [WORDS, 0]);
+});
+
+test("typed words go with everything that isn't that same request any more", async () => {
+  const gone: [string, (s: Awaited<ReturnType<typeof typed>>) => Promise<unknown>][] = [
+    ["put away", async (s) => { s.desk.closeCard(); }],
+    ["left the app", async (s) => { s.desk.suspend(); await s.desk.open(); }],
+    ["access lowered and raised", async (s) => {
+      s.world.desktop(IDS.studio).setLevel("work"); await s.desk.open();
+      assert.deepEqual([s.now().access.answer, s.desk.draftOf("card-1")], [false, null]);
+      s.world.desktop(IDS.studio).setLevel("admin"); await s.desk.open();
+    }],
+    ["another machine at the address", async (s) => {
+      s.world.impostors.add(IDS.studio); await s.desk.open(); assert.equal(s.now().problem?.kind, "wrong_machine");
+      s.world.impostors.delete(IDS.studio); await s.desk.open();
+    }],
+    ["answered there, and the same id came back on a newer turn", async (s) => {
+      const d = s.world.desktop(IDS.studio), id = s.now().card!.ref.card.request_id;
+      d.answerThere(BUTLER_IDS.publish, "deny"); s.clock.step(5000);
+      d.answerThere(BUTLER_IDS.publish, "deny"); s.clock.step(5000);
+      assert.ok(s.studio.start(1, "approve something else")); s.clock.step(5000);
+      await s.desk.open();
+      assert.equal(s.task(1).cards[0]!.request_id, id);
+    }],
+  ];
+  for (const [what, act] of gone) {
+    const s = await typed();
+    await act(s);
+    await s.openIt();
+    assert.deepEqual([s.desk.draftOf(s.key()), s.answers().length], [null, 0], what);
+  }
+});
+
+test("a changed request under the same id and turn doesn't get the words of the one before", async () => {
+  const s = await typed(), plain = s.world.link.request.bind(s.world.link);
+  // Its folder isn't on the board, so only the turn's own card tells the two apart.
+  s.world.link.request = async (q) => {
+    const got = await plain(q), b = got.body as { pending?: Record<string, unknown>[] } | null;
+    return b && Array.isArray(b.pending) ? { ...got, body: { ...b, pending: b.pending.map((c) => ({ ...c, input: { command: "rm -r elsewhere" } })) } } : got;
+  };
+  assert.equal(await s.desk.answerPermission(s.key(), "deny", WORDS.say), false);
+  assert.match(said(s.desk), /request changed, so nothing was sent/);
+  await s.openIt();
+  assert.deepEqual([s.desk.draftOf(s.key()), s.answers().length], [null, 0]);
+  s.world.link.request = plain;
+  await s.openIt();
+  assert.equal(s.desk.draftOf(s.key()), null, "nor when the first one comes back");
+});
+
+test("what was picked and typed on a question is there again after a lost answer, unsent", async () => {
+  const s = await setup();
+  await s.desk.open();
+  const openIt = () => s.desk.openCard(s.task(2), s.task(2).cards[0]!);
+  await openIt();
+  const q = s.now().card!.ref.card.questions![0]!, draft: Draft = { say: "", picks: [{ labels: [q.options[0]!.label], notes: "but shorter" }] };
+  s.desk.keepDraft(s.now().card!.key, draft);
+  s.world.lose("request", respond);
+  assert.equal(await s.desk.answerQuestion(s.now().card!.key, [{ header: q.header, ...draft.picks[0]! }]), false);
+  await openIt();
+  assert.deepEqual(s.desk.draftOf(s.now().card!.key), draft);
+  await s.desk.openCard(s.task(1), s.task(1).cards[0]!);
+  assert.equal(s.desk.draftOf(s.now().card!.key), null, "another task's card has none of it");
+  assert.equal(s.posts().filter(respond).length, 1);
 });

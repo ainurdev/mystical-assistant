@@ -120,6 +120,10 @@ The mock forgets on a reload, so each of these starts from a fresh one.
 18. **Not begun elsewhere.** `studio.far = "new"`: an empty board, and Pin or Unpin works. `studio.far = "a1".repeat(16)`: the
     tasks are there, and it still works. On a fresh mock, `studio.far = "new"; studio.steppedDown = true`, then Unpin within
     four seconds: nothing is sent, and the board goes. The same with only `steppedDown`: nothing is sent, the board is read only.
+19. **Typed words.** #1's card, "Say why, with a Deny", type a reason. `world.lose("request", (r) => r.path.endsWith("/respond"))`, then
+    Deny. The line says it isn't known and that the first answer may yet arrive. Read and answer again: the reason is there, the card says
+    an earlier answer may still arrive, and "Writes that left this phone" shows one. The same on #2 with an option and own words.
+    Then Back and open it again: empty. Again with Home in between, and with Studio set to `work` and back: empty.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -161,6 +165,15 @@ turn must be running, and the request, its content, the task's attempt and the p
 what was on screen. A request id alone proves nothing, since they repeat between turns. If one
 differs, nothing is sent and the screen says which. An Allow also needs the whole request on screen.
 A write whose answer got lost is looked up, never sent again.
+
+**What was typed on a card** that didn't get through is kept by the desk, in memory, and put back into the fields when the same
+request is read again: the same task and attempt, chat, turn, request id, kind and whole content. It goes with an answer that was
+taken, with Back, when the board no longer lists the request, when the same id asks something else, when the app or the panel is left, when the
+access goes, and when another machine answers. It never sends, and a reason in the field keeps Allow off. The card then also
+says that an earlier answer may still arrive, if one left and its fate isn't known.
+
+**"No such pending request" (409)** isn't a certain no: for a turn on another machine the desktop says it also when only its
+connection to there broke, and the answer may have arrived. So the phone calls it unconfirmed, and looks.
 
 | | Route | The desktop lets | The app asks for |
 |---|---|---|---|

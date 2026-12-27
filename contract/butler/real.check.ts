@@ -29,8 +29,10 @@ const at = <T = unknown>(what: string, more: object = {}): Promise<T> => new Pro
 function phone() {
   const sent: LinkRequest[] = [];
   let lose: ((r: LinkRequest) => boolean) | null = null, then: ((r: LinkRequest, body: unknown) => Promise<{ status?: number; body?: unknown } | void>) | null = null;
+  let refuse: ((r: LinkRequest) => boolean) | null = null;
   const link: NodeLink = { async request(r) {
     sent.push(r);
+    if (refuse?.(r)) { refuse = null; return { status: 409, body: { error: "no such pending request" } }; }
     const got = await at<{ status: number; body: unknown }>("ask", { method: r.method, path: r.path, body: r.body ?? null });
     if (lose?.(r)) { lose = null; throw Object.assign(new Error("the reply was lost"), { code: "no_reply" }); }
     const other = await then?.(r, got.body);
@@ -39,7 +41,9 @@ function phone() {
   const app = createMystical({ link, pairing: { self: async () => ({ deviceId: PHONE }) } as unknown as NodePairing });
   const clock = { now: () => Date.now(), sleep: () => new Promise<void>(() => {}) };
   const desk = (chatId: string, madeHere = false) => createButlerDesk({ desktop: app.desktop(HERE), butler: createButlerClient(link, HERE), deviceId: PHONE, chatId, madeHere: () => madeHere, clock });
-  return { app, link, clock, desk, writes: () => sent.filter((r) => r.method === "POST").map((r) => r.path.replace("/node/api/", "")), losing: (f: (r: LinkRequest) => boolean) => { lose = f; }, after: (f: NonNullable<typeof then>) => { then = f; },
+  return { app, link, clock, desk, writes: () => sent.filter((r) => r.method === "POST").map((r) => r.path.replace("/node/api/", "")), losing: (f: (r: LinkRequest) => boolean) => { lose = f; },
+    /** What the desktop says when its connection to the machine that runs the turn broke (node_run respond): the request stays listed, and the answer may be there. */
+    refusing: (f: (r: LinkRequest) => boolean) => { refuse = f; }, after: (f: NonNullable<typeof then>) => { then = f; },
     setup: () => createButlerSetup({ link, desktop: app.desktop(HERE), deviceId: async () => PHONE, local: () => ({ sending: false, unsure: false }) }),
     role: async (id: string) => { const b = asRoleBoard((await link.request({ nodeId: HERE, method: "GET", path: `/node/api/butler?session=${id}` })).body); return b?.state ?? null; },
     find: () => findButlers(app.desktop(HERE), createButlerClient(link, HERE)) };
@@ -416,4 +420,46 @@ test("Pin: a real one that hasn't begun over there can be pinned, before, across
   assert.deepEqual([d.getSnapshot().board!.butler.unstarted, d.getSnapshot().elsewhere, d.getSnapshot().access.act], [false, true, true]);
   assert.equal(await d.setPinned(true), true, said(d));
   assert.deepEqual(p.writes(), ["butler/pin", "butler/pin", "butler/pin"]);
+});
+
+test("a reason typed on a real request is there again after a refusal that proves nothing, and only until it is over", async () => {
+  const id = await harbor(), p = phone(), d = p.desk(id), openIt = () => d.openCard(row(d, 1), row(d, 1).cards[0]!), key = () => d.getSnapshot().card!.key, draft = { say: "Not on a Friday", picks: [] };
+  await at("card", { butler_id: id, seq: 1, rid: "req-1" });
+  await d.open();
+  await openIt();
+  d.keepDraft(key(), draft);
+  p.refusing((r) => r.path.endsWith("/respond"));
+  assert.equal(await d.answerPermission(key(), "deny", draft.say), false);
+  assert.match(said(d), /didn't confirm this.*isn't known whether it counted.*still lists it as waiting.*may yet arrive/);
+  assert.doesNotMatch(said(d), /Not done|Nothing was sent|took your answer/);
+  assert.equal(d.getSnapshot().card, null);
+  await openIt();
+  assert.deepEqual([d.draftOf(key()), p.writes().length], [draft, 1]);
+  assert.match(d.getSnapshot().card!.note ?? "", /may still arrive/);
+  // Its turn ends and the next one asks under the same id.
+  await at("finish", { butler_id: id, seq: 1, result: "Stopped" });
+  await at("again", { butler_id: id, seq: 1 });
+  await at("card", { butler_id: id, seq: 1, rid: "req-1" });
+  await d.open();
+  await openIt();
+  assert.deepEqual([d.draftOf(key()), d.getSnapshot().card!.note, p.writes().length], [null, undefined, 1]);
+});
+
+test("a real question's picks come back after a lost answer only while it still waits", async () => {
+  const id = await harbor(), p = phone(), d = p.desk(id), openIt = () => d.openCard(row(d, 2), row(d, 2).cards[0]!), draft = { say: "", picks: [{ labels: ["Red"], notes: "a dark one" }] };
+  await at("card", { butler_id: id, seq: 2, rid: "q-1", tool: "AskUserQuestion", input: PICK });
+  await d.open();
+  await openIt();
+  d.keepDraft(d.getSnapshot().card!.key, draft);
+  p.refusing((r) => r.path.endsWith("/respond"));
+  const say = [{ header: "Colour", ...draft.picks[0]! }];
+  assert.equal(await d.answerQuestion(d.getSnapshot().card!.key, say), false);
+  await openIt();
+  assert.deepEqual(d.draftOf(d.getSnapshot().card!.key), draft);
+  // This one arrives, and only its reply is lost.
+  p.losing((r) => r.path.endsWith("/respond"));
+  assert.equal(await d.answerQuestion(d.getSnapshot().card!.key, say), false);
+  assert.match(said(d), /isn't known.*shows that it was answered/);
+  assert.equal((await at<unknown[]>("taken", { butler_id: id, seq: 2 })).length, 1);
+  assert.deepEqual([row(d, 2).cards.length, p.writes().length], [0, 2]);
 });
