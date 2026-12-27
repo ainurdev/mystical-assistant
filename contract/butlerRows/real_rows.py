@@ -281,6 +281,18 @@ said_there["/local/sessions"] = {"sessions": [{**b, "id": i, "origin": o} for b,
 node_mirror.sync_list(CHAT, NODE, local={})
 ask("named by a first message", *LISTS)
 
+# ── the same ones opened, and out of the lists: the archived list's rows have no `job`, `butler` or `mirror` ─
+ARCHIVED = (moved, copy, report, there, went, quoted, given, alike, named_sid := kid(named_task), mirrored)
+ask("opened", *(f"sessions/{sid}" for sid in ARCHIVED))
+for sid in ARCHIVED:
+    store.set_lifecycle(sid, "done")
+ask("archived", "history?archived=1", "sessions", f"session/brief?session={mirrored}", *(f"sessions/{sid}" for sid in ARCHIVED))     # a mirrored row there says too little, so the phone asks
+log["archived"]["history?archived=1"]["body"]["sessions"].sort(key=lambda r: (r["title"], r["origin"]))      # a copy has its original's times, and then their ids decided
+for step in ("opened", "archived"):         # only what names them: what was said there is no part of this
+    for sub, box in log[step].items():
+        if sub.startswith("sessions/"):
+            box["body"].update(turns=[], events=[])
+
 # ── fixed ids, times and folders ─────────────────────────────────────────────
 ids: dict = {PHONE: PHONE}
 TIMES = {"at", "now", "created", "updated", "started", "asked", "last_activity", "said_at", "ended", "since", "last"}
@@ -303,9 +315,9 @@ def fixed(x, key=""):
 
 
 names = fixed({"shop": shop, "web": web, "plain": plain, "one": first, "two": kid(a2), "header": kid(b1), "prices": kid(far), "again": again})
-got = {step: {sub: fixed(a) for sub, a in subs.items()} for step, subs in log.items()}
+got = {step: {fixed(sub): fixed(a) for sub, a in subs.items()} for step, subs in log.items()}
 names |= fixed({"moved": moved, "counted": counted, "pinned": pinned, "short": short, "report": report, "copy": copy, "there": there, "went": went, "talk": talk,
-               "quoted": quoted, "given": given, "alike": alike, "logged": kid(named_task), "mirrored": mirrored, "mirroredTask": mirrored_task, "afar": afar})     # after the rest, so that the earlier steps keep their ids
+               "quoted": quoted, "given": given, "alike": alike, "logged": named_sid, "mirrored": mirrored, "mirroredTask": mirrored_task, "afar": afar})     # after the rest, so that the earlier steps keep their ids
 target = os.path.join(here, "real.json")
 if "--write" in sys.argv:
     with open(target, "w", encoding="utf-8") as f:

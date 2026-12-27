@@ -37,6 +37,7 @@
  */
 import { problemOf, type DesktopClient, type ErrorBody, type NodeLink, type RefusalWhy } from "../node/index.ts";
 import { screenName } from "../chatManagement/index.ts";
+import { sameName } from "./words.ts";
 import type { BlockWhy, ChatManager, LocalChat, ManagedRow, ManageProblem, ManageResult } from "../chatManagement/index.ts";
 import type { ProjectsClient } from "../projects/index.ts";
 
@@ -50,7 +51,7 @@ export type CopyMoveResult<T> = { ok: true; value: T } | { ok: false; problem: C
 /** Where a chat works, on the one desktop this is about. */
 export interface Place { project: string; projectName: string; /** "" when that desktop didn't say. */ folder: string }
 /** `title` is only to compare with; a screen shows `name` (chatManagement ManagedChat). */
-export interface PlacedOne extends Place { nodeId: string; chatId: string; title: string; name: string; job: boolean; /** As in chatManagement. */ continued?: "share" | "times" }
+export interface PlacedOne extends Place { nodeId: string; chatId: string; title: string; name: string; job: boolean; /** As in chatManagement. */ continued?: "share" | "times"; held?: boolean }
 export interface Looked {
   desktop: string; chat: PlacedOne;
   /** This phone has the access for it. */
@@ -316,7 +317,7 @@ export function createChatMover({ link, desktop, projects, manager, deviceId, lo
       else if (own.length) reasons.push(`A copy would lose ${own.join(", and ")}, and could then do what this chat may not. ${COPY_THERE}`);
       if (reasons.length) return held(reasons);
       title = copyTitle(row.title);
-      if (s.list.some((r) => r.title === title && r.project === row.project && r.id !== chatId)) notes.push(`There is a chat ${chat.job ? "of the name this copy would get" : `called “${title}”`} in this project already. If an earlier copy seemed to fail, look at that one first.`);
+      if (s.list.some((r) => r.title === title && r.project === row.project && r.id !== chatId)) notes.push(`There is a chat ${sameName({ chat, title })} in this project already. If an earlier copy seemed to fail, look at that one first.`);
       notes.push(
         "The original stays as it is. Nothing is sent, and no turn starts.",
         "The copy gets every message, step and result stored in this chat, from its first one on, also what isn't shown here.",

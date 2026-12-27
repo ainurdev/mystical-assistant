@@ -241,6 +241,14 @@ test("a search finds such a chat by the name that is shown, and never by the one
   assert.deepEqual([finds("yours moved"), finds("two coats"), finds("stock (").length], [["quoted"], ["there"], 0]);
 });
 
+test("a flow's branch, which the desktop makes of such a name, goes where the name goes", async () => {
+  const k = await phone({ [S]: FIRST, [L]: "answered" });
+  k.change.set(S, (path, b) => { if (path === "sessions") for (const c of b.sessions) c.branch = c.id === ID.moved ? "feat/mystical-a-task-of-yours-moved-1-count" : "feat/basket"; });     // flowbranch.title_slug of it
+  await k.desktops.refresh();
+  assert.deepEqual([k.chat(ID.moved)?.branch, k.chat(ID.given)?.branch], [undefined, "feat/basket"]);
+  assert.deepEqual(k.list(on(S), "moved-1-count").filter((i) => i.t === "chat"), []);
+});
+
 test("a person's words, a given name, a task's name, places and counts stay as they were", async () => {
   const k = await phone({ [S]: FIRST, [L]: "answered" });
   for (const id of [ID.talk, ID.quoted, ID.given, ID.logged, ID.mirroredTask, ID.counted, ID.plain]) assert.equal(k.chat(id)?.title, rawOf(id).title);

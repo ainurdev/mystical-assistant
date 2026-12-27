@@ -29,7 +29,7 @@
  * A critique is reviewed and confirmed in the same way, for every request: each can start a run (critique.ts).
  * What came of it stays with the desktop here, so a reply that comes after the screen closed isn't lost.
  */
-import { ASKS_NOTHING, continuedName, resume, type CardRef, type Chat, type DesktopClient, type Level, type NodeLink, type Question } from "../node/index.ts";
+import { ASKS_NOTHING, continuedName, plainTitle, resume, type CardRef, type Chat, type DesktopClient, type Level, type NodeLink, type Question } from "../node/index.ts";
 import { createBoardsClient, endsAccess, no, stop, type BoardProblem, type BoardResult, type BoardsClient } from "./client.ts";
 import { kindFor, noCritique, type Critique, type CritiqueReview } from "./critique.ts";
 import { askGuard, type FeedbackGate, type SendGuard, type Slip } from "./gate.ts";
@@ -204,7 +204,7 @@ const textOf = (x: unknown): string | null => (typeof x === "string" && x ? x : 
 const modeOf = (turn: unknown): string | null => (isObject(turn) ? textOf(turn.permission_mode) : null);
 /** The board is on the machine the chat runs on, and one desktop doesn't pass a phone on to the next. */
 const elsewhere = (chat: Chat, session: Chat, row: Chat | undefined): boolean => !!(chat.mirror || chat.origin?.startsWith("mirror:") || session.node || row?.node);
-const nameOf = (chat: Chat): string => jobChat(chat)?.title ?? continuedName(chat) ?? (chat.title?.trim() || "New chat");
+const nameOf = (chat: Chat): string => jobChat(chat)?.title ?? continuedName(chat) ?? (plainTitle(chat)?.trim() || "New chat");
 const random = (): string => `p${Date.now().toString(36)}${Array.from({ length: 3 }, () => Math.floor(Math.random() * 2 ** 32).toString(36)).join("")}`.slice(0, 40);
 
 export function createBoards(o: BoardsOptions): Boards {
