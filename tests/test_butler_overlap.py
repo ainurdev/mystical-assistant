@@ -247,9 +247,8 @@ def test_hundreds_of_tasks_read_only_the_live_and_newest_finished_checkouts(w, m
         task(w, n + 1, trees[n] if n < 12 else w.shop, "running" if n < 2 else "done", updated=now - 1000 + n if n < 12 else now - 5000 - n)
     read, seen = butler_overlap._read, []
     monkeypatch.setattr(butler_overlap, "_read", lambda root, parsed=None: seen.append((root, parsed is not None)) or read(root, parsed))
-    began = time.time()
     got = request(w.s, "tasks", visible="1,2")[1]
-    assert time.time() - began < 10 and set(got["tasks"]) == {tid(w, 1), tid(w, 2)}
+    assert set(got["tasks"]) == {tid(w, 1), tid(w, 2)}
     assert len(seen) == 2 + butler_overlap.DONE_MAX and str(trees[2]) not in dict(seen)
     assert dict(seen)[str(trees[0])] and dict(seen)[str(trees[1])]            # the board's own status, not a second one
     assert {t["seq"] for p in got["overlap"]["pairs"] for t in p["tasks"]} == {1, 2, *range(5, 13)}

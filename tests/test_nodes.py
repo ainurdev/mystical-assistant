@@ -398,17 +398,19 @@ def test_a_device_changing_its_own_network_is_undone_unless_confirmed():
     def on(dev="dev1"):
         return node_trust.peer(dev)["network"]
 
-    later = time.time() + 61
+    def later():        # past the minute of a change made just now, however long the test took to get there
+        return time.time() + 61
+
     assert put("tailscale", "dev1") == 200 and on() == "tailscale"
     assert node_trust.revert_due(now=time.time() + 5) is None
     # A second change inside the minute goes back to the first one's start.
     assert put("both", "dev1") == 200
-    assert node_trust.revert_due(now=later) and on() == "lan"
+    assert node_trust.revert_due(now=later()) and on() == "lan"
     assert on("dev2") == "lan"
     assert put("both", "dev1") == 200
     assert node_api.post({"action": "confirm"}, CHAT, via="dev2")[1] == 409, "not its change"
     assert node_api.post({"action": "confirm"}, CHAT, via="dev1")[1] == 200
-    assert node_trust.revert_due(now=later) is None and on() == "both"
+    assert node_trust.revert_due(now=later()) is None and on() == "both"
     # A change made here, or by another device, stands: there is nothing to undo.
     for via in (None, "dev2"):
         assert put("tailscale", "dev1") == 200 and node_trust.pending_revert()
@@ -418,7 +420,7 @@ def test_a_device_changing_its_own_network_is_undone_unless_confirmed():
     # The port everyone comes in on, too.
     node_api.post({"action": "access", "access": {"port": 9000}}, CHAT, via="dev1")
     assert node_trust.access()["port"] == 9000
-    assert node_trust.revert_due(now=later)
+    assert node_trust.revert_due(now=later())
     assert node_trust.access()["port"] == node_trust.DEFAULT_PORT
 
 

@@ -354,9 +354,13 @@ def test_a_key_account_authenticates_in_its_own_home_and_a_login_never_does(monk
     assert "authenticate" not in [m.get("method") for m in sent]
 
 
-def test_claude_only_session_actions_are_refused_on_an_agent_session():
+def test_claude_only_session_actions_are_refused_on_an_agent_session(monkeypatch):
     """The UI hides them on an agent session; a stale tab still gets a 409. Each
     route guards itself, so each is tried."""
+    from bridge import goals
+    # The Claude chat's goal would start a real turn. With no CLI here it fails and resumes itself six
+    # times, after this test is over: on a busy machine into the next test's fakes (test_limits, 2026-12-27).
+    monkeypatch.setattr(goals, "kick", lambda sid: False)
     sid = _session()
     claude = store.create_session(CHAT, "/acp-run", cwd=config.BASE_PATH)["id"]
     h, box = _handler(dash)
@@ -368,7 +372,6 @@ def test_claude_only_session_actions_are_refused_on_an_agent_session():
         h._post_api(f"/local/sessions/{claude}/{route}", body)
         assert box["code"] == 200, route
     # Nor does a goal ever nudge an agent turn (one set before this guard existed).
-    from bridge import goals
     goals.create(sid, "never done")
     job = runner.AcpJob("j-goal", CHAT, sid)
     job.runtime, job.status = "acp:fake", "done"

@@ -14,27 +14,30 @@ test("only this card's words about this exact text are read", () => {
   assert.equal(readExplain(card(ready), "cx-2", "d1"), null);
 });
 
-const run = async (reads: (() => Promise<ReturnType<typeof card>>)[], giveUp?: number) => {
+/** Follows until `over`, however slow the machine, then a little longer: a reader that doesn't stop shows in `n`. */
+const run = async (reads: (() => Promise<ReturnType<typeof card>>)[], over: (said: Explain[], n: number) => boolean, giveUp?: number) => {
   const said: Explain[] = [];
   let n = 0;
   const stop = follow(() => reads[Math.min(n++, reads.length - 1)](), "cx-1", "d1", (e) => said.push(e), 5, giveUp);
-  await new Promise((r) => setTimeout(r, 80));
+  const end = Date.now() + 20_000;
+  while (!over(said, n) && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 40));
   stop();
   return { said, n };
 };
 const ok = (c: ReturnType<typeof card>) => async () => c;
 
 test("it reads until it is settled, then stops", async () => {
-  const got = await run([ok(card(wait)), async () => { throw new Error("offline"); }, ok(card(wait)), ok(card(ready))]);
+  const got = await run([ok(card(wait)), async () => { throw new Error("offline"); }, ok(card(wait)), ok(card(ready))], (said) => said.length > 0);
   assert.deepEqual(got, { said: [ready], n: 4 });
 });
 
 test("an answered card ends the reading with nothing said", async () => {
-  assert.deepEqual(await run([ok(card(wait)), ok([])]), { said: [], n: 2 });
+  assert.deepEqual(await run([ok(card(wait)), ok([])], (_, n) => n >= 2), { said: [], n: 2 });
 });
 
 test("it gives up rather than read for ever", async () => {
-  const got = await run([ok(card(wait))], 20);
+  const got = await run([ok(card(wait))], (said) => said.length > 0, 20);
   assert.deepEqual(got.said, [none]);
 });
 

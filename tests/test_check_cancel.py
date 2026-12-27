@@ -284,6 +284,18 @@ def pair(c, q, monkeypatch):  # noqa: F811
             raise node_client.NodeError(box["obj"]["error"], box["code"])
         return box["obj"]
     monkeypatch.setattr(node_client, "api", api)
+
+    ask_one = check_waits._ask_one
+
+    def at_once(key):
+        """An ask that takes no time. The other side counts `ago` back from when it reads it, so the trip moves
+        the cancel later by as long as it took. These tests start turns milliseconds after a cancel, and on a
+        busy machine one of those then counted as older than it."""
+        now = time.time()
+        with monkeypatch.context() as m:
+            m.setattr(check_waits, "time", SimpleNamespace(time=lambda: now, sleep=time.sleep))
+            ask_one(key)
+    monkeypatch.setattr(check_waits, "_ask_one", at_once)
     monkeypatch.setattr(node_trust, "read", lambda: {"remotes": [{"id": "homelab", "name": "homelab"}], "peers": []})
     monkeypatch.setattr(check_waits.threading.Timer, "cancel", lambda self: None, raising=False)     # test_butler's fake has none
     monkeypatch.setattr(check_waits.threading, "Thread", _Now)
