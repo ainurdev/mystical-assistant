@@ -16,7 +16,7 @@
  * drop this when shared/node is next touched.
  */
 import { problemOf, type ErrorBody, type Method, type NodeLink, type Problem } from "../node/index.ts";
-import { RETRO_NO, type RetroName, type RetroNo, type RetroReceipt } from "./retro.ts";
+import { deliveryOf, RETRO_NO, type RetroName, type RetroNo, type RetroReceipt } from "./retro.ts";
 import { asBoard, isObject, isStub, type Board, type FollowUps, type Overlap, type Pin, type Recs, type RetroDraft, type RetroItem, type RetroScope, type RetroView, type UpdateMode, type Updates } from "./wire.ts";
 
 export type ButlerProblem =
@@ -57,7 +57,8 @@ export interface ButlerClient {
   followups(butler: string, skip?: number): Promise<ButlerResult<FollowUps>>;
   /** As followups. */
   overlap(butler: string): Promise<ButlerResult<Overlap>>;
-  retro(butler: string): Promise<ButlerResult<RetroView>>;
+  /** The open Retro or else the last one; with `id` that very one, which may no longer be either. */
+  retro(butler: string, id?: string): Promise<ButlerResult<RetroView>>;
 
   setTask(butler: string, task: string, state: "done" | "cancelled" | "queued"): Promise<ButlerResult<Board>>;
   /** At most 24 at once. It only adds, so nothing is unread by it. */
@@ -160,7 +161,7 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     recs: (b) => get<Recs>(b, "butler/recs", as("cards")),
     followups: (b, skip = 0) => get<FollowUps>(b, "butler/followups", as("items"), `&skip=${skip}`, true),
     overlap: (b) => get<Overlap>(b, "butler/overlap", as("pairs", "unchecked"), "", true),
-    retro: (b) => get<RetroView>(b, "butler/retro", as("items")),
+    retro: async (b, id) => (id === undefined || isId(id) ? get<RetroView>(b, "butler/retro", as("items"), id === undefined ? "" : `&retro=${id}`) : bad("not a Retro this phone can name")),
 
     setTask: (b, task, state) => post(b, "task", board, { task, state }, task),
     markRead: async (b, ids) => (ids.length && ids.length <= 24 && ids.every((i) => Number.isSafeInteger(i) && i > 0) ? post(b, "read", yes, { ids }) : bad("1 to 24 updates")),
@@ -176,7 +177,7 @@ export function createButlerClient(link: NodeLink, nodeId: string): ButlerClient
     stopRetro: (b, retro) => post<RetroView>(b, "retro/stop", as("items"), { retro }, retro),
     draftRetro: (b, item, d) => post<RetroItem>(b, "retro/item", (r) => (typeof r.id === "string" ? (r as unknown as RetroItem) : null),
       "later" in d ? { item, later_until: d.later } : { item, ...d }, item),
-    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String), ...("unsure" in r ? { unsure: Array.isArray(r.unsure) && r.unsure.every((x) => typeof x === "string") ? r.unsure : null } : {}), outcome: "outcome" in r ? String(r.outcome) : null, ...("pictures" in r ? { pictures: sentPictures(r.pictures) } : {}) } : null)),
+    sendRetro: (b, n, still) => end(b, "retro/send", n, still, (r) => (typeof r.told === "boolean" && Array.isArray(r.missed) ? { again: r.again === true, told: r.told, missed: r.missed.map(String), ...("unsure" in r ? { unsure: Array.isArray(r.unsure) && r.unsure.every((x) => typeof x === "string") ? r.unsure : null } : {}), outcome: "outcome" in r ? String(r.outcome) : null, ...("pictures" in r ? { pictures: sentPictures(r.pictures) } : {}), ...("delivery" in r ? { delivery: deliveryOf(r.delivery) } : {}) } : null)),
     dropRetro: (b, n, still) => end(b, "retro/drop", n, still, (r) => ({ again: r.again === true })),
     setPinned: (b, on) => post(b, "pin", (r) => r, { on }),
   };

@@ -138,12 +138,12 @@ The mock forgets on a reload, so each of these starts from a fresh one.
     giving `{ id, origin: "mirror:" + ELSEWHERE, mirror: { node: ELSEWHERE, origin: "dashboard" }, device: null, team: null }` for that chat: "Read the copy of its chat". On a fresh mock: "Open its chat", as in 7.
 21. **Lower access.** Studio at `work`, task #1: its request "can't be answered from here", with nothing about access. The board's top still says how to raise it.
 
-22. **Send a Retro.** Keep an answer on "Keep the winter page?", then Send to the Butler: it says 1 answer and 2 left open, then Send it. "Retro 3 is
-    sent.", and one `butler/retro/send`. Type in another item without keeping it first: both buttons are off and say why.
+22. **Send a Retro.** Keep an answer on "Keep the winter page?", then Send to the Butler: it says 1 answer and 2 left open, then Send it. "Your answers in
+    Retro 3 are saved on Studio", that it isn't said whether the message arrived, and one `butler/retro/send`. Type in another item without keeping it first: both buttons are off and say why.
 23. **Drop it.** On a fresh mock: Drop this Retro, Drop it. One `butler/retro/drop`, nothing sent.
 24. **It moved.** With the send question open, `studio.seed.retro.items[1].reply = "Harbor walks"`, then Send it: nothing is sent, the new
     words are there, and it has to be tapped anew. `studio.seed.retro.items[2]` with `state: "answered", picks: [0]`: no Send, and why.
-25. **Lost, untold, older.** `world.lose("reply", (r) => r.path.endsWith("retro/send"))`: not known, then shows as sent. On a fresh mock `studio.tells = false`:
+25. **Lost, untold, older.** `world.lose("reply", (r) => r.path.endsWith("retro/send"))`: not known, then shows as submitted. On a fresh mock `studio.tells = false`:
     saved, but the Butler didn't get it. `studio.exactRetro = false`: neither button, and that it is sent on the desktop.
 26. **Pictures.** `studio.seed.retro.items[1].images = ["/invented/1-a.png"]`: the item says it has one, and the send question names the item, left
     open. With the question open, put `2-b.png` there instead, then Send it: nothing is sent. `studio.pictureStates["/invented/2-b.png"]` as
@@ -161,6 +161,9 @@ The mock forgets on a reload, so each of these starts from a fresh one.
     answered with an error, that it isn't known, and that part may have been made. Never "Nothing was changed". One write.
 33. **What was asked.** `studio.seed.tasks[0].brief = "## Paint\n\nUse **two** coats, says `KEEPER`. [Notes](https://example.com)"`, open #1: no `**`,
     `##` or backticks, the link is words. Original and back. Then 500 characters: the last line says the rest isn't here. Largest text at 320 dp, and TalkBack.
+34. **How far a Retro's message got.** `studio.delivery = { state: "waiting", why: "" }`, send as in 22: "waiting to go to the Butler", on top and in the
+    notice. Then `state` as `"starting"`, `"delivered"`, `"unsure"`, or `"failed"` with a `why`: both follow within 4 s, and at once on coming
+    back to the app. Still one `butler/retro/send`. `studio.delivery = undefined`: "submitted", and that it isn't said. The words must wrap at large text.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,
@@ -259,17 +262,25 @@ while that is there, adds up with the items and says that all can go: on screen,
 compared. Otherwise each item says what is wrong and what helps. From an older desktop a Retro without pictures still goes, one with any
 doesn't. Drafts and dropping need none of this.
 
-**A receipt is held against what was read**: `outcome`, `told`, and how many pictures went from each item. "Passed to the Butler" is as far as
-it goes: whether the Butler has read it isn't known. One that says less, or contradicts itself or the Retro, is no success.
+**A receipt is held against what was read**: `outcome`, `told`, and how many pictures went from each item. One that contradicts itself or
+the Retro proves nothing.
+
+**How far the message got** is `delivery` (`{state, why}`) alone, on the receipt and on `GET butler/retro`, from 0277bfa0 on: waiting, starting
+(until the turn says more or ends), delivered, failed with its reason, or unsure. `told` only means that it went into the queue. Only
+`delivered` is success, and it is the desktop's report that the agent was handed the message, not that it read it or did anything. It can
+fail long after the receipt, so while the Butler is open, and on coming back, the phone reads it again: by the sent Retro's own id, since
+without one the desktop answers with the next Retro. Only reads. A late older read is dropped. A desktop that says nothing, or stops
+saying it as this phone's access goes down, or says what can't be read, is told so. `place` (409) refuses before anything is taken in: drafts stay.
 
 **A task's request in a Retro.** Once it is answered in there, as the dashboard lets you, a send answers the task too. This phone answers
 requests on their own card only, so it doesn't send such a Retro and says to do it on the desktop. It can drop it. A request that is
 only listed stays open.
 
-**What isn't known is said so.** The desktop's receipt tells whether the Butler got the message and which requests got no answer. From
+**What isn't known is said so.** The desktop's receipt also names the requests whose answer didn't go through (`missed`), which isn't
+that they were answered elsewhere: their task shows that. From
 866076cb on it also names those of them (`unsure`) whose answer left and may have arrived: the phone says to look at the task first. A list
 that names anything but a request of that Retro, or an unsure one that isn't among the missed, makes the whole receipt prove nothing. A
-Retro that merely shows as sent tells neither. A refusal passed on by another machine comes without its reason, so the phone reads
+Retro that merely shows as submitted tells nothing of them. A refusal passed on by another machine comes without its reason, so the phone reads
 the Retro again and doesn't claim that nothing went.
 
 **The chat's prompts and queue** aren't touched here: the Butler's screens send no prompt, so there is no

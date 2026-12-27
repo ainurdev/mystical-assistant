@@ -19,15 +19,29 @@
 import type { RetroItem, RetroView } from "./wire.ts";
 
 export interface RetroName { butler: string; retro: string; exact: string }
+/** How far the message of a submitted Retro got: in the queue, its turn started (which stays so until the turn says more, or ends), handed to the agent, not sent and not going to be by itself, or not known. */
+const DELIVERY = ["waiting", "starting", "delivered", "failed", "unsure"] as const;
+export type DeliveryState = (typeof DELIVERY)[number];
+/** `why`: the desktop's sentence for the person, only when it failed. */
+export interface Delivery { state: DeliveryState; why: string }
+/** `delivery` as a desktop gives it. Undefined: it says nothing, as an older one, one whose own screen sent it, or one that doesn't tell this phone. Null: it can't be read. */
+export function deliveryOf(x: unknown): Delivery | null | undefined {
+  if (x === undefined) return undefined;
+  const d = (typeof x === "object" && x ? x : {}) as { state?: unknown; why?: unknown }, state = DELIVERY.find((s) => s === d.state);
+  return state && typeof d.why === "string" ? { state, why: state === "failed" ? plainLine(d.why) : "" } : null;
+}
+/** A desktop's own sentence on one line, without marks that aren't seen, and not without end. */
+const plainLine = (x: string): string => x.replace(/[\p{C}\p{Zl}\p{Zp}\s]+/gu, (m) => (/[\s\p{Zl}\p{Zp}]/u.test(m) ? " " : "")).trim().slice(0, 400);
+
 /**
- * What came of a send. `again`: it had gone before, and this is what came of it then. `told`: the message was put before the
- * Butler, read or not. `missed`: items whose request got no answer. `unsure`: those of them whose answer left and may have
+ * What came of a send. `again`: it had gone before, and this is how it stands. `told`: the desktop put the message in the Butler's
+ * queue, which doesn't say that it arrived: only `delivery` does. `missed`: items whose request got no answer. `unsure`: those of them whose answer left and may have
  * arrived, as the other machine didn't say; undefined from a desktop that doesn't tell them apart, null when it can't be read. `outcome` and `pictures` are the desktop's own summary:
  * null and undefined from one that gives none, `pictures` null when it can't be read.
  */
-export interface RetroReceipt { again: boolean; told: boolean; missed: string[]; unsure?: string[] | null; outcome: string | null; pictures?: { saved: number; sent: number | null; items: Record<string, number> } | null }
+export interface RetroReceipt { again: boolean; told: boolean; missed: string[]; unsure?: string[] | null; outcome: string | null; pictures?: { saved: number; sent: number | null; items: Record<string, number> } | null; delivery?: Delivery | null }
 /** Why a desktop refused one. unknown: it was passed on by another machine without a reason that can be told apart. */
-export const RETRO_NO = ["changed", "cards", "undecided", "nothing", "dismissed", "submitted", "sending", "unfinished", "far", "pictures", "picture_limit", "unknown"] as const;
+export const RETRO_NO = ["changed", "cards", "undecided", "nothing", "dismissed", "submitted", "sending", "unfinished", "far", "pictures", "picture_limit", "place", "unknown"] as const;
 export type RetroNo = (typeof RETRO_NO)[number];
 
 const some = (x: unknown): x is string => typeof x === "string" && !!x;
@@ -125,44 +139,88 @@ function asksAdd(v: RetroView, { missed, unsure }: RetroReceipt): boolean {
 function asksWords(v: RetroView, { missed, unsure }: RetroReceipt): string[] {
   const maybe = unsure ?? [], none = missed.filter((id) => !maybe.includes(id)), named = (ids: readonly string[]) => titles(v.items.filter((i) => ids.includes(i.id))), one = maybe.length === 1;
   return [
-    none.length ? `${things(none.length, "request")} got no answer: ${named(none)}. Look at the task.` : "",
+    none.length ? `Your answer${none.length === 1 ? "" : "s"} to ${things(none.length, "request")} didn't go through: ${named(none)}. Whether ${none.length === 1 ? "it still waits" : "they still wait"} is on the ${none.length === 1 ? "task" : "tasks"}.` : "",
     maybe.length ? `Your ${one ? "answer" : "answers"} to ${things(maybe.length, "request")} may have arrived, or not: ${named(maybe)}. Look at the ${one ? "task" : "tasks"} before you answer again. Nothing is sent again by itself.` : "",
   ];
 }
 
-/**
- * What came of it, held against what was read. sent: the Butler was given all of it, which doesn't say that it has read it.
- * incomplete: given to it, but something in it didn't go. uncertain: saved, and the Butler may not have it.
- * mismatch: the receipt contradicts itself or what was read, so it proves nothing.
- */
-export function outcomeOf(v: RetroView, r: RetroReceipt): "sent" | "incomplete" | "uncertain" | "mismatch" {
-  const all = allPictures(v), p = r.pictures, missed = r.missed.length > 0;
-  if (!asksAdd(v, r)) return "mismatch";
+/** Whether what a receipt says went fits what was read, and itself. `off`: the word its summary must have, as the message hasn't gone. */
+function adds(v: RetroView, r: RetroReceipt, off: "waiting" | "not_sent" | null): boolean {
+  const all = allPictures(v), p = r.pictures;
+  if (!asksAdd(v, r) || (off && (r.told || r.outcome !== off))) return false;
   // A desktop from before these two: only a Retro without pictures goes there.
-  if (r.outcome === null && p === undefined) return all ? "mismatch" : !r.told ? "uncertain" : missed ? "incomplete" : "sent";
-  if (!p || p.saved !== all || Object.keys(p.items).some((id) => !v.items.some((i) => i.id === id))) return "mismatch";
+  if (r.outcome === null && p === undefined && r.delivery === undefined) return !all;
+  if (!p || p.saved !== all || Object.keys(p.items).some((id) => !v.items.some((i) => i.id === id))) return false;
   const each = v.items.map((i) => [picturesOf(i) ?? 0, p.items[i.id] ?? 0] as const), every = each.every(([had, went]) => had === went);
-  if (r.outcome === "uncertain") return !r.told && p.sent === null && every ? "uncertain" : "mismatch";
-  if (!r.told || p.sent === null || p.sent !== each.reduce((k, [, went]) => k + went, 0) || each.some(([had, went]) => went > had)) return "mismatch";
-  const out = every && !missed ? "sent" : "incomplete";
-  return r.outcome === out ? out : "mismatch";
+  if (p.sent === null) return every && !r.told && (off !== null || r.outcome === "uncertain");
+  if (p.sent !== each.reduce((k, [, went]) => k + went, 0) || each.some(([had, went]) => went > had)) return false;
+  return off !== null || (r.told && r.outcome === (every && !r.missed.length ? "sent" : "incomplete"));
 }
-/** What the desktop's receipt says, without a word more. */
-export function receiptWords(v: RetroView, r: RetroReceipt, desktop: string): string {
-  const all = allPictures(v), of = `Retro ${v.retro?.seq ?? ""}`, out = outcomeOf(v, r), again = r.again ? "It had been taken in before, and nothing went twice." : "";
-  if (out === "mismatch") return [`What ${desktop} says it sent of ${of} doesn't match what you read, so it isn't known what the Butler got${r.missed.length || r.unsure === null || r.unsure?.length ? ", or whether a task got your answer. Look in its chat and at the tasks" : ". Look in its chat"}. Nothing is sent again by itself.`, again].filter(Boolean).join(" ");
-  if (out === "uncertain") return [`Your answers in ${of} are saved on ${desktop}, but it isn't known whether the message${all ? " and its pictures" : ""} reached the Butler. Look in its chat first. If it isn't there, write that it should read the result of this Retro.`, ...asksWords(v, r), again].filter(Boolean).join(" ");
-  const short = v.items.filter((i) => (picturesOf(i) ?? 0) > (r.pictures?.items[i.id] ?? 0));
+/** The items of which not every picture went along. */
+const short = (v: RetroView, r: RetroReceipt): RetroItem[] => v.items.filter((i) => (picturesOf(i) ?? 0) > (r.pictures?.items[i.id] ?? 0));
+/** Whether something in it isn't in the message, or a request in it wasn't surely answered. That is apart from whether the message arrived. */
+export const lacks = (v: RetroView, r: RetroReceipt): boolean => r.missed.length > 0 || short(v, r).length > 0;
+
+/**
+ * How far its message got, by the receipt, held against what was read. The desktop's own five (Delivery), of which `delivered` alone
+ * says that it was handed to the Butler's agent, and none that the Butler read it, acted on it or answered. taken: the desktop took the Retro in and doesn't say more, as an older one, whose `told` means no
+ * more than that. mismatch: the receipt contradicts itself or what was read, so it proves nothing.
+ */
+export type RetroOutcome = DeliveryState | "taken" | "mismatch";
+export function outcomeOf(v: RetroView, r: RetroReceipt): RetroOutcome {
+  const d = r.delivery;
+  if (!adds(v, r, d?.state === "waiting" ? "waiting" : d?.state === "failed" ? "not_sent" : null)) return "mismatch";
+  return d ? d.state : d === undefined && r.told ? "taken" : "unsure";
+}
+/**
+ * What a later read by that Retro's own id says of it. One that no longer says how far it got, as after this phone's access there was
+ * lowered, or that is about another Retro, takes back what the receipt said: nothing is read into what is left out.
+ */
+export function laterOf(id: string, r: RetroReceipt, v: RetroView): { outcome: RetroOutcome; delivery: Delivery | null | undefined } {
+  const d = v.retro?.id === id && v.retro.state === "submitted" ? deliveryOf(v.retro.delivery) : undefined;
+  return { delivery: d, outcome: d ? d.state : d === null ? "unsure" : r.delivery !== undefined || r.told ? "taken" : "unsure" };
+}
+
+/** How far it got, in a sentence or two. */
+function farWords(at: Exclude<RetroOutcome, "mismatch">, why: string): string {
+  switch (at) {
+    case "waiting": return "The message to the Butler waits in its queue and hasn't gone yet.";
+    case "starting": return "The Butler's turn with it has started. Whether the message got there isn't known yet, and that can take until the turn ends.";
+    case "delivered": return "The desktop reports that the message was handed to the Butler. That doesn't say that it has read it or done anything with it: what it answers is in its chat.";
+    case "failed": return `The message to the Butler didn't go, and won't by itself. ${why || "The desktop doesn't say why."}`;
+    case "unsure": return "It isn't known whether the message reached the Butler. Look in its chat first. If it isn't there, write that it should read the result of this Retro.";
+    case "taken": return "Whether the message reached the Butler isn't said. Look in its chat.";
+  }
+}
+/** How a submitted Retro stands, for its page: a word after its name, and what that means. Null for one that isn't submitted. */
+export function submittedWords(v: RetroView): { word: string; text: string } | null {
+  if (v.retro?.state !== "submitted") return null;
+  const d = deliveryOf(v.retro.delivery), at = d ? d.state : d === null ? "unsure" : "taken";
+  const word = { waiting: "waiting to go to the Butler", starting: "on its way to the Butler", delivered: "handed to the Butler", failed: "saved, but not sent", unsure: "saved, not known to have arrived", taken: "submitted" }[at];
+  return { word, text: farWords(at, d?.why ?? "") };
+}
+/** Whether how far it got can still change, so that it is worth reading again. A failed one too: the desktop can send it anew. */
+export function unsettled(v: RetroView | null | undefined): boolean {
+  const d = v?.retro?.state === "submitted" ? deliveryOf(v.retro.delivery) : undefined;
+  return d !== undefined && d?.state !== "delivered";
+}
+
+/** What the desktop's receipt says, without a word more. `later`: what was read of it since (laterOf). It never mends a receipt that doesn't add up. */
+export function receiptWords(v: RetroView, r: RetroReceipt, desktop: string, later: ReturnType<typeof laterOf> | null = null): string {
+  const all = allPictures(v), of = `Retro ${v.retro?.seq ?? ""}`, own = outcomeOf(v, r), again = r.again ? "It had been taken in before, and nothing went twice." : "";
+  if (own === "mismatch") return [`What ${desktop} says it sent of ${of} doesn't match what you read, so it isn't known what the Butler got${r.missed.length || r.unsure === null || r.unsure?.length ? ", or whether a task got your answer. Look in its chat and at the tasks" : ". Look in its chat"}. Nothing is sent again by itself.`, again].filter(Boolean).join(" ");
+  const at = later?.outcome ?? own, off = short(v, r);
   return [
-    out === "sent" ? `${of} was passed to the Butler${all ? `, with ${things(all, "picture")}` : ""}. It may not have read it yet.` : `${of} was passed to the Butler, but not all of it.`,
+    `Your answers in ${of} are saved on ${desktop}.`,
+    farWords(at === "mismatch" ? "unsure" : at, (later ? later.delivery : r.delivery)?.why ?? ""),
     ...asksWords(v, r),
-    out === "incomplete" && short.length ? `${r.pictures!.sent} of ${things(all, "picture")} went. Missing from: ${titles(short)}.` : "",
+    off.length ? `${r.pictures?.sent ?? 0} of ${things(all, "picture")} are in that message. Missing from: ${titles(off)}.` : "",
     again,
   ].filter(Boolean).join(" ");
 }
 
-/** Why it was refused, and what that means for what was sent. `did`: "sent" or "dropped". */
-export function noWords(code: RetroNo, v: RetroView, items: readonly string[], did: "sent" | "dropped", desktop: string): string {
+/** Why it was refused, and what that means for what was sent. `did`: "sent" or "dropped". `message`: the desktop's own words. */
+export function noWords(code: RetroNo, v: RetroView, items: readonly string[], did: "sent" | "dropped", desktop: string, message = ""): string {
   const names = items.map((id) => v.items.find((i) => i.id === id)?.title).filter(some).map((t) => `“${t}”`).join(", "), of = names ? `: ${names}` : "", none = `Nothing was ${did}.`;
   switch (code) {
     case "changed": return `${none} This Retro changed or was replaced since you read it.`;
@@ -172,7 +230,9 @@ export function noWords(code: RetroNo, v: RetroView, items: readonly string[], d
     case "dismissed": return `${none} This Retro was dropped already.`;
     case "pictures": return `${none} A picture in it can't go as it was added${of}. Remove it on the desktop, or add it again.`;
     case "picture_limit": return `${none} It has more pictures than the Butler's machine sends at once${of}. Remove some on the desktop.`;
-    case "submitted": return did === "sent" ? "Nothing was sent now. This Retro had been sent already, with other answers than these." : "Not dropped. This Retro had been sent already.";
+    // Its folder, its machine or this phone's say there couldn't be made sure of, before anything was taken in.
+    case "place": { const why = plainLine(message).replace(/^nothing was sent:?\s*/i, "").replace(/\.$/, ""); return `${none}${why ? ` ${desktop} says: ${why}.` : ` ${desktop} can't make sure where the Butler works.`} Your answers stay drafts.`; }
+    case "submitted": return did === "sent" ? "Nothing was sent now. This Retro had been submitted already, with other answers than these." : "Not dropped. This Retro had been submitted already.";
     case "far": return `${none} This Butler runs on a machine beyond ${desktop}. Do it there.`;
     case "sending": return "It is being sent right now, from an earlier tap or another screen. This tap sent nothing more.";
     case "unfinished": return `${desktop} was interrupted while it sent this Retro. Some of it may have gone out, and it isn't sent again by itself. Look at the tasks and the Butler's chat.`;
@@ -186,7 +246,7 @@ export const isUnsure = (code: RetroNo): boolean => code === "unknown" || code =
 export function fateWords(was: RetroName, v: RetroView, unsure: boolean): string {
   const r = v.retro;
   if (!r || r.id !== was.retro) return r ? "Another Retro is the newest one now." : "There is no Retro there now.";
-  if (r.state === "submitted") return "It shows as sent now. That doesn't say from where, or whether the Butler got the message: look in its chat.";
+  if (r.state === "submitted") return `It shows as submitted now, which doesn't say from where. ${submittedWords(v)!.text}`;
   if (r.state === "dismissed") return "It shows as dropped now.";
   if (r.exact !== was.exact) return "It is still open, and isn't what you read any more. Look through it again first.";
   // Whether the pictures can go isn't in `exact`.
@@ -196,3 +256,11 @@ export function fateWords(was: RetroName, v: RetroView, unsure: boolean): string
 /** What stands for a task's request in a Retro. `away`: this phone can't answer the Butler's tasks at all. */
 export const requestWord = (i: RetroItem, away: boolean): string => (i.answerable === false ? "This stands for a task's request. It isn't open any more, or can't be answered from a Retro here."
   : away ? "This stands for a task's request. Answer it on the desktop." : "This stands for a request that is waiting now. Answer it under Tasks.");
+/** The same once its Retro is over: whether it still waits isn't said here. */
+export const REQUEST_THEN = "This stood for a task's request. Whether that still waits is on the task.";
+/** What became of an item, under its title. Nothing in it is a draft any more once its Retro is over, and an answer to a request says nothing of the request. */
+export function itemWord(i: RetroItem, v: RetroView, day: (at: number) => string): string | null {
+  if (i.state === "open") return null;
+  if (i.state === "answered") return v.retro?.state === "submitted" ? (isRequest(i) ? "Answered in this Retro. Its task shows what came of that" : "Answered in this Retro") : v.retro?.state === "dismissed" ? "Answer not sent" : "Answer kept as a draft";
+  return ({ done: "Done", later: i.later_until === "next" ? "Set aside until the next Retro" : Number(i.later_until) ? `Set aside until ${day(Number(i.later_until))}` : "Set aside" } as Record<string, string>)[i.state] ?? i.state;
+}

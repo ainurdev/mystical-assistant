@@ -52,6 +52,9 @@ export class MockButler {
   exactRetro = true;
   /** Whether a sent Retro's message reaches the Butler. */
   tells = true;
+  /** How far a sent Retro's message got, on its receipt and on the Retro. Undefined: a desktop that doesn't say. */
+  delivery: unknown = undefined;
+  private readonly over = new Map<string, RetroView>();
   /** How many pictures it sends with a Retro. Null: a desktop that doesn't say whether they would go. */
   pictureLimit: number | null = 8;
   /** What it says of a picture, by its path, when it isn't "ready". */
@@ -166,7 +169,7 @@ export class MockButler {
         const side = (seq: number) => { const t = this.task(seq); return { id: t.id, seq, title: t.title, state: t.state, session: t.session ?? "", node_name: "", branch: t.branch ?? "" }; };
         return ok({ pairs: s.overlap.map((o) => ({ tasks: o.tasks.map(side), count: o.files.length, same_checkout: false, notes: [], files: o.files.map((path) => ({ path })) })), unchecked: [] });
       }
-      default: return ok(this.retro());
+      default: return ok(this.retro(q.get("retro") ?? ""));
     }
   }
   /** A short name for the Retro as it stands: any item, draft or its state makes it another. */
@@ -181,12 +184,19 @@ export class MockButler {
     const limit = this.pictureLimit, all = this.seed.retro.items.flatMap((i) => this.states(i));
     return limit === null ? null : { count: all.length, limit, ready: all.length <= limit && all.every((x) => x === "ready") };
   }
-  private retro(): RetroView {
+  private retro(id = ""): RetroView {
     const { seed: s } = this, r = s.retro.retro;
+    if (id && id !== r?.id) return this.over.has(id) ? { ...this.over.get(id)!, retro: this.told(this.over.get(id)!.retro!) } : { retro: null, items: [] };
     if (!r || !this.exactRetro) return s.retro;
     const pictures = this.pictures(), open = r.state === "building" || r.state === "ready", waits = (i: RetroItem) => !!s.tasks.find((t) => t.id === i.ref.task && (this.view(t) as { cards: { request_id: string }[] }).cards.some((c) => c.request_id === i.ref.request_id));
-    return { ...s.retro, retro: { ...r, butler: this.far ?? s.id, ...(open && this.owns() ? { exact: this.exact(), ...(pictures ? { pictures } : {}) } : {}) },
+    return { ...s.retro, retro: { ...this.told(r), butler: this.far ?? s.id, ...(open && this.owns() ? { exact: this.exact(), ...(pictures ? { pictures } : {}) } : {}) },
       items: s.retro.items.map((i) => ({ ...i, ...(open && pictures && i.images?.length ? { pictures: this.states(i) } : {}), ...(i.ref.request_id ? { answerable: this.owns() && !this.far && waits(i), away: false } : {}) })) };
+  }
+  /** How far its message got, for one that is submitted, and only for a device that may send. */
+  private told<T extends { state: string }>(r: T): T { return r.state === "submitted" && this.delivery !== undefined && this.owns() ? { ...r, delivery: this.delivery } : r; }
+  private receipt(body: Record<string, unknown>): Record<string, unknown> {
+    const at = (this.delivery as { state?: string } | null | undefined)?.state;
+    return this.delivery === undefined ? body : { ...body, delivery: this.delivery, ...(at === "waiting" || at === "failed" ? { told: false, outcome: at === "waiting" ? "waiting" : "not_sent" } : {}) };
   }
   /** retro_replies.post, with the bridge's codes. Another machine's refusal is passed on without its code. */
   private end(what: string, b: Record<string, unknown>): Reply {
@@ -195,7 +205,7 @@ export class MockButler {
     if (!this.owns()) return no(404, "not found");
     if (![b.butler, b.retro, b.exact].every((x) => typeof x === "string" && x)) return no(400, "copy it from the Retro", { code: "invalid" });
     const had = this.sent.get(String(b.retro));
-    if (had && what === "send") return had.exact === b.exact ? ok({ ...had.body, again: true }) : refuse("submitted", "already submitted, with other answers");
+    if (had && what === "send") return had.exact === b.exact ? ok({ ...this.receipt(had.body), again: true }) : refuse("submitted", "already submitted, with other answers");
     if (had) return refuse("submitted", "already submitted");
     if (!r || r.id !== b.retro || b.butler !== (this.far ?? s.id)) return refuse("changed", "That retro was replaced by a newer one. Read it again.");
     if (r.state === "dismissed") return what === "drop" ? ok({ ok: true, again: true, retro: r.id }) : refuse("dismissed", "It was dismissed.");
@@ -211,7 +221,7 @@ export class MockButler {
       pictures: { saved: pictures.count, sent: this.tells ? pictures.count : null, items: Object.fromEntries(had_.map((i) => [i.id, i.images!.length])) } } : {}) };
     this.sent.set(r.id, { exact: String(b.exact), body });
     r.state = "submitted";
-    return ok(body);
+    return ok(this.receipt(body));
   }
   private recs(): object { return { cards: [{ id: "card-1", rows: this.seed.recs }], can_start: true }; }
 
@@ -285,6 +295,7 @@ export class MockButler {
       }
       case "butler/retro/start": {
         const r = s.retro.retro;
+        if (r) this.over.set(r.id, s.retro);
         if (!r || !["building", "ready"].includes(r.state)) s.retro = { retro: { id: `retro-${(r?.seq ?? 0) + 1}`, seq: (r?.seq ?? 0) + 1, state: "building", can_stop: true, lede: "", note: "" }, items: [], handled: 0, total: 0 };
         return ok(s.retro);
       }

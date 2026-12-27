@@ -161,7 +161,9 @@ export interface RetroView {
     /** The Butler's id where it runs, and one string for all of this Retro as it stands (retro.ts). `exact` only for a device that may send it. */
     butler?: string; exact?: string;
     /** From a desktop that sends every picture as it was added, or nothing: how many there are in all, how many it sends at once, and whether all can go now. */
-    pictures?: { count: number; limit: number; ready: boolean } } | null;
+    pictures?: { count: number; limit: number; ready: boolean };
+    /** Once submitted from a paired device: how far its message got (retro.ts deliveryOf). Unread, as it comes. */
+    delivery?: unknown } | null;
   items: RetroItem[]; handled?: number; total?: number; sections?: { id: string; word: string }[];
 }
 export type RetroScope = "since-last" | "24h" | "open";
