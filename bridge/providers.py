@@ -193,7 +193,7 @@ def usage(agent: "str | None", account: "str | None" = "", max_age: "float | Non
     from bridge import provider_usage
     a = get(agent).id or CLAUDE
     if a == CLAUDE:
-        from bridge import accounts, profiles
+        from bridge import accounts
         slot = int(account) if str(account or "").isdigit() else accounts.DEFAULT_SLOT
         m = accounts.meter(slot) if max_age is None else accounts.meter(slot, max_age)
         return provider_usage.from_claude({**m, "available": m.get("left") is not None}, slot)
