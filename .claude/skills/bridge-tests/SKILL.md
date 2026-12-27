@@ -1,6 +1,6 @@
 ---
 name: bridge-tests
-description: Use when a test in this repo is red, flaky or hangs, before deciding it isn't your change — and when writing a test that needs environment variables or touches bridge.config. Lists the tests known to fail only on a busy machine or to hang on macOS, and why test env is pinned in conftest.
+description: Use when a test in this repo is red, flaky or hangs, before deciding it isn't your change, when confirming that a failure comes from a busy machine or that its fix holds — and when writing a test that needs environment variables or touches bridge.config. Lists the tests known to fail only on a busy machine or to hang on macOS, and why test env is pinned in conftest.
 user-invocable: true
 ---
 
@@ -16,6 +16,13 @@ Both time real threads; both pass alone. `.githooks/pre-push` deselects them.
 
 - `tests/test_rivendell_channel.py::test_a_question_nobody_answers_fails_the_run`
 - `tests/test_logostyle.py::test_a_failed_call_says_why_and_keeps_what_landed`
+
+## Reproduce it, fix it, confirm it
+
+1. Put a `sleep` at the exact spot your hypothesis names. The test now fails every time; if it
+   still passes, the hypothesis is wrong.
+2. Fix it with the sleep still in: the test passes. Take the sleep out.
+3. Confirm under load with `loadtest.py` beside this file (usage: `--help`): every run green.
 
 ## Known to hang on macOS
 
