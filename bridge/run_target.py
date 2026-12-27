@@ -30,9 +30,18 @@ turn that runs, not as the answer to a question it waits on, not into the queue.
 shortcut: the child opens the path a moment after the last check; closing that needs an open
 folder handed to it, which Claude Code doesn't take.
 
-What starts later by itself isn't this message (runner._maybe_auto_resume, _continue_after_turn): a
-turn sent this way isn't resumed, and sets nothing further going once its chat points elsewhere.
-A restart's recovery and what waits in the queue don't pass here.
+What follows from the message by itself is held to the same place: its turn carried on after a
+restart, a crash, a usage limit or a sign-in, and what it leaves for later in its chat (a goal's
+nudge, a flow's step, a council fix, a wait, a check's verdict, a helper's report). Those start
+minutes or hours on, through the queue or not, wherever the chat points by then. So the place is
+kept with the turn (keep), and runner.start_streaming_job, which all of them end in, asks follow_on:
+moved, or its device shut out, the turn is refused in the chat's own words and starts nothing. One
+gate, as each of those starts would else need its own. The branch may differ by then: a turn makes
+them. Each follow-on keeps the place for the next. A turn anyone else sends ends the hold: that one
+says where the chat runs now. Not held: starts with a reason of their own (wakes.automatic says
+which are not), like a Butler's own follow-ups on its tasks, and other chats this one starts.
+shortcut: moved by Mystical itself counts as moved, so a flow's build, which takes the chat to a
+branch of its own, waits for a person; keep the new place there once that bites.
 
 No grant is added: who may send is what _via_owns and the node port's level say for `run`, asked
 again at each check. A request another machine passed on (`relayed`) goes no further: one hop.
@@ -295,6 +304,11 @@ def offer(chat: int, sid: str, via: "str | None", owns, relayed: bool = False) -
             "busy": busy(sid) or got.get("busy") is True}
 
 
+def _but_head(e: "dict | None") -> dict:
+    e = e or {}
+    return {**e, "place": {**(e.get("place") or {}), "head": ""}}
+
+
 class Bound:
     """A message held to one target, from its request to the start of its turn."""
 
@@ -330,13 +344,11 @@ class Bound:
     def moved(self) -> bool:
         """At the end of the turn: whether its chat points elsewhere now. Not its branch: a turn may
         well make one."""
-        def but_head(e: dict) -> dict:
-            return {**e, "place": {**(e.get("place") or {}), "head": ""}}
         try:
             now = _look(self.chat, self.sid, self.via, self.owns, self.relayed).evidence
         except Refused:
             return True
-        return self.seen is None or but_head(now) != but_head(self.seen)
+        return self.seen is None or _but_head(now) != _but_head(self.seen)
 
     def send_there(self, body: dict, stopped, retry_s: float) -> dict:
         """The message to the machine it is for, once: {job_id, ...}. Only a busy answer is asked again,
@@ -359,6 +371,66 @@ class Bound:
             if not isinstance(got.get("job_id"), str) or not got["job_id"]:
                 raise _uncertain(at)
             return got
+
+
+_RESUMES = "⏮"        # recovery's, limits' and the ladder's prompts name no sender
+
+
+class Kept:
+    """A follow-on start, held to where the message it comes from ran."""
+
+    def __init__(self, had: dict):
+        self.had = had
+
+    def check(self, cwd: "str | None" = None) -> _Look:
+        """The chat as it is now, once it is where the message ran. Raises Refused, in words for the chat."""
+        try:
+            return self._same(cwd)
+        except Refused as e:
+            raise Refused("held", f"Not carried on by itself: {str(e).removesuffix(' Nothing was sent.')} "
+                          "Look at where this chat runs, then send a message to go on.") from e
+
+    def _same(self, cwd: "str | None") -> _Look:
+        h = self.had
+        from bridge.dashboard import server     # lazy: it reaches the runner, which asks here
+        at = _look(h["chat"], h["sid"], h["via"], lambda s: server._via_owns(h["via"], s), h["relayed"])  # noqa: SLF001
+        if not h.get("seen") or _but_head(at.evidence) != _but_head(h["seen"]) \
+                or (cwd is not None and os.path.realpath(cwd) != at.folder):
+            raise Refused("held", "Where this chat runs has changed.")
+        return at
+
+    def moved(self) -> bool:
+        return self.why() is not None
+
+    def why(self, cwd: "str | None" = None) -> "str | None":
+        """Why it may not start, or None."""
+        try:
+            self.check(cwd)
+            return None
+        except Refused as e:
+            return str(e)
+
+
+def _key(sid: str) -> str:
+    return f"held_turn:{sid}"
+
+
+def keep(sid: str, turn: str, target: "Bound | Kept") -> None:
+    """`turn` starts now, held by `target`: what follows from it is held too. Written before the turn
+    is, so a turn that was cut can't be found without it."""
+    had = target.had if isinstance(target, Kept) else {
+        "chat": target.chat, "sid": target.sid, "via": target.via, "relayed": target.relayed, "seen": target.seen}
+    store.set_setting(_key(sid), json.dumps({**had, "turn": turn}))
+
+
+def follow_on(sid: str, sent_by: "str | None", prompt: str, resume: bool = False) -> "Kept | None":
+    """For a start that follows by itself from a held message, the chat's newest turn: its hold."""
+    from bridge import wakes
+    if not (resume or wakes.automatic(sent_by, prompt) or not sent_by and str(prompt or "").lstrip().startswith(_RESUMES)):
+        return None
+    raw = store.get_setting(_key(sid))
+    had = json.loads(raw) if raw else None
+    return Kept(had) if had and had["turn"] == store.latest_turn_id(sid) else None
 
 
 def _uncertain(at: _Look) -> Refused:

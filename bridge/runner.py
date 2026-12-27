@@ -1264,7 +1264,8 @@ class Job:
         # A lit flow's Output style for this turn (start_streaming_job); None = the session's
         # own, which _run_streaming resolves as claude starts.
         self.style: str | None = None
-        # A device's message held to where it was shown to run (bridge/run_target.py Bound). `placed`:
+        # A device's message held to where it was shown to run (bridge/run_target.py Bound), or what
+        # follows from one (Kept). `placed`:
         # that was settled, right before the child started; `refused`: with a no.
         self.target = None
         self.placed = threading.Event()
@@ -2510,7 +2511,7 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
     Never an agent turn's (acp:): no parking, no resume for those (spec non-goal),
     except the one a missing login ended, which waits for its sign-in."""
     if (job.runtime or "").startswith("acp:"):
-        if getattr(job, "needs_login", False) and not job.interrupted and getattr(job, "target", None) is None:
+        if getattr(job, "needs_login", False) and not job.interrupted:
             _agent_auth_stop(job, cwd, model, effort)
         return False
     sid = job.store_session_id
@@ -2546,11 +2547,6 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         return False
     if job.skip_pack or job.locked:
         return False                              # tools-off or locked: a resume would run with more
-    if getattr(job, "target", None) is not None:
-        # Held to one place (bridge/run_target.py), and what follows starts wherever the chat
-        # points by then, hours later for a limit. shortcut: it stays stopped until its person
-        # sends again; resume it once a park keeps the target and checks it at its start.
-        return False
     if not config.AUTO_RESUME or state.shutting_down:
         return False                              # shutdown → boot recovery's job
     if limits.is_limit_error(job.result or job.error_msg):
@@ -4578,7 +4574,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         from bridge import node_run  # local import: node_run reaches this module
         if target is not None:       # again with the slot held: nothing else starts a turn here now
             session = target.check().session
-        if not native_resume and node_run.remote_of(session):
+        kept = run_target.follow_on(session["id"], sent_by, prompt, native_resume) if target is None else None
+        held = kept.why() if kept else None        # a device's message led to this one: only where that ran
+        if not native_resume and not held and node_run.remote_of(session):
             # This chat's turns run on a paired node: the node runs it, this machine
             # keeps the chat (bridge/node_run.py). The slot is node_run's from here.
             # Not boot recovery's resume of a turn cut here: that turn was this machine's.
@@ -4590,9 +4588,13 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                 model=model or shown["model"], effort=effort or shown["effort"],
                 permission_mode=permission_mode or shown["permission_mode"],
                 sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked, said_at=said_at,
-                **({"target": target} if target is not None else {}))
-        session, cwd, perm = _finalize_run_context(
-            session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)
+                **({"target": target} if target is not None else {"kept": kept} if kept else {}))
+        if held:
+            cwd, perm = config.BASE_PATH, permission_mode      # bookkeeping only, as `gone` below
+        else:
+            session, cwd, perm = _finalize_run_context(
+                session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)
+            held = kept.why(cwd or "") if kept else None
         if target is not None:
             target.check(cwd or "")      # no fallback folder for this one
         gone = cwd is None
@@ -4620,6 +4622,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             # A teammate's device run or a session a teammate sent (bridge/device_view.py,
             # bridge/team.py): read only, on every account.
             refusal, account_slot = team.refusal(session.get("origin")), None
+        if held:
+            refusal, account_slot = held, None
         if gone and not refusal:
             home = os.path.expanduser("~")
             where = session.get("cwd") or session.get("project") or "?"
@@ -4651,7 +4655,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         job.skip_pack = skip_pack
         job.locked = locked
         job.style = style
-        job.target = target
+        job.target = target or kept
         job.native_resume = native_resume and not is_acp
         if runtime is None and account_slot and account_slot != accounts.DEFAULT_SLOT:
             runtime = f"claude:{account_slot}"
@@ -4682,6 +4686,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             if told:
                 run_prompt = f"{run_prompt}\n\n{told}"
         job.sent_by = sent_by
+        if job.target is not None:
+            run_target.keep(session["id"], job.id, job.target)
         store.start_turn(session["id"], job.id, prompt,
                          [os.path.basename(p) for p in image_paths], model=model,
                          runtime=runtime, sha=git.head_sha(cwd),

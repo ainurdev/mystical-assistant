@@ -703,10 +703,12 @@ def start(
     skip_pack: bool = False,
     said_at: "float | str | None" = sender.NOW,
     target=None,
+    kept=None,
 ):
     """Start a turn on the session's node. The caller holds the run slot; this
     owns it from here and releases it when the turn ends. `target`
-    (bridge/run_target.py): only into the session there it names, as a turn of its own."""
+    (bridge/run_target.py): only into the session there it names, as a turn of its own. `kept`: what follows from
+    such a message by itself, so into that session too; that machine asks where it runs."""
     runner = _runner()
     if target is not None:
         target.check_there(busy_ok=True)       # before the turn is written down here
@@ -717,7 +719,7 @@ def start(
     job.sent_by = sent_by
     job.said_at = said_at = sender.stamp(said_at)
     job.runtime = f"node:{node}"
-    job.target = target
+    job.target, job.kept = target, kept
     if not node_trust.remote(node):
         job.refusal = "This chat runs on a machine that isn't paired any more. Pick another in the model menu."
     elif skip_pack:
@@ -726,6 +728,8 @@ def start(
         # A locked run comes here as skip_pack too: the node's run has no sandbox.
         job.refusal = "A turn with no tools, or a locked-down one, doesn't run on another machine."
     runner._register(job)
+    if target or kept:
+        run_target.keep(session["id"], job.id, target or kept)
     store.start_turn(
         session["id"],
         job.id,
@@ -874,6 +878,8 @@ def _run(
                     pass  # "run" access can't read sessions; trust the id
                 else:
                     raise
+        if not rsid and getattr(job, "kept", None):
+            raise run_target.Refused("held", "Not carried on by itself: its chat on that machine is gone.")
         if not rsid:
             rsid = _new_remote_session(job, sid, project)
             had = False
@@ -927,6 +933,8 @@ def _run(
             else:
                 r = _post_run(job, body)
         except node_client.NodeError as e:
+            if getattr(job, "kept", None):
+                raise            # nor into another turn there, or a new session
             if e.status == 409 and (r := _join(job, rsid, prompt, body.get("images") or [], auto=body.get("auto") is True)):
                 pass     # its own turn there took the message: followed below like ours
             elif not (had and e.status == 403):

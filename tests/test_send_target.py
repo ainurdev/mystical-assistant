@@ -28,7 +28,8 @@ CHAT = config.DASH_CHAT_ID
 PHONE, HUB, FAR = "f0" * 16, "a1" * 16, "b2" * 16
 AGENT = """
 import json, os, subprocess, sys
-told = json.loads(sys.stdin.readline())["message"]["content"]
+cut = os.environ.get("CLAUDE_CODE_RESUME_INTERRUPTED_TURN")      # boot recovery's: nothing is sent to it
+told = "(carried on)" if cut else json.loads(sys.stdin.readline())["message"]["content"]
 branch = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
 with open(sys.argv[1], "a") as f:
     f.write(json.dumps({"cwd": os.getcwd(), "branch": branch, "told": told}) + "\\n")
@@ -500,11 +501,10 @@ def test_a_device_never_speaks_as_somebody_at_this_machine(world, remote, monkey
     assert spoke == ([(HUB, False), (PHONE, False)] if remote else [(PHONE, False)]) * 2
 
 
-def test_nothing_carries_a_held_turn_on_elsewhere(world, monkeypatch):
-    """No resume of its own; no next step, goal or carry-on once the chat points elsewhere."""
-    from bridge import carry_on, council, limits
+def test_a_held_turns_end_sets_nothing_going_once_its_chat_moved(world, monkeypatch):
+    """No next step, goal or carry-on is queued then. A branch the turn made is no move."""
+    from bridge import carry_on, council
     w, went, carried = world, [], []
-    monkeypatch.setattr(limits, "defer", lambda *a, **k: went.append(a))
     monkeypatch.setattr(council, "after_turn", lambda job: went.append(job.id) or True)
     monkeypatch.setattr(carry_on, "after_turn", lambda job, resumed: carried.append(resumed) or False)
     sid = chat(w, w.tidy)
@@ -521,11 +521,151 @@ def test_nothing_carries_a_held_turn_on_elsewhere(world, monkeypatch):
     went.clear()
     assert not runner._after_turn(job, w.tidy)  # noqa: SLF001
     assert went == [] and carried[-1] is True
-    job.status, job.error_msg = "error", "Claude AI usage limit reached"
-    assert not runner._maybe_auto_resume(job, w.tidy, None, None)  # noqa: SLF001
-    assert went == []
 
 
 def test_a_machine_says_it_can(world, monkeypatch):
     monkeypatch.setattr(node_trust, "own_addresses", lambda: {})
     assert _ask(world, world.phone, "GET", "/node/info")[1]["features"] == ["run_target"]
+
+
+# ── what follows from a held message by itself ───────────────────────────────
+
+
+def _recover(sid):
+    """Boot recovery's own code, for this chat only: the DB is shared with the other tests."""
+    from bridge import recovery
+    recovery.recover(run=lambda *a, **k: runner.start_streaming_job(*a, **k) if k["session_id"] == sid else None,
+                     notify=lambda *a, **k: None)
+
+
+def _direct(sid, prompt, **k):
+    runner.start_streaming_job(CHAT, prompt, [], session_id=sid, **k)
+
+
+def _queued(sid, by):
+    from bridge import queue_manager
+    queue_manager.enqueue(sid, text="later", prompt="later", images=[], model=None, effort=None, permission_mode=None,
+                          width=None, sel=[], surface="goal", chat_id=CHAT, project="/shop", sent_by=by)
+
+
+def _follow(w, sid, what):
+    """The follow-on `what` starts, by the code that starts it or with that code's own arguments."""
+    from bridge import ladder, limits
+    if what == "restart":
+        with closing(store._connect()) as c:  # noqa: SLF001
+            c.execute("UPDATE turns SET status='running' WHERE id=?", (store.latest_turn_id(sid),))
+        _recover(sid)
+    elif what == "limit":
+        limits._pending[sid] = {"chat_id": CHAT, "cwd": w.tidy, "at": 0, "tries": 1, "since": time.time()}  # noqa: SLF001
+        limits._fire(run=runner.start_streaming_job, notify=lambda *a, **k: None)  # noqa: SLF001
+    elif what == "account":
+        _direct(sid, ladder.ACCOUNT_NUDGE, project=w.tidy)
+    elif what == "crash":
+        _direct(sid, runner.RESUME_NUDGE, project=w.tidy, sent_by="mystical:resume")
+    else:
+        _queued(sid, "mystical:" + what)
+
+
+FOLLOWS = ["restart", "limit", "account", "crash", "goal", "step", "council", "checks-passed", "wait", "agent"]
+
+
+@pytest.fixture
+def quiet(world, monkeypatch, tmp_path):
+    """Recovery and limits, without their files, timers and news."""
+    from bridge import butler, butler_locks, channel, check_waits, limits, notices, retro, rules
+    for mod, name in ((retro, "recover"), (check_waits, "settle"), (check_waits, "resume"), (channel, "resume_pending"),
+                      (rules, "sync_agents"), (butler, "boot"), (butler_locks, "boot"), (notices, "emit")):
+        monkeypatch.setattr(mod, name, lambda *a, **k: None)
+    monkeypatch.setattr(config, "AUTO_RESUME", True)
+    monkeypatch.setattr(config, "is_owner", lambda c: True)
+    monkeypatch.setattr(limits, "_pending", {})
+    monkeypatch.setattr(limits, "_path", lambda: str(tmp_path / "limits.json"))
+    return world
+
+
+def _held(w):
+    """A chat in a worktree whose newest turn is a phone's message, over now."""
+    sid = chat(w, w.tidy)
+    store.set_claude_session_id(sid, str(uuid.uuid4()))
+    assert send(w, sid, shown(w, sid))[0] == 200
+    assert len(ran(w)) == 1
+    _git(w.tidy, "checkout", "-qb", f"by-the-turn-{sid[:6]}")      # as a turn does
+    return sid
+
+
+@pytest.mark.parametrize("what", FOLLOWS)
+def test_what_follows_runs_where_the_message_did(quiet, what):
+    w = quiet
+    sid = _held(w)
+    _follow(w, sid, what)
+    assert [x["cwd"] for x in ran(w)] == [w.tidy] * 2
+
+
+@pytest.mark.parametrize("change", ["moved", "worktree gone", "sent out", "phone removed", "phone lowered"])
+@pytest.mark.parametrize("what", FOLLOWS)
+def test_what_follows_starts_nowhere_else(quiet, what, change):
+    """Nor does what follows from that."""
+    w = quiet
+    sid = _held(w)
+    {"moved": lambda: move(sid, "/shop", w.shop), "worktree gone": lambda: _git(w.shop, "worktree", "remove", "--force", w.tidy),
+     "sent out": lambda: away(w, sid), "phone removed": lambda: w.trust.update(peers=[w.hub]),
+     "phone lowered": lambda: w.phone.update(level="run")}[change]()
+    _follow(w, sid, what)
+    assert len(ran(w)) == 1 and w.sent == []
+    assert store.turns_of(sid)[-1]["status"] == "error" and "send a message to go on" in str(store.events_of_turn(sid, store.latest_turn_id(sid)))
+    _queued(sid, "mystical:goal")
+    assert len(ran(w)) == 1
+
+
+def test_a_change_right_before_a_follow_ons_child_starts(quiet):
+    w = quiet
+    sid = _held(w)
+    w.last = lambda: move(sid, "/shop", w.shop)
+    _follow(w, sid, "goal")
+    assert len(ran(w)) == 1
+
+
+def test_a_persons_message_says_where_the_chat_runs_now(quiet):
+    """One typed at the desktop runs in the new place, and what follows that one with it."""
+    w = quiet
+    sid = _held(w)
+    move(sid, "/shop", w.shop)
+    _direct(sid, "go on here", sent_by="dashboard")
+    ran(w)
+    _follow(w, sid, "goal")
+    assert [x["cwd"] for x in ran(w)] == [w.tidy, w.shop, w.shop]
+
+
+@pytest.mark.parametrize("change", [None, "moved there", "gone there", "moved back", "phone removed"])
+def test_what_follows_on_the_other_machine(quiet, change):
+    w = quiet
+    sid = chat(w)
+    there = away(w, sid)
+    assert send(w, sid, shown(w, sid))[0] == 200
+    assert len(ran(w)) == 1
+    w.sent.clear()
+    if change:
+        {"moved there": lambda: move(there, "/other", w.other), "gone there": lambda: store.delete_session(there),
+         "moved back": lambda: back(sid), "phone removed": lambda: w.trust.update(peers=[w.hub])}[change]()
+    _follow(w, sid, "goal")
+    assert [x["cwd"] for x in ran(w)] == [w.far] * (1 if change else 2)
+    assert "/node/api/sessions" not in [p for _, p, _ in w.sent]
+
+
+def test_a_blocked_goal_the_message_answers_is_held(quiet, monkeypatch):
+    """The send puts it back to work: its nudges, one after another, stay in that place."""
+    from bridge import goals
+    w = quiet
+    sid = chat(w, w.tidy)
+    store.set_goal(sid, {"objective": "ship", "state": goals.BLOCKED, "iter": 0, "at": 1})
+    monkeypatch.setattr(goals, "MAX_ITER", 3)
+    at = shown(w, sid)
+    code, _ = send(w, sid, at)
+    assert code == 200
+    until = time.time() + 20
+    while len(ran(w)) < 4 and time.time() < until:
+        time.sleep(0.05)
+    assert [x["cwd"] for x in ran(w)] == [w.tidy] * 4
+    move(sid, "/shop", w.shop)
+    _follow(w, sid, "goal")
+    assert len(ran(w)) == 4
