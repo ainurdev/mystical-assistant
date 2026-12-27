@@ -18,7 +18,7 @@ import { linkCode, type DialAddress, type NodeLink, type NodePairing, type Paire
 import { MAX_WAIT_S, readProposed, type Feature, type ProposedInfo, type ProposedKeyLookup, type ProposedRunMark } from "./proposed.ts";
 import { sameCard } from "./recover.ts";
 import { rights, type Rights } from "./rights.ts";
-import type { Answered, AllowScope, Card, Chat, ChatPage, Chats, ErrorBody, NodeInfo, Projects, QuestionAnswer, RefusalWhy, Run, RunAnswer, Running } from "./wire.ts";
+import type { Answered, AllowScope, BetweenCards, Card, Chat, ChatPage, Chats, ErrorBody, NodeInfo, Projects, QuestionAnswer, RefusalWhy, Run, RunAnswer, Running } from "./wire.ts";
 
 export type Problem =
   /** Nothing was done: the desktop wasn't reached. For a read also: no whole answer came. */
@@ -127,6 +127,10 @@ export interface DesktopClient {
   chats(project?: string): Promise<Result<Chats>>;
   /** Needs work. `tail`: the last n turns. `before`: older ones, from a page's oldest_seq. */
   chat(chatId: string, at?: { cursor?: number; tail?: number; before?: number }): Promise<Result<ChatPage>>;
+  /** One chat's row, as the list has it, and nothing said in it. Needs admin. */
+  brief(chatId: string): Promise<Result<Chat>>;
+  /** What a Butler did, from card `from` on (inclusive). Needs admin, or a chat this phone made. Read by shared/butlerActivity between.ts, which looks first whose chat it is. */
+  betweenCards(chatId: string, from: number): Promise<Result<BetweenCards>>;
   /** Needs admin. */
   running(): Promise<Result<Running>>;
   createChat(req: { project: string; title?: string }): Promise<Result<Chat>>;
@@ -267,6 +271,15 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
     chats: (project) => api("GET", `sessions${query({ project })}`, (b) => Array.isArray(b.sessions)),
     async chat(chatId, at) {
       return isId(chatId) ? readChat(chatId, at) : bad("not a chat id");
+    },
+    async brief(chatId) {
+      if (!isId(chatId)) return bad("not a chat id");
+      const got = await api<{ session: Chat }>("GET", `session/brief?session=${chatId}`, (b) => isObject(b.session) && b.session.id === chatId);
+      return got.ok ? { ok: true, value: got.value.session } : got;
+    },
+    // A desktop from before the cards answers with its board here: that has no `cards`.
+    async betweenCards(chatId, from) {
+      return isId(chatId) && Number.isSafeInteger(from) && from >= 0 ? api("GET", `butler${query({ session: chatId, cards: from })}`, (b) => Array.isArray(b.cards) && typeof b.now === "number" && Number.isFinite(b.now)) : bad("not a chat id");
     },
     running: () => api("GET", "running", (b) => Array.isArray(b.jobs) && isObject(b.status)),
     async createChat({ project, title }) {
