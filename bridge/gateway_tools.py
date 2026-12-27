@@ -661,10 +661,10 @@ _COUNTED = (r"\d+ (?:passed|failed|skipped|deselected|xfailed|xpassed|warnings?|
 # A runner's own summary, whole lines only: a check prints text of its own, and "1 failed" in it is no result.
 _SUMMARY = re.compile(
     rf"^[= \t]*({_COUNTED}(?:, {_COUNTED})*)(?: in [\d.]+s)?(?: \([^()\n]*\))?[= \t]*$"      # pytest, Playwright (a line per count)
-    r"|^[ \t]*Tests:?[ \t]+(\d+ (?:passed|failed|skipped|todo|expected fail)\b.*)$"         # vitest, jest; not their count of files
+    r"|^(?:[\w@/.:-]{1,80}(?: [\w.:-]{1,40})?:)?[ \t]*Tests:?[ \t]+(\d+ (?:passed|failed|skipped|todo|expected fail)\b.*)$"         # vitest, jest, a workspace's name before it; not their count of files
     r"|^test result: \w+\. (\d+ passed; .*)$", re.M)                                       # cargo, one per binary
-_NODE_SUMMARY = re.compile(r"^[ℹ#] tests \d+\n(?:[ℹ#] suites \d+\n)?[ℹ#] pass (\d+)\n[ℹ#] fail (\d+)\n"
-                           r"[ℹ#] cancelled (\d+)\n[ℹ#] skipped (\d+)$", re.M)              # node --test, spec and TAP
+_NODE_SUMMARY = re.compile(r"^[ℹ#] pass (\d+)\n[ℹ#] fail (\d+)(?:\n[ℹ#] cancelled (\d+))?(?:\n[ℹ#] skipped (\d+))?$",
+                           re.M)                                                                  # node --test, spec and TAP
 _FAIL_LINE = re.compile(r"^(?:FAILED|ERROR)[ \t]+(\S+)|^[ \t]*(?:FAIL|✕|×)[ \t]+(.+?)[ \t]*$|^--- FAIL: (\S+)"
                         r"|^[ \t]*✖ (.+ \([\d.]+m?s\))$|^[ \t]*not ok \d+ - (?!.* # (?:TODO|SKIP))(.+)$", re.M)
 _TOOK = re.compile(r"\s+(?:\([\d.]+ ?m?s\)|\d+ms)$|\t[\d.]+s$")     # in a name, it would make a known failure look new
@@ -673,7 +673,8 @@ _TOOK = re.compile(r"\s+(?:\([\d.]+ ?m?s\)|\d+ms)$|\t[\d.]+s$")     # in a name,
 def parse_output(out: str) -> dict:
     """Numbers and failing names from the common runners' output, added up when several ran. What it
     can't read stays None and the exit code speaks for itself. All of it is read: node --test prints its
-    failures after its summary, and another runner may follow."""
+    failures after its summary, and another runner may follow. The dashboard's copy, for a session's
+    own commands, is testResult (lib/bashkind.ts): tests/fixtures/check_logs.json holds both."""
     out = _ANSI.sub("", out)
     nums = {"passed": None, "failed": None, "skipped": None}
 
@@ -681,10 +682,10 @@ def parse_output(out: str) -> dict:
         if n or key == "passed":            # a zero of the others is left out, as pytest does
             nums[key] = (nums[key] or 0) + n
     for m in _SUMMARY.finditer(out):
-        for n, key in re.findall(r"(\d+) (passed|failed|skipped|ignored)\b", next(g for g in m.groups() if g)):
-            add("skipped" if key == "ignored" else key, int(n))
+        for n, key in re.findall(r"(\d+) (passed|failed|error|skipped|ignored)", next(g for g in m.groups() if g)):
+            add({"ignored": "skipped", "error": "failed"}.get(key, key), int(n))
     for m in _NODE_SUMMARY.finditer(out):
-        passed, failed, cancelled, skipped = map(int, m.groups())
+        passed, failed, cancelled, skipped = (int(g or 0) for g in m.groups())
         add("passed", passed)
         add("failed", failed + cancelled)
         add("skipped", skipped)
@@ -1216,7 +1217,7 @@ _secret_cards: dict = {}
 
 
 def _request_secret(s: dict, job, a: dict) -> dict:
-    from bridge import agent_caps, gateway
+    from bridge import gateway
     name = str(a.get("name") or "").strip()
     if not _SECRET_NAME.match(name):
         return _text("name must look like STRIPE_KEY.", error=True)

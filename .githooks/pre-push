@@ -3,13 +3,17 @@
 # refuses if anything is red. Enable per clone: git config core.hooksPath .githooks
 # What's checked is each pushed commit's own tree, exported to a temp dir, so another session's
 # unstaged edits in a shared checkout can neither fail nor pass it. It takes ~5 minutes without
-# pytest-xdist (~2 with it): an agent pushing needs a Bash timeout of 10 minutes.
+# pytest-xdist (~2 with it) on a free machine, and waits while another full suite runs (bin/suite-slot):
+# an agent pushes in the background, or a Bash timeout ends it halfway.
 # Runs in Claude Code's shells (CLAUDECODE=1) and in a terminal; not for the bridge's own pushes
 # (bridge/git.py push gives git 30 s, and has no terminal). Skip once: git push --no-verify.
+# A Butler's task waits for a `tests` slot of its Butler too (tests_slot.py), however long that takes.
 [ "$CLAUDECODE" = 1 ] || [ -t 2 ] || exit 0
 # The Mac's python3 (Homebrew) has no pytest; the test venv does. No venv: python3 as found.
 [ -x "$HOME/.cache/mystical-test-venv/bin/python3" ] && PATH="$HOME/.cache/mystical-test-venv/bin:$PATH"
+hooks=$(cd "$(dirname "$0")" && pwd)
 root=$(git rev-parse --show-toplevel)
+passed=$(cd "$(git rev-parse --git-common-dir)" && pwd)/mystical-prepush   # trees that passed, for every worktree
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)   # a worktree borrows the main checkout's node_modules
 # git hands every hook GIT_DIR, GIT_INDEX_FILE and friends, and the tests and npm below inherit
 # them: on 2026-12-17 every `git init`/`git config`/`git branch` a test ran in its own temp repo
@@ -32,11 +36,25 @@ deselect="--deselect tests/test_rivendell_channel.py::test_a_question_nobody_ans
 # Hung twice on macOS with no cause found (bridge-tests skill).
 [ "$(uname)" = Darwin ] && deselect="$deselect --deselect
   tests/test_device_setup.py::test_a_wall_the_hidden_user_gets_through_comes_down_and_set_up_fails_closed[8787]"
+slot=""
+tmp=""
+trap 'rm -rf "$tmp"; [ -z "$slot" ] || python3 -I "$hooks/tests_slot.py" release' EXIT
 workers=""
 python3 -c "import xdist" 2>/dev/null && workers="-n 8"
 for sha in $shas; do
+  # The same files passed these same checks in the last day (a reworded commit, a push the remote
+  # refused): that stands. Not longer: node_modules, the test venv and the clock move on.
+  # shellcheck disable=SC2086  # $deselect is a list of words
+  key=$({ git rev-parse "$sha^{tree}"; cat "$hooks/pre-push"; echo $deselect; } | git hash-object --stdin)
+  if [ -n "$(find "$passed/$key" -mmin -1440 2>/dev/null)" ]; then
+    echo "pre-push: $(git log -1 --format='%h %s' "$sha") passed already" >&2
+    continue
+  fi
+  if [ -z "$slot" ]; then
+    slot=1
+    python3 -I "$hooks/tests_slot.py" acquire || :
+  fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/mystical-prepush.XXXXXX") || exit 1
-  trap 'rm -rf "$tmp"' EXIT
   echo "pre-push: checking $(git log -1 --format='%h %s' "$sha") (a few minutes)" >&2
   git archive "$sha" | tar -x -C "$tmp" || exit 1
   for app in dashboard miniapp; do
@@ -53,13 +71,16 @@ for sha in $shas; do
       exit 1
     fi
   done
-  # shellcheck disable=SC2086  # $deselect and $workers are lists of words
-  if ! (cd "$tmp" && python3 -m pytest tests/ -q -p no:cacheprovider $workers $deselect >"$tmp/pytest.log" 2>&1); then
+  # One full suite at a time on this machine, as ticket sessions do it. Its word on what it waits for stays on screen.
+  # shellcheck disable=SC2086,SC2016  # $deselect and $workers are lists of words; $1 and $@ are the inner sh's
+  if ! (cd "$tmp" && python3 "$hooks/../bin/suite-slot" sh -c 'log=$1; shift; exec python3 -m pytest "$@" >"$log" 2>&1' \
+      pre-push "$tmp/pytest.log" tests/ -q -p no:cacheprovider $workers $deselect); then
     grep -E "^(FAILED|ERROR)" "$tmp/pytest.log" >&2
     tail -n 3 "$tmp/pytest.log" >&2
     echo "pre-push: the backend tests fail (full log: run $HOME/.cache/mystical-test-venv/bin/python3 -m pytest tests/ -q); fix them and push again" >&2
     exit 1
   fi
   rm -rf "$tmp"
+  mkdir -p "$passed" && find "$passed" -type f -mmin +1440 -delete && : >"$passed/$key"
 done
 echo "pre-push: web checks and backend tests pass" >&2

@@ -9,7 +9,7 @@ import json
 import sys
 import threading
 
-from bridge import aifeatures, config, native, runner, store
+from bridge import aifeatures, native, runner, store
 
 _SYS = (
     "You name a chat for a sidebar. Given the user's first message and the "

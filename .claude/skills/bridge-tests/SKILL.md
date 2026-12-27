@@ -25,6 +25,11 @@ Both time real threads; both pass alone. `.githooks/pre-push` deselects them.
 
 When you add to or clear one of these lists, change `.githooks/pre-push`'s `deselect` with it.
 
+## A push remembers what passed
+
+`.githooks/pre-push` keeps the trees that passed in `<git dir>/mystical-prepush` for a day, so a
+reworded commit pushes at once. Delete that folder to run its checks again.
+
 ## Environment in tests
 
 `bridge/config.py` reads every setting at import and freezes it into module constants.

@@ -262,7 +262,6 @@ def begin_login(name: str, timeout: float = 30) -> dict:
 
 def submit_login(redirect_url: str, timeout: float = 60) -> "tuple[bool, str]":
     """Hand the pasted redirect URL to the waiting CLI and wait for its verdict."""
-    global _login
     with _lock:
         login = _login
     if not login:
@@ -296,7 +295,6 @@ def pending() -> "dict | None":
     """The in-flight login, if one is still waiting on the browser. A finished
     one is cleared here, so a login the browser completed on its own (via the
     CLI's localhost callback) stops showing as pending without a submit."""
-    global _login
     with _lock:
         login = _login
     if not login:

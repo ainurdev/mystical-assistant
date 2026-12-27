@@ -219,10 +219,9 @@ def call(name: str, d: dict, tool: str, args: dict) -> dict:
 
 def state(cwd: "str | None", agents: list) -> list:
     """The Settings rows: every server, where it lives, who has it, what's held back."""
-    data = _load()
     rows = []
     for name, v in sorted(definitions(cwd).items()):
-        d, pick = v["def"], (data.get(name) or {})
+        d = v["def"]
         http = bool(d.get("url"))
         cached = _tool_cache.get(name)
         tools = cached[1] if cached else None

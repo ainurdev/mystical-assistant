@@ -483,7 +483,8 @@ def _clone_then(s: dict, cid: str, n: int, url: str, flow: str) -> None:
         _mutate(s["id"], go)
     except Exception as e:  # noqa: BLE001 — said on the row, never raised into a thread
         print(f"[spinoffs] clone of {url}: {e!r}", file=sys.stderr)
-        _mutate(s["id"], lambda data: _row(_card(data, cid), n).update(state="failed", note=f"Couldn't clone it: {e}"))
+        note = f"Couldn't clone it: {e}"
+        _mutate(s["id"], lambda data: _row(_card(data, cid), n).update(state="failed", note=note))
 
 
 def _startable(card: dict) -> list:
