@@ -634,12 +634,12 @@ def _pumped(**kw):
 
 
 def test_a_silent_device_is_cut_and_a_pinging_one_is_not():
-    far_end, near, th = _pumped(client=False, idle_s=0.4)
-    for _ in range(4):
-        time.sleep(0.2)
+    far_end, near, th = _pumped(client=False, idle_s=3)
+    for _ in range(14):                 # 3.5 s of pings, past the 3 s; a busy machine can hold one up for 2.7 s
+        time.sleep(0.25)
         far_end.sendall(ws.frame(b"", wsutil.OP_PING, True))
     assert th.is_alive()
-    th.join(5)
+    th.join(60)
     assert not th.is_alive() and near.recv(1) == b""
 
 
