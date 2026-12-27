@@ -12,6 +12,9 @@ follow-ups, Retro, the job's snapshot. Not real: the signature (the phone is let
 the agent (a job with a stand-in process that takes what is written to it) and the model behind
 the Retro's reviewer, which finds nothing. Which folder either is given is the bridge's own choice.
 
+`busy` gives a Butler the desktop's own queue and start of a turn as well, where the bridge holds a Retro's message to what
+it was sent for. Only the agent's process isn't there: `over` says how a turn ended, `handed` that the agent has its message.
+
 A Butler whose turns run on another machine lives here too, behind the same store: what is `away`
 can only be found while that other machine is the one asked (`there`), as over the real wire.
 
@@ -76,12 +79,14 @@ store.init()
 CHAT = config.DASH_CHAT_ID
 PHONE, OTHER, HERE = "f0" * 16, "0e" * 16, "5d" * 16
 peer = {"id": PHONE, "name": "Phone", "kind": "mine", "level": "admin", "network": "both"}
+# This desktop as the other machine knows it, once a Retro passed on to there is to be held (`busy`).
+STUDIO, passes = {"id": HERE, "name": "Studio", "kind": "mine", "level": "admin", "network": "both"}, [False]
 on = {"experimental": True}
 experimental.enabled = lambda: on["experimental"]
 store.default_disabled_tools = lambda: []
 runner.notify_awaiting = lambda *a, **k: None
 node_trust.verify = lambda *a, **k: dict(peer) if peer else None
-node_trust.peer = lambda dev: dict(peer) if peer and dev == PHONE else None
+node_trust.peer = lambda dev: dict(peer) if peer and dev == PHONE else dict(STUDIO) if dev == HERE and passes[0] else None
 node_trust.touch_peer = lambda *a, **k: None
 node_trust.node_id = lambda: HERE
 node_trust.own_addresses = lambda: {}
@@ -129,7 +134,17 @@ def start(chat_id, prompt, image_paths, project=None, job_id=None, session_id=No
     return job
 
 
-runner.start_streaming_job = start
+_real_start = runner.start_streaming_job
+turns = {}          # of a Butler with the desktop's queue: its turns so far, (job, prompt, pictures)
+
+
+def _start(*a, **k):
+    return _real_start(*a, **k) if k.get("session_id") in turns else start(*a, **k)
+
+
+runner.start_streaming_job = _start
+runner._run_streaming = lambda job, prompt, images, *a: turns[job.store_session_id].append((job, prompt, list(images)))
+runner._ensure_journal_thread = lambda: None
 # Events go to the store at once, by the bridge's own writer, not when its thread gets to them.
 runner._journal_q = type("Now", (), {"put": staticmethod(runner._journal_one)})
 
@@ -166,7 +181,7 @@ def _attic(node, method, path, body=None, timeout=0, query=""):
     if refuses[0] is not None and method == "POST":
         raise node_client.NodeError("not while its update runs", refuses[0])
     box = {}
-    h = _handler(dash.Handler, path, {}, box)
+    h = _handler(dash.Handler, path, {"X-Mystical-Via-Node": HERE} if passes[0] else {}, box)
     there.append(1)
     try:
         if method == "GET":
@@ -209,6 +224,7 @@ def _job(bid, seq):
 def make(origin="dashboard", far=False, title="Harbor release", worktree=False, plain=False):
     """A Butler somebody made: `origin` says where, `far` that its turns run on another machine,
     `worktree` that its chat works in a folder of its own. `plain`: a chat that isn't a Butler."""
+    passes[0] = False
     cwd = os.path.join(tmp.name, "trees", "harbor") if worktree else shop
     os.makedirs(cwd, exist_ok=True)
     s = store.create_session(CHAT, "/shop", origin=origin, cwd=cwd)
@@ -291,6 +307,10 @@ def set_aside(butler_id, title, until):
 told, tells = [], [True]
 
 
+from bridge import queue_manager as _queue  # noqa: E402
+_real_enqueue = _queue.enqueue
+
+
 def _enqueue(sid, **kw):
     if not tells[0]:
         raise OSError("the message to the Butler didn't go out")
@@ -311,6 +331,84 @@ def review(butler_id, items):
             retro._insert(c, rid, 100 + n, {"section": "dec", "kind": "choice", **i}, "model")
         c.commit()
     return rid
+
+
+def _nth(butler_id, n):
+    """Its turns, once the queue's thread has begun the nth."""
+    import time
+    until = time.time() + 10
+    while len(turns[butler_id]) < n and time.time() < until:
+        time.sleep(0.01)
+    time.sleep(0.05)        # and none more
+    return turns[butler_id]
+
+
+def _put(sid, field, value):
+    with contextlib.closing(store._connect()) as c:
+        c.execute(f"UPDATE sessions SET {field}=? WHERE id=?", (value, sid))
+        c.commit()
+
+
+def _head(cwd, branch):
+    with open(os.path.join(cwd, ".git", "HEAD"), "w", encoding="utf-8") as f:
+        f.write(f"ref: refs/heads/{branch}\n")
+
+
+def busy(butler_id, idle=False):
+    """It works in a checkout of its own, by the desktop's own queue, and is in a turn (`idle`: in none). A message waits behind that."""
+    from bridge import queue_manager, titler
+    titler.kick = lambda *a, **k: None
+    passes[0] = bool(there)
+    cwd = os.path.join(base, f"tidy-{len(turns)}")
+    os.makedirs(os.path.join(cwd, ".git"))
+    _head(cwd, "main")
+    _put(butler_id, "cwd", cwd)
+    turns[butler_id] = []
+    queue_manager.enqueue = _real_enqueue
+    if not idle:
+        queue_manager.enqueue(butler_id, text="first", prompt="first", images=[], model=None, effort=None, permission_mode=None,
+                              width=0, sel=[], surface="dashboard", chat_id=CHAT, project=shop)
+        _nth(butler_id, 1)
+
+
+def started(butler_id, n=0):
+    """What its turns were started with, once there are `n`."""
+    return [[prompt, len(images)] for _, prompt, images in _nth(butler_id, n)]
+
+
+def handed(butler_id):
+    """The agent has the message of its newest turn: what the runner notes once it is written."""
+    job = _nth(butler_id, 1)[-1][0]
+    if getattr(job, "hold", None):
+        job.hold.mark("delivered")
+
+
+def over(butler_id, how="done"):
+    """Its turn ended: done, error or interrupted. The queue goes on by itself."""
+    from bridge import queue_manager, state
+    job = turns[butler_id][-1][0]
+    job.status = how
+    store.finish_turn(job.id, how, None, 1)
+    state.release_run(butler_id)
+    queue_manager.notify_job_done(butler_id, job.id, how, None, None, 1)
+
+
+def moved(butler_id, how):
+    """What changes there. branch, main: its folder's. gone, back: the folder. unpaired, paired: this phone, anew."""
+    cwd = store.get_session(butler_id)["cwd"]
+    if how in ("branch", "main"):
+        _head(cwd, "main" if how == "main" else "wt/other")
+    elif how in ("gone", "back"):
+        os.rename(*((cwd, cwd + ".away") if how == "gone" else (cwd + ".away", cwd)))
+    elif how == "paired":
+        peer["paired"] = peer.get("paired", 0) + 1
+
+
+def resend(butler_id):
+    """RETRY on the desktop's own screen, of the last message in its queue."""
+    from bridge import queue_manager
+    q = queue_manager.get()
+    return str(q.retry(butler_id, q.snapshot(butler_id)["items"][-1]["id"]))
 
 
 def draft(butler_id, item, **kw):
@@ -502,7 +600,8 @@ def switch(to):
 
 
 OPS = {f.__name__: f for f in (ask, make, add, card, say, finish, again, answer, taken, recommend, mode, set_task, step_down, level, switch,
-                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, losing, tries, lock, prompt, over_there, passed_on)}
+                               begin, plan, folder, reviewed, wait, set_aside, send_away, copy, review, draft, picture, limits, messages, decided, further, attic, is_butler, role, losing, tries, lock, prompt, over_there, passed_on,
+                               busy, started, handed, over, moved, resend)}
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("butler_id") in away:

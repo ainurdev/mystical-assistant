@@ -28,7 +28,7 @@ import { actElsewhere, butlerAccess, mayStart, mayTask, NO_ACCESS, type ButlerAc
 import { finished, sourceKey } from "./board.ts";
 import { copiedButler, storedButler } from "./pins.ts";
 import { answerThere, type ButlerClient, type ButlerProblem, type ButlerResult } from "./client.ts";
-import { fateWords, isOpen, isRequest, isUnsure, itemLook, looksOf, nameOf, noWords, outcomeOf, receiptWords, reviewOf, whyNotSend, type RetroReceipt } from "./retro.ts";
+import { fateWords, isOpen, isRequest, isUnsure, itemLook, lacks, laterOf, looksOf, nameOf, noWords, outcomeOf, receiptWords, reviewOf, unsettled, whyNotSend, type RetroOutcome, type RetroReceipt } from "./retro.ts";
 import type { Board, BoardCard, FollowUp, FollowUps, Overlap, Rec, Recs, RetroDraft, RetroItem, RetroScope, RetroView, Task, Update, UpdateMode, Updates } from "./wire.ts";
 import { sayTrouble } from "./words.ts";
 
@@ -127,7 +127,10 @@ export interface ButlerDesk {
   startRetro(scope: RetroScope): Promise<boolean>;
   stopRetro(retroId: string): Promise<boolean>;
   draftRetro(seen: RetroItem, draft: RetroDraft): Promise<boolean>;
-  /** The Retro on screen, all of it as `seen`, to its Butler. Never one that would answer a task's request (retro.ts). */
+  /**
+   * The Retro on screen, all of it as `seen`, to its Butler. Never one that would answer a task's request (retro.ts). True only when the
+   * desktop reports that all of it was handed to the Butler, which it seldom can right away: the notice says how it stands, and follows what is read later.
+   */
   sendRetro(seen: RetroView): Promise<boolean>;
   /** Closes that Retro without sending any of it. */
   dropRetro(seen: RetroView): Promise<boolean>;
@@ -169,10 +172,14 @@ const OTHER_MODE = "The Butler's permission mode changed since you read this, an
 const unsure = (p: ButlerProblem): boolean => p.kind === "uncertain" || p.kind === "conflict";
 /** Refused for who asks, or for what the chat is now. */
 const turnedDown = (p: ButlerProblem): boolean => p.kind === "not_found" || p.kind === "access" || (p.kind === "unavailable" && p.why === "not_butler");
+/** An answer after which what was read isn't this phone's to see any more. */
+const shuts = (p: ButlerProblem): boolean => ["access", "not_found", "refused", "wrong_machine", "not_paired"].includes(p.kind) || (p.kind === "unavailable" && p.why !== "butler_offline");
 const stands = (got: { ok: boolean }): string => (got.ok ? "This is how it stands now." : "How it stands couldn't be read now.");
 const MAY_ARRIVE = "An earlier answer to this left this phone and may still arrive. Nothing is sent again by itself.";
 /** One request that was on screen: whose words these are. `sent`: an answer to it left, and its fate isn't known. */
 interface Kept { task: OpenCard["task"]; ref: CardRef; draft: Draft | null; sent: boolean }
+/** Waiting and under way are as they should be, and aren't success either. */
+const receiptTone = (seen: RetroView, r: RetroReceipt, at: RetroOutcome): Notice["tone"] => (at === "failed" || at === "unsure" || at === "mismatch" || lacks(seen, r) ? "warn" : "plain");
 const DID: Record<TaskAct, string> = { done: "marked done", cancelled: "cancelled", queued: "queued to run again" };
 
 export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHere, clock }: DeskDeps): ButlerDesk {
@@ -194,6 +201,10 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
   let copied = false;
   /** Rows asked for, and the newest that was taken: one that comes in late says nothing about now. */
   let rowsAsked = 0, rowTaken = 0;
+  /** The same for the Retro: how far its message got only means something as of the newest read. */
+  let retrosAsked = 0, retroTaken = 0;
+  /** The receipt that the notice on screen tells of. */
+  let receipt: { id: string; seen: RetroView; r: RetroReceipt; text: string; at: RetroOutcome; n: number } | null = null;
   /** A write that may be out. What to say if the app leaves before its answer. */
   /** What is said of the write now going on if it is cut off: it had not left, or it had. `doubt`: that, once it was. */
   let unsent: ((cut: Cut) => string) | null = null, out: ((cut: Cut) => string) | null = null, doubt: string | null = null;
@@ -234,10 +245,48 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     set({ board, elsewhere: board.butler.unstarted || board.butler.id !== chatId, readAt: clock.now() / 1000, link: "online", problem: null, access: leaves(now.access, board, now.desktop),
       ...(gone ? { card: null, notice: { tone: "plain" as const, text: `#${card.task.seq}'s request is no longer open.` } } : {}) });
   }
+  const told = () => (receipt && now.notice?.text === receipt.text ? receipt : null);
+  /** What the `n`th read, by the sent Retro's own id, says of it: the notice on screen follows. */
+  function follow(value: RetroView, n: number): void {
+    const on = told();
+    if (!on || n < on.n) return;
+    const later = laterOf(on.id, on.r, value), text = receiptWords(on.seen, on.r, name(), later);
+    receipt = { ...on, text, n, at: later.outcome };
+    if (text !== on.text) set({ notice: { text, tone: receiptTone(on.seen, on.r, later.outcome) } });
+  }
+  /** It names what was in the Retro, so it goes with it. */
+  function forgetReceipt(): void {
+    if (told()) set({ notice: null });
+    receipt = null;
+  }
+  /**
+   * Reads the open Retro or else the last one, or the one with that `id`, and shows it. Not once something newer was taken: it says
+   * nothing about now then. An answer about another Retro than the one named, as from a desktop that doesn't know to look, isn't shown for it.
+   */
+  async function readRetro(id?: string): Promise<{ got: ButlerResult<RetroView>; newest: boolean }> {
+    const g = gen, n = ++retrosAsked, got = await butler.retro(chatId, id), newest = g === gen && n > retroTaken;
+    if (g !== gen || !now.access.read) return { got, newest: false };
+    if (!got.ok) {
+      if (newest && shuts(got.problem)) { retroTaken = n; forgetReceipt(); set({ retro: { loading: false, problem: got.problem, value: undefined } }); }
+      return { got, newest };
+    }
+    if (newest && (id === undefined || got.value.retro?.id === id)) { retroTaken = n; set({ retro: { loading: false, problem: null, value: got.value } }); }
+    if (id !== undefined ? id === receipt?.id : got.value.retro?.id === receipt?.id) follow(got.value, n);
+    return { got, newest };
+  }
+  /** Only reads: how far the message of a submitted Retro got, of the one on screen and of the one the notice tells of. By their ids, as a next one may be there already. */
+  async function followRetros(): Promise<void> {
+    const g = gen, v = now.retro.value, on = told(), ids = new Set([...(unsettled(v) ? [v!.retro!.id] : []), ...(on && on.at !== "delivered" && on.r.delivery !== undefined ? [on.id] : [])]);
+    for (const id of ids) {
+      if (g !== gen || now.link !== "online" || !now.access.read || now.busy) return;
+      if (now.retro.value?.retro?.id === id) await readRetro(id);
+      else { const n = ++retrosAsked, got = await butler.retro(chatId, id); if (g === gen && now.access.read && got.ok) follow(got.value, n); }
+    }
+  }
   function failed(problem: ButlerProblem): void {
     // What was read may stay on screen, with its age, only while it is still ours to see and merely can't be read again.
     const quiet = problem.kind === "unreachable" || problem.kind === "desktop" || (problem.kind === "unavailable" && problem.why === "butler_offline");
-    if (!quiet) kept = [];
+    if (!quiet) { kept = []; forgetReceipt(); }
     // A card can't be trusted without the board behind it. One on its way keeps its place until its fate is read.
     set({ link: "offline", problem, ...(quiet ? (now.card?.state === "open" ? { card: null } : {}) : { ...nothing(), access: NO_ACCESS }) });
   }
@@ -315,7 +364,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     doubt = unsent = null;
     origin = null; boardId = null; level = null; isButler = null; copied = false;
     set({ ...nothing(), access: NO_ACCESS, link: "opening", problem: null, busy: null, ...(said ? { notice: { tone: "warn" as const, text: said } } : {}) });
-    if (await prove() && g === gen) await readBoard();
+    if (await prove() && g === gen) { await readBoard(); if (g === gen) await followRetros(); }
   }
 
   /** Reads only, and leaves what is on screen alone until it knows better. */
@@ -323,6 +372,8 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const g = gen;
     if (!(await prove()) || g !== gen) return;
     await readBoard();
+    // The message of a Retro can still go, or fail, long after its receipt.
+    if (g === gen) await followRetros();
     // A card is read once and then compared, so the words that explain its command would never come in.
     const at = now.card;
     if (g !== gen || at?.state !== "open" || now.busy || explanationOf(at.ref.card)?.state !== "loading") return;
@@ -339,8 +390,13 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     if (!may() || !await prove() || g !== gen || !may()) return;
     const put = (v: object) => set({ [p]: { ...now[p], ...v } } as Partial<DeskSnapshot>);
     put({ loading: true });
+    if (p === "retro") {
+      const { got, newest } = await readRetro();
+      if (newest && !got.ok && !shuts(got.problem) && may()) put({ loading: false, problem: got.problem });
+      return;
+    }
     const got = p === "updates" ? await butler.updates(chatId, { mode, query }) : p === "recs" ? await butler.recs(chatId)
-      : p === "followups" ? await butler.followups(chatId, skip()) : p === "overlap" ? await butler.overlap(chatId) : await butler.retro(chatId);
+      : p === "followups" ? await butler.followups(chatId, skip()) : await butler.overlap(chatId);
     // A search typed since then has its own answer on the way. One that comes after the access went is dropped.
     if (g !== gen || !may() || (p === "updates" && (mode !== now.updates.mode || query !== now.updates.query))) return;
     put(got.ok ? { loading: false, problem: null, value: got.value } : { loading: false, problem: got.problem });
@@ -421,12 +477,18 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     if (got.ok) { if (g === gen) set({ [p]: { ...now[p], loading: false, problem: null, value: got.value } } as Partial<DeskSnapshot>); return got; }
     // What this phone may no longer read goes from the screen with the answer that says so.
     const p_ = got.problem;
-    if (g === gen && (["access", "not_found", "refused", "wrong_machine", "not_paired"].includes(p_.kind) || (p_.kind === "unavailable" && p_.why !== "butler_offline"))) set({ [p]: { ...now[p], loading: false, problem: p_, value: undefined } } as Partial<DeskSnapshot>);
+    if (g === gen && shuts(p_)) set({ [p]: { ...now[p], loading: false, problem: p_, value: undefined } } as Partial<DeskSnapshot>);
     return { ok: false, why: `Nothing was sent. ${sayTrouble(p_, name())}` };
   }
   const recsNow = () => fresh("recs", () => butler.recs(chatId));
   const followsNow = () => fresh("followups", () => butler.followups(chatId, skip()));
-  const retroNow = () => fresh("retro", () => butler.retro(chatId));
+  /** The Retro read again, on screen too unless something newer is there already. */
+  async function retroNow(id?: string): Promise<{ ok: true; value: RetroView } | { ok: false; why: string }> {
+    const { got } = await readRetro(id);
+    return got.ok ? got : { ok: false, why: `Nothing was sent. ${sayTrouble(got.problem, name())}` };
+  }
+  /** What a write answered with is newer than any read that is still out. */
+  const adoptRetro = (value: RetroView) => { retroTaken = ++retrosAsked; set({ retro: { loading: false, problem: null, value } }); };
 
   const recAct = (key: string, seen: Rec[], what: string, send: () => Promise<ButlerResult<Recs>>, done: (rows: Rec[]) => string, mode?: string | null) => act<Recs>(key, {
     what, send,
@@ -459,7 +521,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     const no = send ? whyNotSend(seen) : null;
     if (no) { say(`Nothing was sent. ${no}`, "warn"); return false; }
     const live = () => g === gen;
-    let whole = false;
+    let whole = false, tone: Notice["tone"] = "plain", mine: typeof receipt = null;
     const ok = await act<Pick<RetroReceipt, "again"> | RetroReceipt>("retro", {
       what,
       async still() {
@@ -472,17 +534,26 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         return send ? butler.sendRetro(chatId, was, live) : butler.dropRetro(chatId, was, live);
       },
       async done(r) {
-        whole = !("told" in r) || outcomeOf(seen, r) === "sent";
-        await Promise.all([retroNow(), readBoard()]);
-        return "told" in r ? receiptWords(seen, r, name()) : `Retro ${seen.retro?.seq ?? ""} ${r.again ? "had been dropped already" : "is dropped"}. Nothing in it was sent.`;
+        const [got] = await Promise.all([retroNow(was.retro), readBoard()]);
+        if ("told" in r) {
+          // The read is the newer of the two. Neither mends a receipt that doesn't add up.
+          const own = outcomeOf(seen, r), later = got.ok && own !== "mismatch" ? laterOf(was.retro, r, got.value) : null, at = later?.outcome ?? own, text = receiptWords(seen, r, name(), later);
+          whole = at === "delivered" && !lacks(seen, r);
+          tone = receiptTone(seen, r, at);
+          if (own !== "mismatch") mine = { id: was.retro, seen, r, text, at, n: retrosAsked };
+          return text;
+        }
+        whole = true;
+        return `Retro ${seen.retro?.seq ?? ""} ${r.again ? "had been dropped already" : "is dropped"}. Nothing in it was sent.`;
       },
-      tone: () => (whole ? "plain" : "warn"),
-      told: (p) => (p.kind === "retro" ? noWords(p.code, seen, p.items, did, name()) : p.kind === "uncertain" ? null : `Nothing was ${did}. ${sayTrouble(p, name())}`),
+      tone: () => tone,
+      told: (p) => (p.kind === "retro" ? noWords(p.code, seen, p.items, did, name(), p.message) : p.kind === "uncertain" ? null : `Nothing was ${did}. ${sayTrouble(p, name())}`),
       async after(p) {
-        const [got] = await Promise.all([retroNow(), readBoard()]);
+        const [got] = await Promise.all([retroNow(was.retro), readBoard()]);
         return got.ok ? fateWords(was, got.value, p.kind === "uncertain" || (p.kind === "retro" && isUnsure(p.code))) : "How it stands couldn't be read now.";
       },
     });
+    if (ok && live() && mine) receipt = mine;
     // An answer that came back is no success by itself.
     return ok && whole;
   }
@@ -589,6 +660,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
     suspend(cut = "left") {
       if (now.link === "away") return;
       gen++;
+      if (cut === "access") forgetReceipt();
       doubt = (out ?? unsent)?.(cut) ?? doubt;
       unsent = out = null;
       kept = [];
@@ -740,7 +812,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         return !got.ok ? got.why : ["building", "ready"].includes(got.value.retro?.state ?? "") ? "A Retro is open already, so none was started." : null;
       },
       send: () => butler.startRetro(chatId, scope),
-      async done(v) { set({ retro: { loading: false, problem: null, value: v } }); return "The Retro is being made. The Butler's own account does the work."; },
+      async done(v) { adoptRetro(v); return "The Retro is being made. The Butler's own account does the work."; },
       async after() { return stands(await retroNow()); },
     }),
     stopRetro: (id) => act<RetroView>("retro", {
@@ -750,7 +822,7 @@ export function createButlerDesk({ desktop: d, butler, deviceId, chatId, madeHer
         return !got.ok ? got.why : got.value.retro?.id === id && got.value.retro.state === "building" ? null : CHANGED;
       },
       send: () => butler.stopRetro(chatId, id),
-      async done(v) { set({ retro: { loading: false, problem: null, value: v } }); return "Stopped. What it found so far is here."; },
+      async done(v) { adoptRetro(v); return "Stopped. What it found so far is here."; },
       async after() { return stands(await retroNow()); },
     }),
     async draftRetro(seen, draft) {

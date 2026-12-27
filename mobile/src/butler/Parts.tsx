@@ -2,7 +2,7 @@
    is read when it is opened, and again when the connection comes back. */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { dropWords, dueLine, historyOf, isOpen, isRequest, furtherWord, limitLine, mayStart, morning, nameOf, newsOf, originOf, pictureWords, placeOf, requestWord, reviewOf, sendWords, slotLine, startedWord, unenforcedLine, UNSUPPORTED, whyNotSend, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type RetroView, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
+import { dropWords, dueLine, historyOf, isOpen, isRequest, itemWord, furtherWord, limitLine, mayStart, morning, nameOf, newsOf, originOf, pictureWords, placeOf, REQUEST_THEN, requestWord, reviewOf, sendWords, slotLine, startedWord, submittedWords, unenforcedLine, UNSUPPORTED, whyNotSend, type FollowUp, type PartName, type Rec, type RetroItem, type RetroScope, type RetroView, type Update, type UpdateMode } from "../../../shared/butler/index.ts";
 import { Button, Group, Label, PickRow, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Choice, dayOf, Field, Hint, modeWord, Prose, Sure, Trouble, useDead, usePanel, when } from "./bits";
 
@@ -202,7 +202,7 @@ const SCOPES: [RetroScope, string][] = [["since-last", "Since the last one"], ["
 export function RetroPart() {
   const { c } = useLook(), { desk, now, name } = usePanel(), v = now.retro.value, r = v?.retro ?? null, off = now.board?.retro_off, due = now.board?.retro?.due ?? [];
   const [scope, setScope] = useState<RetroScope>("since-last");
-  const live = isOpen(v);
+  const live = isOpen(v), over = v ? submittedWords(v) : null;
   /** Items with something typed or picked that isn't kept yet: a send would leave it behind. */
   const [loose, setLoose] = useState<readonly string[]>([]);
   const onLoose = useCallback((id: string, on: boolean) => setLoose((all) => (all.includes(id) === on ? all : on ? [...all, id] : all.filter((x) => x !== id))), []);
@@ -211,7 +211,8 @@ export function RetroPart() {
     <Part of="retro">
       {r && (
         <View style={{ gap: 6, paddingBottom: 8 }}>
-          <Txt size={16} w="700" color={c.txb}>{`Retro ${r.seq}, ${{ building: "being made", ready: "ready for you", submitted: "sent", dismissed: "dropped" }[r.state] ?? r.state}`}</Txt>
+          <Txt size={16} w="700" color={c.txb}>{`Retro ${r.seq}, ${{ building: "being made", ready: "ready for you", submitted: over?.word ?? "submitted", dismissed: "dropped" }[r.state] ?? r.state}`}</Txt>
+          {over && <Txt lead={1.4} color={c.txm}>{over.text}</Txt>}
           {!!r.lede && <Prose text={r.lede} />}
           {!!r.note && <Txt size={13.5} color={c.txm}>{r.note}</Txt>}
           {!!v?.total && <Txt size={13} color={c.txm}>{`${v.handled ?? 0} of ${v.total} handled`}</Txt>}
@@ -225,7 +226,7 @@ export function RetroPart() {
           <Txt size={13.5} color={c.txm}>{due.length === 1 ? "It comes back in your next Retro." : "They come back in your next Retro."}</Txt>
         </Box>
       )}
-      {v?.items.map((i) => <RetroBox key={`${i.id}/${i.updated}`} i={i} live={live} onLoose={onLoose} />)}
+      {v?.items.map((i) => <RetroBox key={`${i.id}/${i.updated}`} v={v} i={i} live={live} onLoose={onLoose} />)}
       {live && (v && now.access.act && nameOf(v) ? <RetroEnd v={v} loose={loose.length} /> : <Hint icon="monitor">{UNSUPPORTED.submitRetro}</Hint>)}
       {!live && now.access.act && (
         <View style={{ gap: 8 }}>
@@ -254,21 +255,21 @@ function RetroEnd({ v, loose }: { v: RetroView; loose: number }) {
   );
 }
 
-function RetroBox({ i, live, onLoose }: { i: RetroItem; live: boolean; onLoose: (id: string, on: boolean) => void }) {
+function RetroBox({ v, i, live, onLoose }: { v: RetroView; i: RetroItem; live: boolean; onLoose: (id: string, on: boolean) => void }) {
   const { c } = useLook(), { desk, now } = usePanel(), dead = useDead();
   const [picks, setPicks] = useState(i.picks ?? []), [none, setNone] = useState(!!i.none), [reply, setReply] = useState(i.reply ?? "");
   const card = isRequest(i), can = live && now.access.act && !card, many = i.kind === "multi";
-  const presets = i.presets ?? [], tick = i.kind === "ack" || i.kind === "action", pictures = pictureWords(i, live);
+  const presets = i.presets ?? [], tick = i.kind === "ack" || i.kind === "action", pictures = pictureWords(i, live), word = itemWord(i, v, dayOf);
   const dirty = JSON.stringify([picks, none, reply]) !== JSON.stringify([i.picks ?? [], !!i.none, i.reply ?? ""]), unkept = can && dirty;
   useEffect(() => { onLoose(i.id, unkept); return () => onLoose(i.id, false); }, [onLoose, i.id, unkept]);
   return (
     <Box hot={live && i.state === "open" && !card}>
       <Txt w="700" color={c.txb} lead={1.35}>{i.title}</Txt>
-      {i.state !== "open" && <Txt size={13} color={c.txm}>{({ answered: "Answer kept as a draft", done: "Done", later: i.later_until === "next" ? "Set aside until the next Retro" : Number(i.later_until) ? `Set aside until ${dayOf(Number(i.later_until))}` : "Set aside" } as Record<string, string>)[i.state] ?? i.state}</Txt>}
+      {!!word && <Txt size={13} color={c.txm}>{word}</Txt>}
       {!!i.body && <Prose text={i.body} />}
       {!!i.why && <Txt size={13.5} lead={1.4} color={c.txm}>{i.why}</Txt>}
       {!!pictures && <Hint icon="monitor">{pictures}</Hint>}
-      {card && <Hint icon="concierge-bell">{requestWord(i, now.elsewhere || !now.access.answer)}</Hint>}
+      {card && <Hint icon="concierge-bell">{live ? requestWord(i, now.elsewhere || !now.access.answer) : REQUEST_THEN}</Hint>}
       {!tick && !card && presets.length > 0 && (
         <View accessibilityRole={many ? undefined : "radiogroup"} style={{ gap: 7 }}>
           {presets.map((p, k) => (
