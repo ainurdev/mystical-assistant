@@ -98,8 +98,9 @@ interface Missed { index: number; averageItemLength: number; highestMeasuredFram
  * At the end of what was drawn another scroll to the end moves nothing, so the list hears nothing and draws nothing more: each second
  * miss goes back a dozen rows first. Once there it is set right SETTLES times, since the
  * rows round it only get their height now. A new aim, or the board's `leave`, ends it between any two steps.
+ * `onAim` is called before it moves the list. It has to stay the same function.
  */
-export function useAim(list: RefObject<FlatListInstance | null>, data: readonly ShownRow[]) {
+export function useAim(list: RefObject<FlatListInstance | null>, data: readonly ShownRow[], onAim?: () => void) {
   const ctx = useContext(PinsHere), board = ctx?.board ?? null, now = usePins(board), aim = now?.aim ?? null, n = aim?.n ?? 0;
   const at = () => (aim && ctx ? data.findIndex((r) => isRowOf(ctx.record, r, aim)) : -1);
   const latest = useRef(at), missed = useRef<Missed | null>(null);
@@ -112,6 +113,7 @@ export function useAim(list: RefObject<FlatListInstance | null>, data: readonly 
       if (to?.n !== n || to.at !== "going") return;
       if (index < 0 || !on) return board.landed(n, "lost");
       missed.current = null;
+      onAim?.();
       on.scrollToIndex({ index, viewPosition: 0.5, animated: false });
       const e = missed.current as Missed | null;
       if (e) {
@@ -122,6 +124,6 @@ export function useAim(list: RefObject<FlatListInstance | null>, data: readonly 
     };
     step();
     return () => clearTimeout(timer);
-  }, [list, board, n]);
+  }, [list, board, n, onAim]);
   return (e: Missed) => { missed.current = e; };
 }

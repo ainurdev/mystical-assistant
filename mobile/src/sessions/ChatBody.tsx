@@ -131,7 +131,7 @@ function draftNote(now: Snapshot, desktop: string): string {
   return "";
 }
 
-function Composer({ session, now, desktop, bottom, extras }: { session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
+function Composer({ session, now, desktop, bottom, extras, onSend }: { onSend: () => void; session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
   const { c, theme, face, scale, height } = useLook();
   const [focus, setFocus] = useState(false), [asking, setAsking] = useState(false);
   const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
@@ -160,7 +160,7 @@ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSess
     void extras.stop(now, plain).finally(() => setAsking(false));
   };
   // A mode nobody can name needs its own yes, and so does an editor at the chat: not only a line above the field.
-  const send = () => { const words = firstReview(now, desktop); if (words) askFirst(desktop, words, go); else go(); };
+  const send = () => { const words = firstReview(now, desktop), leave = () => { onSend(); go(); }; if (words) askFirst(desktop, words, leave); else leave(); };
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   const writable = now.busy !== "send" && now.busy !== "add" && !queueing;
   const field = (
@@ -218,7 +218,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
   const box = useRef<HostInstance>(null), keys = useKeyboardOver(box);
   const at = useChatSession(nodeId, chatId);
   const activity = useActivity(at.session ? at : null, { ...lists, onOpen: onOpenChat });
-  const [moving, setMoving] = useState(false), [trouble, setTrouble] = useState("");
+  const [moving, setMoving] = useState(false), [trouble, setTrouble] = useState(""), [sends, setSends] = useState(0);
   // One object for as long as the chat is open, or each event would draw every row again.
   const go = useRef(onOpenChat);
   useEffect(() => { go.current = onOpenChat; });
@@ -264,7 +264,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
           <Button label="Try again" onPress={() => void session.open()} />
         </View>
       )}
-      <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} limitRow={extras?.limitRow} local={local} />
+      <Transcript session={session} now={now} desktop={desktop} events={events} activity={activity} limitRow={extras?.limitRow} local={local} sends={sends} />
       {activity.gone && !stuck && now.link === "online" && <ActivityGone onRead={() => void session.open()} />}
       {!keys && <BetweenTurns session={session} between={sessions.between} activity={activity} />}
       <Line now={now} session={session} desktop={desktop} />
@@ -275,7 +275,7 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
           <Held session={session} now={now} desktop={desktop} busy={moving} onElsewhere={() => void elsewhere()} />
           {now.cards.length > 0 && <Plain why="card" />}
           <CardDock session={session} now={now} desktop={desktop} folded={keys > 0} />
-          <Composer session={session} now={now} desktop={desktop} bottom={bottom} extras={extras} />
+          <Composer session={session} now={now} desktop={desktop} bottom={bottom} extras={extras} onSend={() => setSends((n) => n + 1)} />
         </>
       )}
     </View>

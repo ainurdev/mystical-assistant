@@ -84,7 +84,7 @@ usePinsAway(boards: PinBoards): void;            // once, in the app
 usePinRecord(at: ReturnType<typeof useChatSession>): ChatRecord | null;   // null while `rows` isn't the snapshot's own array
 ChatPins(p: { boards; nodeId; chatId; record; desktop; children });          // round ChatBody
 RowPin(p: { row: ShownRow; children });                                      // round RowView in the transcript
-useAim(list: RefObject<FlatListInstance | null>, data: readonly ShownRow[]); // gives onScrollToIndexFailed
+useAim(list: RefObject<FlatListInstance | null>, data: readonly ShownRow[], onAim?: () => void); // gives onScrollToIndexFailed
 PinnedMessages(p: PinnedMessagesProps);          // under SessionDetail, as its children
 ```
 
