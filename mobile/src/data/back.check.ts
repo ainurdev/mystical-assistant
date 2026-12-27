@@ -32,15 +32,15 @@ async function setup({ butler = false } = {}) {
     const may = accessAt(desktops, id), had = reach.get(id);
     if (had !== may) { reach.set(id, may); sessions.heardAccess(id, may === "ended" ? desktops.contact(id).problem : null, !!had && had !== "unknown" && may === "work", had === "work" && may === "admin"); }
   } });
-  let since = 0, polls = true;
-  const pass = async (ms: number) => { await breathe(); for (let left = ms; left > 0; left -= 500) { await clock.step(500); if (polls && (since += 500) >= 10_000) { since = 0; void desktops.refresh(); await breathe(); } } };
+  let since = 0, polls = true, ticks = 0;
+  const pass = async (ms: number) => { await breathe(); for (let left = ms; left > 0; left -= 500) { await clock.step(500); if (polls && (since += 500) >= 10_000) { since = 0; ticks++; void desktops.refresh(); await breathe(); } } };
   await desktops.refresh();
   const open = async (chat: string = C, id: string = S) => { const s = await sessions.session(id, chat); await pass(500); return s; };
   const quiet = () => { world.down.add("lan"); world.down.add("tailscale"); };
   /** Reads of the chat itself, not of any list. */
   const reads = (chat: string = C, id: string = S) => world.traffic.filter((r) => r.nodeId === id && r.path.includes(`sessions/${chat}`)).length;
   const posts = (end: string) => world.traffic.filter((r) => r.method === "POST" && r.path.endsWith(end)).length;
-  return { sleep: clock.sleep, world, desktops, sessions, chats, open, pass, quiet, reads, posts, on, polls(x: boolean) { polls = x; }, state: (id: string = S) => desktops.data().machines.find((m) => m.id === id)!.state,
+  return { sleep: clock.sleep, world, desktops, sessions, chats, open, pass, quiet, reads, posts, on, polls(x: boolean) { polls = x; }, ticks: () => ticks, state: (id: string = S) => desktops.data().machines.find((m) => m.id === id)!.state,
     /** Past the chat's own tries, and as long after that as it is told. */
     async outage(ms = 60_000) { quiet(); await pass(ms); }, back: () => world.down.clear() };
 }
@@ -207,11 +207,11 @@ function hanging(k: Kit) {
   return h;
 }
 
-for (const how of ["Try again", "another network", "a chat that got through"] as const) test(`a look hangs and the desktop is back: ${how} reads it anew at once, and the old look's end changes nothing`, async () => {
+for (const how of ["Try again", "another network"] as const) test(`a look hangs and the desktop is back: ${how} reads it anew at once, and the old look's end changes nothing`, async () => {
   const k = await setup({ butler: true }), s = await k.open(); s.setDraft("my own words"); await k.outage(); k.polls(false);
   const h = hanging(k); k.back(); void k.desktops.refresh(); await k.pass(5_000); assert.deepEqual([k.state(), h.sent], ["offline", 1]); h.on = false;
   const n = k.reads(), other = k.world.traffic.filter((r) => r.nodeId === L).length;
-  if (how === "Try again") k.desktops.retry(S); else if (how === "another network") await moved(k); else void s.open();
+  if (how === "Try again") k.desktops.retry(S); else await moved(k);
   await k.pass(1_000); assert.deepEqual([k.state(), see(s).link, k.reads() - n, see(s).draft.text, k.posts("api/run"), h.now], ["online", "online", 1, "my own words", 0, 1]);
   if (how === "Try again") assert.equal(k.world.traffic.filter((r) => r.nodeId === L).length, other, "only that desktop");
   const seen = k.desktops.data(), { rows } = see(s); await k.pass(45_000);
@@ -271,4 +271,40 @@ test("paired anew while a look hangs: its end neither changes the new pairing no
   k.on.also = async (r, on) => { if (r.nodeId === S && r.path === "/node/info") { infos++; await wait; } return was(r, on); };
   void k.desktops.refresh(); await k.pass(500); assert.equal(infos, 1); go(); await k.pass(500); void k.desktops.refresh(); await k.pass(500);
   assert.deepEqual([infos, k.desktops.level(S)], [1, null], "still the new pairing's first look"); let2(); await k.pass(500); assert.deepEqual([k.state(), k.desktops.level(S)], ["online", "work"]); await k.sessions.suspend();
+});
+
+// ── A desktop that is slow, and does answer ──
+
+/** Its list of chats takes `ms` from now on, and nothing else does. Counts how often it was asked for. */
+function slow(k: Kit, ms: number) {
+  const h = { asked: 0 };
+  k.on.also = async (r, go) => { if (r.nodeId === S && r.path === "/node/api/sessions") { h.asked++; await k.sleep(ms); } return go(); }; return h;
+}
+/** Until Studio's list is read, and how many seconds that took. */
+async function until(k: Kit, each: (second: number) => void, most = 180) { let n = 0; while (n < most && k.state() !== "online") { each(n++); await k.pass(1_000); } return n; }
+
+for (const ms of [6_000, 9_000, 14_000]) test(`queued prompts run back to back in an open chat, another tab reloads too, and a list that takes ${ms / 1000} s still arrives, with one read`, async () => {
+  const k = await setup({ butler: true }), s = await k.open(), tab = await k.open(LONG), desk = k.world.desktop(S); await k.outage(); k.back(); const h = slow(k, ms), t0 = k.ticks(); let online = 0, needed = 0;
+  // Counted at the moment it is back: the timer's next look can follow within the same second.
+  const seen = k.desktops.subscribe(() => { if (!needed && k.state() === "online") needed = h.asked; });
+  const off = [s, tab].map((x) => { let was = see(x).link, at = see(x).readAt; return x.subscribe(() => { const now = see(x); if (now.link === "online" && (was !== "online" || now.readAt !== at)) online++; was = now.link; at = now.readAt; }); });
+  void s.open(); void tab.open();
+  const took = await until(k, (n) => { desk.sendThere(C, "say hello"); if (n % 3 === 0) void tab.recheck(); });
+  console.log(`SLOW ${ms / 1000}s: ${k.state()} after ${took}s, ${needed || h.asked} list reads, ${online} chat reads said online`);
+  assert.deepEqual([k.state(), needed, see(s).link], ["online", 1, "online"]); assert.ok(took <= 10 + ms / 1000 + 1, `${took} s`); assert.ok(online > 4, "the chats did reload meanwhile");
+  for (let n = 0; n < 60; n++) { desk.sendThere(C, "say hello"); await k.pass(1_000); assert.equal(k.state(), "online"); }
+  assert.ok(h.asked <= 1 + k.ticks() - t0, `${h.asked}: the first, and no more than one for each tick of the timer`); assert.equal(k.posts("api/run"), 0); seen(); off.forEach((f) => f()); await k.sessions.suspend();
+});
+
+test("Try again tapped every other second on a slow desktop still gets to an answer, and a network that changes once does too", async () => {
+  const k = await setup(), s = await k.open(); s.setDraft("my own words"); await k.outage(); k.back(); const h = slow(k, 14_000);
+  const took = await until(k, (n) => { if (n % 2 === 0) k.desktops.retry(S); }); assert.ok(took <= 25 && h.asked <= 2, `${took} s, ${h.asked} reads`);
+  await k.outage(); k.back(); h.asked = 0; const again = await until(k, (n) => { if (n === 12) void moved(k); }); assert.ok(again <= 12 + 15 && h.asked <= 2, `${again} s, ${h.asked} reads`);
+  await k.pass(20_000); assert.deepEqual([see(s).link, see(s).draft.text, k.posts("api/run")], ["online", "my own words", 0]); await k.sessions.suspend();
+});
+
+test("a chat that gets through while a look hangs works at once, and leaves the look to its end", async () => {
+  const k = await setup(), s = await k.open(); await k.outage(); k.polls(false); const h = hanging(k); k.back(); void k.desktops.refresh(); await k.pass(5_000); h.on = false;
+  void s.open(); await k.pass(1_000); assert.deepEqual([see(s).link, k.state(), h.sent], ["online", "offline", 1]);
+  await k.pass(45_000); void k.desktops.refresh(); await k.pass(500); assert.equal(k.state(), "online"); await k.sessions.suspend();
 });

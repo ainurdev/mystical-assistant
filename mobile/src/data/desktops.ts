@@ -13,9 +13,11 @@
    `clear` ends an old pairing: its record goes at once, and nothing of that desktop is read or
    started until its drafts are erased. An answer to a question from before is dropped (`era`).
 
-   Native holds a read on a dead connection for up to 45 seconds, and what reads a desktop joins the look under way. So Try again,
-   another network, and a chat that got through there put a new look in its place (`fresh`). It isn't cancelled: that would also cut
-   a message on its way. It is left to end unheard, and no more than two are ever under way for one desktop. The timer never does this. */
+   Native holds a read on a dead connection for up to 45 seconds, and what reads a desktop joins the look under way. So Try again and
+   another network put a new look in its place (`fresh`). It isn't cancelled: that would also cut a message on its way. It is left to
+   end unheard, and no more than two are ever under way for one desktop. A look that a tap asked for is never replaced by a tap, so on
+   a slow desktop one always gets to its end. Neither the timer nor an open chat does this: a chat says that it is online at each of
+   its reloads, which tells nothing of a look that is only slow. */
 import { removedThere, type Level, type Mystical, type NodeLink, type PairedNode, type Problem } from "../../../shared/node/index.ts";
 import { endsAccess, type Contact } from "../../../shared/deviceRuns/index.ts";
 import { tellApart } from "../../../shared/profiles/index.ts";
@@ -31,11 +33,11 @@ import { aboutLink, chatsOf, troubleOf } from "./rows";
 interface Read { machine: Machine; projects: Project[]; chats: Chat[]; butlers?: ButlerPin[]; /** The chats this phone made there. */ own?: ReadonlySet<string>; level?: Level; contact: Contact; /** What runs there now, by chat. Null: not read. */ busy: ReadonlySet<string> | null; /** Which wait for a usage limit there, as last said: silence leaves it. */ limited: ReadonlySet<string> | null }
 const UNKNOWN: Contact = { desktop: null, problem: null, readAt: null };
 /** What may put a new look in the place of one that hangs. */
-type Signal = "tap" | "network" | "chat";
-interface Look { n: number; at: number; asked: boolean; done: Promise<void> }
+type Signal = "tap" | "network";
+interface Look { n: number; asked: boolean; done: Promise<void> }
 /** One pairing's looks. `now`: the one that counts. `open`: how many have not ended, it included. `said`: the last that was taken in. */
 interface Looks { now: Look | null; open: number; n: number; said: number }
-const MOST = 2, YOUNG_MS = 3000;
+const MOST = 2;
 
 /** What a person is asked before a new chat's first message goes out. */
 export interface Question {
@@ -83,7 +85,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
   butlers?(nodeId: string, workspaceOf: (project: string) => string): Promise<ButlerPin[] | null>;
   clock?: Clock; everyMs?: number;
 }): Desktops {
-  const clockMs = () => o.clock?.now() ?? Date.now(), now = () => clockMs() / 1000;
+  const now = () => (o.clock?.now() ?? Date.now()) / 1000;
   let order: string[] = [], listed = false, seen: SidebarData, clearing: Promise<void> = Promise.resolve();
   const reads = new Map<string, Read>(), looks = new Map<string, Looks>(), eras = new Map<string, number>();
   const listeners = new Set<() => void>();
@@ -124,7 +126,7 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     onLink(id, state, problem) {
       const at = reads.get(id)?.machine;
       if (!at || state === "away" || state === "opening") return;
-      if (state === "online") { if (at.state !== "online") void read(id, "chat"); return; }
+      if (state === "online") { if (at.state !== "online") void read(id); return; }
       // A chat that is gone or refused says nothing about its desktop.
       if (problem && aboutLink(problem)) { if (state === "retrying") set(id, { machine: { state: "connecting" } }); else failed(id, problem); }
     },
@@ -168,20 +170,18 @@ export function createDesktops(app: Mystical, storage: KeyValue, o: {
     recovered(chats.ok);
     at.said = me.n;
   }
-  /** Whether a look starts now, or the one under way is joined. A second tap or signal right after the first one joins too. */
+  /** Whether a look starts now, or the one under way is joined. */
   function fresh(id: string, why?: Signal): boolean {
     const at = looks.get(id), now = at?.now;
     if (at && at.open >= MOST) return false;
     if (!now) return true;
-    if (!why) return false;
-    const young = clockMs() - now.at < YOUNG_MS;
-    return why === "network" || !(young && (why === "chat" || now.asked));
+    return why === "network" || (why === "tap" && !now.asked);
   }
   const read = (id: string, why?: Signal): Promise<void> => {
     if (!fresh(id, why)) return looks.get(id)?.now?.done ?? Promise.resolve();
     let at = looks.get(id);
     if (!at) looks.set(id, at = { now: null, open: 0, n: 0, said: 0 });
-    const mine = at, me: Look = { n: ++at.n, at: clockMs(), asked: !!why, done: Promise.resolve() };
+    const mine = at, me: Look = { n: ++at.n, asked: !!why, done: Promise.resolve() };
     at.now = me; at.open++;
     return (me.done = readOne(id, at, me).finally(() => { mine.open--; if (mine.now === me) mine.now = null; }));
   };
