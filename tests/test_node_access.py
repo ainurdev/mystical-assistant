@@ -469,6 +469,7 @@ def test_a_script_says_what_a_code_grants_and_edits_one_device(monkeypatch, caps
 
 _NODE = textwrap.dedent("""
     import json, os, sys, threading
+    answers, sys.stdout = sys.stdout, sys.stderr   # the bridge logs from its threads: never into an answer's line
     from bridge import node_api, node_peer, node_trust, store, terminals
     from bridge.dashboard import server
     store.init()
@@ -483,13 +484,13 @@ _NODE = textwrap.dedent("""
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return srv.server_address[1]
     ports = {r: listen(r) for r in ("lan", "tailscale")}
-    print("READY" + json.dumps({"ports": ports, "id": node_trust.node_id()}), flush=True)
+    print(json.dumps({"ports": ports, "id": node_trust.node_id()}), file=answers, flush=True)
     for line in sys.stdin:
         try:
             r = eval(line)
         except Exception as e:
             r = repr(e)
-        print("READY" + json.dumps(r, default=str), flush=True)
+        print(json.dumps(r, default=str), file=answers, flush=True)
 """)
 
 
@@ -509,9 +510,8 @@ class Node:
         self.ports, self.id = got["ports"], got["id"]
 
     def _read(self):
-        for line in self.p.stdout:
-            if line.startswith("READY"):
-                return json.loads(line[5:])
+        if line := self.p.stdout.readline():
+            return json.loads(line)
         self.err.seek(0)
         pytest.fail("the node stopped: " + self.err.read()[-2000:])
 

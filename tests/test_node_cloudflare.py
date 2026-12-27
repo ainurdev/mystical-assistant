@@ -38,17 +38,18 @@ UUID = "11111111-2222-3333-4444-555555555555"
 # one, so nothing here gets in for being on loopback.
 _NODE = """
 import json, sys
+answers, sys.stdout = sys.stdout, sys.stderr   # the bridge logs from its threads: never into an answer's line
 from bridge import node_api, node_cloudflare as cf, node_peer, node_trust, terminals
 node_trust._address_toward = lambda target: None
 terminals.session_env = lambda: {}
 node_trust.set_name("homelab")
-print(json.dumps({"id": node_trust.node_id()}), flush=True)
+print(json.dumps({"id": node_trust.node_id()}), file=answers, flush=True)
 for line in sys.stdin:
     try:
         got = eval(line)
     except Exception as e:
         got = "raised " + repr(e)
-    print(json.dumps({"got": got}, default=str), flush=True)
+    print(json.dumps({"got": got}, default=str), file=answers, flush=True)
 """
 
 
@@ -63,9 +64,8 @@ class Node:
         self.port = _free_port()
 
     def _line(self):
-        while line := self.p.stdout.readline():
-            if line.startswith("{"):  # and not its log
-                return json.loads(line)
+        if line := self.p.stdout.readline():
+            return json.loads(line)
         pytest.fail("the node process ended")
 
     def do(self, code):

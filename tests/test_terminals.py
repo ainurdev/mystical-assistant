@@ -446,6 +446,7 @@ def test_closing_the_tab_detaches_and_the_stream_says_gone_when_not_yours(tmp_pa
 
 _NODE = textwrap.dedent("""
     import json, os, sys, time, threading
+    answers, sys.stdout = sys.stdout, sys.stderr   # the bridge logs from its threads: never into an answer's line
     from bridge import node_trust, node_peer, terminals
     node_trust.classify = lambda addr: "lan"   # the test is on loopback
     node_trust._address_toward = lambda target: None
@@ -455,13 +456,13 @@ _NODE = textwrap.dedent("""
     srv = node_peer._Server(("::", 0), node_trust.server_context())
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(json.dumps({"port": srv.server_address[1], "code": got["code"],
-                      "id": node_trust.node_id()}), flush=True)
+                      "id": node_trust.node_id()}), file=answers, flush=True)
     while not node_trust.peers():
         time.sleep(0.05)
     dev = node_trust.peers()[0]["id"]
     theirs = terminals.create(os.environ["HOME"], owner="node:" + dev)["id"]
     owners = terminals.create(os.environ["HOME"])["id"]
-    print(json.dumps({"theirs": theirs, "owners": owners}), flush=True)
+    print(json.dumps({"theirs": theirs, "owners": owners}), file=answers, flush=True)
     time.sleep(60)
 """)
 
@@ -489,10 +490,7 @@ def node_hub(monkeypatch, tmp_path):
             pytest.fail("node didn't start: " + p.stderr.read()[-2000:])
         info = json.loads(line)
         node_client.pair("127.0.0.1", info["port"], info["code"], "lan")
-        line = p.stdout.readline()
-        while line and not line.startswith("{"):    # its log ("[nodes] paired with ...")
-            line = p.stdout.readline()
-        info.update(json.loads(line))
+        info.update(json.loads(p.stdout.readline()))
         return info
 
     yield start

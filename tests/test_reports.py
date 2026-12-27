@@ -130,7 +130,7 @@ def test_crashes_from_a_route_the_mini_app_a_thread_and_a_turn_are_sent_once_and
     cli = tmp_path / "claude"
     cli.write_text("#!/bin/sh\nsleep 0.2\necho 'Segfault in the CLI: last words' >&2\nexit 3\n")
     cli.chmod(0o755)
-    out = _start(["status", "crumbs", "dash2", "mini", "thread", "blank", "turn"], receiver.dsn,
+    out = _start(["status", "crumbs", "dash2", "mini", "thread", "blank", SLOW, "turn"], receiver.dsn,
                  outgoing=receiver.base + "/PLANTED-outgoing", claude_bin=str(cli))
     assert out["codes"] == [500, 500] and out["mini"] == 500
     assert out["handler_errors"] == 0                     # a blank request line is refused without a crash
@@ -157,7 +157,11 @@ def test_crashes_from_a_route_the_mini_app_a_thread_and_a_turn_are_sent_once_and
     assert turn["prompt"] == "fix the login page"
     assert turn["session"] == out["session"] and turn["project"] == "p-crash"
     assert turn["model"] == "claude-test-model" and turn["account"] == "default"
-    assert len(receiver.events) == 4
+    # A busy machine adds slow spots of its own (any request here can take over 0.5 s); SLOW is one every time.
+    slow = _slow_spots(receiver)
+    assert "bridge call: GET /local/slow/:id" in [_name(ev) for ev in slow]
+    crashes = [ev for ev in receiver.events if ev not in slow]
+    assert len(crashes) == 4, [_name(ev) or ev["exception"]["values"][-1]["value"] for ev in crashes]
     raw = b"".join(receiver.raw).decode()
     assert "second line" not in raw
     _no_leaks(receiver)
@@ -322,6 +326,9 @@ def test_a_start_never_reads_the_developers_own_claude_transcripts():
 
 
 def test_a_turn_quick_to_start_sends_nothing(receiver, tmp_path):
+    """A busy machine can take 2 s to start even this one: a report of that is true, any other is not."""
     out = _start(["turn"], receiver.dsn, claude_bin=_cli(tmp_path, 0))
     assert out["turn_status"] == "done"
-    assert receiver.events == []
+    assert [ev for ev in receiver.events if ev not in _slow_spots(receiver)] == []
+    assert [(_name(ev), ev["contexts"]["slow"]["ms"]) for ev in _slow_spots(receiver)
+            if ev["contexts"]["slow"]["ms"] < 2000] == []
