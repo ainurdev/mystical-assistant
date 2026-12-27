@@ -103,7 +103,9 @@ export interface SendInput {
   force?: boolean;
   /**
    * From `sendTarget`, as it came: the message runs there or nowhere. It never goes as a plain `run` then, whatever the answer.
-   * Not with `flow`, `profile` or `permissionMode`, and `key` stays here: that route takes none of them.
+   * Not with `flow` or `profile`, and `key` stays here: that route takes none of them. `permissionMode` only as "plan": the
+   * desktop runs this one turn in it, over whatever the chat is in by then, and saves nothing. So any other mode would undo a
+   * tighter one set there meanwhile, and no desktop takes "only if the chat is still in it".
    */
   target?: SendTarget;
   /**
@@ -294,12 +296,12 @@ export function createDesktopClient(link: NodeLink, nodeId: string): DesktopClie
       const flow = input.flow;
       const off = flow ? (input.profile || mode !== undefined ? "a flow goes without a profile or permissionMode: its own mode goes in flow.run" : refuseFlow(flow, input.prompt, input.confirmed))
         : input.profile ? (isId(input.profile.id) ? profileNeedsWord({ mode: mode ?? "" }, input.confirmed) : "not a profile")
-        : mode !== undefined ? "a mode goes along with a profile only: pick it with choose" : null;
+        : mode !== undefined && !input.target ? "a mode goes along with a profile only: pick it with choose" : null;
       if (off) return bad(off);
       const { target } = input;
       if (target) {
-        if (flow || input.profile || mode !== undefined) return bad("a message held to one place goes without a flow, a profile or a mode");
-        const held = { session_id: input.chatId, target, prompt: input.prompt, pick_once: true, ...(input.force ? { force: true } : {}) }, big = refuseFiles(images, held);
+        if (flow || input.profile || (mode !== undefined && mode !== "plan")) return bad("a message held to one place goes without a flow, a profile or a mode other than plan");
+        const held = { session_id: input.chatId, target, prompt: input.prompt, pick_once: true, ...(mode ? { permission_mode: mode } : {}), ...(input.force ? { force: true } : {}) }, big = refuseFiles(images, held);
         if (big) return bad(big);
         const got = await call<HeldAnswer>("POST", "/node/api/send", isHeldAnswer(input.chatId), { ...held, ...(images.length ? { images } : {}) });
         if (!got.ok) return { ok: false, ...heldRefusal(got, features.has("run_target")) };

@@ -31,7 +31,7 @@
 import { WORK } from "../sessions/session.ts";
 import { CLAUDE_MODES, problemOf, type DesktopClient, type ErrorBody, type Method, type NodeLink, type Profile, type RefusalWhy } from "../node/index.ts";
 import type { As, Ask, At, Board, Done, Fallback, Fate, FlowProblem, FlowResult, Plan, Runs, SettingChange, Wake, Yes } from "./ask.ts";
-import { held, limited, type SendOutcome, type SessionPort, type StartGuard } from "./session.ts";
+import { held, keeps, limited, type SendOutcome, type SessionPort, type StartGuard } from "./session.ts";
 import { readSuggestion, suggestFits, type SuggestReview, type Suggestion } from "./suggest.ts";
 import { DETAIL_MAX, GOAL_MAX, SAY_MAX, TASK_KINDS, TITLE_MAX, type ChatBrief, type ChatPlan, type Council, type Finding, type Flow, type FlowAnswer, type FlowSetting, type FlowSettings, type GitSays, type Goal, type Offer, type PartSet, type SpinCard, type SpinOffs, type SpinRow, type Task, type WorkList } from "./wire.ts";
 
@@ -259,6 +259,7 @@ export function createFlowsClient({ link, desktop, session = {}, guard }: { link
         let began = async (): Promise<string | null> => null;
         if (ask.do === "offer") {
           if (!last.value.offer || !same(last.value.offer, ask.seen)) return moved("The agent's offer isn't open any more. Nothing was started.");
+          if (!claude || !keeps(mode)) return there(`${b.name} can't hold this review to the mode you see here if somebody changes the chat's mode meanwhile. So from here it starts only in a Claude chat in Plan. Nothing was sent. Start it on ${b.name}.`);
           const port = session.prompt;
           if (!port) return no({ kind: "unavailable", why: "app", message: "this build has no way to send it" });
           seal = ask.seen;

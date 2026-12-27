@@ -235,8 +235,10 @@ test("a flow that is open goes on instead of ending, and a preset says what it h
 });
 
 test("an offered review goes out as an ordinary prompt, and a later turn takes it away", async () => {
-  const t = setup(), seen = val(val(await t.client.open(short)).offer)!;
+  const t = setup(), seen = val(val(await t.client.open(short)).offer)!, chat = t.world.desktop(IDS.studio)["chats"].get(short.chatId)!.chat;
   assert.equal(seen.rounds, 3);
+  for (const mode of ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "later-mode", null]) { chat.permission_mode = mode; assert.equal(kind(await t.client.prepare(short, { do: "offer", seen })), "desktop_only", `${mode}`); }
+  chat.permission_mode = "plan"; const there = t.world.desktop(IDS.studio).spec.profiles!, other = { ...there[0]!, id: "p_other", agent: "codex", mode: "" }; there.push(other); chat.profile_id = other.id; assert.equal(kind(await t.client.prepare(short, { do: "offer", seen })), "desktop_only", "another agent's plan"); chat.profile_id = null; there.pop();
   const p = val(await t.client.prepare(short, { do: "offer", seen }));
   assert.equal(p.needsFree, false);
   assert.equal(kind(await t.client.commit(p, { confirmed: true })), "invalid", "nobody said where"); assert.deepEqual(t.posts(), []);
@@ -309,7 +311,7 @@ test("nothing starts without the app's guard, and it is asked again right before
     val(await c.prepare(long, { do: "next", seen: b.f.flow!, on: false }));
   }
   const send = promptThrough(none.desktop, undefined as unknown as (id: string) => string | null, () => "draft-key", () => null);
-  assert.equal((await send({ nodeId: IDS.studio, chatId: IDS.shortChat, project: "/notes", prompt: "x", mode: "auto" })).state, "not_sent");
+  assert.equal((await send({ nodeId: IDS.studio, chatId: IDS.shortChat, project: "/notes", prompt: "x", mode: "plan" })).state, "not_sent");
   assert.deepEqual(none.posts(), []);
   let hold: string | null = null;
   const asked: StartCheck[] = [], t = setup({ guard: (s) => { asked.push(s); return hold; } }), b = await board(t.client, long), start: Ask = { do: "task-start", seen: taskOf(b, "w3"), kind: "fix" };

@@ -28,6 +28,12 @@ export interface FlowSend extends PromptSend {
 }
 /** Modes with a limit this app can explain. Any other, another agent's own too, takes a yes of its own. */
 export const limited = (mode: string | null): boolean => mode !== null && ["plan", "acceptEdits", "default", "auto"].includes(mode);
+/**
+ * Whether a prompt can be held to the mode its person read. Without a mode a desktop runs it in whatever the chat is in by
+ * then, a looser one too. With one it runs in that, also when somebody made the chat tighter meanwhile. Nothing is tighter
+ * than Claude's Plan, so there both are right, and in no other mode, one nobody could read included.
+ */
+export const keeps = (mode: string | null): mode is "plan" => mode === "plan";
 /** What is about to start, for the app to say yes or no to. */
 export interface StartCheck {
   nodeId: string;
@@ -82,16 +88,18 @@ export function flowBody(s: FlowSend): Record<string, string | true> {
  * `blocked`: why nothing may go to that chat now, or null (mobile/src/controls' modes.blocked). It is
  * asked right before the send, and without one nothing is sent.
  * `place`: the target of the place the person said yes to (shared/node/target.ts). Without one nothing is sent either.
+ * It goes only in Plan, and says so to the desktop: see `keeps`.
  */
 export function promptThrough(desktop: Pick<DesktopClient, "nodeId" | "send">, blocked: (chatId: string) => string | null, newKey: () => string, place: (chatId: string) => SendTarget | null): NonNullable<SessionPort["prompt"]> {
   return async (s) => {
     if (s.nodeId !== desktop.nodeId) return { state: "not_sent", message: "That chat is on another desktop." };
+    if (!keeps(s.mode)) return { state: "not_sent", message: "That desktop can't hold a prompt to this chat's mode, so nothing was sent." };
     const why = held(blocked, s.chatId);
     if (why) return { state: "not_sent", message: why };
     const target = place(s.chatId);
     if (!target) return { state: "not_sent", message: "It isn't known where this chat runs, so nothing was sent." };
     const key = newKey();
-    return outcome(await desktop.send({ chatId: s.chatId, project: s.project, prompt: s.prompt, key, target }), key);
+    return outcome(await desktop.send({ chatId: s.chatId, project: s.project, prompt: s.prompt, key, target, permissionMode: s.mode }), key);
   };
 }
 

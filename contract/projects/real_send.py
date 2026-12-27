@@ -4,7 +4,8 @@
 
 The checkout's own node port gate (real signatures), dashboard routes, run_target, runner and node_run, in one process on
 one temp folder and database. Not real: the wire between the two (a call within this process), and the agent, a child that
-only writes down the folder and branch it was started in and what it was told. So `ran` is where a message really went,
+only writes down the folder and branch it was started in, what it was told, and the mode and model the desktop put on Claude's
+command line for it. So `ran` is where a message really went,
 whatever was answered. A checkout from before the two routes is the older desktop: it is asked as it is.
 """
 
@@ -69,7 +70,7 @@ def repo(path):
 from bridge import config  # noqa: E402
 
 assert os.path.realpath(config.BRIDGE_DB) == os.path.join(STATE, "bridge.db"), config.BRIDGE_DB
-from bridge import aifeatures, check_waits, cmdexplain, design_board, experimental, gateway_tools, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, queue_manager, relevance, roots, runner, state, store, titler  # noqa: E402
+from bridge import aifeatures, check_waits, cmdexplain, design_board, experimental, gateway_tools, gitlevel, goals, models, newproject, node_client, node_peer, node_run, node_trust, profiles, queue_manager, relevance, roots, runner, state, store, titler  # noqa: E402
 from bridge.dashboard import server as dash  # noqa: E402
 
 try:
@@ -84,7 +85,7 @@ import json, os, subprocess, sys
 told = json.loads(sys.stdin.readline())["message"]["content"]
 branch = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
 with open(sys.argv[1], "a") as f:
-    f.write(json.dumps({"cwd": os.getcwd(), "branch": branch, "told": told if isinstance(told, str) else [x.get("text", x.get("type")) for x in told]}) + "\\n")
+    f.write(json.dumps({"mode": sys.argv[2], "model": sys.argv[3], "cwd": os.getcwd(), "branch": branch, "told": told if isinstance(told, str) else [x.get("text", x.get("type")) for x in told]}) + "\\n")
 print(json.dumps({"type": "result", "subtype": "success", "result": "The file is left over. Shall I remove it?" if "ASK" in str(told) else "ok", "num_turns": 1, "is_error": False}), flush=True)
 """
 mine = {"kind": "mine", "level": "admin", "network": "both", "paired": 1.0}
@@ -105,11 +106,21 @@ cmdexplain.claim = lambda job, card: card
 models.get_models = lambda: [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]
 store.default_disabled_tools = lambda: []
 runner._announce_end = runner._notify = runner.notify_awaiting = lambda *a, **k: None
-runner._base_cmd = lambda *a, **k: [sys.executable, "-c", AGENT, LOG]
+runner._ensure_mystical = lambda *a, **k: None
+build = runner._base_cmd
 node_run.BUSY_RETRY_S = 1
 if run_target:
     run_target.STARTED_WAIT_S = 1
 settings, carry = runner._one_settings, node_run.carry_images
+
+
+def inert(*a, **k):
+    """The desktop's own command line, without the servers and packs, for what it says of mode and model. It is never run."""
+    cmd = build(*a, **{**k, "skip_pack": True})
+    return [sys.executable, "-c", AGENT, LOG, *(cmd[cmd.index(x) + 1] if x in cmd else "" for x in ("--permission-mode", "--model"))]
+
+
+runner._base_cmd = inert
 
 
 def fire(name):
@@ -209,7 +220,7 @@ def request(c):
 
 
 def chat(c):
-    s = store.create_session(CHAT, c.get("project", "/shop"), cwd=PLACES[c.get("at", "shop")], origin=c.get("origin", "dashboard"), permission_mode="default")
+    s = store.create_session(CHAT, c.get("project", "/shop"), cwd=PLACES[c.get("at", "shop")], origin=c.get("origin", "dashboard"), permission_mode=c.get("mode", "default"))
     store.rename(s["id"], c.get("title", "Invented"))
     if c.get("butler"):
         store.set_session_field(s["id"], "butler", json.dumps({"since": 1}))
@@ -254,7 +265,11 @@ def change(c):
         "phone at admin": lambda: phone.update(level="admin"),
         "far tells no folder": lambda: hub.update(level="run"),
         "git level": lambda: gitlevel.put("chat", sid, "off"),
-        "mode": lambda: store.set_session_field(sid, "permission_mode", "acceptEdits"),
+        "mode": lambda: store.set_session_field(sid, "permission_mode", c.get("mode", "acceptEdits")),
+        "profile": lambda: (store.set_session_field(sid, "permission_mode", None), store.set_session_field(sid, "profile_id", profiles.create({"name": "Loose", "mode": "bypassPermissions"})["id"])),
+        "model": lambda: store.set_session_field(sid, "model", "opus"),
+        "page": lambda: design_board.put(design_board.root_for(store.get_session(sid)), shop, {"board": "till", "pages": [{"name": "Start", "html": "<p>Another till</p>"}]}, sid),
+        "another turn": lambda: (types({"chat": sid, "text": "Something else"}), ran({})),
         "slow": lambda: time.sleep(2.5),
         "slow, then branch": lambda: (time.sleep(2.5), git(tidy, "checkout", "-qb", "another")),
         "far away": lambda: net.update(up=False),
