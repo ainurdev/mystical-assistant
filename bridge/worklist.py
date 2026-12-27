@@ -409,7 +409,7 @@ def _launch(root: str, item: dict) -> None:
             # FIX fixes in its first step: it gets its branch before it, never the default one. A
             # spin-off too, whatever its flow: rows on one repo run side by side, and in one shared
             # checkout they committed on each other's branches and on main (2026-12-10).
-            branch, cwd = flowbranch.ensure_feature_branch({"cwd": root}, slug, prefix)
+            branch, cwd = flowbranch.ensure_feature_branch({"cwd": root}, slug, prefix, fresh=True)
         project = browser.rel(root)   # the key every session files under, as the sidebar groups them
         pid = profiles.claude_default(project)   # Claude, never an agent: flows are Claude's
         s = store.create_session(item["chat_id"], project, origin="work", cwd=cwd,
@@ -435,12 +435,13 @@ def _launch(root: str, item: dict) -> None:
         paths.set_branch(sid, branch)
     except Exception as e:  # noqa: BLE001 — told on the task, never raised into a turn's end
         print(f"[worklist] {item['id']} didn't start: {e!r}", file=sys.stderr)
+        note = _text(f"Didn't start: {e}", MAX_NOTE)
 
         def back(data: dict) -> None:
             i = _find(data, item["id"])
             if not sid:
                 _set_state(i, "todo", None)
-            i["note"] = _text(f"Didn't start: {e}", MAX_NOTE)
+            i["note"] = note
         mutate(root, back)
 
 

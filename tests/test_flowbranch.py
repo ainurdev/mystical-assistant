@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from bridge import config, flowbranch, store
+from bridge import config, flowbranch, git, store
 
 
 def _git(cwd, *a):
@@ -86,6 +86,30 @@ def test_default_branch_gets_feature_worktree(repo):
     _git(repo.main, "worktree", "add", "-q", "--detach", wt)
     branch, co = flowbranch.ensure_feature_branch({"cwd": wt}, "z")
     assert branch == "feat/z" and co != wt and repo.branch_of(co) == "feat/z"
+
+
+def test_a_task_of_its_own_starts_from_the_default_branch(repo):
+    """The main checkout has another session's unpushed branch out; a flow of that chat still builds on it."""
+    _git(repo.main, "switch", "-qc", "fix/theirs")
+    repo.write("theirs.txt"); _git(repo.main, "add", "-A"); _git(repo.main, "commit", "-qm", "theirs")
+    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "own", "fix", fresh=True)
+    assert _git(co, "rev-parse", "HEAD") == repo.start
+    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "flow")
+    assert _git(co, "rev-parse", "HEAD") == repo.rev("fix/theirs")
+
+    # origin is ahead: a PR lands there, so start there, and don't look published for it.
+    _git(repo.main, "remote", "add", "origin", repo.main)
+    _git(repo.main, "update-ref", "refs/remotes/origin/master", "fix/theirs")
+    branch, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "newer", "fix", fresh=True)
+    assert _git(co, "rev-parse", "HEAD") == repo.rev("fix/theirs")
+    assert _git(co, "for-each-ref", "--format=%(upstream)", f"refs/heads/{branch}") == ""
+    assert git.base_branch(co)[0] == "master"
+
+    # The default branch here has commits origin lacks: they are yours, and stay in.
+    _git(repo.main, "switch", "-q", "master")
+    repo.write("mine.txt"); _git(repo.main, "add", "-A"); _git(repo.main, "commit", "-qm", "mine")
+    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "local", "fix", fresh=True)
+    assert _git(co, "rev-parse", "HEAD") == repo.rev("master")
 
 
 def test_a_repo_with_no_commits_says_so(tmp_path, monkeypatch):
