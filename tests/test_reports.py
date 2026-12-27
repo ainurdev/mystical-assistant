@@ -326,9 +326,11 @@ def test_a_start_never_reads_the_developers_own_claude_transcripts():
 
 
 def test_a_turn_quick_to_start_sends_nothing(receiver, tmp_path):
-    """A busy machine can take 2 s to start even this one: a report of that is true, any other is not."""
+    """A busy machine can take 2 s to start even this one. A report of that must fit inside the whole
+    turn as the child timed it: a wrong limit or a wrong measurement doesn't."""
     out = _start(["turn"], receiver.dsn, claude_bin=_cli(tmp_path, 0))
     assert out["turn_status"] == "done"
-    assert [ev for ev in receiver.events if ev not in _slow_spots(receiver)] == []
-    assert [(_name(ev), ev["contexts"]["slow"]["ms"]) for ev in _slow_spots(receiver)
-            if ev["contexts"]["slow"]["ms"] < 2000] == []
+    for ev in receiver.events:
+        assert _name(ev) == "turn start"
+        # 100 ms: the two times come from different clocks
+        assert 2000 <= ev["contexts"]["slow"]["ms"] <= out["turn_took"] * 1000 + 100
