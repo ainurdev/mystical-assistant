@@ -12,7 +12,7 @@ import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words
 import { SendRunNote } from "../deviceRuns";
 import { Button, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import { askFirst } from "./askFirst";
-import { choiceWidth, cramped, fitsHead } from "./cardRoom";
+import { choiceWidth, cramped, fitsHead, low } from "./cardRoom";
 import { TAP } from "./glyph";
 import { Markdown } from "./Markdown";
 import { clockOf } from "./rows";
@@ -30,7 +30,9 @@ function AskButton({ label, disabled, onPress }: { label: string; disabled: bool
   );
 }
 
-function Shell({ kind, view, count, folded, tall, typing = false, title, ask, loose = false, children, foot, onSeen, onFold }: {
+function Shell({ kind, view, count, folded, tall, typing = false, title, ask, loose = false, room, children, foot, onSeen, onFold }: {
+  /** What the card can have where the screen is short. */
+  room?: number;
   /** What is asked, where it is short enough to stand beside the fold: `children` don't say it then. */
   ask?: string;
   /** Where there is little room the buttons scroll with the rest. Not for an approval: its buttons stay in reach. */
@@ -47,11 +49,16 @@ function Shell({ kind, view, count, folded, tall, typing = false, title, ask, lo
 }) {
   const { c, theme, height, scale } = useLook();
   const [mine, setMine] = useState<boolean | null>(null);
-  const shut = mine ?? (folded && !typing), along = loose && !tall && cramped(height, scale);
+  const shut = mine ?? (folded && !typing), along = loose && !tall && (cramped(height, scale) || low(room));
   // The frame shows `box` of the text from `top` on, and what is asked is `need` long.
-  const extent = useRef({ top: 0, box: 0, need: 0 });
+  const extent = useRef({ top: 0, box: -1, need: 0 });
+  // At large text an approval's buttons alone can be higher than the card, and nothing of what they allow was left. Once that is
+  // seen to be so, the two share what there is. Before that the text gives way alone, so the buttons stand whole where they can.
+  const share = !loose && !tall && cramped(height, scale), [tight, setTight] = useState(false);
+  useEffect(() => setTight(false), [folded, height, scale]);
   const look = (p: Partial<typeof extent.current>) => {
     const s = Object.assign(extent.current, p);
+    if (share && s.box >= 0 && s.need > 0 && s.box < Math.min(s.need, TAP * scale)) setTight(true);
     if (s.box > 0 && s.need > 0 && s.top + s.box >= s.need - 2) onSeen?.();
   };
   // A short way to the end can be over between two events: where it stopped counts as well.
@@ -60,10 +67,10 @@ function Shell({ kind, view, count, folded, tall, typing = false, title, ask, lo
   // Typing folds it; once the keyboard goes, it is as you left it.
   const stays = useRef(false);
   useEffect(() => { if (!stays.current) setMine(null); stays.current = false; }, [folded]);
-  useEffect(() => { if (shut) extent.current = { top: 0, box: 0, need: 0 }; }, [shut]); // unfolded, it starts at its top again
+  useEffect(() => { if (shut) extent.current = { top: 0, box: -1, need: 0 }; }, [shut]); // unfolded, it starts at its top again
   const at = view.ref.card.at ? `, asked at ${clockOf(view.ref.card.at)}` : "";
   return (
-    <View accessibilityLabel="Needs you" style={{ flexShrink: 1, maxHeight: tall ? undefined : height * Math.min(0.72, 0.54 * Math.max(1, scale)), marginHorizontal: 10, borderWidth: 1, borderBottomWidth: tall ? 1 : 0, borderTopWidth: 3, borderColor: mix(c.ask, 0.55, c.line2), borderTopColor: c.ask,
+    <View accessibilityLabel="Needs you" style={{ flexShrink: 1, overflow: "hidden", maxHeight: tall ? undefined : height * Math.min(0.72, 0.54 * Math.max(1, scale)), marginHorizontal: 10, borderWidth: 1, borderBottomWidth: tall ? 1 : 0, borderTopWidth: 3, borderColor: mix(c.ask, 0.55, c.line2), borderTopColor: c.ask,
       borderTopLeftRadius: theme.radius.l, borderTopRightRadius: theme.radius.l, backgroundColor: c.panel }}>
       <View accessibilityLiveRegion="assertive" style={{ flexDirection: "row", alignItems: "center", gap: 9, minHeight: TAP, paddingLeft: 14 }}>
         <LaneDot lane="ask" />
@@ -74,16 +81,17 @@ function Shell({ kind, view, count, folded, tall, typing = false, title, ask, lo
         <IconButton icon={shut ? "chevron-right" : "chevron-down"} label={shut ? "Show the whole card" : "Fold the card"} onPress={() => { if (!shut && folded && typing && onFold) { stays.current = true; onFold(); } setMine(!shut); }} />
       </View>
       {!shut && (
-        <>
-          {/* The text gives way first; with large text over a keyboard the buttons scroll too. */}
-          <ScrollView testID="card-text" persistentScrollbar style={{ flexGrow: 0, flexShrink: 1000 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: along ? 13 : 4, gap: 8 }}
+        <View style={{ flexShrink: 1 }}>
+          {/* The text gives way, and the buttons only once they are higher than all there is: then they scroll too. Not by sharing
+              what is missing: Yoga counts that wrong once the text has nothing left, and both came out of the card, over the message box. */}
+          <ScrollView testID="card-text" persistentScrollbar style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: along ? 13 : 4, gap: 8 }}
             scrollEventThrottle={16} onScroll={moved} onScrollEndDrag={moved} onMomentumScrollEnd={moved} onLayout={(e) => look({ box: e.nativeEvent.layout.height })}>
             <View style={{ gap: 8 }} onLayout={(e) => look({ need: e.nativeEvent.layout.y + e.nativeEvent.layout.height })}>{children}</View>
             {!!view.note && <Txt size={13.5} lead={1.4} color={c.warn}>{view.note}</Txt>}
             {along && foot}
           </ScrollView>
-          {!!foot && !along && <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: ask ? 6 : 10, paddingBottom: ask ? 8 : 13 }}>{foot}</ScrollView>}
-        </>
+          {!!foot && !along && <View style={share && tight ? { flexShrink: 2, minHeight: TAP } : { maxHeight: "100%" }}><ScrollView testID="card-foot" style={{ flexGrow: 0, maxHeight: room === undefined ? undefined : Math.max(TAP, room - 72 - TAP) }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: ask ? 6 : 10, paddingBottom: ask ? 8 : 13 }}>{foot}</ScrollView></View>}
+        </View>
       )}
     </View>
   );
@@ -94,7 +102,7 @@ export interface CardHolder {
   answerPermission(key: string, choice: "allow" | "deny", scope?: "turn" | "chat", words?: string): Promise<unknown>;
   answerQuestion(key: string, answers: Parameters<ChatSession["answerQuestion"]>[1]): Promise<unknown>;
 }
-interface CardProps { view: CardView; session: CardHolder; now: { nodeId: string; link: string; busy: unknown }; desktop: string; count: number; folded: boolean; words: Words; /** What was picked before on this very question, and where it is kept from now on. */ kept?: { picks: Pick[]; keep: (picks: Pick[]) => void }; tall?: boolean; /** Whether the question's own field is the one typed in, and who hears of it: it is until another one is, or the card is folded. */ answering?: boolean; onField?: (on: boolean) => void; /** Only Allow once: the wider ones belong where the turn is on screen. */ once?: boolean }
+interface CardProps { view: CardView; session: CardHolder; now: { nodeId: string; link: string; busy: unknown }; /** What it can have on a short screen. */ room?: number; desktop: string; count: number; folded: boolean; words: Words; /** What was picked before on this very question, and where it is kept from now on. */ kept?: { picks: Pick[]; keep: (picks: Pick[]) => void }; tall?: boolean; /** Whether the question's own field is the one typed in, and who hears of it: it is until another one is, or the card is folded. */ answering?: boolean; onField?: (on: boolean) => void; /** Only Allow once: the wider ones belong where the turn is on screen. */ once?: boolean }
 
 /** Whether the keyboard is up for a field of this card. The composer's folds the card, its own must not. */
 function useTyping(folded: boolean): [boolean, () => void] {
@@ -127,7 +135,7 @@ function Helpers({ card, desktop, place }: { card: HelperCard; desktop: string; 
   );
 }
 
-function Permission({ view, session, now, desktop, count, folded, words, tall, once }: CardProps) {
+function Permission({ room, view, session, now, desktop, count, folded, words, tall, once }: CardProps) {
   const { c } = useLook(), [typing, type] = useTyping(folded), [seen, setSeen] = useState(false), onSeen = useCallback(() => setSeen(true), []);
   const armed = useArmed(), place = view.place ?? UNKNOWN_PLACE, a = asking(view.ref.card, desktop, place), wait = busyWord(view, desktop);
   const dead = !armed || now.link !== "online" || !!now.busy;
@@ -137,7 +145,7 @@ function Permission({ view, session, now, desktop, count, folded, words, tall, o
   const unseen = never || seen ? null : "Scroll through what is asked before you allow it.";
   const scopes = never || once ? [] : view.ref.card.scopes ?? [], shut = dead || !!d.noAllow || !!unseen;
   return (
-    <Shell kind="Approval" view={view} count={count} folded={folded} tall={tall} typing={typing} title={helpers ? "Start helpers?" : d.title} onSeen={onSeen} foot={
+    <Shell room={room} kind="Approval" view={view} count={count} folded={folded} tall={tall} typing={typing} title={helpers ? "Start helpers?" : d.title} onSeen={onSeen} foot={
       wait ? <Button label={wait} disabled grow onPress={() => {}} /> : (
         <View style={{ gap: 8 }}>
           <DetailsFoot parts={helpers ? { ...d, noAllow: null } : { ...d, noAllow: d.noAllow ?? unseen }} disabled={!!now.busy} onTyping={type} />
@@ -165,7 +173,7 @@ function Permission({ view, session, now, desktop, count, folded, words, tall, o
 
 export interface Pick { labels: string[]; notes: string }
 
-function Questions({ view, session, now, desktop, count, folded, kept, tall, answering, onField }: CardProps) {
+function Questions({ room, view, session, now, desktop, count, folded, kept, tall, answering, onField }: CardProps) {
   const { c, theme, face, width, scale } = useLook(), [local, type] = useTyping(folded), typing = answering ?? local;
   const armed = useArmed(), wait = busyWord(view, desktop), questions = view.ref.card.questions ?? [];
   // Over the chat it is about, it takes no more of that than it needs. With a screen to itself there is room.
@@ -177,7 +185,7 @@ function Questions({ view, session, now, desktop, count, folded, kept, tall, ans
   const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim()) && !picks.some((p) => p.notes.trim() && refuseText(p.notes));
   const send = () => void session.answerQuestion(view.key, questions.map((q, i) => ({ header: q.header, labels: picks[i]?.labels ?? [], ...(picks[i]?.notes.trim() ? { notes: picks[i].notes.trim() } : {}) })));
   return (
-    <Shell loose onFold={onField && (() => { Keyboard.dismiss(); onField(false); })} kind={tall ? "Question" : "Question waiting"} view={view} count={count} folded={folded} tall={tall} typing={typing} title={tall ? questions[0]?.question ?? "Question" : `Question waiting: ${questions[0]?.question ?? ""}`} ask={head ? questions[0]!.question : undefined} foot={
+    <Shell loose room={room} onFold={onField && (() => { Keyboard.dismiss(); onField(false); })} kind={tall ? "Question" : "Question waiting"} view={view} count={count} folded={folded} tall={tall} typing={typing} title={tall ? questions[0]?.question ?? "Question" : `Question waiting: ${questions[0]?.question ?? ""}`} ask={head ? questions[0]!.question : undefined} foot={
       <View style={{ flexDirection: "row" }}>
         <AskButton label={wait ?? (full ? "Send answer" : questions.length > 1 ? "Answer each one first" : "Pick one to answer")} disabled={!!wait || !full || !armed || now.link !== "online" || !!now.busy} onPress={send} />
       </View>}>
@@ -214,12 +222,12 @@ function Questions({ view, session, now, desktop, count, folded, kept, tall, ans
 }
 
 /** A key request, computer use, or a kind newer than this app. It says where it can be answered; computer use can be denied here too. */
-function Elsewhere({ view, session, now, desktop, count, folded, tall }: CardProps) {
+function Elsewhere({ room, view, session, now, desktop, count, folded, tall }: CardProps) {
   const { c } = useLook(), place = view.place ?? UNKNOWN_PLACE, armed = useArmed(), wait = busyWord(view, desktop), about = guidanceOf(view.ref.card, desktop, place), no = denyComputer(view.ref.card);
   const where = about?.kind === "computer" ? placeNote(place, desktop) : null;
   if (!about) return null;
   return (
-    <Shell kind="Needs you" view={view} count={count} folded={folded} tall={tall} title={about.title} foot={no && (
+    <Shell room={room} kind="Needs you" view={view} count={count} folded={folded} tall={tall} title={about.title} foot={no && (
       <Button label={wait ?? "Deny"} grow disabled={!!wait || !armed || now.link !== "online" || !!now.busy} onPress={() => void session.answerQuestion(view.key, no)} />
     )}>
       <Special about={about} />
@@ -269,7 +277,7 @@ function AskedInAnswer({ asked, session, now, desktop, folded }: { asked: Asked;
   );
 }
 
-export function CardDock(p: { session: ChatSession; now: Snapshot; desktop: string; folded: boolean; answering?: boolean; onField?: (on: boolean) => void }) {
+export function CardDock(p: { room?: number; session: ChatSession; now: Snapshot; desktop: string; folded: boolean; answering?: boolean; onField?: (on: boolean) => void }) {
   // The words are kept here and not in the card: one that is shown anew after a lost answer finds them.
   const { cards } = p.now, view = cards[0], words = useWords(p.now.nodeId, view?.ref), { session } = p, key = view?.key ?? "";
   const kept = useMemo(() => ({ picks: session.answerOf(key) ?? [], keep: (picks: Pick[]) => session.keepAnswer(key, picks) }), [session, key]);

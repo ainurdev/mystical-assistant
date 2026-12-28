@@ -46,18 +46,26 @@ export function ruler(scale: number) {
       });
       inside = tall.reduce((a, b) => a + b, 0) + gap * Math.max(0, tall.length - 1);
     } else inside = kids.map((k) => height(k, room - out(k).x) + out(k).y).reduce((a, b) => a + b, 0) + gap * Math.max(0, kids.length - 1);
-    return Math.min(Math.max(inside + high(s), s["minHeight"] ?? 0), frame["maxHeight"] ?? Infinity);
+    return Math.min(Math.max(inside + high(s), s["minHeight"] ?? 0), typeof frame["maxHeight"] === "number" ? frame["maxHeight"] : Infinity);
   }
-  /** What each part of a column has when the column itself is `h` high: past that they give way by their shrink times their height, never under their least. */
+  /** What each part of a column has when the column itself is `h` high: past that they give way by their shrink times their height, never under
+   *  their least. In two rounds and with the sum changed on the way, as Yoga does (distributeFreeSpaceFirstPass): so a part can keep more than there is. */
   function share(n: Node, w: number, h: number): Map<Node, number> {
     const s = flat(n.props["style"]), room = w - wide(s), kids = n.kids.filter(there), left = h - high(s) - (s["gap"] ?? 0) * Math.max(0, kids.length - 1);
-    const of = kids.map((k) => { const f = flat(k.props["style"]), own = out(k), scrolls = k.type === "ScrollView", b = f["flex"] ? 0 : height(k, room - own.x); return { k, own, b, h: b, grow: f["flexGrow"] ?? (f["flex"] || scrolls ? 1 : 0), shrink: f["flexShrink"] ?? (f["flex"] || scrolls ? 1 : 0), least: f["minHeight"] ?? 0, held: false }; });
-    for (let i = 0; i <= of.length; i++) {
-      const spare = left - of.reduce((a, o) => a + o.h + o.own.y, 0), free = of.filter((o) => !o.held && (spare < 0 ? o.shrink * o.b : o.grow) > 0), all = free.reduce((a, o) => a + (spare < 0 ? o.shrink * o.b : o.grow), 0);
-      if (Math.abs(spare) < 0.01 || !all) break;
-      for (const o of free) { o.h += (spare * (spare < 0 ? o.shrink * o.b : o.grow)) / all; if (o.h < o.least) { o.h = o.least; o.held = true; } }
-      if (spare > 0) break;
+    const of = kids.map((k) => {
+      const f = flat(k.props["style"]), own = out(k), scrolls = k.type === "ScrollView", least = f["minHeight"] ?? 0, m = f["maxHeight"], most = typeof m === "string" ? ((h - high(s)) * parseFloat(m)) / 100 : m ?? Infinity;
+      const b = Math.max(least, Math.min(most, f["flex"] ? 0 : height(k, room - own.x)));
+      return { k, own, b, h: b, least, grow: f["flexGrow"] ?? (f["flex"] || scrolls ? 1 : 0), shrink: f["flexShrink"] ?? (f["flex"] || scrolls ? 1 : 0) };
+    });
+    let spare = left - of.reduce((a, o) => a + o.b + o.own.y, 0);
+    if (spare < 0) {
+      let sum = of.reduce((a, o) => a + o.shrink * o.b, 0), gone = 0;
+      for (const o of of) { const f = o.shrink * o.b; if (f && o.b - (-spare / sum) * f < o.least) { gone += o.b - o.least; sum -= f; } }
+      spare += gone;
+      if (spare <= 0) for (const o of of) { const f = o.shrink * o.b; if (f) o.h = Math.max(o.least, sum > 1e-6 ? o.b - (-spare / sum) * f : 0); }
     }
+    const grow = of.reduce((a, o) => a + o.grow, 0);
+    if (spare > 0 && grow) for (const o of of) o.h += (spare * o.grow) / grow;
     return new Map(of.map((o) => [o.k, o.h]));
   }
   return { height, out, share };

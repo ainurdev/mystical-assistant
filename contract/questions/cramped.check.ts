@@ -16,6 +16,7 @@ import { flat, ruler, words } from "./ruler.ts";
 
 const Q = { header: "Jar", question: "Which jar should the plum jam go in?", multiSelect: false, options: [{ label: "The tall one", description: "Holds a litre" }, { label: "The round one", description: "Holds half" }] };
 SCRIPTS["askcramped"] = { about: "A short question", steps: () => [{ after: 50, emit: { type: "text", text: "Looking at the jars." } }, { after: 400, ask: { request_id: "gw-0000000000c1", kind: "question", tool_name: "AskUserQuestion", questions: [Q] } as never, allow: [], deny: [] }] };
+SCRIPTS["allowcramped"] = { about: "A command", steps: () => [{ after: 400, ask: { request_id: "req-0000000000c2", kind: "permission", tool_name: "Bash", summary: "ls jars", input: { command: "ls jars" }, cmd: { complete: true, digest: "d" }, scopes: ["turn", "chat"] } as never, allow: [], deny: [] }] };
 const BAR = 24, KEYS = (1800 - 1057) / 2.625, NARROW = { width: 320, height: 1800 / 2.625, scale: 2 };
 
 type Ear = (e: { endCoordinates: { screenY: number } }) => void;
@@ -31,7 +32,7 @@ function queued(x: ReturnType<typeof createAppHarness>, waiting: number) {
     return made.get(q) as typeof q;
   };
 }
-async function setup(t: TestContext, at: typeof NARROW, waiting = 0) {
+async function setup(t: TestContext, at: typeof NARROW & { keys?: number }, waiting = 0, script = "askcramped") {
   const x = createAppHarness(twinWorld()), { height, out, share } = ruler(at.scale), ears: Record<string, Set<Ear>> = {}, React = x.React as unknown as { createElement(t: string, p: object): unknown; useImperativeHandle(r: unknown, f: () => object, on: unknown[]): void };
   t.after(() => x.end());
   Object.assign(x.reactNative, {
@@ -43,7 +44,7 @@ async function setup(t: TestContext, at: typeof NARROW, waiting = 0) {
   queued(x, waiting);
   await x.draw(); await x.until(() => x.has("Recent"), "the sidebar"); await x.tap("Recent"); await x.until(() => x.has(/^Tidy the reading list/), "the lists");
   await x.tap(/^Tidy the reading list, .*Studio/); await x.until(() => !!x.field("composer"), "the chat");
-  await x.type("composer", "askcramped now"); await x.until(() => !!x.grab(/^Send to Studio/), "Send"); await x.tap(/^Send to Studio/);
+  await x.type("composer", `${script} now`); await x.until(() => !!x.grab(/^Send to Studio/), "Send"); await x.tap(/^Send to Studio/);
   if (x.asked.length) { x.asked.at(-1)!.buttons.at(-1)!.onPress!(); await x.settle(); }
   const card = () => x.nodes().findLast((n) => n.props["accessibilityLabel"] === "Needs you");
   await x.until(() => !!card(), "the card"); await new Promise((ok) => { setTimeout(ok, 700); }); await x.settle();
@@ -55,14 +56,22 @@ async function setup(t: TestContext, at: typeof NARROW, waiting = 0) {
     for (;;) { const next: Node = n.kids.find((c) => holds(c, id("chat")))!; for (const k of n.kids) if (k !== next && flat(k.props["style"])["position"] !== "absolute") used += height(k, at.width); if (id("chat")(next)) break; n = next; }
     return at.height - used;
   };
+  /** All parts in it, each with where it starts and how high it is. */
+  const within = (n: Node, w: number, h: number) => {
+    const all = new Map<Node, number>(), spots = new Map<Node, number>();
+    const go = (k: Node, room: number, h: number, top: number) => { const s = flat(k.props["style"]); let y = top + (s["borderTopWidth"] ?? s["borderWidth"] ?? 0); if (k.type !== "ScrollView" && s["flexDirection"] !== "row") for (const [c, q] of share(k, room, h)) { all.set(c, q); spots.set(c, y); go(c, room, q, y); y += q; } };
+    go(n, w, h, 0); return Object.assign(all, { spots });
+  };
   const look = () => {
     const chat = x.field("chat")!, keys = flat(chat.props["style"])["paddingBottom"] ?? 0, h = column(), parts = share(chat, at.width, h), one = (f: (n: Node) => boolean) => [...parts].find(([k]) => holds(k, f));
-    const mine = one((n) => n === card())!, box = one(id("composer")), inner = share(mine[0], at.width - 20, mine[1]), text = [...inner].find(([k]) => id("card-text")(k)), pen = box?.[0].kids.at(-1), low = pen && share(pen, at.width - 20, share(box![0], at.width, box![1]).get(pen)!);
-    return { column: Math.round(h - keys), list: Math.round(one(id("transcript"))![1]), card: Math.round(mine[1]), text: Math.round(text?.[1] ?? 0), box: Math.round(box?.[1] ?? 0), over: Math.round(box && pen ? Math.max(0, [...low!.values()].reduce((a, b) => a + b, 0) - share(box[0], at.width, box[1]).get(pen)!) : 0), textNode: text?.[0] };
+    const mine = one((n) => n === card())!, box = one(id("composer")), inside = within(mine[0], at.width - 20, mine[1]), text = [...inside].find(([k]) => id("card-text")(k)), pen = box?.[0].kids.at(-1), low = pen && share(pen, at.width - 20, share(box![0], at.width, box![1]).get(pen)!);
+    return { column: Math.round(h - keys), list: Math.round(one(id("transcript"))![1]), card: Math.round(mine[1]), text: Math.round(text?.[1] ?? 0), foot: Math.round([...inside].find(([k]) => id("card-foot")(k) || (k.type === "ScrollView" && !id("card-text")(k)))?.[1] ?? 0), box: Math.round(box?.[1] ?? 0), over: Math.round(box && pen ? Math.max(0, [...low!.values()].reduce((a, b) => a + b, 0) - share(box[0], at.width, box[1]).get(pen)!) : 0), textNode: text?.[0], out: Math.round(Math.max(0, ...[...inside].map(([k, q]) => inside.spots.get(k)! + q)) - mine[1]) };
   };
   const say = (what: string) => { const { textNode: _, ...n } = look(); t.diagnostic(`${what}: ${Object.entries(n).map(([k, v]) => `${k} ${v}`).join(", ")}`); };
-  const keyboard = async (up: boolean) => { for (const f of [...ears[up ? "keyboardDidShow" : "keyboardDidHide"] ?? []]) f({ endCoordinates: { screenY: at.height - KEYS } }); await x.settle(); };
+  const keyboard = async (up: boolean) => { for (const f of [...ears[up ? "keyboardDidShow" : "keyboardDidHide"] ?? []]) f({ endCoordinates: { screenY: at.height - (at.keys ?? KEYS) } }); await x.settle(); };
   const focus = async (n: Node) => { (n.props["onFocus"] as () => void)(); await x.settle(); };
+  // The phone tells how high the chat came out.
+  (x.field("chat")!.props["onLayout"] as ((e: object) => void) | undefined)?.({ nativeEvent: { layout: { height: column() } } }); await x.settle();
   return { ...x, card, look, say, keyboard, focus, all, own: () => x.nodes().findLast((n) => n.props["accessibilityLabel"] === `Your own words for: ${Q.question}`), height: (n: Node) => height(n, at.width - 46) };
 }
 
@@ -125,3 +134,44 @@ test("a phone with room is as it was: nothing scrolls that didn't, the answer's 
   x.say("open"); still(); assert.ok(x.nodes().some((n) => n.props["accessibilityLabel"] === "Pick one to answer") && !x.all(x.look().textNode!).some((n) => n.props["accessibilityLabel"] === "Pick one to answer"));
   await x.focus(x.own()!); await x.keyboard(true); still(); x.say("own words");
 });
+
+/** Seen on an emulator with the build before: at 1080 by 1500 with a prompt waiting the card's scroller lay over the message field, and a drag that began in it opened the keyboard. */
+const SHORT = { "1080 by 1500": { width: 1080 / 2.625, height: 1500 / 2.625, scale: 1 }, "2400 by 1080": { width: 2400 / 2.625, height: 1080 / 2.625, scale: 1, keys: 200 } };
+for (const [name, at] of Object.entries(SHORT)) for (const waiting of [0, 1]) {
+  test(`${name}, usual text, ${waiting} waiting: the card ends where the message box begins, and all of it can be scrolled to`, async (t) => {
+    const x = await setup(t, at, waiting), told = words(x.field("message-options")!), clear = (what: string, least: number) => { x.say(what); const { text, out, over } = x.look(); assert.ok(out <= 0, `${what}: ${out} points of the card lie over the message box`); assert.equal(over, 0, `${what}: the box's own buttons`); assert.ok(text >= least, `${what}: ${text} points to scroll in`); };
+    const least = at.width > 600 ? 88 : ROOM; // a choice is 55 high, the field 48
+    const all = () => { const parts = x.all(x.card()!); for (const o of Q.options) assert.ok(parts.some((n) => n.props["accessibilityLabel"] === `${o.label}, ${o.description}`)); assert.ok(x.own() && parts.includes(x.own()!) && (x.has("Pick one to answer") || x.has("Send answer")) && x.has(/^Stop the work/)); };
+    clear("open", least); all(); for (const s of ["Queue waits on Studio and starts only here", "on main", ...(waiting ? ["1 waiting", "After Stop, the next waiting prompt", "Pause the queue first"] : [])]) assert.ok(told.includes(s), s);
+    await x.type("composer", "and label them\n".repeat(8)); clear("a long message", least);
+    await x.tap("Fold the card"); x.say("folded"); assert.ok(x.look().list >= least, "the chat can be read"); assert.ok(x.look().out <= 0); await x.tap("Show the whole card"); clear("opened again", least);
+    await x.focus(x.own()!); await x.keyboard(true); (x.own()!.props["onChangeText"] as (s: string) => void)("the blue one"); await x.settle();
+    clear("own words", at.width > 600 ? 72 : ROOM); assert.ok(x.has("Fold the card")); assert.equal(flat(x.field("message-box")!.props["style"])["display"], "none");
+    await x.keyboard(false); clear("after Back", least); await x.keyboard(true); assert.ok(x.has("Fold the card"), "tapped again"); clear("tapped again", at.width > 600 ? 72 : ROOM);
+    await x.tap("Fold the card"); await x.keyboard(false); assert.equal(x.has("Fold the card"), false); await x.focus(x.field("composer")!); await x.keyboard(true); x.say("message");
+    // On its side a keyboard leaves less than a folded card and the box need: the card is cut at its own edge, and the box is whole.
+    if (at.width < 600) assert.ok(x.look().out <= 0, "the folded card stays off the box"); assert.equal(flat(x.card()!.props["style"])["overflow"], "hidden"); assert.equal(x.look().over, 0); assert.ok(x.look().box <= x.look().column, "Stop and Send are above the keyboard"); assert.ok(x.has(/^Stop the work/)); await x.keyboard(false); if (!x.has("Fold the card")) await x.tap("Show the whole card");
+    assert.equal(x.own()!.props["value"], "the blue one"); assert.equal(x.field("composer")!.props["value"], "and label them\n".repeat(8)); all(); clear("at the end", least);
+  });
+  test(`${name}, usual text, ${waiting} waiting: an approval stays in its card, with room for what is asked and for its buttons`, async (t) => {
+    const x = await setup(t, at, waiting, "allowcramped"); x.say("approval"); const { text, foot, out, over } = x.look();
+    assert.ok(out <= 0, `${out} points of it lie over the message box`); assert.equal(over, 0); assert.ok(text >= 20 && foot >= 40, `${text} for the words, ${foot} for the buttons`); assert.ok(x.has("Deny") && x.has("Allow once") && x.has(/^Stop the work/));
+  });
+}
+
+/** The heights the phone would tell the card of, and what it makes of them. */
+async function told(x: X) {
+  for (let i = 0; i < 2; i++) {
+    const { text, textNode } = x.look(), tell = (n: Node, height: number) => (n.props["onLayout"] as (e: object) => void)({ nativeEvent: { layout: { x: 0, y: 0, width: 1, height } } });
+    tell(textNode!, text); tell(textNode!.kids[0]!, x.height(textNode!.kids[0]!)); await x.settle();
+  }
+}
+for (const [name, at] of Object.entries({ "narrow, the largest text": NARROW, "short, large text": { width: 1080 / 2.625, height: 1500 / 2.625, scale: 1.5 } })) for (const waiting of [0, 1]) for (const draft of ["", "and label them\n".repeat(8)])
+  test(`${name}, ${waiting} waiting${draft ? ", a long message" : ""}: what would be allowed can be read, and only then allowed`, async (t) => {
+    const x = await setup(t, at, waiting, "allowcramped"); if (draft) await x.type("composer", draft);
+    await told(x); x.say("approval"); const { text, foot, out, over, textNode } = x.look(), need = x.height(textNode!.kids[0]!); t.diagnostic(`what is asked is ${Math.round(need)} high`);
+    assert.ok(text >= Math.min(need, 21.6 * at.scale), `${text} points for what is asked`); assert.ok(foot >= 48, `${foot} for its buttons`); assert.ok(out <= 0, `${out} over the message box`); assert.equal(over, 0);
+    assert.ok(words(textNode!).includes("ls jars")); assert.ok(x.has("Deny") && x.has("Allow for this turn") && x.has("Allow in this chat"));
+    if (text < need - 2) assert.equal(x.grab("Allow once"), null, "not before all of it was in view");
+    (textNode!.props["onScroll"] as (e: object) => void)({ nativeEvent: { contentOffset: { y: Math.max(0, need - text) } } }); await x.settle(); assert.ok(x.grab("Allow once"), "read to its end");
+  });
