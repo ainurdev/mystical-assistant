@@ -24,7 +24,7 @@ import {
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
 import { saidIn } from "../chatAside/said.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
-import { explainMark, guidanceOf, holdsKey, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
+import { asksForSecret, explainMark, guidanceOf, holdsKey, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
 import { cameBack, turnsOn } from "../projects/pins.ts";
 import { withoutRunCommands } from "../eventRows/index.ts";
@@ -157,8 +157,10 @@ const NOTHING: Drawn = { rows: [], turns: [], stored: [], list: () => [] };
 
 /** What is ticked and typed on a question and not sent, one for each thing it asks. */
 export type UnsentAnswer = { labels: string[]; notes: string }[];
-/** The one question of a chat that has some. Whose it is, is that very request: chat, turn, id and all it asks. */
-export interface KeptAnswer { ref: CardRef; picks: UnsentAnswer }
+/** The one question of a chat that has some. Whose it is, is that very request: chat, turn, id, all it asks, and where that turn runs. */
+export interface KeptAnswer { ref: CardRef; where: AskedWhere; picks: UnsentAnswer }
+/** `machine` null: the desktop hasn't said yet, or never does. */
+export interface AskedWhere { machine: string | null; project: string | null }
 
 export interface ChatSession {
   readonly nodeId: string;
@@ -346,11 +348,22 @@ export function createSession(o: SessionDeps): HeldSession {
 
   const answers = o.answers ?? new Map<string, KeptAnswer>(), mine = `${client.nodeId}/${chatId}`;
   const forgetAnswer = () => { answers.delete(mine); };
-  /** Cards that were on screen when this phone's access changed. One can stay there until it is given back: what was typed on it before isn't kept then either. */
-  const spent = new Set<string>();
+  /** Its access is over, or another machine answered: also when the next read finds it as it was. */
+  const heardNo = (p: Problem | null) => { if (p && (["access", "wrong_machine", "not_paired"].includes(p.kind) || removedThere(p))) forgetAnswer(); };
+  function whereOf(c: AskedCard): AskedWhere {
+    const p = placeOf(c), row = turns.find((t) => t.id === c.ref.jobId);
+    return { machine: row?.runtime === undefined ? null : p.at === "elsewhere" ? p.id : p.at, project: chat?.project ?? null };
+  }
+  /** What wasn't said when it was typed may turn out to be the desktop itself, and nothing else. */
+  const sameWhere = (was: AskedWhere, now: AskedWhere) => was.project === now.project && (was.machine === now.machine || (was.machine === null && now.machine === "here"));
+  /** Each question on screen is another card from now on: it starts blank, and an edit or a tap on the one before does nothing. */
+  function startOver(): void {
+    forgetAnswer();
+    cards = cards.map((c) => (c.ref.card.kind === "question" ? { ...c, key: `${c.ref.jobId}/${c.ref.card.request_id}/${++shown}`, state: "open" } : c));
+  }
   const sameQuestion = (a: CardRef, b: CardRef) => sameCard(a, b) && sameAsk(a.card, b.card);
   /** The question under `key`, while this phone may answer it. */
-  const askedUnder = (key: string) => (access === "drive" && !halted && !closed && !sealed && (o.mayRead?.() ?? true) && !spent.has(key) ? cards.find((c) => c.key === key && c.ref.card.kind === "question") : undefined);
+  const askedUnder = (key: string) => (access === "drive" && !halted && !closed && !sealed && (o.mayRead?.() ?? true) ? cards.find((c) => c.key === key && c.ref.card.kind === "question") : undefined);
 
   const changed = () => { snap = null; for (const l of [...listeners]) l(); };
   const say = (tone: Notice["tone"], text: string) => { notice = { tone, text }; };
@@ -547,6 +560,7 @@ export function createSession(o: SessionDeps): HeldSession {
   }
 
   async function lost(p: Problem, g: number, tries: number): Promise<void> {
+    heardNo(p);
     if (p.kind === "not_found" || p.kind === "access") cards = [];
     if (removedThere(p) && !sealed) { access = "none"; wipe(); }
     if (p.kind === "not_found") { access = "none"; shelf.dropOwn(chatId); wipe(); }
@@ -762,7 +776,7 @@ export function createSession(o: SessionDeps): HeldSession {
       },
       onEnd(end) {
         if (g !== gen) return;
-        if (!end.ended) return void load(end.problem.kind === "not_found");
+        if (!end.ended) { heardNo(end.problem); return void load(end.problem.kind === "not_found"); }
         // Its rows in the chat now say how it ended. At "run" there are none to read.
         if (readsChats()) void load(true); else void seek();
       },
@@ -960,6 +974,7 @@ export function createSession(o: SessionDeps): HeldSession {
 
   /** A write is done with. Take in what it says about the connection, and read again. */
   function after(p: Problem | null): void {
+    heardNo(p);
     busy = null;
     changed();
     if (closed || link === "away") return;
@@ -1293,7 +1308,7 @@ export function createSession(o: SessionDeps): HeldSession {
       if (!why && !halted && !lowered) return;
       told++;
       halted = why;
-      if (why || lowered) { forgetAnswer(); for (const c of cards) spent.add(c.key); }
+      startOver(); // when it goes and when it is back
       unplace();
       // Offline it has found out by itself, and has a reason to ask only once that desktop may be read again.
       if (closed || sealed || link === "away" || why || !(lowered || (link === "offline" && (o.mayRead?.() ?? true)))) { void seek(); return changed(); }
@@ -1362,13 +1377,13 @@ export function createSession(o: SessionDeps): HeldSession {
     answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers, undefined, mayLeave), ({ card }) => refuseAnswer(card, answers, name())),
     keepAnswer(key, picks) {
       const card = askedUnder(key);
-      if (card?.state !== "open") return;
+      if (card?.state !== "open" || card.ref.card.questions?.some(asksForSecret)) return;
       // Words with a key in them are refused at Send, and aren't kept either.
       const safe = picks.map(({ labels, notes }) => ({ labels: [...labels], notes: holdsKey(notes) ? "" : notes }));
-      if (safe.some((p) => p.labels.length || p.notes)) answers.set(mine, { ref: card.ref, picks: safe });
+      if (safe.some((p) => p.labels.length || p.notes)) answers.set(mine, { ref: card.ref, where: whereOf(card), picks: safe });
       else { const had = answers.get(mine); if (had && sameQuestion(had.ref, card.ref)) forgetAnswer(); }
     },
-    answerOf(key) { const card = askedUnder(key), had = answers.get(mine); return card && had && sameQuestion(had.ref, card.ref) ? had.picks : null; },
+    answerOf(key) { const card = askedUnder(key), had = answers.get(mine); return card && had && sameQuestion(had.ref, card.ref) && sameWhere(had.where, whereOf(card)) ? had.picks : null; },
     dismissHeld() { held = null; changed(); },
     dismissNotice() { notice = null; changed(); },
   };

@@ -12,6 +12,9 @@ import { createSessions, type ChatSession } from "./index.ts";
 
 const JAR = { header: "Jar", question: "Which jar?", multiSelect: false, options: [{ label: "The tall one" }, { label: "The round one" }] }, WORDS = "the blue one", MINE = [{ labels: ["The round one"], notes: WORDS }];
 const ask = (request_id: string, allow: object[] = []) => ({ after: 200, ask: { request_id, kind: "question", tool_name: "AskUserQuestion", questions: [JAR] }, allow, deny: [] });
+/** It asks for a key in words: there is no field for one, and what is ticked on it isn't kept either. */
+SCRIPTS["asksecret"] = { about: "A question that asks for a key", steps: () => [{ after: 200, ask: { request_id: "gw-0000000000e9", kind: "question", tool_name: "AskUserQuestion", questions: [{ ...JAR, question: "Please paste your API key for the shop" }] }, allow: [], deny: [] }] as never };
+SCRIPTS["asktwo"] = { about: "A question, and one that asks for a key", steps: () => [{ after: 200, ask: { request_id: "gw-0000000000ea", kind: "question", tool_name: "AskUserQuestion", questions: [JAR, { ...JAR, header: "Key", question: "Please paste your API key for the shop" }] }, allow: [], deny: [] }] as never };
 /** Every turn asks it under the same id, and once more with another when it is answered. */
 SCRIPTS["askjar"] = { about: "A question, twice", steps: () => [ask("gw-0000000000e1", [ask("gw-0000000000e2")])] as never };
 
@@ -30,8 +33,8 @@ async function setup() {
   const make = () => createSessions({ app, storage, clock, newKey: () => `draft-${String(++n).padStart(4, "0")}` }), sessions = make();
   const open = async (node: string = S, chat: string = IDS.shortChat, by = sessions) => { const s = await by.session(node, chat); await pass(); return s; };
   const card = (s: ChatSession) => s.getSnapshot().cards[0];
-  const asked = async (s: ChatSession) => {
-    s.setDraft("askjar"); await pass(1000);
+  const asked = async (s: ChatSession, what = "askjar") => {
+    s.setDraft(what); await pass(1000);
     const { mode, place } = s.getSnapshot(), sent = s.send({ force: true, shown: mode.key, place: place?.state === "known" ? place.key : null }); await pass(); await sent; await pass();
     assert.ok(card(s), `no question: ${s.getSnapshot().notice?.text}`);
   };
@@ -122,4 +125,26 @@ for (const lost of ["request", "reply"] as const) test(`an answer that left with
   const tries = k.answers(); assert.ok(tries <= 1);
   s.keepAnswer(old, MINE); assert.equal(k.had(s), null, "chosen anew, or not at all");
   s = await k.anew(s); await k.pass(9000); assert.equal(k.had(s), null); assert.equal(k.answers(), tries);
+});
+test("a refusal the chat itself hears once, and that is over at its next read, ends it too; silence doesn't", async () => {
+  for (const [code, stays] of [["wrong_machine", false], ["unreachable", true]] as const) {
+    const k = await setup(), s = await k.typed(), real = k.world.link.request; let once = true;
+    Object.assign(k.world.link, { request: async (r: { method: string; path: string }) => { if (once && r.method === "GET" && /\/run\//.test(r.path)) { once = false; throw Object.assign(new Error("once"), { code }); } return real.call(k.world.link, r as never); } });
+    await k.pass(20_000); assert.equal(once, false); assert.notEqual(k.had(s), "no card", code); assert.deepEqual(k.had(s), stays ? MINE : null, code); assert.equal(k.answers(), 0);
+  }
+});
+test("edits and a Send that come at any moment while a pairing is erased: nothing outlives it, and nothing leaves", async () => {
+  const k = await setup(), s = await k.typed(), b = await k.open(k.S, IDS.longChat); await k.asked(b); const [ks, kb] = [k.card(s)!.key, k.card(b)!.key];
+  const late = () => { for (const [x, key] of [[s, ks], [b, kb]] as const) { x.keepAnswer(key, [{ labels: ["The round one"], notes: "" }]); x.keepAnswer(key, [{ labels: [], notes: WORDS }]); x.keepAnswer(key, MINE); void x.answerQuestion(key, [{ header: "Jar", labels: ["The round one"], notes: WORDS }]); } };
+  let done = false; const over = k.sessions.forget(k.S).then(() => { done = true; });
+  late(); for (let i = 0; i < 40 && !done; i++) { await new Promise((r) => setImmediate(r)); late(); } await k.pass(); await over; late(); await k.pass();
+  for (const chat of [IDS.shortChat, IDS.longChat]) { const again = await k.open(k.S, chat); assert.notEqual(k.had(again), "no card", chat); assert.equal(k.had(again), null, chat); }
+  assert.equal(k.answers(), 0); assert.ok(!k.written.some((v) => v.includes(WORDS) || v.includes("The round one")));
+});
+for (const [what, script] of [["alone", "asksecret"], ["beside another question", "asktwo"]] as const) test(`a question that asks for a key, ${what}: neither its choices nor any words are kept`, async () => {
+  const k = await setup(); let s = await k.open(); await k.asked(s, script); const none = { labels: [], notes: "" }, more = script === "asktwo" ? [{ labels: ["The tall one"], notes: "plum" }] : [];
+  for (const [part, pick] of Object.entries({ choice: { labels: ["The round one"], notes: "" }, words: { labels: [], notes: "invented-pass-0000" }, both: { labels: ["The round one"], notes: "invented-pass-0000" } })) {
+    s.keepAnswer(k.card(s)!.key, [...more, pick]); assert.equal(k.had(s), null, part); s = await k.anew(s); assert.equal(k.had(s), null, `${part}, in a new window`); s.keepAnswer(k.card(s)!.key, [...more.map(() => none), none]);
+  }
+  assert.equal(k.answers(), 0); assert.ok(!k.written.some((v) => v.includes("invented-pass-0000")));
 });

@@ -320,6 +320,7 @@ export function createSessions(o: SessionsOptions): Sessions {
       for (const key of [...theirs.keys()]) if (key.startsWith(`${nodeId}/`)) theirs.delete(key);
       forgetAnswers(nodeId);
       for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); tell(); await x.session.close(); }
+      forgetAnswers(nodeId); // another of its chats could still be typed in while the first one closed
       const s = shelves.get(nodeId) ?? shelfOf(nodeId);
       shelves.delete(nodeId);
       await (await s).erase();
