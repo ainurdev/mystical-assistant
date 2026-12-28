@@ -13,6 +13,7 @@ import { guarded } from "../screenRecovery";
 import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
 import { askFirst } from "./askFirst";
 import { CardDock as Dock, Held } from "./Cards";
+import { cramped } from "./cardRoom";
 import { useChatSession, useSessions } from "./context";
 import { Glyph, TAP } from "./glyph";
 import { ActivityGone, BetweenTurns, useActivity, type ActivityFrom } from "../butlerActivity";
@@ -136,7 +137,7 @@ function draftNote(now: Snapshot, desktop: string): string {
   return "";
 }
 
-function Composer({ session, now, desktop, bottom, extras, onSend }: { onSend: () => void; session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
+function Composer({ session, now, desktop, bottom, extras, onSend, keys, away, onFocus }: { /** How much the keyboard covers. */ keys: number; /** Another field is typed in and there is no room for this one: it is as it was once the keyboard goes. */ away: boolean; onFocus: () => void; onSend: () => void; session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
   const { c, theme, face, scale, height } = useLook();
   const [focus, setFocus] = useState(false), [asking, setAsking] = useState(false);
   const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
@@ -170,13 +171,13 @@ function Composer({ session, now, desktop, bottom, extras, onSend }: { onSend: (
   const writable = now.busy !== "send" && now.busy !== "add" && !queueing;
   const field = (
     <TextInput ref={box.field} testID="composer" value={text} multiline selection={sel} onSelectionChange={(e) => { at.current = e.nativeEvent.selection; box.moved(e); if (sel) setSel(undefined); }} editable={writable}
-      onChangeText={(t) => { box.typed(t); setSel(undefined); session.setDraft(t); }} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+      onChangeText={(t) => { box.typed(t); setSel(undefined); session.setDraft(t); }} onFocus={() => { setFocus(true); onFocus(); }} onBlur={() => setFocus(false)}
       placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
       style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
   );
   return (
     // Where it can't all fit, a card gives way first and then the field, which scrolls. Never the buttons.
-    <View style={{ flexShrink: 0.01, paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
+    <View testID="message-box" style={{ display: away ? "none" : "flex", flexShrink: 0.01, paddingHorizontal: 10, paddingBottom: bottom + (docked ? 8 : 10), paddingTop: docked ? 0 : 6 }}>
       {/* These scroll, so at large text they can't push the field and Send off the screen. What matters most is asked again before it leaves. */}
       {(!!active || !!where || !!noQueue || first || (!!note && !docked)) && <ScrollView persistentScrollbar keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1, maxHeight: height * (docked ? 0.2 : 0.3) }}>
       {!!active && <Txt testID="editor-activity" size={13} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{active}</Txt>}
@@ -196,9 +197,10 @@ function Composer({ session, now, desktop, bottom, extras, onSend }: { onSend: (
         {extras?.box ? extras.box(now, field, writable) : field}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
           {/* Beside Stop and Queue too little is left for what waits: at large text it once pushed Stop off the screen. */}
-          <View style={{ ...(live && extras?.options ? { width: "100%" } : { flexGrow: 1, flexShrink: 1, flexBasis: 90 }), paddingLeft: extras?.options ? 0 : 10 }}>
+          {/* In large text on a small screen what is told there took all of it. There it scrolls, as the notes above the field do. */}
+          <ScrollView testID="message-options" persistentScrollbar keyboardShouldPersistTaps="handled" style={{ ...(live && extras?.options ? { width: "100%", flexGrow: 0 } : { flexGrow: 1, flexShrink: 1, flexBasis: 90 }), maxHeight: cramped(height - keys, scale) ? (keys ? TAP : height * (docked ? 0.2 : 0.3)) : undefined }} contentContainerStyle={{ paddingLeft: extras?.options ? 0 : 10 }}>
             {extras?.options ? extras.options(now, session) : !!now.chat && <Txt mono size={12} color={c.txd} lines={1}>{how}</Txt>}
-          </View>
+          </ScrollView>
           {live && (
             <Tap label={now.turn.stopping ? "Asked to stop" : `Stop the work on ${desktop}`} disabled={!online || !!now.busy || now.turn.stopping || asking} onPress={stop}
               style={{ flexDirection: "row", alignItems: "center", gap: 7, minHeight: TAP, paddingHorizontal: 13, borderWidth: 1, borderColor: mix(c.err, 0.45, c.line2), borderRadius: theme.radius.m, opacity: online ? 1 : 0.6 }}>
@@ -218,12 +220,12 @@ function Composer({ session, now, desktop, bottom, extras, onSend }: { onSend: (
 }
 
 export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extras }: ChatBodyProps) {
-  const { c } = useLook();
+  const { c, height, scale } = useLook();
   const inset = useSafeAreaInsets(), sessions = useSessions();
   const box = useRef<HostInstance>(null), keys = useKeyboardOver(box);
   const at = useChatSession(nodeId, chatId);
   const activity = useActivity(at.session ? at : null, { ...lists, onOpen: onOpenChat });
-  const [moving, setMoving] = useState(false), [trouble, setTrouble] = useState(""), [sends, setSends] = useState(0);
+  const [moving, setMoving] = useState(false), [trouble, setTrouble] = useState(""), [sends, setSends] = useState(0), [field, setField] = useState<string | null>(null);
   // One object for as long as the chat is open, or each event would draw every row again.
   const go = useRef(onOpenChat);
   useEffect(() => { go.current = onOpenChat; });
@@ -279,8 +281,8 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
           {!!trouble && !!now.held && <Txt size={13.5} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{trouble}</Txt>}
           <Held session={session} now={now} desktop={desktop} busy={moving} onElsewhere={() => void elsewhere()} />
           {now.cards.length > 0 && <Plain why="card" />}
-          <CardDock session={session} now={now} desktop={desktop} folded={keys > 0} />
-          <Composer session={session} now={now} desktop={desktop} bottom={bottom} extras={extras} onSend={() => setSends((n) => n + 1)} />
+          <CardDock session={session} now={now} desktop={desktop} folded={keys > 0} onField={() => setField(now.cards[0]?.key ?? null)} />
+          <Composer session={session} now={now} desktop={desktop} bottom={bottom} extras={extras} keys={keys} away={keys > 0 && !!field && field === now.cards[0]?.key && cramped(height - keys, scale)} onFocus={() => setField(null)} onSend={() => setSends((n) => n + 1)} />
         </>
       )}
     </View>

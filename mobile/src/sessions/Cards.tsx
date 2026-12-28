@@ -12,7 +12,7 @@ import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words
 import { SendRunNote } from "../deviceRuns";
 import { Button, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
 import { askFirst } from "./askFirst";
-import { choiceWidth, fitsHead } from "./cardRoom";
+import { choiceWidth, cramped, fitsHead } from "./cardRoom";
 import { TAP } from "./glyph";
 import { Markdown } from "./Markdown";
 import { clockOf } from "./rows";
@@ -30,9 +30,11 @@ function AskButton({ label, disabled, onPress }: { label: string; disabled: bool
   );
 }
 
-function Shell({ kind, view, count, folded, tall, typing = false, title, ask, children, foot, onSeen }: {
+function Shell({ kind, view, count, folded, tall, typing = false, title, ask, loose = false, children, foot, onSeen }: {
   /** What is asked, where it is short enough to stand beside the fold: `children` don't say it then. */
   ask?: string;
+  /** Where there is little room the buttons scroll with the rest. Not for an approval: its buttons stay in reach. */
+  loose?: boolean;
   kind: string; view: CardView; count: number; folded: boolean; title: string; children: ReactNode; foot: ReactNode;
   /** It has a screen to itself: no composer or transcript under it. */
   tall?: boolean;
@@ -43,7 +45,7 @@ function Shell({ kind, view, count, folded, tall, typing = false, title, ask, ch
 }) {
   const { c, theme, height, scale } = useLook();
   const [mine, setMine] = useState<boolean | null>(null);
-  const shut = mine ?? (folded && !typing);
+  const shut = mine ?? (folded && !typing), along = loose && !tall && cramped(height, scale);
   // The frame shows `box` of the text from `top` on, and what is asked is `need` long.
   const extent = useRef({ top: 0, box: 0, need: 0 });
   const look = (p: Partial<typeof extent.current>) => {
@@ -71,12 +73,13 @@ function Shell({ kind, view, count, folded, tall, typing = false, title, ask, ch
       {!shut && (
         <>
           {/* The text gives way first; with large text over a keyboard the buttons scroll too. */}
-          <ScrollView testID="card-text" persistentScrollbar style={{ flexGrow: 0, flexShrink: 1000 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 4, gap: 8 }}
+          <ScrollView testID="card-text" persistentScrollbar style={{ flexGrow: 0, flexShrink: 1000 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: along ? 13 : 4, gap: 8 }}
             scrollEventThrottle={16} onScroll={moved} onScrollEndDrag={moved} onMomentumScrollEnd={moved} onLayout={(e) => look({ box: e.nativeEvent.layout.height })}>
             <View style={{ gap: 8 }} onLayout={(e) => look({ need: e.nativeEvent.layout.y + e.nativeEvent.layout.height })}>{children}</View>
             {!!view.note && <Txt size={13.5} lead={1.4} color={c.warn}>{view.note}</Txt>}
+            {along && foot}
           </ScrollView>
-          {!!foot && <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: ask ? 6 : 10, paddingBottom: ask ? 8 : 13 }}>{foot}</ScrollView>}
+          {!!foot && !along && <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: ask ? 6 : 10, paddingBottom: ask ? 8 : 13 }}>{foot}</ScrollView>}
         </>
       )}
     </View>
@@ -88,7 +91,7 @@ export interface CardHolder {
   answerPermission(key: string, choice: "allow" | "deny", scope?: "turn" | "chat", words?: string): Promise<unknown>;
   answerQuestion(key: string, answers: Parameters<ChatSession["answerQuestion"]>[1]): Promise<unknown>;
 }
-interface CardProps { view: CardView; session: CardHolder; now: { nodeId: string; link: string; busy: unknown }; desktop: string; count: number; folded: boolean; words: Words; /** What was picked before on this very question, and where it is kept from now on. */ kept?: { picks: Pick[]; keep: (picks: Pick[]) => void }; tall?: boolean; /** Only Allow once: the wider ones belong where the turn is on screen. */ once?: boolean }
+interface CardProps { view: CardView; session: CardHolder; now: { nodeId: string; link: string; busy: unknown }; desktop: string; count: number; folded: boolean; words: Words; /** What was picked before on this very question, and where it is kept from now on. */ kept?: { picks: Pick[]; keep: (picks: Pick[]) => void }; tall?: boolean; /** The question's own field is typed in. */ onField?: () => void; /** Only Allow once: the wider ones belong where the turn is on screen. */ once?: boolean }
 
 /** Whether the keyboard is up for a field of this card. The composer's folds the card, its own must not. */
 function useTyping(folded: boolean): [boolean, () => void] {
@@ -159,7 +162,7 @@ function Permission({ view, session, now, desktop, count, folded, words, tall, o
 
 export interface Pick { labels: string[]; notes: string }
 
-function Questions({ view, session, now, desktop, count, folded, kept, tall }: CardProps) {
+function Questions({ view, session, now, desktop, count, folded, kept, tall, onField }: CardProps) {
   const { c, theme, face, width, scale } = useLook(), [typing, type] = useTyping(folded);
   const armed = useArmed(), wait = busyWord(view, desktop), questions = view.ref.card.questions ?? [];
   // Over the chat it is about, it takes no more of that than it needs. With a screen to itself there is room.
@@ -171,7 +174,7 @@ function Questions({ view, session, now, desktop, count, folded, kept, tall }: C
   const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim()) && !picks.some((p) => p.notes.trim() && refuseText(p.notes));
   const send = () => void session.answerQuestion(view.key, questions.map((q, i) => ({ header: q.header, labels: picks[i]?.labels ?? [], ...(picks[i]?.notes.trim() ? { notes: picks[i].notes.trim() } : {}) })));
   return (
-    <Shell kind={tall ? "Question" : "Question waiting"} view={view} count={count} folded={folded} tall={tall} typing={typing} title={tall ? questions[0]?.question ?? "Question" : `Question waiting: ${questions[0]?.question ?? ""}`} ask={head ? questions[0]!.question : undefined} foot={
+    <Shell loose kind={tall ? "Question" : "Question waiting"} view={view} count={count} folded={folded} tall={tall} typing={typing} title={tall ? questions[0]?.question ?? "Question" : `Question waiting: ${questions[0]?.question ?? ""}`} ask={head ? questions[0]!.question : undefined} foot={
       <View style={{ flexDirection: "row" }}>
         <AskButton label={wait ?? (full ? "Send answer" : questions.length > 1 ? "Answer each one first" : "Pick one to answer")} disabled={!!wait || !full || !armed || now.link !== "online" || !!now.busy} onPress={send} />
       </View>}>
@@ -196,7 +199,7 @@ function Questions({ view, session, now, desktop, count, folded, kept, tall }: C
                 </Tap>
               );
             })}</View>}
-            {key ? <Txt testID="no-keys" size={13.5} lead={1.4} color={c.txm}>{`Type a key only on ${desktop}. Pick a choice here, or answer there.`}</Txt> : <TextInput value={p.notes} editable={!wait} onFocus={type} onChangeText={(notes) => set(i, { notes })} multiline placeholder="Or say it in your own words" placeholderTextColor={c.txd}
+            {key ? <Txt testID="no-keys" size={13.5} lead={1.4} color={c.txm}>{`Type a key only on ${desktop}. Pick a choice here, or answer there.`}</Txt> : <TextInput value={p.notes} editable={!wait} onFocus={() => { type(); onField?.(); }} onChangeText={(notes) => set(i, { notes })} multiline placeholder="Or say it in your own words" placeholderTextColor={c.txd}
               accessibilityLabel={`Your own words for: ${q.question}`}
               style={[{ minHeight: TAP, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15, color: c.txb, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel2 }, face("400")]} />}
             {!!wrong && <Txt size={13} lead={1.4} color={c.err} accessibilityLiveRegion="polite">{wrong}</Txt>}
@@ -263,7 +266,7 @@ function AskedInAnswer({ asked, session, now, desktop, folded }: { asked: Asked;
   );
 }
 
-export function CardDock(p: { session: ChatSession; now: Snapshot; desktop: string; folded: boolean }) {
+export function CardDock(p: { session: ChatSession; now: Snapshot; desktop: string; folded: boolean; onField?: () => void }) {
   // The words are kept here and not in the card: one that is shown anew after a lost answer finds them.
   const { cards } = p.now, view = cards[0], words = useWords(p.now.nodeId, view?.ref);
   return view ? <One {...p} words={words} view={view} count={cards.length} /> : p.now.asked && !p.now.held ? <AskedInAnswer key={p.now.asked.key} {...p} asked={p.now.asked} /> : null;

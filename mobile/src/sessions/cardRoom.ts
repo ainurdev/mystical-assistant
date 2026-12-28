@@ -8,6 +8,10 @@
 const LETTER = 0.56;
 const long = (words: string, size: number, scale: number) => words.length * size * scale * LETTER;
 
+/** Whether the screen, less the keyboard, is short for the size its text has. There the message box and a card can't both have
+ *  all they want: the notes in the box scroll, and so does a question's answer button. */
+export const cramped = (height: number, scale: number): boolean => height / Math.max(1, scale) < 400;
+
 /** Whether the question may stand in the card's head, which doesn't scroll: at most two lines of a phone's width. */
 export const fitsHead = (question: string, width: number, scale: number): boolean =>
   scale <= 1.3 && !question.includes("\n") && long(question, 16, scale) <= 1.8 * (Math.min(width, 420) - 100);
