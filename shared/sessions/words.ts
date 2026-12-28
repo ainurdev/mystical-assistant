@@ -24,12 +24,14 @@ export function sayProblem(p: Problem, desktop: string): string {
   }
 }
 
-/** Where a chat has no rows to show. Only one that was read and has none may be called empty. */
+/** Where a chat has no rows to show. Only one that was read and has none may be called empty. Never another machine's: its desktop lists such a
+ *  chat before it copied any message, asks for none on a phone's read, and answers the same as when there are none. */
 export function emptyWords(now: Pick<Snapshot, "link" | "access" | "older" | "history">, desktop: string): string {
   if (now.link === "opening") return `Reading this chat from ${desktop}…`;
   if (now.access === "none") return "Nothing of this chat is shown here.";
   if (now.link !== "online") return `This phone has no copy of this chat, and ${desktop} isn't connected.`;
   if (now.older !== "none") return "The newest turns had nothing for you. There are earlier messages.";
+  if (now.access === "mirror") return `No messages to show. This is ${desktop}'s copy of a chat on another machine, and it may not have everything that was said there.`;
   return now.history === "last_turn" ? "This phone hasn't seen anything said here." : "Nothing said here yet.";
 }
 
