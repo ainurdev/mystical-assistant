@@ -240,6 +240,8 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
     );
   }
   const { session, now } = at, desktop = now.desktop?.info.name ?? machineName ?? "the desktop", bottom = keys ? 0 : inset.bottom;
+  // Not over once the keyboard goes: Android leaves the field its focus, and a tap brings the keyboard back without a word.
+  const answering = !!field && field === now.cards[0]?.key;
   const elsewhere = async () => {
     if (!now.chat || moving) return;
     const text = now.draft.text;
@@ -281,8 +283,8 @@ export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extra
           {!!trouble && !!now.held && <Txt size={13.5} lead={1.4} color={c.warn} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 14, paddingVertical: 8 }}>{trouble}</Txt>}
           <Held session={session} now={now} desktop={desktop} busy={moving} onElsewhere={() => void elsewhere()} />
           {now.cards.length > 0 && <Plain why="card" />}
-          <CardDock session={session} now={now} desktop={desktop} folded={keys > 0} onField={() => setField(now.cards[0]?.key ?? null)} />
-          <Composer session={session} now={now} desktop={desktop} bottom={bottom} extras={extras} keys={keys} away={keys > 0 && !!field && field === now.cards[0]?.key && cramped(height - keys, scale)} onFocus={() => setField(null)} onSend={() => setSends((n) => n + 1)} />
+          <CardDock session={session} now={now} desktop={desktop} folded={keys > 0} answering={answering} onField={(on) => setField(on ? now.cards[0]?.key ?? null : null)} />
+          <Composer session={session} now={now} desktop={desktop} bottom={bottom} extras={extras} keys={keys} away={keys > 0 && answering && cramped(height - keys, scale)} onFocus={() => setField(null)} onSend={() => setSends((n) => n + 1)} />
         </>
       )}
     </View>

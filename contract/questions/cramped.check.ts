@@ -1,10 +1,11 @@
 /**
  * A question on a small screen with large text. On an emulator (840 by 1800, 2.625 to a point, text at 2) with 264dd875, the
  * card had about 53 pixels above the message box, and nothing of the question, the choices, the field or Send was on it.
- * What stands in the box while a turn runs, notes on Stop and on the queue, took the rest and didn't give way.
+ * What stands in the box while a turn runs, notes on Stop and on the queue, took the rest and didn't give way. The note on
+ * the queue alone was 959 pixels high there, with nothing in the queue: the one here is as long.
  *
  * The app's own screens and their own sizes (./ruler.ts). The bars of the phone and its keyboard are assumed: 24 points above,
- * 24 below, 280 for the keys. So these are heights reckoned for that phone, not seen on it.
+ * 24 below. The keys took 743 pixels. So these are heights reckoned for that phone, not seen on it.
  */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
@@ -15,7 +16,7 @@ import { flat, ruler, words } from "./ruler.ts";
 
 const Q = { header: "Jar", question: "Which jar should the plum jam go in?", multiSelect: false, options: [{ label: "The tall one", description: "Holds a litre" }, { label: "The round one", description: "Holds half" }] };
 SCRIPTS["askcramped"] = { about: "A short question", steps: () => [{ after: 50, emit: { type: "text", text: "Looking at the jars." } }, { after: 400, ask: { request_id: "gw-0000000000c1", kind: "question", tool_name: "AskUserQuestion", questions: [Q] } as never, allow: [], deny: [] }] };
-const BAR = 24, KEYS = 280, NARROW = { width: 320, height: 1800 / 2.625, scale: 2 };
+const BAR = 24, KEYS = (1800 - 1057) / 2.625, NARROW = { width: 320, height: 1800 / 2.625, scale: 2 };
 
 type Ear = (e: { endCoordinates: { screenY: number } }) => void;
 /** The queue as a desktop of today gives it, with `waiting` prompts in it. The one drawn here is older and has none. */
@@ -24,7 +25,7 @@ function queued(x: ReturnType<typeof createAppHarness>, waiting: number) {
   x.controls.queue = (node, chat) => {
     const q = real(node, chat);
     if (!made.has(q)) {
-      const items = Array.from({ length: waiting }, (_, i) => ({ id: `q${i}`, text: "Label the jars", status: "queued" })), view = { ...q.get(), fits: true, unfit: null, held: null, problem: null, to: { key: "here", words: "Runs on Studio, in reading-list on main" }, list: { items, paused: false } };
+      const items = Array.from({ length: waiting }, (_, i) => ({ id: `q${i}`, text: "Label the jars", status: "queued" })), view = { ...q.get(), fits: true, unfit: null, held: null, problem: null, to: { key: "here", words: `Runs on Studio, in ${"a folder with a long name ".repeat(3)}on main` }, list: { items, paused: false } };
       made.set(q, { ...q, get: () => view });
     }
     return made.get(q) as typeof q;
@@ -62,7 +63,7 @@ async function setup(t: TestContext, at: typeof NARROW, waiting = 0) {
   const say = (what: string) => { const { textNode: _, ...n } = look(); t.diagnostic(`${what}: ${Object.entries(n).map(([k, v]) => `${k} ${v}`).join(", ")}`); };
   const keyboard = async (up: boolean) => { for (const f of [...ears[up ? "keyboardDidShow" : "keyboardDidHide"] ?? []]) f({ endCoordinates: { screenY: at.height - KEYS } }); await x.settle(); };
   const focus = async (n: Node) => { (n.props["onFocus"] as () => void)(); await x.settle(); };
-  return { ...x, card, look, say, keyboard, focus, all, own: () => x.nodes().findLast((n) => n.props["accessibilityLabel"] === `Your own words for: ${Q.question}`), height };
+  return { ...x, card, look, say, keyboard, focus, all, own: () => x.nodes().findLast((n) => n.props["accessibilityLabel"] === `Your own words for: ${Q.question}`), height: (n: Node) => height(n, at.width - 46) };
 }
 
 /** Room for a choice to be read and pressed: two of the least a finger needs. */
@@ -77,7 +78,7 @@ function reachable(x: X) {
   assert.ok(named(`Your own words for: ${Q.question}`) && (named("Pick one to answer") ?? named("Send answer")), "the field and Send scroll with it");
 }
 
-for (const [name, at] of Object.entries({ "narrow, the largest text": NARROW, "short, large text": { width: 411, height: 560, scale: 1.5 } })) for (const waiting of [0, 1]) {
+for (const [name, at] of Object.entries({ "narrow, the largest text": NARROW, "narrow, larger text": { ...NARROW, scale: 1.5 }, "a bit wider, the largest text": { width: 960 / 2.625, height: 2000 / 2.625, scale: 2 }, "usual, the largest text": { width: 1080 / 2.625, height: 2400 / 2.625, scale: 2 }, "short, large text": { width: 411, height: 560, scale: 1.5 } })) for (const waiting of [0, 1]) {
   const setting = `${name}, ${waiting} waiting`;
   test(`${setting}: the question can be read and answered, and folded away for the chat`, async (t) => {
     const x = await setup(t, at, waiting);
@@ -85,6 +86,10 @@ for (const [name, at] of Object.entries({ "narrow, the largest text": NARROW, "s
     // What the box says is all still there, to scroll to.
     const notes = words(x.field("message-options")!);
     for (const s of ["Queue waits on Studio and starts only here", ...(waiting ? ["1 waiting", "After Stop, the next waiting prompt", "Pause the queue first"] : [])]) assert.ok(notes.includes(s), s);
+    // The long note is there to its last word, first in what scrolls, and nothing cuts it.
+    const note = x.field("queue-place")!, tall = x.height(note); t.diagnostic(`note ${Math.round(tall)}`);
+    if (at === NARROW) assert.ok(Math.abs(tall - 959 / 2.625) < 40, `the note is ${Math.round(tall)} high, 365 was measured`);
+    assert.equal(note.props["numberOfLines"], undefined); assert.ok(x.all(x.field("message-options")!).includes(note)); assert.equal(x.field("message-options")!.type, "ScrollView"); assert.ok(words(note).endsWith("on main"));
     await x.tap("Fold the card"); x.say("folded"); assert.ok(x.look().list >= ROOM, "the chat can be read"); await x.tap("Show the whole card");
     await x.tap(/^The round one/); await x.until(() => !!x.grab("Send answer"), "Send answer"); await x.tap("Send answer"); await x.until(() => !x.card(), "the answer sent");
   });
@@ -96,10 +101,23 @@ for (const [name, at] of Object.entries({ "narrow, the largest text": NARROW, "s
     x.say("own words"); reachable(x); assert.equal(box(), "none");
     await x.keyboard(false); assert.equal(box(), "flex"); assert.equal(x.field("composer")!.props["value"], "and label them"); assert.equal(x.own()!.props["value"], "the blue one");
     await x.focus(x.field("composer")!); await x.keyboard(true); x.say("message");
-    assert.equal(box(), "flex"); assert.equal(x.look().over, 0, "Send is on the screen"); if (at === NARROW) assert.ok(x.look().card >= 48, "the folded card can be pressed"); // on the short one the keys leave 165 points in all
+    assert.equal(box(), "flex"); assert.equal(x.look().over, 0, "Send is on the screen"); if (at.height > 600) assert.ok(x.look().card >= 48, "the folded card can be pressed"); // on the short one the keys leave 165 points in all
     await x.keyboard(false); assert.equal(x.own()!.props["value"], "the blue one"); assert.equal(x.field("composer")!.props["value"], "and label them");
   });
 }
+
+test("the keyboard goes by Android's own back, comes back by a tap on the field that still has the focus, and the card is folded in between", async (t) => {
+  const x = await setup(t, NARROW, 1), box = () => flat(x.field("message-box")!.props["style"])["display"], open = () => x.has("Fold the card");
+  await x.type("composer", "and label them"); await x.focus(x.own()!); await x.keyboard(true);
+  (x.own()!.props["onChangeText"] as (s: string) => void)("the blue one"); await x.settle();
+  await x.keyboard(false); assert.deepEqual([box(), open()], ["flex", true], "Stop and the draft are back"); assert.ok(x.has(/^Stop the work/));
+  await x.keyboard(true); assert.deepEqual([box(), open()], ["none", true], "no word of a focus came, and the field is still there"); assert.equal(x.own()!.props["value"], "the blue one");
+  await x.tap("Fold the card"); assert.deepEqual([box(), open()], ["flex", false], "folded, the message box is back before the keyboard is gone");
+  await x.keyboard(false); assert.deepEqual([box(), open()], ["flex", false], "and it stays folded"); assert.ok(x.look().list >= ROOM);
+  await x.focus(x.field("composer")!); await x.keyboard(true); assert.deepEqual([box(), open()], ["flex", false]); await x.keyboard(false);
+  if (!open()) await x.tap("Show the whole card");
+  assert.equal(x.own()!.props["value"], "the blue one"); assert.equal(x.field("composer")!.props["value"], "and label them");
+});
 
 test("a phone with room is as it was: nothing scrolls that didn't, the answer's button stands still, and the message box stays", async (t) => {
   const x = await setup(t, { width: 1080 / 2.625, height: 2400 / 2.625, scale: 1 }, 1);
