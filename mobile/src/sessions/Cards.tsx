@@ -1,8 +1,8 @@
 /* The card above the composer: an approval or a question, whole, with its buttons always in
-   reach. What you tick here is kept only while the card is on screen. A card shown anew has a
-   new key, so its buttons start over, dead for a moment: a tap meant for the card before it
-   must not land on this one. */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+   reach. A card shown anew has a new key, so its buttons start over, dead for a moment: a tap
+   meant for the card before it must not land on this one. What you ticked and typed on a
+   question is on it again if it is the very same one: whoever holds the card keeps that. */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, ScrollView, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { asksForSecret, denyComputer, guidanceOf, refuseText } from "../../../shared/cardDetails/index.ts";
 import { helperCard, placeName, placeNote, UNKNOWN_PLACE, type HelperCard, type Place } from "../../../shared/node/index.ts";
@@ -271,8 +271,9 @@ function AskedInAnswer({ asked, session, now, desktop, folded }: { asked: Asked;
 
 export function CardDock(p: { session: ChatSession; now: Snapshot; desktop: string; folded: boolean; answering?: boolean; onField?: (on: boolean) => void }) {
   // The words are kept here and not in the card: one that is shown anew after a lost answer finds them.
-  const { cards } = p.now, view = cards[0], words = useWords(p.now.nodeId, view?.ref);
-  return view ? <One {...p} words={words} view={view} count={cards.length} /> : p.now.asked && !p.now.held ? <AskedInAnswer key={p.now.asked.key} {...p} asked={p.now.asked} /> : null;
+  const { cards } = p.now, view = cards[0], words = useWords(p.now.nodeId, view?.ref), { session } = p, key = view?.key ?? "";
+  const kept = useMemo(() => ({ picks: session.answerOf(key) ?? [], keep: (picks: Pick[]) => session.keepAnswer(key, picks) }), [session, key]);
+  return view ? <One {...p} words={words} kept={kept} view={view} count={cards.length} /> : p.now.asked && !p.now.held ? <AskedInAnswer key={p.now.asked.key} {...p} asked={p.now.asked} /> : null;
 }
 
 export function Held({ session, now, desktop, onElsewhere, busy }: { session: ChatSession; now: Snapshot; desktop: string; onElsewhere: () => void; busy: boolean }) {

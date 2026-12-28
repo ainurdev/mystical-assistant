@@ -16,7 +16,7 @@ import { hostedEntry } from "../deviceRuns/index.ts";
 import { createBetween, taskOf, type Between, type TaskOf } from "../butlerActivity/index.ts";
 import { editorActivity, type EditorActivity } from "./elsewhere.ts";
 import type { Row } from "./fold.ts";
-import { createSession, type ChatSession, type Clock, type HeldSession, type LinkState } from "./session.ts";
+import { createSession, type ChatSession, type Clock, type HeldSession, type KeptAnswer, type LinkState } from "./session.ts";
 import { openShelf, pruneShelves, type KeyValue, type Shelf } from "./shelf.ts";
 import { sayProblem } from "./words.ts";
 
@@ -159,6 +159,9 @@ export function createSessions(o: SessionsOptions): Sessions {
   const { app, storage } = o, clock = o.clock ?? realClock, newKey = o.newKey ?? randomKey;
   const open = new Map<string, { session: HeldSession; users: number }>();
   const shelves = new Map<string, Promise<Shelf>>();
+  /** Unsent answers to questions, of chats on screen or not. Never stored: they go with the app, and with this phone's access. */
+  const answers = new Map<string, KeptAnswer>();
+  const forgetAnswers = (nodeId: string, but: (key: string) => boolean = () => false) => { for (const key of [...answers.keys()]) if (key.startsWith(`${nodeId}/`) && !but(key)) answers.delete(key); };
   /** Teammates' chats, and those that can't be placed, as a list named them, so that opening one is never a guess. */
   const theirs = new Map<string, Chat>(), watching = new Set<() => void>();
   const tell = () => { for (const f of [...watching]) f(); };
@@ -168,7 +171,7 @@ export function createSessions(o: SessionsOptions): Sessions {
   let era = 0;
   function hear(nodeId: string, of: number, by: ReadonlyMap<string, EditorActivity> | null, less?: Desktop): void {
     if (of !== era) return;
-    if (less) for (const { session } of open.values()) if (session.nodeId === nodeId) session.shut(less, null);
+    if (less) { forgetAnswers(nodeId, (key) => open.has(key)); for (const { session } of open.values()) if (session.nodeId === nodeId) session.shut(less, null); }
     if (by) elsewhere.set(nodeId, { at: clock.now(), by }); else elsewhere.delete(nodeId);
     for (const { session } of open.values()) if (session.nodeId === nodeId) session.heard(by ? by.get(session.chatId) ?? null : undefined);
   }
@@ -192,7 +195,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     const had = open.get(key);
     if (had) { had.users++; return had.session; }
     const session = createSession({
-      client: app.desktop(nodeId), deviceId, chatId, shelf, clock, newKey, received: theirs.get(key), elsewhere: () => { const x = elsewhere.get(nodeId); return x && clock.now() - x.at < FRESH_MS ? x.by.get(chatId) ?? null : null; }, everyMs: o.everyMs,
+      client: app.desktop(nodeId), deviceId, chatId, shelf, answers, clock, newKey, received: theirs.get(key), elsewhere: () => { const x = elsewhere.get(nodeId); return x && clock.now() - x.at < FRESH_MS ? x.by.get(chatId) ?? null : null; }, everyMs: o.everyMs,
       mayRead: () => o.mayRead?.(nodeId) ?? true, isJob: (chat) => !!o.jobOf?.(chat), machines: () => app.machines(),
       onLink: (state, problem) => o.onLink?.(nodeId, problem && removedThere(problem) ? "removed" : state, problem),
     });
@@ -205,7 +208,7 @@ export function createSessions(o: SessionsOptions): Sessions {
   const listed = (nodeId: string, deviceId: string, rights: Rights, shelf: Shelf, c: Chat & { workspace?: unknown }, lane: ListedChat["lane"]): ListedChat => {
     const kind = receivedChat(c), closed = kind === "device_run" || kind === "unplaced";
     if (kind) {
-      theirs.set(at(nodeId, c.id), c);
+      theirs.set(at(nodeId, c.id), c); answers.delete(at(nodeId, c.id));
       open.get(at(nodeId, c.id))?.session.theirs(c);
       if (kind !== "unplaced") { shelf.putDraft(c.id, null); shelf.dropOwn(c.id); }
       if (lane === "ask") lane = "work"; // a card there is the desktop's to answer
@@ -309,12 +312,13 @@ export function createSessions(o: SessionsOptions): Sessions {
       const chats = [...open.values()].filter((x) => x.session.nodeId === nodeId).map((x) => ({ x, over: x.session.recovery() }));
       return (answered) => { for (const { x, over } of chats) if (x.users > 0) over(answered); };
     },
-    heardAccess(nodeId, why, lowered, raised) { between.lost(nodeId, !!why); for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.heardAccess(why, lowered, raised); },
-    removed(nodeId, why) { between.lost(nodeId, true); for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },
+    heardAccess(nodeId, why, lowered, raised) { between.lost(nodeId, !!why); if (why || lowered) forgetAnswers(nodeId); for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.heardAccess(why, lowered, raised); },
+    removed(nodeId, why) { between.lost(nodeId, true); forgetAnswers(nodeId); for (const x of open.values()) if (x.session.nodeId === nodeId) x.session.shut(null, why); },
     async forget(nodeId) {
       era++; elsewhere.delete(nodeId); between.lost(nodeId, true);
       for (const { session } of open.values()) if (session.nodeId !== nodeId) session.paired(nodeId);
       for (const key of [...theirs.keys()]) if (key.startsWith(`${nodeId}/`)) theirs.delete(key);
+      forgetAnswers(nodeId);
       for (const [key, x] of open) if (x.session.nodeId === nodeId) { open.delete(key); tell(); await x.session.close(); }
       const s = shelves.get(nodeId) ?? shelfOf(nodeId);
       shelves.delete(nodeId);
@@ -322,7 +326,7 @@ export function createSessions(o: SessionsOptions): Sessions {
     },
     async forgetAll() {
       const was = [...open.values()], had = [...shelves.values()];
-      era++; elsewhere.clear(); between.lost(null); open.clear(); shelves.clear(); theirs.clear(); tell();
+      era++; elsewhere.clear(); between.lost(null); open.clear(); shelves.clear(); theirs.clear(); answers.clear(); tell();
       first = null;                                    // the phone gets another id with its next pairing
       await Promise.all(was.map((x) => x.session.close()));
       for (const s of had) await s.then((x) => x.erase(), () => {});

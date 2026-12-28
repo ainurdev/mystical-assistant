@@ -24,7 +24,7 @@ import {
 import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
 import { saidIn } from "../chatAside/said.ts";
 import { sentRuns, withoutRunDetails, type TurnRead } from "../deviceRuns/index.ts";
-import { explainMark, guidanceOf, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
+import { explainMark, guidanceOf, holdsKey, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
 import { mayBeLimit, saidLimit } from "../limitRecovery/state.ts";
 import { cameBack, turnsOn } from "../projects/pins.ts";
 import { withoutRunCommands } from "../eventRows/index.ts";
@@ -155,6 +155,11 @@ export type QueuePut = (req: QueueRequest) => Promise<QueueOutcome>;
 export interface Drawn { rows: readonly Row[]; turns: readonly Turn[]; stored: readonly StoredEvent[]; list(turn: string): readonly RunEvent[] }
 const NOTHING: Drawn = { rows: [], turns: [], stored: [], list: () => [] };
 
+/** What is ticked and typed on a question and not sent, one for each thing it asks. */
+export type UnsentAnswer = { labels: string[]; notes: string }[];
+/** The one question of a chat that has some. Whose it is, is that very request: chat, turn, id and all it asks. */
+export interface KeptAnswer { ref: CardRef; picks: UnsentAnswer }
+
 export interface ChatSession {
   readonly nodeId: string;
   readonly chatId: string;
@@ -200,6 +205,13 @@ export interface ChatSession {
   /** One tap on the card shown under `key`. `words` go with a deny, where the card's agent takes them. */
   answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope, words?: string): Promise<void>;
   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<void>;
+  /**
+   * What is ticked and typed on the question shown under `key`, for when the very same one is shown anew: a card is, each time the app
+   * comes back, and so is the whole screen when Android builds its window again. In memory only. It sends nothing. It is gone once an
+   * answer left, the question no longer waits, or this phone's access changed, also if that is given back.
+   */
+  keepAnswer(key: string, picks: UnsentAnswer): void;
+  answerOf(key: string): UnsentAnswer | null;
   /**
    * One tap on a reply to `asked`, which has to be the one under `key` still. The desktop is asked once more whether that turn is the
    * chat's newest: after an answer from elsewhere nothing leaves. Then it goes as `send` sends the draft, once, and `shown` and `place` are
@@ -248,6 +260,8 @@ export interface SessionDeps {
   deviceId: string;
   chatId: string;
   shelf: Shelf;
+  /** Where unsent answers are kept, by `<desktop>/<chat>`: with the app's sessions, since this one ends with its screen. */
+  answers?: Map<string, KeptAnswer>;
   clock: Clock;
   newKey(): string;
   /** Its row, when a list has already said that it is a teammate's. */
@@ -328,6 +342,16 @@ export function createSession(o: SessionDeps): HeldSession {
   /** Once a teammate's, always: no later read makes it ours. */
   let sealed: Received | null = null, summary: Chat | null = null;
 
+  // ── An answer that isn't sent ──────────────────────────────────────────────
+
+  const answers = o.answers ?? new Map<string, KeptAnswer>(), mine = `${client.nodeId}/${chatId}`;
+  const forgetAnswer = () => { answers.delete(mine); };
+  /** Cards that were on screen when this phone's access changed. One can stay there until it is given back: what was typed on it before isn't kept then either. */
+  const spent = new Set<string>();
+  const sameQuestion = (a: CardRef, b: CardRef) => sameCard(a, b) && sameAsk(a.card, b.card);
+  /** The question under `key`, while this phone may answer it. */
+  const askedUnder = (key: string) => (access === "drive" && !halted && !closed && !sealed && (o.mayRead?.() ?? true) && !spent.has(key) ? cards.find((c) => c.key === key && c.ref.card.kind === "question") : undefined);
+
   const changed = () => { snap = null; for (const l of [...listeners]) l(); };
   const say = (tone: Notice["tone"], text: string) => { notice = { tone, text }; };
   const setLink = (s: LinkState, p: Problem | null = null) => { link = s; problem = p; if (s !== "online") { elsewhere = null; unplace(); } o.onLink?.(s, p); };
@@ -397,6 +421,7 @@ export function createSession(o: SessionDeps): HeldSession {
 
   function wipe(): void {
     page++;
+    forgetAnswer();
     unplace();
     chat = null; turns = []; stored = []; cursor = undefined; oldest = null; older = "none"; live = null; turn = IDLE; cards = []; asked = null; elsewhere = null;
     folded.clear();
@@ -511,6 +536,7 @@ export function createSession(o: SessionDeps): HeldSession {
     if (g !== gen) return;
     if (got) return lost(got, g, tries);
     setLink("online"); reopened = false;
+    if (access !== "drive" || turn.state === "ended" || turn.state === "none") forgetAnswer();
     // A quiet read keeps it: a send may have asked since the list did.
     elsewhere = access !== "drive" || !desktop.rights.seeRunning ? null : quiet ? elsewhere : o.elsewhere?.() ?? null;
     readAt = clock.now() / 1000;
@@ -713,6 +739,8 @@ export function createSession(o: SessionDeps): HeldSession {
     else if (run.events.length) live = { id: jobId, events: [...live.events, ...run.events], next: run.next_cursor };
     if (run.exited) cards = [];
     else setCards(jobId, run);
+    const kept = answers.get(mine);
+    if (kept && !cards.some((c) => sameQuestion(c.ref, kept.ref))) forgetAnswer(); // answered, taken back or asked anew
     turn = { ...turn, id: jobId, state: run.exited ? "ended" : "live", lingering: !run.exited && run.status !== "running", boot: run.boot, stopping: !run.exited && turn.stopping };
   }
 
@@ -1188,11 +1216,13 @@ export function createSession(o: SessionDeps): HeldSession {
     // Whatever breaks here, the card is looked up afterwards and the chat is never left busy.
     const got = await act(ref).catch(() => ({ ok: false, problem: { kind: "uncertain", message: "this app couldn't finish the answer" } }) as const);
     if (got.ok) {
+      forgetAnswer();
       const unheard = worded ? sayNoted(got.value.noted, name()) : null;
       if (unheard) say("warn", unheard);
       return again(ref.jobId);
     }
     const p = got.problem;
+    if (p.kind === "conflict" || p.kind === "uncertain") forgetAnswer(); // it may have arrived: what is chosen then is chosen anew
     if (p.kind !== "conflict" && p.kind !== "uncertain") {
       say("warn", shows(key) ? `Nothing was sent. ${sayProblem(p, name())}` : "The card changed or went away before your answer. Nothing was sent.");
       return after(p);
@@ -1263,6 +1293,7 @@ export function createSession(o: SessionDeps): HeldSession {
       if (!why && !halted && !lowered) return;
       told++;
       halted = why;
+      if (why || lowered) { forgetAnswer(); for (const c of cards) spent.add(c.key); }
       unplace();
       // Offline it has found out by itself, and has a reason to ask only once that desktop may be read again.
       if (closed || sealed || link === "away" || why || !(lowered || (link === "offline" && (o.mayRead?.() ?? true)))) { void seek(); return changed(); }
@@ -1329,6 +1360,15 @@ export function createSession(o: SessionDeps): HeldSession {
     answerPermission: (key, choice, scope, words) => answer(key, (ref) => client.answerPermission(ref, choice, { still: () => mayLeave() && shows(key), ...(scope ? { scope } : {}), ...(words?.trim() ? { say: words.trim() } : {}) }),
       ({ card }) => (choice !== "deny" ? refuseAllow(card, name()) : words?.trim() ? refuseWords(card) ?? refuseText(words) : null), !!words?.trim()),
     answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers, undefined, mayLeave), ({ card }) => refuseAnswer(card, answers, name())),
+    keepAnswer(key, picks) {
+      const card = askedUnder(key);
+      if (card?.state !== "open") return;
+      // Words with a key in them are refused at Send, and aren't kept either.
+      const safe = picks.map(({ labels, notes }) => ({ labels: [...labels], notes: holdsKey(notes) ? "" : notes }));
+      if (safe.some((p) => p.labels.length || p.notes)) answers.set(mine, { ref: card.ref, picks: safe });
+      else { const had = answers.get(mine); if (had && sameQuestion(had.ref, card.ref)) forgetAnswer(); }
+    },
+    answerOf(key) { const card = askedUnder(key), had = answers.get(mine); return card && had && sameQuestion(had.ref, card.ref) ? had.picks : null; },
     dismissHeld() { held = null; changed(); },
     dismissNotice() { notice = null; changed(); },
   };

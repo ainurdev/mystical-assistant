@@ -182,6 +182,8 @@ export const detailsOf = (card: Card, desktop: string, waited = false, place: Pl
 const KEYS = new RegExp(["\\bsk-[\\w-]{16,}", "\\b[rs]k_(live|test)_\\w{10,}", "\\bgh[pousr]_\\w{20,}", "\\bgithub_pat_\\w{20,}", "\\bglpat-[\\w-]{16,}", "\\bxox[abeprs]-[\\w-]{10,}",
   "\\bAKIA[0-9A-Z]{16}\\b", "\\bAIza[\\w-]{30,}", "\\beyJ[\\w-]{10,}\\.eyJ[\\w-]{10,}", "-----BEGIN [A-Z ]*PRIVATE KEY"].join("|"));
 
+/** Whether something in it looks like a key: such words are kept nowhere. */
+export const holdsKey = (text: string): boolean => KEYS.test(text);
 /** Why these words can't go along, or null. For a Deny's reason and for a question's own words. */
 export function refuseText(text: string): string | null {
   if (text.trim().length > MOST_WORDS) return `That's too long: ${MOST_WORDS.toLocaleString("en")} characters at most.`;
