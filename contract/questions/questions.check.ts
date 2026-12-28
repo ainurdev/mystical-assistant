@@ -80,6 +80,20 @@ type Desk = Awaited<ReturnType<typeof desk>>;
 const held = { skip: existsSync(`${process.env["MYSTICAL_DESKTOP"] ?? fileURLToPath(new URL("../..", import.meta.url))}/bridge/run_target.py`) ? false : "MYSTICAL_DESKTOP names no desktop with run_target" };
 /** With the tap goes the place on the screen. */
 async function placeOf(s: ChatSession): Promise<{ place: string }> { await until("where it runs", () => now(s).place?.state === "known"); const { place } = now(s); assert.ok(place?.state === "known"); return { place: place.key }; }
+/**
+ * The question in an answer's last words, once it stays. It shows as soon as the answer is there, while the turn still winds down. When that
+ * ends it is off the screen until the chat was read again, and a tap from before that read is held back. Where the chat runs is asked last of all.
+ */
+async function settled(s: ChatSession) {
+  await until("the question, after the turn's end was read", () => { const n = now(s); return n.turn.state === "ended" && n.asked && n.place?.state === "known" && !n.busy; });
+  return { q: now(s).asked!, at: await placeOf(s) };
+}
+/** Holds back what the desktop said to the first read that `which` names, until it is let go. */
+function holds(d: Desk, which: (path: string) => boolean) {
+  const { late } = d.net, h = { held: false, go: () => {} };
+  d.net.late = (path) => { if (h.held || !which(path)) return late?.(path); h.held = true; return new Promise((r) => { h.go = r; }); };
+  return h;
+}
 const COLOUR = { question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cool" }] };
 const asks = (d: Desk, id: string, questions: unknown[], chat?: string) => d.tell("agent", { chat, line: { type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "AskUserQuestion", input: { questions } } } });
 const wants = (d: Desk, id: string, command: string, chat?: string) => d.tell("agent", { chat, line: { type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command, description: "An invented command" } } } });
@@ -184,8 +198,7 @@ test("Mystical's own card (Codex): questions without a header each get their ans
 test("a Yes to an answer's last words is a message and never allows anything", held, async (t) => {
   const d = await desk(t), s = await d.made(), chat = s.chatId;
   await says(d, "The file is left over. Shall I remove it?", chat);
-  await until("the question", () => now(s).asked);
-  const at = await placeOf(s), { key } = now(s).asked!, before = d.prompts().length;
+  const { q: { key }, at } = await settled(s), before = d.prompts().length;
   await d.tell("turn", { chat, prompt: "Go on" });
   await wants(d, "p-1", "rm basket.tmp", chat);
   assert.equal(await s.reply(key, "Yes", at), false, "an approval waits there by now");
@@ -195,8 +208,8 @@ test("a Yes to an answer's last words is a message and never allows anything", h
   assert.deepEqual([d.posts("/respond").length, d.prompts().length, (await d.tell("heard", { chat })).pending], [0, before, 1]);
   await s.answerPermission(card(s).key, "deny");
   await says(d, "It stays. Shall I go on?", chat);
-  await until("the next question", () => now(s).asked);
-  assert.equal(await s.reply(now(s).asked!.key, "Yes", await placeOf(s)), true);
+  const next = await settled(s);
+  assert.equal(await s.reply(next.q.key, "Yes", next.at), true);
   const { body } = d.prompts().at(-1)!;
   assert.deepEqual([body.prompt, "behavior" in body, "request_id" in body, "answers" in body, d.posts("/respond").length], ["Yes", false, false, false, 1]);
 });
@@ -206,8 +219,7 @@ test("a question in an answer's last words: shown, in the Needs you lane, a repl
     const d = await desk(t, level), s = kind === "made" ? await d.made() : await d.open((await d.tell("butler_chat")).butler), chat = s.chatId;
     if (kind === "butler") await d.tell("turn", { chat, prompt: "Go on" });
     await says(d, WAYS, chat);
-    await until(`the question (${level}, ${kind})`, () => now(s).asked);
-    const at = await placeOf(s), q = now(s).asked!;
+    const { q, at } = await settled(s);
     assert.deepEqual([q.question, q.options, now(s).cards], ["Which one do you prefer?", ["A · Rewrite it", "B · Patch it"], []]);
     assert.equal(await d.lane(chat), "ask");
     const before = d.prompts().length;
@@ -229,8 +241,7 @@ test("a question in an answer's last words: shown, in the Needs you lane, a repl
 test("such a question answered on the desktop first: the reply isn't sent", held, async (t) => {
   const d = await desk(t), s = await d.made(), chat = s.chatId;
   await says(d, WAYS, chat);
-  await until("the question", () => now(s).asked);
-  const at = await placeOf(s), { key } = now(s).asked!, before = d.prompts().length;
+  const { q: { key }, at } = await settled(s), before = d.prompts().length;
   await d.tell("turn", { chat, prompt: "A · Rewrite it" });
   assert.equal(await s.reply(key, "B · Patch it", at), false);
   assert.equal(d.prompts().length, before);
@@ -238,23 +249,77 @@ test("such a question answered on the desktop first: the reply isn't sent", held
   assert.equal(now(s).draft.text, "");
 });
 
+/** A chat whose newest answer ended in a question, on screen while its turn hasn't ended yet. */
+async function windingDown(t: TestContext) {
+  const d = await desk(t), s = await d.made(), chat = s.chatId;
+  await says(d, WAYS, chat, false);
+  await until("the question, before the turn's end", () => now(s).asked && now(s).turn.lingering && now(s).place?.state === "known");
+  /** Every prompt the desktop has started a turn for, in this chat. */
+  const ran = async () => (await d.tell("there", { method: "GET", path: `/local/sessions/${chat}` })).body.turns.map((x: Said) => x["prompt"]) as string[];
+  return { d, s, chat, ran, q: now(s).asked!, at: await placeOf(s) };
+}
+const PICK = "A · Rewrite it", TWO = ["Tidy the basket", PICK];
+
 test("a reply whose own answer is lost stays one message", held, async (t) => {
-  const d = await desk(t), s = await d.made();
-  await says(d, WAYS, s.chatId);
-  await until("the question", () => now(s).asked);
-  const before = (await d.tell("heard", { chat: s.chatId })).turns;
+  const { d, s, chat, ran, q } = await windingDown(t);
+  await d.tell("over", { chat });
+  const { q: same, at } = await settled(s);
+  assert.deepEqual([same, await ran()], [q, ["Tidy the basket"]]);
   d.net.loseReplyTo = "/api/send";
-  await s.reply(now(s).asked!.key, "A · Rewrite it", await placeOf(s));
-  await until("the turn", () => now(s).turn.state === "live" && !now(s).busy).catch(async (e) => { const n = now(s); throw new Error(`${e.message} now: ${JSON.stringify([n.turn.state, n.busy, n.link, n.notice?.text, n.draft, d.prompts().length, n.place?.state, (await d.tell("heard", { chat: s.chatId })).turns, before])}`); });
-  // Its words wait in the message box, as nobody can tell whose those in the chat are. Nothing sends them again.
-  await nap(300);
-  assert.deepEqual([(await d.tell("heard", { chat: s.chatId })).turns, d.posts("/send").length, now(s).draft.text, !!now(s).draft.unsure], [before + 1, 1, "A · Rewrite it", true]);
+  assert.equal(await s.reply(same.key, PICK, at), false);
+  const took = async () => { const n = now(s); return [n.turn.state, n.busy, n.link, n.notice?.text, n.draft, d.prompts().length, n.place?.state, await ran()]; };
+  const begun = () => until("the turn", () => now(s).turn.state === "live" && !now(s).busy && now(s).link === "online").catch(async (e) => { throw new Error(`${e.message} now: ${JSON.stringify(await took())}`); });
+  await begun();
+  assert.equal(d.net.loseReplyTo, "", "its answer was the lost one");
+  // Its words wait in the message box, as nobody can tell whose those in the chat are. Nothing sends them again: not a chat read anew, nor another tap.
+  const once = async (when: string) => {
+    assert.deepEqual([await ran(), d.posts("/send").map((x) => [x.body.session_id, x.body.prompt]), now(s).asked, now(s).draft.text, !!now(s).draft.unsure], [TWO, [[chat, PICK]], null, PICK, true], when);
+  };
+  await once("at first");
+  for (const when of ["read again", "and once more"]) {
+    await d.sessions.suspend();
+    await d.sessions.resume();
+    await begun();
+    await once(when);
+    assert.equal(await s.reply(same.key, PICK, at), false);
+    await once(`${when}, and tapped`);
+  }
+});
+
+test("when the turn of an answer ends, its question is away until the chat was read again, and then it is the same one", held, async (t) => {
+  const { d, s, chat, ran, q, at } = await windingDown(t), reread = holds(d, (p) => p.includes(`/sessions/${chat}?cursor=`));
+  await d.tell("over", { chat });
+  await until("the read after the turn's end", () => reread.held);
+  assert.deepEqual([now(s).turn.state, now(s).asked, now(s).place, now(s).cards], ["ended", null, null, []]);
+  assert.equal(await s.reply(q.key, PICK, at), false);
+  assert.deepEqual([d.posts("/send").length, now(s).draft.text, now(s).notice?.text], [0, "", "That question is no longer open. Nothing was sent."]);
+  reread.go();
+  const back = await settled(s);
+  assert.deepEqual([back, await ran()], [{ q, at }, ["Tidy the basket"]], "the same question, for the same place");
+  assert.equal(await s.reply(back.q.key, PICK, back.at), true);
+  assert.deepEqual([await ran(), d.posts("/send").map((x) => [x.body.session_id, x.body.prompt])], [TWO, [[chat, PICK]]]);
+});
+
+test("a tap that the read at the turn's end overtakes sends nothing, and the same reply goes once when it is tapped again", held, async (t) => {
+  const { d, s, chat, ran, q, at } = await windingDown(t), look = holds(d, (p) => p.includes(`/sessions/${chat}?tail=1`));
+  const tap = s.reply(q.key, PICK, at);
+  await until("the tap's own look", () => look.held);
+  await d.tell("over", { chat });
+  await until("the question, read again under the tap", () => now(s).turn.state === "ended" && now(s).asked && now(s).place?.state === "known");
+  look.go();
+  assert.equal(await tap, false);
+  assert.deepEqual([d.posts("/send").length, now(s).draft.text, now(s).notice?.text], [0, "", "The chat was read again before your reply left. Nothing was sent."]);
+  const back = await settled(s);
+  assert.deepEqual([back, await ran()], [{ q, at }, ["Tidy the basket"]], "the same reply is there to tap, for the same place");
+  assert.equal(await s.reply(back.q.key, PICK, back.at), true);
+  assert.equal(await s.reply(back.q.key, PICK, back.at), false);
+  assert.deepEqual([await ran(), d.posts("/send").map((x) => [x.body.session_id, x.body.prompt])], [TWO, [[chat, PICK]]]);
 });
 
 test("dropping it starts nothing, and the desktop stops waiting too", async (t) => {
   const d = await desk(t), s = await d.made();
   await says(d, "All tests pass. Shall I commit it?", s.chatId);
-  await until("the question", () => now(s).asked);
+  await until("the question, after the turn's end was read", () => now(s).turn.state === "ended" && now(s).asked); // no place: an older desktop never says one
   assert.deepEqual(now(s).asked!.options, ["Yes", "No"]);
   const before = d.prompts().length;
   await s.dropAsked(now(s).asked!.key);
