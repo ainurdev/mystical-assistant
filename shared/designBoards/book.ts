@@ -412,7 +412,6 @@ export function createBoards(o: BoardsOptions): Boards {
       // One that only waits for background work takes a new message as its next turn, as the composer does it.
       const way: Way = ask && run && seen.value.turn ? { k: "answer", ref: { chatId, jobId: seen.value.turn.id, card: ask } }
         : run && !run.exited && run.status === "running" && seen.value.turn ? { k: "steer", jobId: seen.value.turn.id, cards: run.pending.length } : { k: "turn" };
-      if (way.k === "turn" && !to.ok && to.why === "unchecked") return stop("unchecked", `${at.value} can't check yet, as a message starts a turn there, that the page, the chat and its settings are still what you reviewed. ${there}`);
 
       let board: Board | null = null, all: Comment[] = [];
       const first = await then.client.read(chatId, boardId, v.page || undefined, hash || undefined);
@@ -421,6 +420,8 @@ export function createBoards(o: BoardsOptions): Boards {
       const chosen = ids.map((id) => all.find((c) => c.id === id)).filter((c) => c !== undefined && board!.pages.some((x) => x.name === c.page)) as Comment[];
       const doubt = open_().find(({ sent: s }) => !s || (s.way.k === "steer" && s.board === boardId && (chosen.some((c) => s.ids.some((x) => x.id === c.id && x.is === same(c))) || (!!note && note === s.note))));
       if (doubt) { if (here(then)) put({ review: null, outcome: { k: "unsure", title: doubt.sent?.title ?? "", at: doubt.at } }); return stop("doubt"); }
+      // After that: "send it on the desktop" is no advice for what may be there already.
+      if (way.k === "turn" && !to.ok && to.why === "unchecked") return stop("unchecked", `${at.value} can't check yet, as a message starts a turn there, that the page, the chat and its settings are still what you reviewed. ${there}`);
       const pages: Review["pages"] = [], versions = new Map<string, number>(), hashes: string[] = [];
       // What is added is about the page on screen too, though the message doesn't name it.
       const about = (name: string) => chosen.some((c) => c.page === name) || (way.k === "turn" && (!!note || !chosen.length) && name === first.value.page);
