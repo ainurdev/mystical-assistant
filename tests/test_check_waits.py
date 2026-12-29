@@ -553,7 +553,7 @@ def _queue_runs(c, monkeypatch, sent):  # noqa: F811
     monkeypatch.setattr(runner, "_run_streaming", lambda *a, **k: None)
     item = SimpleNamespace(agent="", chat_id=CHAT, prompt=sent["prompt"], images=[], project=sent["project"],
                            run_job_id=None, model=None, effort=None, permission_mode=None, session_id=c.sid, flow=None,
-                           flow_by=None, bold=False, sent_by=sent["sent_by"], sent_why=sent["sent_why"], style=None,
+                           flow_by=None, bold=False, surface=sent.get("surface"), sent_by=sent["sent_by"], sent_why=sent["sent_why"], style=None,
                            created=time.time())
     try:
         jid = queue_manager._default_run_fn(item)
