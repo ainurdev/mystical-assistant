@@ -177,6 +177,10 @@ The mock forgets on a reload, so each of these starts from a fresh one.
     the end of its settings: there it is. Tap it, read, Close: still a Butler, nothing sent, and the Session tab is where it was. With the page
     open wait 10 seconds, then lower Studio's access: it says so and offers no yes. The same on Laptop's Checkout names Laptop. On the Fold at both
     widths, at the largest text and with TalkBack.
+38. **Catch up.** "Harbor release", its strip: Needs you with #1 and #2, then Catch up, then the other tasks. "Unread finding" says
+    "#1 · Finding: the page has no way back" and opens the two unread findings. Back, then Updates: all four, "Twelve notes read" too. Home
+    and back, the connection off and on: still 3 new, and no `butler/read`. Unread finding, Mark these 2 read: "No unread findings.", one
+    `butler/read`, and on the board the row is gone and Updates says 1 new, which is there under All and Unread. Studio at `work`: to read, with no button to mark. Largest text at 320 dp.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,

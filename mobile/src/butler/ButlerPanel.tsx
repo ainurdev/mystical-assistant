@@ -1,5 +1,5 @@
-/* A Butler's board, for the right panel's Butler tab. The first screen is the tasks; the rest is
-   one step in, and Back comes out again before it closes the panel.
+/* A Butler's board, for the right panel's Butler tab. The first screen is what needs you, what
+   you may have missed, and the other tasks; the rest is one step in, and Back comes out again before it closes the panel.
 
    Every rule about what may be sent, and when, is in shared/butler/desk.ts; this only shows it.
 
@@ -106,17 +106,28 @@ function Wait() {
   return <ActivityIndicator color={c.txm} accessibilityLabel="Reading the board" style={{ padding: 32 }} />;
 }
 
+interface PartRow { k: keyof typeof TITLES; sub: string; count?: string }
+
 function Home({ go }: { go: (v: View_) => void }) {
   const { c } = useLook(), { desk, now, name } = usePanel(), b = now.board!, online = now.link === "online";
   useEffect(() => { if (online && !b.butler.unstarted) void desk.load("recs"); }, [desk, online, b.butler.unstarted]);
   const recs = now.recs.value ? openRecs(now.recs.value.cards).length : 0, r = b.retro;
-  const rows: { k: keyof typeof TITLES; sub: string; count?: string }[] = [
-    { k: "updates", sub: b.updates?.highlight || "What the tasks have said", count: b.updates?.unread ? `${b.updates.unread} new` : "" },
+  const news = b.updates?.unread ?? 0;
+  /** The rows the desktop has on top of its board, then the rest. */
+  const missed: PartRow[] = [
+    { k: "updates", sub: b.updates && !news ? "Nothing new. All the tasks have said is here" : "What the tasks have said", count: news ? `${news} new` : "" },
     { k: "followups", sub: b.followups?.first || "Who still owes what", count: b.followups?.yours ? `${b.followups.yours} yours` : "" },
-    { k: "recs", sub: "Work the Butler suggests", count: recs ? `${recs} open` : "" },
     { k: "retro", sub: b.retro_off ? "Not on this desktop" : r?.state === "building" ? "Being made" : r?.state === "ready" ? `${r.handled ?? 0} of ${r.total ?? 0} handled` : dueLine(r?.due ?? []) || "Look back on the work" },
+  ];
+  const rest: PartRow[] = [
+    { k: "recs", sub: "Work the Butler suggests", count: recs ? `${recs} open` : "" },
     { k: "limits", sub: "What may run at the same time, and who changes the same files", count: b.locks?.locks.length ? String(b.locks.locks.length) : "" },
   ];
+  /** Offline what was read before stays as it is: another choice of updates would only empty it. */
+  const openFinding = () => { if (online) void desk.findUpdates("highlights", ""); go({ k: "updates" }); };
+  /** The finding's own choice isn't left on for the next look at all of them. */
+  const open = (k: PartRow["k"]) => { if (k === "updates" && online && now.updates.mode === "highlights") void desk.findUpdates("", now.updates.query); go({ k }); };
+  const row = (x: PartRow, first: boolean) => <Row key={x.k} first={first} title={TITLES[x.k]} sub={x.sub} count={x.count} onPress={() => open(x.k)} />;
   return (
     <>
       <View accessible style={{ gap: 3, paddingTop: 14 }}>
@@ -124,10 +135,15 @@ function Home({ go }: { go: (v: View_) => void }) {
         <Txt size={13.5} color={c.txm}>{boardLine(b)}</Txt>
       </View>
       {!now.access.act && <Hint icon="lock">{readOnlyWord(now, name)}</Hint>}
-      <TaskList onTask={(id) => go({ k: "task", id })} />
       {/* On another machine and not begun: there is nothing behind these yet, and the board's note says how it starts. */}
-      {!b.butler.unstarted && <><Label>Also here</Label>
-      <Group>{rows.map((x, i) => <Row key={x.k} first={!i} title={TITLES[x.k]} sub={x.sub} count={x.count} onPress={() => go({ k: x.k })} />)}</Group></>}
+      <TaskList onTask={(id) => go({ k: "task", id })}>
+        {!b.butler.unstarted && <><Label>Catch up</Label>
+        <Group label="Catch up">
+          {!!b.updates?.highlight && <Row first title="Unread finding" sub={b.updates.highlight} onPress={openFinding} />}
+          {missed.map((x, i) => row(x, !i && !b.updates?.highlight))}
+        </Group></>}
+      </TaskList>
+      {!b.butler.unstarted && <><Label>Also here</Label><Group label="Also here">{rest.map((x, i) => row(x, !i))}</Group></>}
       {now.access.pin && (
         <View style={{ paddingTop: 16 }}><Buttons>
           <Sure right="pin" key={String(b.butler.pinned)} label={b.butler.pinned ? "Unpin this Butler" : "Pin this Butler"} yes={b.butler.pinned ? "Unpin it" : "Pin it"} onYes={() => void desk.setPinned(!b.butler.pinned)}
