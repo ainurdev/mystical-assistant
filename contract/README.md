@@ -165,7 +165,7 @@ bridge/dashboard/web/node_modules/.bin/tsc -p contract/tsconfig.json
 
 `real_answers.py` puts requests through the real node port's gate and the dashboard's handlers, in a temp folder with the network cut off and nothing in the agent's place. It compares with [`answers.json`](answers.json), or writes it. `controls.check.ts` plays the client against those answers and holds the mock to their statuses, words and fields.
 
-None of them runs in the pre-push hook or `npm run check` yet.
+The first line and the types are part of `npm run check` in `mobile/`. The two Python scripts are run by hand. No git hook and no CI job runs any of them.
 
 ## Not covered
 

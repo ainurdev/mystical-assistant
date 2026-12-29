@@ -98,4 +98,6 @@ npm run check                # what each surface can do against the source, type
 npm run check:production     # no sample data in a release, Android and iOS bundles
 ```
 
-The tests run on plain Node and have their own `tsconfig.checks.json`, so Node's types never reach the app's code. Neither command runs in the pre-push hook yet.
+The tests run on plain Node and have their own `tsconfig.checks.json`, so Node's types never reach the app's code. They need `npm ci` here once and `python3`, and no Android or iOS tools. Some start the bridge's own code from this checkout, on invented data.
+
+No git hook and no CI job runs either command, so run them yourself before you hand over a change. The desktop's checks (pytest on `tests/`, `npm run check` in the two web apps) are separate and never need this folder. Which change needs which check: the bridge-tests skill, `../.claude/skills/bridge-tests/SKILL.md`.

@@ -39,23 +39,27 @@ reworded commit pushes at once. Delete that folder to run its checks again.
 
 ## The phone app's checks
 
-They are separate from pytest and the two web apps' `npm run check`, and no hook runs them.
+They are separate from pytest and the two web apps' `npm run check`, and no hook or CI job runs them:
+a push that changes `mobile/` is held to the desktop's checks only.
 Run what your change touches, once it's finished:
 
 | You changed | Run | Needs |
 |---|---|---|
 | A dashboard route, run event or card | `python3 -B contract/parity/check.py`, from the repo root | Python only |
 | A device's access level, or a limit, mode or effort `shared/node` copies | `python3 -B contract/backend_check.py`, from the repo root | Python only |
+| The dashboard's themes (`lib/theme.ts`) | `node shared/themes/generate.mjs --check`, from the repo root; without `--check` it writes the phone's copy | Node only |
 | `mobile/`, `shared/` or `contract/` | `npm run check`, in `mobile/` | `npm ci` there once |
 | What a release bundles: `mobile/index.ts`, sample data, native modules, dependencies | `npm run check:production`, in `mobile/` | the same |
 
-- Any other web change needs none of these and no mobile install: only its own web check.
+- Any other web change needs none of these and no mobile install, only its own web check, unless
+  a phone check reads the file you changed (last point).
 - The parity check can't see a new button, field or state, nor the Mini App's own routes.
   Those need your own look (the checklist in **bridge-feature-slice**).
 - In a Mystical session run them with `run_checks`. Emulator runs are for a change that needs a
   device to show, and are described in `mobile/README.md`.
-- The files come with the app (#166). Commands read at `1804664c`: if `mobile/README.md` in
-  your checkout says otherwise, it wins.
+- `npm run check` also compares some wording and code of the bridge and the dashboard with what
+  the phone copied (`grep -rl 'bridge/' --include='*.check.ts' contract shared mobile/src`). The
+  desktop's own checks can't see that drift, so run it when you change a file named there.
 
 ## Environment in tests
 
