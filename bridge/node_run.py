@@ -406,6 +406,8 @@ def _job_class():
             self.remote_job: "str | None" = None
             self.remote_sid: "str | None" = None
             self.resolved: "set[str]" = set()
+            # request id -> the node's own event of an answer, that came by while ours was on its way.
+            self.crossed: "dict[str, dict]" = {}
             # (text, sent_by, said_at) of steers sent there and not back yet: this machine knows
             # both best, and a node from before steers carried them echoes neither (_mirror).
             self.said: "list[tuple]" = []
@@ -489,7 +491,8 @@ def _job_class():
             images: "list | None" = None,
             sent_by: "str | None" = None,
             expect: "str | None" = None,
-        ) -> bool:
+        ) -> "bool | cardbind._Unknown":
+            """runner.Job.respond's, or cardbind.UNKNOWN: the node didn't say whether it took it."""
             if not self.remote_job:
                 return False
             body = {"request_id": request_id, "behavior": behavior}
@@ -525,11 +528,17 @@ def _job_class():
                 )
             except node_client.NodeError as e:
                 print(f"[node_run] respond: {e}", file=sys.stderr)
-                self.resolved.discard(request_id)
-                return False
+                with self._lock:
+                    self.resolved.discard(request_id)
+                    ev = self.crossed.pop(request_id, None)
+                if ev and (ev := _mirror(self, ev)):
+                    self.add(ev)      # answered there, by this or by someone else: its record is the one there is
+                # No status: nothing came back. A 5xx: its node port lost its own dashboard, or that failed midway.
+                return cardbind.UNKNOWN if not e.status or e.status >= 500 else False
             if not card:
                 return True
             with self._lock:
+                self.crossed.pop(request_id, None)
                 self.pending = [
                     p for p in self.pending if p.get("request_id") != request_id
                 ]
@@ -562,7 +571,8 @@ def _job_class():
             there: a turn done here but waiting or lingering there would take it
             as a new turn there that this one no longer follows. No steer event
             is added here: the node's own comes back on _follow's next poll, so
-            it is stored once."""
+            it is stored once. cardbind.UNKNOWN, which is false too: it was sent and
+            no answer came back, so the node may have it."""
             if not self.remote_job or self.status != "running" or self.stop_asked:
                 return False
             said_at = sender.stamp(said_at)
@@ -585,7 +595,8 @@ def _job_class():
                 print(f"[node_run] steer: {e}", file=sys.stderr)
                 if ours in self.said:
                     self.said.remove(ours)
-                return False
+                # A 5xx: its node port lost its own dashboard, or that failed midway.
+                return cardbind.UNKNOWN if not e.unsent and (not e.status or e.status >= 500) else False
             return True
 
         def set_run_settings(self, model=None, permission_mode=None) -> bool:
@@ -771,11 +782,11 @@ def _mirror(job, ev: dict, their_now: "float | None" = None) -> "dict | None":
     as it answered."""
     if not isinstance(ev, dict) or not ev.get("type"):
         return None
-    if (
-        ev["type"] in ("question_answered", "permission_resolved")
-        and ev.get("request_id") in job.resolved
-    ):
-        return None
+    if ev["type"] in ("question_answered", "permission_resolved"):
+        with job._lock:
+            if ev.get("request_id") in job.resolved:
+                job.crossed[ev["request_id"]] = ev      # ours is stored by respond, or this if ours fails
+                return None
     ev = cmdexplain.strip(dict(ev))      # explained here, by this machine's switch and logins
     ev.pop("seq", None)
     if ev["type"] == "steer":

@@ -589,12 +589,13 @@ def turn_over(job, resumed: bool = False) -> None:
                 _drop(c, after, r, "cancelled", why="its turn was stopped" if stopped else "its turn failed")
 
 
-def task_over(task: str) -> None:
-    """A task was closed or restarted: nobody of it waits any more. What is in use ends with its turn or process."""
-    if not _rows("task=? AND state!='held'", (task,)):
+def task_over(task: str, spare: str = "") -> None:
+    """A task was closed or restarted: nobody of it waits any more. What is in use ends with its turn or process.
+    `spare`: the chat of an attempt started since, which keeps its place."""
+    if not _rows("task=? AND state!='held' AND session!=?", (task, spare)):
         return
     with _tx() as (c, after):
-        for r in c.execute("SELECT * FROM butler_lock_slots WHERE task=? AND state!='held'", (task,)).fetchall():
+        for r in c.execute("SELECT * FROM butler_lock_slots WHERE task=? AND state!='held' AND session!=?", (task, spare)).fetchall():
             _drop(c, after, dict(r), "cancelled", why="its task was closed")
 
 
@@ -776,8 +777,10 @@ def _wake(r: dict) -> None:
         print(f"[butler_locks] take back: {e!r}", file=sys.stderr)
 
 
-def _announce(butler_id: str, name: str, cap: int, note: str) -> None:
-    """A new limit, to the tasks in a turn right now. The others read it when they start or look (use_lock)."""
+def _announce(butler_id: str, name: str, cap: int, note: str, here: bool = False, kept: bool = False) -> None:
+    """A new limit, to the tasks in a turn right now. The others read it when they start or look (use_lock),
+    and so does one on another machine when who set it may not write there (`here`).
+    `kept`: the note is an earlier one, not from whoever set this."""
     from bridge import butler, runner, wakes
     for t in butler.tasks(butler_id):
         try:
@@ -785,8 +788,11 @@ def _announce(butler_id: str, name: str, cap: int, note: str) -> None:
             job = runner.live_job(t["session"]) if t["state"] == "running" and t.get("session") else None
             if job is None or getattr(job, "pending", None) or _over(t["session"]):
                 continue
+            if here and butler._elsewhere(t, job):  # noqa: SLF001
+                continue
+            words = "" if kept and butler._elsewhere(t, job) and _guests(butler_id) else note  # noqa: SLF001
             own = " run_checks keeps to it by itself, so this is for a test run outside that tool." if name == TESTS else ""
-            woke = _tell(t["session"], f"[mystical] Your Butler limited `{name}` to {cap} at a time{': ' + note if note else ''}.{own} Only if "
+            woke = _tell(t["session"], f"[mystical] Your Butler limited `{name}` to {cap} at a time{': ' + words if words else ''}.{own} Only if "
                   f"your task does exactly that: from now on call use_lock (action=acquire, name={name}) before each such "
                   "operation, wait until it says you hold it, and release it right after, also when it failed. Anything "
                   "else carries on as it was.", "", queue=False, by="mystical:lock")
@@ -810,10 +816,14 @@ def _count(v) -> int:
 
 def set_limit(butler_id: str, name: str, cap: "int | None", note: "str | None" = None, by: str = "butler") -> dict:
     """Create or resize a lock; None: no limit, the name and its note kept. Works on live holders and waiters."""
+    from bridge import butler
     name = clean(name)
     cap = None if cap is None else _count(cap)
+    # A guest's device, or the agent of the Butler it made: both are answered with here_only on.
+    here = bool(butler._here.get() and butler._stays_here({"id": butler_id}))  # noqa: SLF001
     with _tx() as (c, after):
         old = c.execute("SELECT * FROM butler_locks WHERE butler=? AND name=?", (butler_id, name)).fetchone()
+        kept = note is None
         note = " ".join(str(note).split())[:300] if note is not None else (old["note"] if old else "")
         now = time.time()
         c.execute("INSERT INTO butler_locks(butler,name,cap,note,by,created,updated) VALUES(?,?,?,?,?,?,?) "
@@ -824,7 +834,7 @@ def set_limit(butler_id: str, name: str, cap: "int | None", note: "str | None" =
             _event(c, after, butler_id, name, "limit", **{"from": was, "to": cap, "by": by})
             _promote(c, after, butler_id, name)
             if was is None:
-                after.append(lambda: _spawn(_announce, butler_id, name, cap, note))
+                after.append(lambda: _spawn(_announce, butler_id, name, cap, note, here, kept))
     return next(r for r in view(butler_id)["locks"] if r["name"] == name)
 
 
@@ -971,11 +981,22 @@ def post(butler_id: str, body: dict) -> dict:
 
 # ------- an agent's side --------------------------------------------------------------------------
 
-def brief(butler_id: str) -> str:
-    """The limits in force, for a new task's first prompt. Empty when there are none."""
+def _guests(butler_id: str) -> bool:
+    """Whether names and notes on this Butler's limits may be a guest's words, which go to no other machine
+    (butler._stays_here): nothing kept says which of them the owner wrote. A task there hears of `tests`,
+    which is Mystical's own name, and of a lock it asked for itself."""
+    from bridge import butler
+    return bool(butler._stays_here({"id": butler_id}))  # noqa: SLF001
+
+
+def brief(butler_id: str, away: bool = False) -> str:
+    """The limits in force, for a new task's first prompt. Empty when there are none. `away`: it runs on
+    another machine."""
     with closing(store._connect()) as c:  # noqa: SLF001
         rows = c.execute("SELECT name, cap, note FROM butler_locks WHERE butler=? AND cap IS NOT NULL ORDER BY name",
                          (butler_id,)).fetchall()
+    if away and _guests(butler_id):
+        rows = [{**dict(r), "note": ""} for r in rows if r["name"] == TESTS]
     return "\nLocks set now: " + "; ".join(f"{r['name']}, {r['cap']} at a time{' (' + r['note'] + ')' if r['note'] else ''}"
                                           for r in rows) + "." if rows else ""
 
@@ -1001,16 +1022,18 @@ def _mine(s: dict) -> str:
     t = owner(s)
     if t is None:
         raise Refused("This chat isn't a Butler's task, so no Butler's lock applies to it.")
+    from bridge import butler, runner
+    fixed = butler._elsewhere(t, runner.live_job(s["id"])) and _guests(t["butler"])  # noqa: SLF001
     lines = []
     for lk in view(t["butler"], events=0)["locks"]:
         own = [f"you {'hold' if r['state'] == 'held' else 'are offered' if r['state'] == 'offered' else 'wait for'} it"
                + (f" (key {r['key']})" if r["key"] and r["kind"] == "manual" else " (run_checks)" if r["kind"] == "check" else "")
                for r in (*lk["held"], *lk["waiting"]) if r["session"] == s["id"]]
-        if lk["limit"] is None and not own:
+        if lk["limit"] is None and not own or fixed and not own and lk["name"] != TESTS:
             continue
         lines.append(f"{lk['name']}: " + ("no limit" if lk["limit"] is None else
                                          f"{lk['used']} of {lk['limit']} in use, {len(lk['waiting'])} waiting")
-                     + (f". {lk['note']}" if lk["note"] else "") + (f". Now {', '.join(own)}" if own else ""))
+                     + (f". {lk['note']}" if lk["note"] and not fixed else "") + (f". Now {', '.join(own)}" if own else ""))
     return "\n".join(lines) or "Nothing is limited now. A limit can come later: look again before such an operation."
 
 

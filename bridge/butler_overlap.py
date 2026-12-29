@@ -349,6 +349,8 @@ def of_board(b: dict, via=None, seen: "dict | None" = None, quick: bool = False)
     """{pairs, unchecked, skipped}. `seen` is what the board's Git read already took: a checkout's
     parsed status, or another machine's summary. `quick` asks no other machine (a turn's start)."""
     seen = seen or {}
+    if butler._here.get():      # asked here: the threads below don't have it
+        via = via or True
     sides, unchecked = [], []
     for t in _candidates(b):
         remote = butler._remote(t)
@@ -470,5 +472,7 @@ def text(b: dict, only: "set | None" = None, got: "dict | None" = None, files: i
 
 def brief(b: dict) -> list:
     """The same for the briefing, short. It rides a turn's start, so no other machine is asked."""
+    with butler._agent_reach(b):
+        got = safe(b, quick=True)
     return [{"tasks": [t["seq"] for t in p["tasks"]], "count": p["count"], "files": [f["path"] for f in p["files"][:4]],
-             **({"caveats": p["notes"]} if p["notes"] else {})} for p in safe(b, quick=True)["pairs"][:5]]
+             **({"caveats": p["notes"]} if p["notes"] else {})} for p in got["pairs"][:5]]

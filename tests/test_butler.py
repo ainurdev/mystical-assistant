@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bridge import butler, chatplan, gateway, multi_api, queue_manager, runner, store
+from bridge import butler, cardbind, chatplan, gateway, multi_api, queue_manager, runner, store
 from tests.test_spinoffs import CHAT, runs, world  # noqa: F401 — fixtures
 
 
@@ -68,8 +68,9 @@ class FakeJob:
         self.pending, self.answered, self.interrupted, self.last_at = list(pending), [], False, time.time()
         self.bg_tasks = {}
 
-    def respond(self, rid, behavior="allow", answers=None, message=None, images=None):
-        if not any(p["request_id"] == rid for p in self.pending):
+    def respond(self, rid, behavior="allow", answers=None, message=None, images=None, expect=None):
+        entry = next((p for p in self.pending if p["request_id"] == rid), None)
+        if entry is None or not cardbind.fits(self, entry, expect):
             return False
         self.pending = [p for p in self.pending if p["request_id"] != rid]
         self.answered.append((rid, behavior, answers, message))

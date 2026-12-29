@@ -69,8 +69,8 @@ _RUN = [
     ),
     ("GET", r"butler(/(retro|updates|recs|locks|followups|overlap))?|locks/calls"),
     ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt|steer)|sessions|session/settings|git-level|chat-images/upload|locks/answer|checks/cancel"
-     r"|butler/(elevate|step-down|respond|reply|tell|task|add|clear|pin|read|locks|recs/(start|dismiss|note)|followup/(save|defer|resolve|reopen)"
-     r"|retro/(start|stop|item|submit|dismiss))"),
+     r"|butler/(elevate|step-down|respond|reply|tell|task|attempt|add|clear|pin|read|locks|recs/(start|dismiss|note)|followup/(save|defer|resolve|reopen)"
+     r"|retro/(start|stop|item|submit|dismiss|send|drop))"),
 ]
 _WORK = [
     (

@@ -1162,7 +1162,10 @@ class Handler(BaseHTTPRequestHandler):
             item_id = (body.get("item_id") or "").strip()
             if not item_id:
                 return self._json({"error": "item required"}, 400)
-            if getattr(queue_manager, op)(sid, item_id) == "automatic":
+            why = getattr(queue_manager, op)(sid, item_id)
+            if isinstance(why, queue_manager.Unsent):
+                return self._json({"error": why, "why": "pictures", **queue_manager.snapshot(sid)}, 409)
+            if why == "automatic":
                 return self._json({"error": "That's a Butler update: Mystical queued it for the Butler, and it "
                                             "goes there by itself.", "why": "automatic"}, 409)
         else:

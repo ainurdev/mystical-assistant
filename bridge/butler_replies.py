@@ -21,6 +21,7 @@ through one machine: the next one answers it itself or not at all, so a device's
 third.
 """
 
+import contextlib
 import threading
 
 from bridge import cardbind, store
@@ -30,6 +31,21 @@ FIELDS = ("butler", "task", "job_id", "request_id", "kind", "reply")
 
 _taking: set = set()     # (job, request) being answered: AcpJob takes a gateway card off after acting on it
 _lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def taking(job_id: str, request_id: str):
+    """Holds a card while it is answered, here or from a Retro. False: something else has it."""
+    key = (job_id, request_id)
+    with _lock:
+        mine = key not in _taking
+        _taking.add(key)
+    try:
+        yield mine
+    finally:
+        if mine:
+            with _lock:
+                _taking.discard(key)
 
 
 def _bad(body: dict) -> str:
@@ -76,21 +92,16 @@ def post(s: dict, body: dict, may=None) -> "tuple[dict, int]":
         return {"error": GONE}, 409
     if body.get("last") and node_run.current(store.get_session(t["session"])):
         return {"error": "That task runs on a third machine: answer it from the Butler's own machine."}, 409
-    key = (job.id, body["request_id"])
-    with _lock:
-        if key in _taking:
+    with taking(job.id, body["request_id"]) as mine:
+        if not mine:
             return {"error": GONE}, 409
-        _taking.add(key)
-    try:
         if not may(t["session"]):
             return {"error": "not found"}, 404
         note = (body.get("message") or "").strip()[:4000] if body["behavior"] == "deny" else ""
-        if not job.respond(body["request_id"], behavior=body["behavior"], answers=body.get("answers"),
-                           message=note or None, expect=body["reply"]):
-            return {"error": GONE}, 409
-    finally:
-        with _lock:
-            _taking.discard(key)
+        took = job.respond(body["request_id"], behavior=body["behavior"], answers=body.get("answers"),
+                           message=note or None, expect=body["reply"])
+        if not took:
+            return cardbind.lost() if took is cardbind.UNKNOWN else ({"error": GONE}, 409)
     butler._publish(s["id"])  # noqa: SLF001
     return {"ok": True}, 200
 

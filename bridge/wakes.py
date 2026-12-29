@@ -16,8 +16,8 @@ Races, without one big lock: the cancel writes its record first and then clears 
 whoever wakes a chat takes its entry off its list, wakes, and then asks undo(). Whichever comes second
 sees the other, so a wake is either never sent or taken back.
 
-Only what the bridge sends by itself is taken back. Your messages and the Butler's stay queued, and a turn you
-wrote into is yours. What is waited on isn't touched: a CI run, another session, its other waiters.
+Only what the bridge sends by itself is taken back here. Your messages stay queued, and a turn you wrote into is
+yours. The Butler's own queued messages to the task go too, by the task itself (butler._drop_words). What is waited on isn't touched: a CI run, another session, its other waiters.
 
 Whose a message is comes from what was recorded when it was sent, never from how it starts: you may paste a
 wake's own words and type under them, and the dashboard's prompts carry no sender. So:

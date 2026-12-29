@@ -42,6 +42,8 @@ export function botWords(e: Pick<BotAct, "action" | "after" | "retry" | "was" | 
       return { verb: "Answered", why: e.by === "you" ? "With your answer" : "Its question", tone: "answer", label: "answer" };
     case "reopened":
       return { verb: "Reopened", why: "On the board again, nothing sent", tone: "wake", label: "message" };
+    case "unsure":
+      return { verb: "May not have arrived", why: "Its machine didn't answer", tone: "bad", label: "message" };
     case "failed":
       return e.what === "start" ? { verb: "Couldn't start", why: "", tone: "bad", label: "brief" }
         : e.what === "reach" ? { verb: "Didn't arrive", why: "Its machine never took it", tone: "bad", label: "message" }

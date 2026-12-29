@@ -43,6 +43,8 @@ class NodeError(Exception):
     """A call that didn't get an answer from the node: offline, refused, or
     its certificate isn't the one we paired with."""
 
+    unsent = False      # never connected, so nothing of the request left here
+
     def __init__(self, msg: str, status: int = 0):
         super().__init__(msg)
         self.status = status
@@ -82,7 +84,9 @@ def _connect(
     try:
         conn.sock = _dial(host, int(port), timeout, transport, route)
     except OSError as e:
-        raise NodeError(f"can't reach {_where(host, port, transport)}: {e}") from e
+        err = NodeError(f"can't reach {_where(host, port, transport)}: {e}")
+        err.unsent = True
+        raise err from e
     der = conn.sock.getpeercert(binary_form=True) or b""
     return conn, node_trust.fingerprint_der(der)
 

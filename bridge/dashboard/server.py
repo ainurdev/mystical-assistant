@@ -13,6 +13,7 @@ The dashboard operates as config.DASH_CHAT_ID, sharing that user's store session
 and active project with the Telegram bot + Mini App.
 """
 
+import contextlib
 import functools
 import getpass
 import hmac
@@ -89,6 +90,9 @@ _STEER_REFUSED = {
     "automatic": _AUTOMATIC,
     "gone": "That prompt isn't waiting in the queue any more: it already ran or was removed.",
     "batch": "That prompt is a step of a Rivendell batch: it runs in its turn, not into another.",
+    "held": "A paired device sent this Retro to this Butler: it goes there, or nowhere.",
+    "unsent": "It wasn't sent. Its row in the queue says why.",
+    "unsure": "It isn't known whether the running turn took it, so it isn't sent again. Look at the chat first.",
     "paused": "The queue is paused, so nothing was sent: resume it and the prompt runs next.",
     "busy": "The running turn can't take a message right now (it's ending, or its agent has no "
             "mid-turn input): the prompt keeps its place and runs when that turn ends.",
@@ -300,12 +304,35 @@ def _via_butler_refused(via: str, s: "dict | None", task: "str | None") -> bool:
             ts = [butler.find(s["id"], task)]
         except butler.Refused:
             return False            # none, or several: the route says so
-    return not all(_via_may_reply(via, s, t["session"]) for t in ts if t.get("session"))
+    # One that hasn't started takes the words into its brief, and may start on another machine.
+    return not all(_via_may_reply(via, s, t["session"]) if t.get("session") else not t.get("node") or _owner_admin(via)
+                   for t in ts)
+
+
+def _via_here_only(via: "str | None") -> bool:
+    """Whether what a paired device asks of a Butler stops at this machine (butler.here_only): any at
+    run, and any whose pairing doesn't say now that it is the owner's own at work or admin. A read
+    that goes on would use this machine's access there, not the device's. The owner's own at work
+    still reads on: whether it should is the owner's to settle."""
+    from bridge import node_trust
+    if not via:
+        return False
+    p = node_trust.peer(via) or {}
+    return not (p.get("kind") == "mine" and p.get("level") in ("work", "admin") and p.get("network") != "off")
+
+
+@contextlib.contextmanager
+def _butler_reach(via: "str | None", path: str):
+    """The context a butler route is answered in: who asked, for what it files (butler_filing), and how far it reads."""
+    from bridge import butler, butler_filing
+    stays = (path == "/local/butler" or path.startswith("/local/butler/")) and _via_here_only(via)
+    with butler_filing.asked_by(via), butler.here_only() if stays else contextlib.nullcontext():
+        yield
 
 
 # What a paired device's board can do besides answering cards. Reads, follow-ups, and a Retro's submit
 # and dismiss have their own checks or none on purpose.
-_BUTLER_ACTS = {"elevate", "step-down", "task", "add", "clear", "pin", "dismiss", "read", "locks", "recs/start",
+_BUTLER_ACTS = {"elevate", "step-down", "task", "attempt", "add", "clear", "pin", "dismiss", "read", "locks", "recs/start",
                 "recs/dismiss", "recs/note", "retro/start", "retro/stop", "retro/item"}
 
 
@@ -993,12 +1020,19 @@ class Handler(BaseHTTPRequestHandler):
             if not s or s["chat_id"] != chat or not _via_owns(_via(self), sid):
                 return self._json({"error": "No such chat."}, 404)
             return self._json(*butler_overlap.get(s, _via(self)))
-        if (multi := multi_api.get(path[len("/local/"):], qs, chat)) is not None:
+        with _butler_reach(_via(self), path):
+            multi = multi_api.get(path[len("/local/"):], qs, chat)
+        if multi is not None:
             if path == "/local/butler" and (via := _via(self)) and multi[1] == 200:
                 from bridge import butler, butler_replies
                 s = store.get_session((qs.get("session") or [""])[0])
                 multi = (butler_replies.offered(multi[0], bool(butler._remote(s)),  # noqa: SLF001
                                                 lambda child: _via_may_reply(via, s, child)), 200)
+            if path == "/local/butler/retro" and (via := _via(self)) and multi[1] == 200:
+                from bridge import butler, retro_replies
+                s = store.get_session((qs.get("session") or [""])[0])
+                multi = (retro_replies.offered(multi[0], bool(s and butler._remote(s)),  # noqa: SLF001
+                                               lambda child: _via_may_reply(via, s, child)), 200)
             if path == "/local/butler" and not _via_owns(_via(self), (qs.get("session") or [""])[0]):
                 multi[0].pop("followups", None)
             return self._json(*multi)
@@ -1896,29 +1930,45 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(butler_locks_node.answer(via, body))
         if path.startswith("/local/butler/followup/") and not _via_owns(_via(self), str(body.get("session_id") or "")):
             return self._json({"error": "not found"}, 404)
+        exact = None                        # who may, for the Retro a device was shown
         if (via := _via(self)) and path in ("/local/butler/respond", "/local/butler/reply", "/local/butler/tell",
-                                            "/local/butler/retro/submit"):
+                                            "/local/butler/retro/submit", "/local/butler/retro/dismiss",
+                                            "/local/butler/retro/send", "/local/butler/retro/drop"):
             from bridge import butler_replies, experimental
             if not experimental.enabled():
                 return self._json({"error": "EXPERIMENTAL is off"}, 409)
             s = store.get_session(str(body.get("session_id") or ""))
             if not s or s["chat_id"] != chat:
                 return self._json({"error": "not found"}, 404)
+            what = path[len("/local/butler/"):]
+
+            def may(child):
+                return _via_granted(via, "butler/" + what) and _via_may_reply(via, store.get_session(s["id"]), child)
+            may.via = via               # an exact Retro is held to it until it starts (bridge/retro_hold.py)
             if path == "/local/butler/reply":
-                return self._json(*butler_replies.post(s, body, lambda child: _via_may_reply(
-                    via, store.get_session(s["id"]), child)))
-            if _via_butler_refused(via, s, None if path.endswith("/submit") else str(body.get("task") or "")):
+                return self._json(*butler_replies.post(s, body, may))
+            if path.endswith("/dismiss"):       # closes the owner's drafts, and answers no card
+                if not _via_may_reply(via, s):
+                    return self._json({"error": "not found"}, 404)
+            elif not path.endswith(("/send", "/drop")) and _via_butler_refused(
+                    via, s, None if path.endswith("/submit") else str(body.get("task") or "")):
                 return self._json({"error": "not found"}, 404)
-        if via and path.startswith("/local/butler/") and (act := path[len("/local/butler/"):]) in _BUTLER_ACTS:
+            if what.startswith("retro/"):
+                exact = may                 # asked again as it takes effect
+        if via and path.startswith("/local/butler/") and ((act := path[len("/local/butler/"):]) in _BUTLER_ACTS or exact):
             from bridge import butler, experimental
             if not experimental.enabled():
                 return self._json({"error": "EXPERIMENTAL is off"}, 409)
             s = store.get_session(str(body.get("session_id") or ""))
             if not s or s["chat_id"] != chat:
                 return self._json({"error": "not found"}, 404)
-            return self._json(*butler.post("butler/" + act, body, s, lambda child, node="": _via_may_act(
-                via, act, store.get_session(s["id"]), child, node)))
-        if (multi := multi_api.post(path[len("/local/"):], body, chat)) is not None:
+            with _butler_reach(via, path):
+                multi = butler.post("butler/" + act, body, s, exact or (lambda child, node="": _via_may_act(
+                    via, act, store.get_session(s["id"]), child, node)))
+            return self._json(*multi)
+        with _butler_reach(via, path):
+            multi = multi_api.post(path[len("/local/"):], body, chat)
+        if multi is not None:
             return self._json(*multi)
         if path == "/local/notices":
             if body.get("op") == "read" and (body.get("all") is True or isinstance(body.get("ids"), list)):
@@ -3758,12 +3808,15 @@ class Handler(BaseHTTPRequestHandler):
         if not _via_controls(_via(self), job.store_session_id, f"run/{job_id}/respond"):
             runner._cleanup_uploads(shot_id)      # taken back while the pictures were saved
             return self._json({"error": "not found"}, 404)
-        from bridge import sender
+        from bridge import cardbind, sender
         by = _said_by(self, body)       # an automatic message can answer a card from another machine (node_run._join)
-        if not job.respond(rid, behavior=behavior, answers=body.get("answers"), message=note or None,
+        took = job.respond(rid, behavior=behavior, answers=body.get("answers"), message=note or None,
                            images=paths or None, **({"expect": reply} if reply is not None else {}),
-                           **({"sent_by": by} if by and not sender.person(by) else {})):
+                           **({"sent_by": by} if by and not sender.person(by) else {}))
+        if not took:
             runner._cleanup_uploads(shot_id)
+            if took is cardbind.UNKNOWN:
+                return self._json(*cardbind.lost())
             return self._json({"error": "no such pending request"}, 409)
         from bridge import butler
         if words := butler.typed(body.get("answers"), note):
@@ -3931,7 +3984,14 @@ class Handler(BaseHTTPRequestHandler):
         elif op == "cancel":
             why = queue_manager.cancel(sid, item_id)
         elif op == "retry":
-            why = queue_manager.retry(sid, item_id)
+            via = _via(self)
+
+            def may(child):
+                return _via_granted(via, "butler/retro/send") and _via_may_reply(via, store.get_session(sid), child)
+            may.via = via
+            why = queue_manager.retry(sid, item_id, may if via else None)
+            if isinstance(why, queue_manager.Unsent):
+                return self._json({"error": why, "why": "pictures", **queue_manager.snapshot(sid)}, 409)
         elif op == "clear-done":
             queue_manager.clear_done(sid)
         else:

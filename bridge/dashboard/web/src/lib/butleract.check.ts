@@ -13,6 +13,7 @@ eq(words("resumed", { was: "done" }), ["Resumed", "It had finished"]);
 eq(words("resumed"), ["Resumed", "Its turn was over"]);
 eq(words("answered", { by: "you" }), ["Answered", "With your answer"]);
 eq(words("failed", { what: "start" })[0], "Couldn't start");
+eq(words("unsure"), ["May not have arrived", "Its machine didn't answer"]);
 eq(words("something newer")[0], "Updated");
 // Words that haven't reached the agent never read as sent, and are drawn as waiting.
 for (const action of ["queued", "added", "held"]) {

@@ -17,6 +17,7 @@ One `butler_activity` event per thing done, and it says only what is known at th
   delivered  those words, once they went out
   answered   a question card of the agent's took the answer. `by`: butler, or you in the Butler's chat
   reopened   an archived task is on the board again; nothing was sent and nothing runs
+  unsure     words sent to an agent on another machine, which didn't answer: it may have them (`error` says so)
   failed     a start or a message (`what`) that was refused, and why
 A queued task that starts later has two cards, because two things happened, at two times.
 
@@ -64,7 +65,7 @@ _pulled: "dict[str, float]" = {}     # chat -> when its other machine was last a
 _no_cards: "dict[str, float]" = {}   # machine -> when to ask it again
 _found: "dict[str, tuple]" = {}      # Butler -> (what it was read from, _evidence's answer)
 FOUND_KEEP = 32
-_out: "dict[str, None]" = {}    # queue items delivered, so tell() doesn't also call them waiting
+_out: "dict[str, str]" = {}     # queue items that went out ("") or won't (why), so tell() doesn't call them waiting
 
 
 def _clean(text) -> str:
@@ -132,6 +133,31 @@ def held(butler_id: str, t: dict, qid: str, text: str) -> None:
             note(butler_id, "held", t, text)
 
 
+def _left(qid: str, why: str) -> None:
+    _out[qid] = why
+    while len(_out) > 500:
+        _out.pop(next(iter(_out)))
+
+
+def not_sent(qid: str) -> str:
+    """Why the queue didn't send this message after all, or ""."""
+    with _lock:
+        return _out.get(qid) or ""
+
+
+def refused(item, why: str, action: str) -> None:
+    """The prompt queue won't send `item`, a Butler's message to its task (queue_manager)."""
+    try:
+        from bridge import butler
+        t = butler.task((item.task or {}).get("id") or "") or butler.task_of(item.session_id)
+        with _lock:
+            _left(item.id, why)
+        if t:
+            note(t["butler"], action, {**t, "session": item.session_id}, LEAD.sub("", item.text or ""), what="message", error=why)
+    except Exception as e:  # noqa: BLE001 — never into the queue
+        print(f"[butler] activity refused: {e!r}", file=sys.stderr)
+
+
 def went(item, first: bool) -> None:
     """The prompt queue sent `item` (queue_manager calls this for a Butler's message only).
     `first`: at once, as it was queued: nothing was running, so this woke the agent."""
@@ -143,9 +169,7 @@ def went(item, first: bool) -> None:
         said = LEAD.sub("", item.text or "")
         why = getattr(runner.get_job(item.job_id), "refusal", None) if item.job_id else None
         with _lock:
-            _out[item.id] = None
-            while len(_out) > 500:
-                _out.pop(next(iter(_out)))
+            _left(item.id, "")
             if why:
                 note(t["butler"], "failed", t, said, what="message", error=_clean(why)[:300])
             elif first:

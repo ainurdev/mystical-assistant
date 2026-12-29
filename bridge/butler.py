@@ -57,6 +57,9 @@ plan is read through the node's API. The Butler's own children never climb to a 
 Stdlib only. Best-effort: nothing here raises into a turn.
 """
 
+import contextlib
+import contextvars
+import itertools
 import json
 import os
 import re
@@ -64,6 +67,7 @@ import sys
 import threading
 import time
 import uuid
+import weakref
 from contextlib import closing
 
 from bridge import askcmd, cardbind, cmdexplain, config, store
@@ -358,6 +362,8 @@ def _keep_board(sid: str, board: "dict | None", ok: bool) -> None:
 
 def _remote_board(b: dict) -> "tuple[dict | None, bool]":
     """(that machine's board for this Butler, whether it answered), from the cache while fresh."""
+    if _here.get():
+        return None, False      # nor a mark in the cache that it didn't answer
     with _boards_lock:
         c = dict(_boards.get(b["id"]) or {})
     now = time.time()
@@ -462,6 +468,21 @@ class Refused(Exception):
     pass
 
 
+class Unsure(Refused):
+    """Something left for another machine and nothing came back (cardbind.UNKNOWN): it may have it or not."""
+
+
+UNSURE = ("The machine this task runs on didn't answer, so nobody can say whether it has your message. It isn't "
+          "queued and won't be sent again by itself. Look at the task's chat before you send it once more.")
+
+
+class Stale(Refused):
+    """What the board showed isn't so any more: another attempt, or this one is over (update's `only`). Nothing changed."""
+
+
+NO_ANSWER = "{m} didn't answer, so nobody can say whether this was done. Look at the board before you try it again."
+
+
 class Denied(Refused):
     """The paired device that asked may not: answered as if it weren't there."""
 
@@ -488,6 +509,70 @@ def is_butler_id(sid: "str | None") -> bool:
         return bool(sid) and is_butler(store.get_session(sid))
     except Exception:  # noqa: BLE001 — a lookup that fails is an ordinary chat
         return False
+
+
+# One hop (docs/superpowers/specs/nodes.md): set while this thread answers a paired device that may not
+# reach the machines this one is paired with (dashboard/server.py _via_here_only). Checked where a board
+# would ask one of them, with this machine's access there: _forward, _remote_board and _plan.
+_here = contextvars.ContextVar("butler_here", default=False)
+
+
+@contextlib.contextmanager
+def here_only():
+    was = _here.set(True)
+    try:
+        yield
+    finally:
+        _here.reset(was)
+
+
+def _stays_here(butler: dict) -> "str | None":
+    """Why this Butler's agent can't start work on another machine, or None. One a paired device made here
+    (origin node:<device>) would do it with this machine's access there, so the pairing as it stands now
+    has to say the device is the owner's own: not a guest's, nor one removed or turned off, which
+    nothing here can vouch for any more. What a person files on its board isn't the agent's (`by`).
+    The owner's own devices below admin still may: that is the owner's to settle."""
+    from bridge import node_trust
+    origin = str((store.get_session(butler["id"]) or {}).get("origin") or "")
+    if not origin.startswith("node:"):
+        return None
+    p = node_trust.peer(origin[len("node:"):])
+    if p and p.get("kind") == "mine" and p.get("network") != "off":
+        return None
+    return ("This Butler was made from another machine, so it can't send work on to the machines this one is "
+            "paired with. Leave out node to run it here.")
+
+
+def _agent_reach(butler: dict):
+    """What this Butler's agent, or a turn written for it, reads: its board as one that stays here would."""
+    return here_only() if _stays_here(butler) else contextlib.nullcontext()
+
+
+def _elsewhere(t: dict, job=None) -> bool:
+    """Whether words for this task go to another machine: its turn or its next one runs there, or it will
+    start there. One being started there has a chat that doesn't say so yet."""
+    from bridge import node_run
+    s = store.get_session(t["session"]) if t.get("session") else None
+    if getattr(job, "node", "") or node_run.current(s):
+        return True
+    return bool(t.get("node")) and not (s or {}).get("node")
+
+
+def _agent_sends(butler: dict, t: dict, job=None) -> None:
+    """Refuse the agent of a Butler that stays here (_stays_here) a word to a task on another machine,
+    whoever filed that task: filing it was that person's, what the agent says to it now isn't."""
+    if _stays_here(butler) and _elsewhere(t, job):
+        raise Refused(f"Task #{t['seq']} is on another machine, and this Butler was made from a device that can't "
+                      "reach it. Nothing was sent. Leave it to the user: they can write to it from the board.")
+
+
+def _stops_there(t: dict) -> bool:
+    """Whether cancelling this task asks another machine to stop something (check_waits.cancel): any it ran on."""
+    from bridge import node_run
+    if getattr(_job_of(t), "node", ""):
+        return True
+    return any(any(node_run.meta(store.get_session(sid))["remote"].values())
+               for sid in (t.get("session"), *_attempts(t["id"])) if sid)
 
 
 def _mirror(s: dict) -> str:
@@ -573,11 +658,27 @@ def step_down(s: dict) -> None:
 
 def _row(r) -> dict:
     d = dict(r)
+    d.pop("filed", None)        # butler_filing's own
     try:
         d["told"] = json.loads(d["told"]) if d.get("told") else None
     except ValueError:
         d["told"] = None
     return d
+
+
+def attempt_of(t: dict) -> str:
+    """What a board action names this row's attempt by. Kept with the row, so it says the same after a restart and
+    whatever turn or chat the attempt has; started again, the task gets another one. A task from before this was kept
+    goes by its own id until then. An attempt that was over and is set to work again stays the same one (_base), but
+    under a new name: a button from before is about work that had ended."""
+    return t.get("attempt") or t["id"]
+
+
+def _base(t: dict) -> str:
+    return attempt_of(t).partition(".")[0]
+
+
+_SAME = "(ifnull(attempt,id)=? OR ifnull(attempt,id) LIKE ?||'.%')"      # the attempt of a _base, given twice
 
 
 def tasks(butler: str, *, history=False) -> list:
@@ -662,7 +763,8 @@ def _project(butler: dict, hint: str) -> "tuple[str, str]":
 def add(butler: dict, rows: list, by: str = "butler", claim=None) -> list:
     """File new tasks and start what can start. Returns the tasks, as rows. `claim(c, made)` runs in the
     transaction that files them: what it raises files none (butler_recs: one task per recommendation)."""
-    from bridge import node_helpers
+    from bridge import butler_filing, node_helpers
+    who = butler_filing.source(butler["id"], by == "butler")
     if not is_butler(butler):
         raise Refused("This chat isn't a Butler.")
     if not isinstance(rows, list) or not rows:
@@ -706,19 +808,22 @@ def add(butler: dict, rows: list, by: str = "butler", claim=None) -> list:
         t = {"id": "t" + uuid.uuid4().hex[:7], "butler": butler["id"], "title": title, "brief": brief,
              "project": rel, "node": node or None, "flow": flow or None, "after": after or None,
              "state": "waiting" if after else "queued", "session": None, "note": "", "told": None,
-             "created": now, "started": None, "updated": now}
+             "created": now, "started": None, "updated": now, "filed": butler_filing.record(node, who),
+             "attempt": uuid.uuid4().hex}
         made.append(t)
     with closing(store._connect()) as c:  # noqa: SLF001
         c.execute("BEGIN IMMEDIATE")
         bid = butler["id"]
+        if by == "butler" and any(t["node"] for t in made) and (why := _stays_here(butler)):
+            raise Refused(why)
         butler_archive.make_room(c, bid, len(made), (t["after"] for t in made))
         seq = c.execute("SELECT COALESCE(MAX(seq),0) FROM butler_tasks WHERE butler=?", (bid,)).fetchone()[0]
         for t in made:
             seq += 1
             t["seq"] = seq
             c.execute("INSERT INTO butler_tasks(id,butler,seq,title,brief,project,node,flow,after,state,session,note,"
-                      "told,created,started,updated) VALUES(:id,:butler,:seq,:title,:brief,:project,:node,:flow,:after,"
-                      ":state,:session,:note,:told,:created,:started,:updated)", t)
+                      "told,created,started,updated,filed,attempt) VALUES(:id,:butler,:seq,:title,:brief,:project,:node,:flow,"
+                      ":after,:state,:session,:note,:told,:created,:started,:updated,:filed,:attempt)", t)
         if claim:
             claim(c, made)
         c.commit()
@@ -731,29 +836,87 @@ def add(butler: dict, rows: list, by: str = "butler", claim=None) -> list:
     return made
 
 
-def update(butler: dict, which: str, state: str, note: str = "") -> dict:
-    """Mark a task done, failed or cancelled (or back to queued, to start it again)."""
-    t = find(butler["id"], which, history=state == "queued")
+_turnstile = itertools.count(1)
+_retried: "dict[str, int]" = {}      # task -> when it was last started again, on that count
+def update(butler: dict, which: str, state: str, note: str = "", agent: bool = False, since: "int | None" = None,
+           only: "str | None" = None, ask=None) -> dict:
+    """Mark a task done, failed or cancelled (or back to queued, to start it again). `agent`: the Butler's
+    own tool asks, not a person. A person who tries a task again has filed it; the agent only joins who did
+    (butler_filing). `since`: when the request came in (_turnstile), if that was before this. It is about the
+    attempt there was then: one started again meanwhile isn't touched. `only`: the attempt it is about
+    (attempt_of), as the board that asks showed it, with `which` the task's id. Any other is Stale, and nothing is
+    done. So is ending one that is over (a late Mark done on a cancelled task would let go what waits for it), and
+    starting again one that didn't fail and wasn't cancelled. `ask()` runs right before the change, and what it
+    raises stops it."""
+    from bridge import butler_filing
+    since = since or next(_turnstile)
+    who = butler_filing.source(butler["id"], agent)
     if state not in ("done", "failed", "cancelled", "queued"):
         raise Refused("state must be done, failed, cancelled or queued.")
+
+    def shown() -> dict:
+        now = task(which)
+        if not now or now["butler"] != butler["id"]:
+            raise Refused("No such task on this board.")
+        if attempt_of(now) != only:
+            raise Stale(f"Task #{now['seq']} was set to work again since, so nothing was changed: look at it again.")
+        if now["state"] not in (("failed", "cancelled") if state == "queued" else OPEN):
+            raise Stale(f"Task #{now['seq']} is {now['state']} now, so nothing was changed: look at it again.")
+        return now
+    t = find(butler["id"], which, history=state == "queued") if only is None else shown()
     if state == "queued" and t["state"] in ("running",) and t.get("session"):
         raise Refused("It is running: butler_tell it instead.")
+    if state == "queued" and t["state"] == "running" and t.get("note") == STARTING:
+        raise Refused("It is starting now.")
     kw = {"state": state}
     if note:
         kw["note"] = " ".join(str(note).split())[:600]
     if state == "queued":
+        if t.get("note") == STARTING:
+            kw.setdefault("note", "")       # said of the start it was cancelled in
         if t.get("cleared") and len(tasks(butler["id"])) >= MAX_TASKS:
             raise Refused("Clear finished tasks first.")
-        if t.get("session"):
-            with closing(store._connect()) as c:
+        filed, why = butler_filing.again(t, who) if agent else (butler_filing.record(t["node"], who), "")
+        if why:
+            raise Refused(f"Task #{t['seq']} isn't started again by its Butler: {why}. That is for the user to do, on the board.")
+        kw.update(session=None, started=None, told=None, cleared=0, after=None, filed=filed, attempt=uuid.uuid4().hex,
+                  updated=time.time())
+        with _one(t["id"]), closing(store._connect()) as c:
+            if only is not None:
+                shown()
+            if ask:
+                ask()
+            c.execute("BEGIN IMMEDIATE")
+            # Once per look: a second tap that read the same row must not start it twice.
+            if c.execute(f"UPDATE butler_tasks SET {', '.join(f'{k}=?' for k in kw)} WHERE id=? AND state=? AND updated=? "
+                         "AND attempt IS ?", (*kw.values(), t["id"], t["state"], t["updated"], t["attempt"])).rowcount != 1:
+                raise (Refused if only is None else Stale)(f"Task #{t['seq']} just changed: look at it again.")
+            if t.get("session"):
                 c.execute("INSERT OR IGNORE INTO butler_attempts(session,task) VALUES(?,?)", (t["session"], t["id"]))
-        kw.update(session=None, started=None, told=None, cleared=0, after=None)
-    _set(t["id"], **kw)
+            c.commit()
+            _retried[t["id"]] = next(_turnstile)
+    else:
+        with _one(t["id"]):
+            if only is not None:
+                shown()
+            elif _retried.get(t["id"], 0) > since:
+                raise Refused(f"Task #{t['seq']} was started again since, so nothing was changed: look at it again.")
+            if ask:
+                ask()
+            if only is None:
+                _set(t["id"], **kw)
+            elif not _move(t["id"], OPEN, **kw):       # it ended by itself just now, which takes no lock
+                shown()
+                raise Stale(f"Task #{t['seq']} just changed: look at it again.")
+            t = task(t["id"]) or t      # the same attempt, with the chat it may have got since it was looked up
+    if state in ("cancelled", "queued"):
+        _drop_words(t)          # before its turn stops, which would send the next of them
     if state == "cancelled":
         _stop_work(t)
     # After it: from there on the cancelled attempt gets no new place in line, and what it had is given up here.
     from bridge import butler_locks
-    butler_locks.task_over(t["id"])
+    now = task(t["id"])
+    butler_locks.task_over(t["id"], now["session"] or "" if now and now["attempt"] != t["attempt"] else "")
     pump(butler["id"])
     if state == "queued":
         from bridge import butler_activity
@@ -762,16 +925,54 @@ def update(butler: dict, which: str, state: str, note: str = "") -> dict:
     return task(t["id"]) or t
 
 
+_ones: "weakref.WeakValueDictionary[str, threading.RLock]" = weakref.WeakValueDictionary()
+
+
+def _one(tid: str):
+    """One task's lock, between a message to it (tell) and what ends its attempt (update). Whichever is second
+    sees the first: a message finds the task gone, or a cancel finds the message in the queue or in a turn.
+    Not held over a call to another machine. Taken before the queue's own lock, never inside it."""
+    with _lock:
+        return _ones.setdefault(tid, threading.RLock())
+
+
+LEFT = "The task was cancelled or started again before this went out."
+
+
+def _drop_words(t: dict) -> None:
+    """An attempt is over: the Butler's messages still queued for its chat, and for earlier ones, would start it
+    again. What you typed there yourself stays."""
+    from bridge import butler_activity, queue_manager
+    gone = []
+
+    def dead(it, _turn) -> bool:
+        hit = it.status == "queued" and it.sent_by == SENT_BY
+        if hit:
+            gone.append(it)
+        return hit
+    for sid in dict.fromkeys([t.get("session"), *_attempts(t["id"])]):
+        if sid:
+            queue_manager.get().withdraw(sid, dead)
+    for it in gone:
+        butler_activity.note(t["butler"], "failed", {**t, "session": it.session_id},
+                             butler_activity.LEAD.sub("", it.text or ""), what="message", error=LEFT)
+
+
+def _stop_chat(sid: str) -> None:
+    from bridge import check_waits, runner
+    check_waits.cancel(sid)
+    job = runner.live_job(sid) or runner.stays_up(sid)
+    if job is not None:
+        check_waits.stop(job)
+
+
 def _stop_work(t: dict) -> None:
     """A task was cancelled: its turn stops, and nothing it waited for starts it again (bridge/wakes.py). The same for
     its earlier attempts, but for a chat you took over since: that one is yours."""
-    from bridge import check_waits, runner, wakes
+    from bridge import check_waits, wakes
     sid = t.get("session")
     if sid:
-        check_waits.cancel(sid)
-        job = runner.live_job(sid) or runner.stays_up(sid)
-        if job is not None:
-            check_waits.stop(job)
+        _stop_chat(sid)
     for old in _attempts(t["id"]):
         last = store.last_turn(old) or {}
         if old != sid and not (last and wakes.person(last.get("sent_by")) and not wakes.woke(old, last)):
@@ -784,12 +985,28 @@ def _attempts(tid: str) -> list:
         return [r[0] for r in c.execute("SELECT session FROM butler_attempts WHERE task=?", (tid,))]
 
 
-def _move(tid: str, was: str, **kw) -> bool:
-    """A state change that only holds while the task is still in `was`: a cancel that came first wins."""
+def _move(tid: str, was: "str | tuple", of: "dict | None" = None, **kw) -> bool:
+    """A state change that only holds while the task is still in `was`: a cancel that came first wins. `of`: and
+    while it is the attempt that row was read as."""
     kw["updated"] = time.time()
+    was = (was,) if isinstance(was, str) else was
     with closing(store._connect()) as c:  # noqa: SLF001
-        return c.execute(f"UPDATE butler_tasks SET {', '.join(f'{k}=?' for k in kw)} WHERE id=? AND state=?",
-                         (*kw.values(), tid, was)).rowcount == 1
+        return c.execute(f"UPDATE butler_tasks SET {', '.join(f'{k}=?' for k in kw)} WHERE id=? "
+                         f"AND state IN ({','.join('?' * len(was))})" + (f" AND {_SAME}" if of else ""),
+                         (*kw.values(), tid, *was, *([_base(of)] * 2 if of else []))).rowcount == 1
+
+
+def _give_chat(t: dict, sid: str) -> bool:
+    """The chat made for the attempt `t`. One that was started again meanwhile keeps its own: this is an earlier
+    attempt's then."""
+    with closing(store._connect()) as c:  # noqa: SLF001
+        c.execute("BEGIN IMMEDIATE")
+        given = c.execute(f"UPDATE butler_tasks SET session=?,updated=? WHERE id=? AND {_SAME}",
+                          (sid, time.time(), t["id"], _base(t), _base(t))).rowcount == 1
+        if not given:
+            c.execute("INSERT OR IGNORE INTO butler_attempts(session,task) VALUES(?,?)", (sid, t["id"]))
+        c.commit()
+    return given
 
 
 def remove_finished(butler: dict) -> int:
@@ -823,7 +1040,8 @@ def _working(b: dict, rows: list) -> int:
 
 
 def pump(butler_id: str) -> int:
-    """Start what can start: queued tasks, and waiting ones whose `after` is done, up to MAX_RUNNING."""
+    """Start what can start: queued tasks, and waiting ones whose `after` is done, up to MAX_RUNNING. One
+    that is held (butler_filing) takes no slot, and what is behind it in the queue goes past it."""
     started = 0
     try:
         b = store.get_session(butler_id)
@@ -857,13 +1075,38 @@ def pump(butler_id: str) -> int:
     return started
 
 
+STARTING = "starting…"
+
+
 def _start(b: dict, t: dict) -> bool:
     """The session, checkout and first turn for one task. One that can't start fails, with why. False: it was
-    cancelled, or started, since the board was read."""
-    from bridge import butler_activity, butler_locks, flowbranch, node_helpers, node_run, profiles, runner
-    if not _move(t["id"], "queued", state="running", started=time.time(), note="starting…"):
+    cancelled, or started, since the board was read, or whoever filed it may not start it now.
+
+    This can take seconds, and the task may be cancelled and started again by then. All of it is for the attempt
+    `t` was read as: that is asked again before the chat and before the turn, and nothing here is written to
+    another one. A turn that went out just as its attempt ended is stopped, in its own chat only."""
+    from bridge import butler_activity, butler_filing, butler_locks, flowbranch, node_helpers, node_run, profiles, runner
+    if t.get("node"):
+        filed, why = butler_filing.look(t)
+        now = time.time()
+        if why or not butler_filing.take(t, filed, state="running", started=now, note=STARTING, updated=now):
+            return False
+    elif not _move(t["id"], "queued", t, state="running", started=time.time(), note=STARTING):
         return False
-    sid = ""
+
+    def mine() -> "dict | None":
+        now = task(t["id"])
+        return now if now and _base(now) == _base(t) else None
+
+    def starting() -> bool:
+        now = mine()
+        return bool(now) and now["state"] == "running"
+
+    def ended() -> bool:
+        now = mine()
+        return not now or now["state"] == "cancelled"
+    sid, went = "", False
+    t = mine() or t                     # with what was added to it since the board was read
     try:
         rel = t.get("project") or b.get("project") or "/"
         node = t.get("node") or ""
@@ -874,11 +1117,14 @@ def _start(b: dict, t: dict) -> bool:
             prefix = {"fix": "fix", "design": "design"}.get(t.get("flow") or "", "feat")
             branch, cwd = flowbranch.ensure_feature_branch({"cwd": root}, flowbranch.title_slug(t["title"]), prefix, fresh=True)
         pid = profiles.claude_default(rel)
+        if not starting():
+            return True
         s = store.create_session(b["chat_id"], rel, origin="butler", cwd=None if node else cwd,
                                  permission_mode=None if pid else config.NEW_SESSION_PERMISSION_MODE, profile_id=pid)
         sid = s["id"]
         store.rename(sid, t["title"])
-        _set(t["id"], session=sid)
+        if not _give_chat(t, sid):
+            return True
         _inherit(b, sid)
         if node:
             # The task's project as that machine has it (its "always run on" path, else the same key).
@@ -887,25 +1133,31 @@ def _start(b: dict, t: dict) -> bool:
         prompt = (t["title"] + (f"\n\n{t['brief']}" if t.get("brief") else "") +
                   (f"\n\nYou're on branch {branch} in your own worktree ({cwd})." if branch else "") +
                   ("\n\nThis runs on another machine than the Butler: if you change code, make your own branch "
-                   "first (never commit on the default branch)." if node else "") + CHILD_NOTE + butler_locks.brief(b["id"]))
+                   "first (never commit on the default branch)." if node else "") + CHILD_NOTE + butler_locks.brief(b["id"], away=bool(node)))
+        if node and (why := butler_filing.look(t)[1]):      # asked again right before it goes
+            raise RuntimeError(why)
+        if not starting():
+            return True
         job = runner.start_streaming_job(b["chat_id"], prompt, [], project=None if node else cwd, session_id=sid,
                                          origin="butler", flow=t.get("flow") or None,
                                          flow_by="you" if t.get("flow") else None, sent_by=SENT_BY,
                                          sent_why=f"the Butler “{b.get('title') or 'Butler'}” started task #{t['seq']}")
         if job is None or getattr(job, "refusal", None):
             raise RuntimeError(getattr(job, "refusal", None) or "the bridge refused the run")
+        went = True
         if branch:   # after the start, as worklist._launch does: the flow it started records its own state first
             from bridge import paths
             paths.set_branch(sid, branch)
-        if not _move(t["id"], "running", note=""):      # cancelled while it started: that cancel saw no session or no turn
-            now = task(t["id"])
-            if now and now["state"] == "cancelled":
-                _stop_work(now)
+        if not _move(t["id"], "running", t, note=""):
+            if ended():                 # that cancel saw no session or no turn
+                _stop_chat(sid)
             return True
         butler_activity.started(b["id"], t, sid)
     except Exception as e:  # noqa: BLE001 — said on the task and to the Butler, never raised
         print(f"[butler] task {t['id']} didn't start: {e!r}", file=sys.stderr)
-        if not _move(t["id"], "running", state="failed", note=f"Didn't start: {e}"[:600]):
+        if not _move(t["id"], "running", t, state="failed", note=f"Didn't start: {e}"[:600]):
+            if went and ended():
+                _stop_chat(sid)
             return True                 # cancelled meanwhile: it stays that
         butler_activity.note(b["id"], "failed", {**t, "session": sid}, t.get("brief"), what="start",
                              error=butler_activity._clean(e)[:300])  # noqa: SLF001
@@ -958,21 +1210,101 @@ def sync_levels(butler_sid: str) -> int:
 
 # ------- talking to a child --------------------------------------------------------------
 
-def tell(butler: dict, which: str, text: str) -> str:
-    """Pass the user's words (or the Butler's) to a task: into its running turn, else as its next turn."""
-    from bridge import butler_activity, queue_manager, runner
+def _aim(sid: str) -> tuple:
+    """Where this chat's next turn runs: the machine, and which pairing with it."""
+    from bridge import butler_filing, node_run
+    node = node_run.current(store.get_session(sid))
+    return node, butler_filing._there(node) if node else None       # noqa: SLF001
+
+
+def _agent_tells(butler: dict, t: dict) -> None:
+    """Refuse the Butler's agent words it may not send to this task."""
+    from bridge import butler_filing
+    _agent_sends(butler, t, _job_of(t))
+    if t["state"] in ("failed", "cancelled", "done") and t.get("session") and not store.last_turn(t["session"]):
+        # Its start was refused, so its chat is empty: these words would be the start.
+        filed, why = butler_filing.look(t)
+        if why and filed is not None:
+            raise Refused(f"Task #{t['seq']} never started: {why}. That is for the user to do, on the board.")
+
+
+def _still(butler: dict, t: dict, aim: tuple, who: dict, agent: bool) -> dict:
+    """The task as it is now, right before words go to it. Refused unless it is the attempt `t` was read as, on
+    the machine it was on then (`aim`), and whoever asks (`who`) still may."""
+    from bridge import butler_filing, runner
+    now = task(t["id"])
+    if now and now["state"] == "cancelled":
+        raise Refused(f"Task #{t['seq']} was cancelled, so nothing was sent. Start it again first.")
+    if (not now or now["butler"] != butler["id"] or now.get("cleared") or now.get("session") != t["session"]
+            or _aim(t["session"]) != aim):
+        raise Refused(f"Task #{t['seq']} just changed, so nothing was sent: look at it again.")
+    if agent:
+        _agent_tells(butler, now)
+        if _elsewhere(now, _job_of(now)) and butler_filing.source(butler["id"], True) != who:
+            raise Refused(f"Task #{t['seq']} is on another machine, and the device this Butler was made from was just "
+                          "paired again. Nothing was sent.")
+    else:
+        on = getattr(_job_of(now) or runner.stays_up(t["session"]), "node", "")
+        # A turn still up on the machine its chat was moved from: may_tell asks about where it runs next.
+        if "dev" in who and on and on != aim[0] or not butler_filing.may_tell(who, butler["id"], now["session"]):
+            raise Denied(NOT_NOW)
+    return now
+
+
+NOT_NOW = "The device it came from may not write to this task now, or was paired again, so nothing was sent."
+STARTED = ("Not sent again: it had gone out, or was on its way, when Mystical stopped. Look at the task's chat before "
+           "you send it once more.")
+UNBOUND = ("It was queued before Mystical kept which attempt a message is for, so nothing was sent. "
+           "Tell the task again if it still matters.")
+
+
+def may_go(it) -> str:
+    """Why a message of a Butler's that waited in the queue (a QueueItem) may not go to its task now, or "". Asked
+    by the queue right before it sends one, under its lock: so nothing here waits, or takes a task's lock (_one).
+    `it.task` is what tell() bound it to, kept with the item on this machine and never taken from a request."""
+    try:
+        bound = it.task
+        if not bound:       # not one of tell()'s, unless it is from before this
+            return UNBOUND if task_of(it.session_id) or _task_before(it.session_id) else ""
+        if it.run_job_id and store.turn_session(it.run_job_id):
+            return STARTED
+        b = store.get_session(bound["butler"])
+        if not b or it.session_id != bound["session"]:
+            return f"Task #{bound['seq']} just changed, so nothing was sent: look at it again."
+        _still(b, bound, tuple(bound["aim"]), bound["who"], bound["who"]["by"] == "agent")
+        return ""
+    except Refused as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001 — can't tell: it doesn't go
+        print(f"[butler] may_go {getattr(it, 'id', '')}: {e!r}", file=sys.stderr)
+        return "Mystical couldn't check whether this may still go to its task, so nothing was sent."
+
+
+def tell(butler: dict, which: str, text: str, agent: bool = False) -> str:
+    """Pass the user's words (or the Butler's) to a task: into its running turn, else as its next turn.
+    `agent`: the Butler's own tool asks, not a person on the board. The words are for the attempt that was
+    looked up here. Each way out asks again whether it is still that one (_still)."""
+    from bridge import butler_activity, butler_filing, queue_manager, runner
+    who = butler_filing.source(butler["id"], agent)
     t = find(butler["id"], which)
     text = str(text or "").strip()
     if not text:
         raise Refused("The message is empty.")
+    if agent:
+        _agent_tells(butler, t)
     if t["state"] in ("waiting", "queued"):
-        _set(t["id"], brief=(t.get("brief") or "") + f"\n\nMore from the Butler: {text}"[:20000])
+        brief = (t.get("brief") or "") + f"\n\nMore from the Butler: {text}"[:20000]
+        if why := butler_filing.add_words(t, brief, who, time.time()):
+            raise Refused(f"Task #{t['seq']} {why}. Nothing was added.")
         butler_activity.note(butler["id"], "added", t, text)
         return f"Task #{t['seq']} hasn't started: added to its brief."
     sid = t.get("session")
+    if t["state"] == "running" and t.get("note") == STARTING and not (sid and store.last_turn(sid)):
+        raise Refused(f"Task #{t['seq']} is starting now, so nothing was sent: try again in a moment.")   # its brief goes first
     s = store.get_session(sid or "")
     if not s:
         raise Refused(f"Task #{t['seq']} has no session.")
+    aim = _aim(sid)
     words = f"[from the Butler “{butler.get('title') or 'Butler'}”] {text}"
     job = _job_of(t)
     card = next((p for p in (getattr(job, "pending", None) or []) if p.get("kind") == "question"), None)
@@ -985,23 +1317,42 @@ def tell(butler: dict, which: str, text: str) -> str:
         first = qs[0].get("header") or qs[0].get("question") or "the first question"
         answers = [{"header": q.get("header") or q.get("question") or "", "labels": [],
                     "notes": words if i == 0 else f"see the answer to “{first}”"} for i, q in enumerate(qs)]
-        if job.respond(card["request_id"], behavior="allow", answers=answers):
+        took = job.respond(card["request_id"], behavior="allow", answers=answers)
+        if took is cardbind.UNKNOWN:
+            raise Unsure(cardbind.LOST)     # not the turn as well: they could reach it twice
+        if took:
             _set(t["id"], note=f"The Butler answered its question: {text}"[:600])
             butler_activity.note(butler["id"], "answered", t, text, by="butler")
             _publish(butler["id"])
             return f"Task #{t['seq']} was waiting on its question: your words went to it as the answer."
-    live = runner.live_job(sid) is not None    # an answered turn's child takes it too: that wakes it
-    if runner.steer(sid, words, sent_by=SENT_BY):
+    with _one(t["id"]):
+        _still(butler, t, aim, who, agent)
+        live = runner.live_job(sid) is not None    # an answered turn's child takes it too: that wakes it
+        away = bool(getattr(runner.live_job(sid) or runner.stays_up(sid), "node", ""))
+        took = not away and runner.steer(sid, words, sent_by=SENT_BY)
+    if away:        # up to a minute, so a cancel doesn't wait for it: that stops the turn this goes into
+        took = runner.steer(sid, words, sent_by=SENT_BY)
+    if took is cardbind.UNKNOWN:        # not the queue as well: it could reach the task twice
+        butler_activity.note(butler["id"], "unsure", t, text, error=UNSURE)
+        raise Unsure(UNSURE)
+    if took:
         butler_activity.note(butler["id"], "sent" if live else "resumed", t, text,
                              was=None if live else t["state"] if t["state"] in ("done", "failed") else "stopped")
         return f"Told task #{t['seq']} in its running turn."
-    qid = queue_manager.enqueue(sid, text=words, prompt=words, images=[], model=None, effort=None, permission_mode=None,
-                                width=None, sel=[], surface="carry-on", chat_id=s["chat_id"],
-                                project=s.get("cwd") or s.get("project") or "", sent_by=SENT_BY,
-                                sent_why=f"the Butler “{butler.get('title') or 'Butler'}” passed this on")
+    with _one(t["id"]):
+        now = _still(butler, t, aim, who, agent)
+        qid = queue_manager.enqueue(sid, text=words, prompt=words, images=[], model=None, effort=None, permission_mode=None,
+                                    width=None, sel=[], surface="carry-on", chat_id=s["chat_id"],
+                                    project=s.get("cwd") or s.get("project") or "", sent_by=SENT_BY,
+                                    sent_why=f"the Butler “{butler.get('title') or 'Butler'}” passed this on",
+                                    run_job_id=uuid.uuid4().hex,        # its turn's id: it starts once (may_go)
+                                    task={"id": t["id"], "seq": t["seq"], "butler": butler["id"], "session": sid,
+                                          "aim": aim, "who": who})
+        if why := butler_activity.not_sent(qid):
+            raise Refused(why)
+        if now["state"] in ("done", "failed"):
+            _move(t["id"], now["state"], state="running", told=None, attempt=f"{_base(now)}.{uuid.uuid4().hex}")
     butler_activity.held(butler["id"], t, qid, text)
-    if t["state"] in ("done", "failed"):
-        _set(t["id"], state="running", told=None)
     return f"Queued for task #{t['seq']}: it runs now, or as soon as its turn ends."
 
 
@@ -1026,8 +1377,10 @@ def answer(butler: dict, which: str, answers: list, request_id: str = "", source
     p = cards[0]
     from bridge import butler_memory
     butler_memory.validate_answer(butler, t, p, answers, source)
-    if not job.respond(p["request_id"], behavior="allow", answers=answers):
-        raise Refused("That card was answered already.")
+    _agent_sends(butler, t, job)
+    took = job.respond(p["request_id"], behavior="allow", answers=answers)
+    if not took:
+        raise Unsure(cardbind.LOST) if took is cardbind.UNKNOWN else Refused("That card was answered already.")
     said = "; ".join(", ".join(a.get("labels") or []) or (a.get("notes") or "") for a in answers if isinstance(a, dict))
     _set(t["id"], note=f"The Butler answered its question from {source}: {said}"[:600])
     from bridge import butler_activity
@@ -1130,8 +1483,9 @@ def respond(butler: dict, body: dict) -> "tuple[dict, int]":
         return {"error": "That card isn't open any more."}, 409
     behavior = "deny" if body.get("behavior") == "deny" else "allow"
     note = str(body.get("message") or "").strip()[:4000] if behavior == "deny" else ""
-    if not job.respond(rid, behavior=behavior, answers=body.get("answers"), message=note or None):
-        return {"error": "That card isn't open any more."}, 409
+    took = job.respond(rid, behavior=behavior, answers=body.get("answers"), message=note or None)
+    if not took:
+        return cardbind.lost() if took is cardbind.UNKNOWN else ({"error": "That card isn't open any more."}, 409)
     _publish(butler["id"])
     return {"ok": True}, 200
 
@@ -1146,7 +1500,7 @@ def _plan(t: dict, s: dict) -> "dict | None":
         if remote:
             node = remote[0]
             rsid = node_run.meta(s)["remote"].get(node) or ""
-            if not rsid:
+            if not rsid or _here.get():
                 return None
             key = (node, rsid)
             hit = _plans.get(key)
@@ -1223,7 +1577,7 @@ def _live(t: dict, s: "dict | None", status: dict, job) -> "tuple[str, str]":
     from bridge import butler_locks, check_waits, timed_waits, waits
     sid = t.get("session") or ""
     if not s:
-        return "starting", t.get("note") or "starting…"
+        return "starting", t.get("note") or STARTING
     st = status.get(sid) or {}
     if getattr(job, "pending", None):
         p = job.pending[0]
@@ -1293,6 +1647,7 @@ def view_task(t: dict, status: "dict | None" = None, git: bool = True, plan: boo
     job = _job_of(t) if s else None
     out = {k: t.get(k) for k in ("id", "seq", "title", "brief", "project", "node", "flow", "after", "state", "session",
                                  "note", "created", "started", "updated")}
+    out["attempt"] = attempt_of(t)
     out["project_name"] = os.path.basename((t.get("project") or "").rstrip("/")) or t.get("project") or ""
     out["node_name"] = ""
     if t.get("node"):
@@ -1303,7 +1658,8 @@ def view_task(t: dict, status: "dict | None" = None, git: bool = True, plan: boo
     if t["state"] == "waiting":
         out["label"] = f"starts after #{(task(t['after']) or {}).get('seq', '?')}" + (f" · {t['note']}" if t.get("note") else "")
     elif t["state"] == "queued":
-        out["label"] = "starts when a slot frees" if t.get("session") is None else "starting…"
+        from bridge import butler_filing
+        out["label"] = butler_filing.held(t) or ("starts when a slot frees" if t.get("session") is None else STARTING)
     elif t["state"] == "running":
         if status is None:
             status = runner.bridge_status(s["chat_id"]) if s else {}
@@ -1341,22 +1697,29 @@ def _board_row(t: dict, status: dict, left: list) -> dict:
     finished rows this read may still look up, [n]; past it a row goes out as last read, or without
     its branch and plan until one of the next reads fills them in. A finished task whose session
     runs again is read in full: it may have a card."""
+    away = _here.get() and _runs_away(t)       # its plan is that machine's: not for this reader, nor missing for the next
     if t["state"] in OPEN or _job_of(t) is not None:
         _finished.pop(t["id"], None)
         row = view_task(t, status)
     else:
         hit = _finished.get(t["id"])
-        if hit and hit[:2] != (t["state"], t["updated"]):
+        if hit and (*hit[:2], hit[3]["attempt"]) != (t["state"], t["updated"], attempt_of(t)):
             hit = None
         if hit and time.time() - hit[2] < FINISHED_TTL:
             row = hit[3]
         elif left[0] > 0:
             left[0] -= 1
             row = view_task(t, status)
-            _finished[t["id"]] = (t["state"], t["updated"], time.time(), row)
+            if not away:
+                _finished[t["id"]] = (t["state"], t["updated"], time.time(), row)
         else:
             row = hit[3] if hit else view_task(t, status, git=False, plan=False)
-    return {**row, "brief": (row.get("brief") or "")[:BOARD_BRIEF]}
+    return {**row, **({"plan": None} if away else {}), "brief": (row.get("brief") or "")[:BOARD_BRIEF]}
+
+
+def _runs_away(t: dict) -> bool:
+    from bridge import node_run
+    return bool(t.get("session")) and node_run.remote_of(store.get_session(t["session"])) is not None
 
 
 def view(butler: dict) -> dict:
@@ -1745,7 +2108,8 @@ def _fire(butler_id: str) -> None:
             t = task(tid)
             if not t:
                 continue
-            r = view_task(t, status)
+            with _agent_reach(b):
+                r = view_task(t, status)
             busy = r["live"] in ("working", "starting")
             if busy and why not in URGENT:              # carried on since: its next stop tells it
                 if t.get("node") and _job_of(t) is None:
@@ -1758,7 +2122,8 @@ def _fire(butler_id: str) -> None:
                 continue
             if t.get("node") and r["live"] == "stopped" and check_waits.held(t["session"]):
                 why = _held_there(t) or why
-                r = view_task(t, status)
+                with _agent_reach(b):
+                    r = view_task(t, status)
             r["why"], r["busy"] = URGENT.get(why, ""), busy
             if busy:
                 r["why"] += " It is working now: don't pass on the same thing."
@@ -1770,7 +2135,8 @@ def _fire(butler_id: str) -> None:
         if not rows:
             return
         from bridge import butler_overlap, queue_manager
-        text = follow_prompt(rows, butler_overlap.text(b, {r["id"] for r in rows}))
+        with _agent_reach(b):
+            text = follow_prompt(rows, butler_overlap.text(b, {r["id"] for r in rows}))
         names = ", ".join(f"#{r['seq']}" for r in rows)
         label = ", ".join(f"#{r['seq']} “{r['title']}” " + {"needs": "needs you"}.get(r["live"], r["live"] or r["state"]) for r in rows)
         queue_manager.enqueue(butler_id, text=text, label=label, prompt=text, images=[], model=None, effort=None,
@@ -1835,7 +2201,11 @@ def _first_turn(s: dict) -> None:
 
 def tool(s: dict, name: str, a: dict) -> str:
     """The Butler's tools, and become_butler for any chat. Refused raises; the gateway says it."""
-    a = a or {}
+    with _agent_reach(s):
+        return _tool(s, name, a or {})
+
+
+def _tool(s: dict, name: str, a: dict) -> str:
     if name == "become_butler":
         if is_butler(s):
             return "This chat is a Butler already."
@@ -1863,7 +2233,7 @@ def tool(s: dict, name: str, a: dict) -> str:
         return "Filed: " + "; ".join(f"#{t['seq']} {t['title']} ({t['state']})" for t in made) + \
             ". Each runs in its own session; you hear when one stops or asks."
     if name == "butler_tell":
-        return tell(s, str(a.get("task") or ""), str(a.get("text") or ""))
+        return tell(s, str(a.get("task") or ""), str(a.get("text") or ""), agent=True)
     if name == "butler_status":
         text = status_text(s, str(a.get("which") or ""), a.get("since"))
         if not a.get("which") and a.get("since") is None:
@@ -1892,7 +2262,14 @@ def tool(s: dict, name: str, a: dict) -> str:
                               "Include turn, note and an exact evidence quote from that result before marking done.")
             if quote not in note:
                 note = f"{note[:290]} · “{quote}”"
-        t = update(s, str(a.get("task") or ""), str(a.get("state") or ""), note)
+        if a.get("state") == "queued" and find(s["id"], str(a.get("task") or ""), history=True).get("node") \
+                and (why := _stays_here(s)):
+            raise Refused(why)          # trying it again starts it there again
+        if a.get("state") == "cancelled" and _stays_here(s) and \
+                _stops_there(t := find(s["id"], str(a.get("task") or ""))):
+            raise Refused(f"Task #{t['seq']} ran on another machine, and this Butler was made from a device that "
+                          "can't reach it, so it can't stop it there. Leave it to the user: they can cancel it from the board.")
+        t = update(s, str(a.get("task") or ""), str(a.get("state") or ""), note, agent=True)
         said = f"Task #{t['seq']} is {t['state']}."
         if t["state"] == "cancelled" and t.get("session"):
             from bridge import check_waits
@@ -1935,6 +2312,8 @@ def _forward(s: dict, method: str, sub: str, body: "dict | None" = None, timeout
         if method == "GET":
             return _own_pin(_stub_board(s), s), 200
         return {"error": "Send it a first message: it starts on its machine then."}, 409
+    if _here.get():
+        return {"error": "not found"}, 404
     sub = sub.replace(s["id"], rsid)
     if body is not None:
         body = {**body, "session_id": rsid}
@@ -1949,11 +2328,18 @@ def _forward(s: dict, method: str, sub: str, body: "dict | None" = None, timeout
             # enough, or it wouldn't have forwarded (a 404 there is a Mystical from before
             # Butlers, as node_run._butler_there says in the chat).
             name = _node_name(node)
-            if status == 404 and sub.startswith("butler/retro") and str(e) != "No such chat.":
+            if (status == 404 and sub.startswith("butler/retro") and str(e) != "No such chat."
+                    and not (method == "POST" and str(e) == "not found")):      # that: this device may not
                 # That machine's Mystical is from before the Retrospective (2026-12-17): its
                 # butler route answers "No such route.", which read as this machine's bug.
                 return {"error": retro_off(name), "node": name, "old_node": True}, 409
             return {"error": str(e), "node": name}, status
+        if path == "butler/tell" and not e.unsent:
+            # Lost on the way back from there, or that machine says so of the one its task runs on.
+            return {"error": UNSURE, "unknown": True, "node": _node_name(node)}, 504
+        if path == "butler/attempt" and not e.unsent:
+            name = _node_name(node)
+            return {"error": NO_ANSWER.format(m=name), "unknown": True, "node": name}, 504
         return {"error": f"The Butler's machine doesn't answer: {e}", "offline": True}, 503
     except Exception as e:  # noqa: BLE001 — offline: say so, the board keeps what it had
         return {"error": f"The Butler's machine doesn't answer: {e}", "offline": True}, 503
@@ -2037,12 +2423,13 @@ def _for_device(what: str, body: dict, s: "dict | None", may) -> dict:
     its tasks run on. Returns the body, its task by id, so the one that was checked is the one changed."""
     if not s or not may(None):
         raise Denied("not found")
-    ending = what == "task" and body.get("state") != "queued"
+    ends = what in ("task", "attempt")
+    ending = ends and body.get("state") != "queued"
     if what not in ("elevate", "step-down") and not ending and not is_butler(s):
         raise Refused("This chat isn't a Butler.")
-    if what != "task" or _remote(s):
+    if not ends or _remote(s):
         return body                 # a Butler elsewhere: that machine asks the same for its tasks
-    t = find(s["id"], str(body.get("task") or ""), history=not ending)
+    t = find(s["id"], str(body.get("task") or ""), history=not ending or what == "attempt")
     if (t.get("session") and store.get_session(t["session"]) and not may(t["session"])
             or not ending and t.get("node") and not may(None, node=t["node"])):
         raise Denied("not found")
@@ -2062,16 +2449,27 @@ def _device_files(bid: str, may):
 
 
 def post(path: str, body: dict, s: "dict | None", may=None) -> "tuple[dict, int]":
-    """POST butler/<what>: elevate, step-down, respond, reply, tell, task, add, pin, dismiss, clear, followup/*,
+    """POST butler/<what>: elevate, step-down, respond, reply, tell, task, attempt, add, pin, dismiss, clear, followup/*,
     recs/*. A pin and
     a dismissal are kept here even for a Butler on another machine (see NAME_MAX); the rest goes to
-    that machine. `may`: a paired device asked, and this says what it may (_for_device)."""
+    that machine. `may`: a paired device asked, and this says what it may: read again right before a board
+    action is done (_for_device), and as a Retro is sent or dropped (bridge/retro_replies.py).
+
+    attempt is task for one attempt only: {session_id, task, attempt, state, note?}, both ids as the board gave
+    them. Its own route, as an older Mystical leaves out what it doesn't know in a body and would change whatever
+    attempt there is; it has no such route, so there nothing happens."""
     if not s:
         return {"error": "No such chat."}, 404
     what = path.split("/", 1)[1] if "/" in path else ""
     if what == "reply":
         from bridge import butler_replies
         return butler_replies.post(s, body)     # forwards by itself, once the ids fit
+    if what in ("retro/send", "retro/drop"):
+        from bridge import retro_replies
+        return retro_replies.post(s, what.split("/", 1)[1], body, may)
+    since = next(_turnstile)
+    if what == "attempt" and not all(isinstance(body.get(k), str) and body[k] for k in ("task", "attempt", "state")):
+        return {"error": "Name the task, its attempt and the state."}, 400
     if may:
         s = store.get_session(s["id"])
         try:
@@ -2128,7 +2526,12 @@ def post(path: str, body: dict, s: "dict | None", may=None) -> "tuple[dict, int]
         if what == "tell":
             return {"ok": True, "said": tell(s, str(body.get("task") or ""), str(body.get("text") or ""))}, 200
         if what == "task":
-            update(s, str(body.get("task") or ""), str(body.get("state") or ""), str(body.get("note") or ""))
+            update(s, str(body.get("task") or ""), str(body.get("state") or ""), str(body.get("note") or ""),
+                   since=since)
+            return view(s), 200
+        if what == "attempt":
+            update(s, body["task"], body["state"], str(body.get("note") or ""), only=body["attempt"],
+                   ask=(lambda: _for_device(what, body, store.get_session(s["id"]), may)) if may else None)
             return view(s), 200
         if what == "add":
             add(s, body.get("tasks") or [], by="you", claim=_device_files(s["id"], may) if may else None)
@@ -2157,9 +2560,13 @@ def post(path: str, body: dict, s: "dict | None", may=None) -> "tuple[dict, int]
             from bridge import retro
             if not is_butler(s):
                 return {"error": "This chat isn't a Butler."}, 400
-            return retro.post(what.split("/", 1)[1], body, s)
+            return retro.post(what.split("/", 1)[1], body, s, may)
     except Denied:
         return {"error": "not found"}, 404
+    except Stale as e:
+        return {"error": str(e), "stale": True}, 409
+    except Unsure as e:
+        return {"error": str(e), "unknown": True}, 504      # a 5xx: a client takes that for "may have arrived"
     except Refused as e:
         return {"error": str(e)}, 400
     return {"error": "No such route."}, 404

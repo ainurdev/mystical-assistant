@@ -163,9 +163,7 @@ def retro_picture(disk, sid, kind):  # noqa: F811
 KINDS = ["draft", "sent", "retried"]
 
 
-# Draft only: a picture of a Retro already sent is opened by the later Retro work (retro.upload_owner), which
-# isn't in this version. The refusals below hold for every kind.
-@pytest.mark.parametrize("kind", ["draft"])
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("via,owner,origin", [(None, CHAT, "dashboard"), (None, OTHER, "telegram"), ("owner-phone", CHAT, "dashboard"),
                                               ("owner-phone", CHAT, "team:x"), ("guest-run", CHAT, "node:guest-run")])
 def test_a_retros_picture_where_its_butler_may_be_read(via, owner, origin, kind, disk):

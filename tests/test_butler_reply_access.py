@@ -12,7 +12,7 @@ from urllib.parse import parse_qs
 
 import pytest
 
-from bridge import (butler, cardbind, config, experimental, multi_api, node_client, node_peer, node_run, node_trust,
+from bridge import (butler, butler_replies, cardbind, config, experimental, multi_api, node_client, node_peer, node_run, node_trust,
                     runner, store)
 from bridge.dashboard import server as dash
 
@@ -428,7 +428,11 @@ def test_its_board_offers_no_reply_for_a_task_on_a_third_machine(monkeypatch):
     def got(via):
         rows = call("GET", f"/local/butler?session={s['id']}", via=via)[0]["tasks"]
         return ["reply" in t["cards"][0] for t in rows]
-    assert got("owner-phone") == [True, False] and got("run-phone") == [False, False]
+    assert got("owner-phone") == [True, False] and got("work-phone") == [False, False]
+    # At run it isn't read at all. Had it been, no card on it could be answered.
+    assert call("GET", f"/local/butler?session={s['id']}", via="run-phone")[1] == 404
+    shown = butler_replies.offered(node_client.api(FAR, "GET", ""), True, lambda child: dash._via_may_reply("run-phone", s, child))
+    assert not any("reply" in t["cards"][0] for t in shown["tasks"]) and len(shown["tasks"]) == 2
 
 
 def test_a_copy_of_another_machines_butler_is_read_only_to_a_device(monkeypatch):

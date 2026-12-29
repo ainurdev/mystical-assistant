@@ -184,7 +184,11 @@ CREATE TABLE IF NOT EXISTS butler_tasks (
   cleared  INTEGER NOT NULL DEFAULT 0,
   created  REAL NOT NULL,
   started  REAL,
-  updated  REAL NOT NULL
+  updated  REAL NOT NULL,
+  -- Private to bridge/butler_filing.py: who filed this attempt, for work that goes to another machine.
+  filed    TEXT,
+  -- Which attempt this is: a new one each time it is started again (butler.attempt_of).
+  attempt  TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_butler_tasks_butler ON butler_tasks(butler, seq);
 CREATE INDEX IF NOT EXISTS ix_butler_tasks_session ON butler_tasks(session);
@@ -359,6 +363,17 @@ CREATE TABLE IF NOT EXISTS retro_decisions (
   at      REAL NOT NULL
 );
 
+-- What a paired device's submitted Retro is held to until its message starts, and how far that got
+-- (bridge/retro_hold.py). `run`: the id of its turn, which starts with the retro's.
+CREATE TABLE IF NOT EXISTS retro_holds (
+  run    TEXT PRIMARY KEY,
+  retro  TEXT NOT NULL,
+  hold   TEXT NOT NULL,
+  state  TEXT NOT NULL DEFAULT '',
+  why    TEXT NOT NULL DEFAULT '',
+  at     REAL NOT NULL
+);
+
 """
 
 
@@ -370,6 +385,36 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA synchronous=NORMAL")
     return conn
+
+
+# A version from before `attempt` that runs on this file starts a task again and leaves it, so a board read before
+# that would name the new attempt. The database does it here, as such a version can't. Only a retry sets the state
+# to queued without a new `attempt`: a waiting task whose turn came keeps its `after`.
+_NEXT_ATTEMPT = """
+CREATE TRIGGER IF NOT EXISTS butler_next_attempt AFTER UPDATE OF state ON butler_tasks
+WHEN NEW.state='queued' AND NEW.attempt IS OLD.attempt AND NOT (OLD.state='waiting' AND NEW.after IS OLD.after)
+BEGIN
+  UPDATE butler_tasks SET attempt=lower(hex(randomblob(16))) WHERE id=NEW.id;
+END"""
+# The same for words that set a done or failed task to work again: nothing else goes from there to running. Still
+# the same attempt, so what is before the dot stays (butler._base).
+_WOKEN_ATTEMPT = """
+CREATE TRIGGER IF NOT EXISTS butler_woken_attempt AFTER UPDATE OF state ON butler_tasks
+WHEN NEW.state='running' AND OLD.state IN ('done','failed') AND NEW.attempt IS OLD.attempt
+BEGIN
+  UPDATE butler_tasks SET attempt=substr(ifnull(NEW.attempt,NEW.id),1,instr(ifnull(NEW.attempt,NEW.id)||'.','.')-1)
+    ||'.'||lower(hex(randomblob(16))) WHERE id=NEW.id;
+END"""
+# And for such words when a cancel came between their look at the task and this write: nothing else goes from cancelled
+# to running. The task runs on, as that version left it. Under its old name, a Done from before would start what waits
+# for it. A rule of its own: init() leaves one that is there as it is.
+_UNCANCELLED_ATTEMPT = """
+CREATE TRIGGER IF NOT EXISTS butler_uncancelled_attempt AFTER UPDATE OF state ON butler_tasks
+WHEN NEW.state='running' AND OLD.state='cancelled' AND NEW.attempt IS OLD.attempt
+BEGIN
+  UPDATE butler_tasks SET attempt=substr(ifnull(NEW.attempt,NEW.id),1,instr(ifnull(NEW.attempt,NEW.id)||'.','.')-1)
+    ||'.'||lower(hex(randomblob(16))) WHERE id=NEW.id;
+END"""
 
 
 def init() -> None:
@@ -384,8 +429,16 @@ def init() -> None:
             pass
     with closing(_connect()) as c:
         c.executescript(_SCHEMA)
-        if "cleared" not in {r["name"] for r in c.execute("PRAGMA table_info(butler_tasks)")}:
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(butler_tasks)")}
+        if "cleared" not in cols:
             c.execute("ALTER TABLE butler_tasks ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0")
+        if "filed" not in cols:         # stays empty for older rows: nothing says who filed them
+            c.execute("ALTER TABLE butler_tasks ADD COLUMN filed TEXT")
+        if "attempt" not in cols:       # empty until such a task is started again (butler.attempt_of)
+            c.execute("ALTER TABLE butler_tasks ADD COLUMN attempt TEXT")
+        c.execute(_NEXT_ATTEMPT)
+        c.execute(_WOKEN_ATTEMPT)
+        c.execute(_UNCANCELLED_ATTEMPT)
         # Migration for DBs created before turns.model existed (idempotent).
         cols = {r["name"] for r in c.execute("PRAGMA table_info(turns)").fetchall()}
         if "model" not in cols:

@@ -32,7 +32,7 @@ import uuid
 
 from bridge import (accounts, acp, acp_agents, agents, aifeatures, askcmd, cardbind, chat_images, check_waits, cmdexplain, config, devserver,
                     experimental, git, inspector, integrations, ladder, limits, machine,
-                    native_activity, notices, outputstyles, paths, profiles, pubsub, qshort, relevance, reports, savers, sender, state,
+                    native_activity, notices, outputstyles, paths, profiles, pubsub, qshort, relevance, reports, retro_hold, savers, sender, state,
                     store, team, tgask, tgtopics, transcript_jsonl, transcript_page, ux_mcp, waits)
 from bridge.browser import rel, within_base
 from bridge.telegram import panel_kb, send
@@ -1268,6 +1268,7 @@ class Job:
         # own, which _run_streaming resolves as claude starts.
         self.style: str | None = None
         self.work_cwd: str | None = None  # worktree the shell moved into, if any
+        self.hold: "retro_hold.Hold | None" = None   # a paired device's Retro, checked until its child starts
         # tool_use id -> (name, start time), for output/diff + duration on tool_done
         self.open_tools: dict[str, tuple[str, float]] = {}
         # The latest TodoWrite list, so a clip can be shown against the plan it
@@ -1800,7 +1801,7 @@ def _with_images(prompt: str, image_paths: list[str] | None) -> str:
 
 
 def steer(session_id: str, text: str, image_paths: list[str] | None = None,
-          sent_by: "str | None" = None, said_at: "float | str | None" = sender.NOW) -> bool:
+          sent_by: "str | None" = None, said_at: "float | str | None" = sender.NOW, hold=None) -> bool:
     """Fold a message into a session's IN-FLIGHT turn instead of queueing a new
     one. A stream-json user message written to the live child mid-turn is picked
     up at the next tool-loop boundary (the CLI's queued_command fold-in), so the
@@ -1824,6 +1825,8 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None,
     client queues instead. With the EXPERIMENTAL switch on it can come close
     (acp.soft_steer): the running tool finishes, the turn is cancelled, and the same
     session is prompted with this.
+
+    `hold` (bridge/retro_hold.py): only into a turn here, in the folder it names. Raises Held.
     """
     said_at = sender.stamp(said_at)
     with _jobs_lock:
@@ -1832,6 +1835,8 @@ def steer(session_id: str, text: str, image_paths: list[str] | None = None,
         # and the commands keep running.
         job = next((j for j in _jobs.values() if j.store_session_id == session_id
                     and (j.status == "running" or j.bg_waiting() or _kept(j))), None)
+    if hold is not None and not hold.takes(job):
+        return False
     from bridge import node_run  # local import: node_run reaches this module
     if node_run._JOB_CLS is not None and isinstance(job, node_run._JOB_CLS):
         # A turn on a paired node: the node's job takes it.
@@ -4116,6 +4121,22 @@ def _git_roots(store_session_id: "str | None", cwd: str) -> list:
     return list(dict.fromkeys(ln.strip() for ln in out.stdout.splitlines() if ln.strip()))
 
 
+def _stops_held(job: Job) -> bool:
+    """A paired device's Retro that may not run here any more (bridge/retro_hold.py): its turn ends here, its
+    child never started."""
+    if job.hold is None:
+        return False
+    try:
+        job.hold.check(job.cwd)
+        return False
+    except retro_hold.Held as e:
+        job.hold.failed(e)
+        job.refusal = job.error_msg = str(e)        # a refused turn is never resumed
+        job.add({"type": "error", "message": str(e)})
+        job.status = "error"
+        return True
+
+
 def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                    model: str | None = None, effort: str | None = None,
                    permission_mode: str | None = None, ponytail: str | None = None):
@@ -4128,8 +4149,12 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             job.error_msg = job.refusal
             job.add({"type": "error", "message": job.refusal})
             job.status = "error"
+            if job.hold:
+                job.hold.failed(retro_hold.Held("the Butler's account or settings don't let it start a turn"))
             return
         if (job.runtime or "").startswith("acp:"):
+            if _stops_held(job):
+                return
             _consume_acp(job, prompt, image_paths, cwd, model, effort, permission_mode)
             return
         full_prompt = job.prefix + _with_images(prompt, image_paths)
@@ -4195,6 +4220,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                **(_git_level_env(git_level))}
         cmd = _one_settings(cmd + job.extra_args + savers.settings_args(saving)
                             + (["--settings", json.dumps({"outputStyle": style})] if style else []))
+        if _stops_held(job):        # last: building all that can take seconds
+            return
         try:
             proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -4253,8 +4280,10 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             watch.start()
         else:
             # Deliver the prompt on stdin as a stream-json user message.
-            job._write_stdin({"type": "user",
-                              "message": {"role": "user", "content": full_prompt}})
+            wrote = job._write_stdin({"type": "user",
+                                      "message": {"role": "user", "content": full_prompt}})
+            if wrote and job.hold:
+                job.hold.mark("delivered")
 
         assert proc.stdout is not None
         answered = False
@@ -4521,7 +4550,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                         sent_by: str | None = None, sent_why: str | None = None,
                         style: str | None = None,
                         said_at: "float | str | None" = sender.NOW,
-                        may=None) -> Job | None:
+                        hold: "retro_hold.Hold | None" = None, may=None) -> Job | None:
     """Acquire the busy lock and start a streaming run. Returns None if busy.
 
     Resolves (or creates) the store session and runs it in the session's own cwd
@@ -4550,6 +4579,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     didn't type ('telegram', 'miniapp', 'mystical:<kind>') and the sender's why.
 
     said_at: when the prompt was taken in, for one that waited in a queue (bridge/sender.py).
+
+    hold is a paired device's Retro held to where it was sent (bridge/retro_hold.py): there, or Held is
+    raised and nothing starts. `project` is left out then: the hold has the folder.
 
     native_resume is boot recovery's run of a turn a restart cut: `prompt` is only
     the turn row's marker (recovery.CONTINUED), nothing is sent, and Claude Code
@@ -4580,10 +4612,14 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         # miss that, and outlive an in-place re-exec beside its resumed session.
         return None
     said_at = sender.stamp(said_at)
-    project_dir = project or state.project_dir(chat_id)
-    session = _resolve_session(chat_id, project_dir, session_id=session_id,
-                               permission_mode=permission_mode, origin=origin,
-                               profile_id=profile_id)
+    if hold is not None:
+        session = hold.check(begin=True)     # before anything here touches the chat
+        project_dir = hold.folder
+    else:
+        project_dir = project or state.project_dir(chat_id)
+        session = _resolve_session(chat_id, project_dir, session_id=session_id,
+                                   permission_mode=permission_mode, origin=origin,
+                                   profile_id=profile_id)
     if not skip_pack and (store.parse_job(session.get("job")) or {}).get("untrusted"):
         # A Rivendell session on a client's words (bridge/rivendell.py marks it): every
         # turn of it runs locked, whoever sends it, since its transcript holds that text.
@@ -4596,6 +4632,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
             state.release_run(session["id"])
             return None
         from bridge import node_run  # local import: node_run reaches this module
+        if hold is not None:
+            session = hold.check()      # again with the slot held: nothing else starts a turn here now
         if not native_resume and node_run.remote_of(session):
             # This chat's turns run on a paired node: the node runs it, this machine
             # keeps the chat (bridge/node_run.py). The slot is node_run's from here.
@@ -4610,6 +4648,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                 sent_by=sent_by, sent_why=sent_why, skip_pack=skip_pack or locked, said_at=said_at)
         session, cwd, perm = _finalize_run_context(
             session, project_dir, permission_mode="dontAsk" if locked else permission_mode, origin=origin)
+        if hold is not None:
+            hold.check(cwd or "")       # no fallback folder for this one
+            hold.mark("starting")
         gone = cwd is None
         if gone:
             cwd = config.BASE_PATH      # bookkeeping only (the turn's sha): a refused run spawns nothing
@@ -4666,6 +4707,7 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
         job.skip_pack = skip_pack
         job.locked = locked
         job.style = style
+        job.hold = hold
         job.native_resume = native_resume and not is_acp
         if runtime is None and account_slot and account_slot != accounts.DEFAULT_SLOT:
             runtime = f"claude:{account_slot}"

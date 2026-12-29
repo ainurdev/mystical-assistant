@@ -47,13 +47,48 @@ A Butler:
   A client that may be behind (a phone) uses `butler/reply` instead: it names the board's Butler, the
   task, the job, the request, its kind and the card's own `reply`, and answers that exact card or none
   (`butler_replies.py`, `cardbind.py`). A card without `reply` can't be answered this way: its machine,
-  or the one its task runs on, is older, or this device may not. Through the node port every way to
+  or the one its task runs on, is older, or this device may not. When the machine the task runs on gives no
+  answer, every desktop route says so (504, `unknown`), never that the card was closed: nothing is sent
+  again by itself, and the card stays as that machine lists it (`cardbind.UNKNOWN`). Through the node port every way to
   answer a card asks what the task's own chat would (`dashboard/server.py` `_via_may_reply`).
 - **Its other actions from a paired device** (make it a Butler, step down, add, start a recommendation, a
   task's state, clear, locks, mark read, Retro start, stop and drafts) ask the same (`_via_may_act`), again
   right before they count: the owner's own device at admin, or the device that made the Butler here. Work
   for another machine takes the first. A pin or dismissal is this machine's own, so a copy of another
-  machine's Butler takes one too, from the owner's device at admin. Reading the board is not part of this.
+  machine's Butler takes one too, from the owner's device at admin.
+- **One hop** ([nodes.md](nodes.md)): a device at run reads and changes only what this machine holds. A
+  board, or a page of it, that another machine holds is "not found" to it, and a task's plan kept there is
+  left out (`butler.here_only`). The agent of a Butler that a guest's device made here, or one removed or
+  turned off since, can't file or retry a task with `node` (`butler._stays_here`), nor write to one that is
+  there, answer its question or cancel it, whoever filed it (`butler._agent_sends`), and what it reads of its
+  board asks no other machine. A person allowed to can do all of that, on its board. Nor do the
+  names and notes of its limits go there, which may be the guest's. Still open: the owner's own devices at work reading on, and at run or work having their
+  Butler start work on another machine. Both go on as before.
+
+- **Work for another machine is asked about again when it starts** (`bridge/butler_filing.py`): each such task
+  keeps who filed or retried it, and it starts only while they may, on the pairing they had then. Otherwise
+  it stays queued, "on hold, needs you", takes no slot, and a person allowed to starts it with Cancel and Run
+  again. Tasks from before this hold on a Butler a paired device made here, and go as they did on any other.
+  The Butler's agent retries one only while everyone in that record still may, and they stay in it.
+  Words a paired device adds to one of those now need that device's say when it starts, as in any other.
+- **A message goes to the attempt it was written for, or nowhere** (`butler.tell`): right before it goes into a
+  turn, the queue or a brief, the task must still be that attempt, not cancelled, on the same machine and
+  pairing, and whoever asked must still be allowed to. A cancelled task takes none: start it again first.
+  Cancel and Run again take the Butler's messages still queued for the old chat back off the queue, and the
+  Butler's chat says they didn't go out. What you typed into that chat yourself stays.
+  When the machine a task runs on got the message and its answer was lost, nobody can say whether it has it: the
+  sender is told so (504, `unknown`), the Butler's chat shows it, and it is neither queued nor sent again. One
+  that never left, or that machine refused, waits in the queue as before.
+  One that waits in the queue is asked all of this again right before it goes out, also after a restart
+  (`butler.may_go`, `queue_manager`). If it may not, its row fails with the reason and the Butler's chat says so.
+  Still open: a turn on another machine is started from a thread of its own, up to a minute after that.
+- **A board action can name the attempt its board showed** (`POST butler/attempt`: `session_id`, `task`, `attempt`,
+  `state`, `note?`). Every row on the board has `attempt`: the same through its turns and a restart, new
+  each time the task is started again and when words set a done or failed one to work, also by an older version. Only an open attempt can be ended, and only a failed or cancelled one started
+  again, once. Anything else, another attempt by then too: 409 with `stale`, and nothing was changed. The Butler's own
+  machine compares. One in between passes on its status and words, not `stale`. No answer from there: 504 with
+  `unknown`, so look at the board; the same request a second time can't do it twice. `butler/task` changes whatever
+  attempt there is, as before. A client uses `butler/attempt` where the row has `attempt`, and never falls back.
 
 ## Outcomes and attention
 

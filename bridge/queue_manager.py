@@ -38,19 +38,38 @@ flow and settings are the item's. It names the words it was made from (`was`), s
 words another window put there, and it is on disk before it is called saved. The op is "rewrite",
 in `can` and on both servers: "edit" was one that took any text for any row, ignored `was` and
 answered 200 to a prompt that had run. A bridge that only has that one must say no, not yes.
+
+RETRY sends a prompt's words again without its pictures, but for a Retro's: its words say they are
+there. Those go again as they were, or it stays failed and its row says why (retro.resend, Unsent).
+
+A Retro a paired device sent starts where it was sent to and for that device, or fails here and says why
+(bridge/retro_hold.py). It can't be moved to another chat.
+
+A Butler's message to its task can wait here for hours, and by then the task may be cancelled or started
+again, its chat moved, or the device that sent it removed. So it keeps what it is for (`task`, on this
+machine only: no route takes or shows it) and butler.may_go is asked right before it goes, each way it can.
+One that may not ends as failed, with why on its row and in the Butler's chat. It can't be moved to another
+chat. RETRY asks again, for whoever sent it first. It goes out once: started before a restart, or on its way
+to a machine that didn't answer, it isn't sent again by itself. No other item is asked any of this.
 """
 
 import json
 import os
+import sys
 import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass
 
-from bridge import sender
+from bridge import cardbind, retro_hold, sender
 
 _TERMINAL = ("done", "failed")
+FOLDED = "folded into the running turn"     # a done item's result: that turn was given it
 ROW_OPS = ("steer", "move", "remove", "rewrite", "bump", "reorder", "cancel", "retry")
+
+
+class Unsent(str):
+    """Why RETRY sent nothing, as a sentence for the person. The other ops' whys are words of refusal()."""
 
 
 def _newid() -> str:
@@ -122,6 +141,7 @@ class QueueItem:
     label: "str | None" = None
     link: "str | None" = None
     ref: "str | None" = None
+    task: "dict | None" = None      # a Butler's message: the attempt, place and sender it is for (butler.may_go)
 
     @property
     def automatic(self) -> bool:
@@ -136,6 +156,10 @@ class QueueItem:
             return "automatic"
         if self.ref and op in ("steer", "move", "rewrite"):
             return "batch"
+        if op == "move" and self.surface == "retro" and self.sent_why == retro_hold.SENT_WHY:
+            return "held"
+        if self.task and op == "move":
+            return "gone"
         if op == "rewrite" and (self.sent_by not in _PEOPLE or self.surface in _GENERATED):
             return "system"
         if op == "rewrite" and _recompose(self, self.text) is None:
@@ -237,17 +261,53 @@ class PreviewQueue:
             return
         if running:
             self._follow_up(sid, nxt, running)
+            if nxt.status == "failed":
+                self._advance(sid, b)       # what is behind it doesn't wait for that
             return
-        job_id = self._run_fn(nxt)
+        if self._stopped(nxt):
+            self._advance(sid, b)
+            return
+        try:
+            job_id = self._run_fn(nxt)
+        except retro_hold.Held as e:
+            self._unsent(nxt, e)
+            self._advance(sid, b)
+            return
         if not job_id:
             # Session busy: a turn that answered with its child kept takes it now,
             # anything else retries on the next notify/enqueue/resume/kick.
             self._follow_up(sid, nxt, running)
+            if nxt.status == "failed":
+                self._advance(sid, b)
             return
         nxt.status = "running"
         nxt.job_id = job_id
         nxt.started = time.time()
         self._went(nxt)
+
+    def _unsent(self, it: QueueItem, e: "retro_hold.Held") -> None:
+        """A held Retro that may not go any more: over, and said."""
+        it.status, it.error = "failed", str(e)
+        if hold := retro_hold.of(it):
+            hold.failed(e)
+        from bridge import notices
+        notices.emit("failed", it.session_id, body=str(e))
+
+    def _stopped(self, it: QueueItem) -> bool:
+        """Whether this is a Butler's message that may not go to its task any more: over then, and said."""
+        if it.sent_by != _FROM_BUTLER:
+            return False
+        from bridge import butler
+        why = butler.STARTED if it.id in self._cut.values() else butler.may_go(it)
+        if why:
+            self._fail(it, why)
+        return bool(why)
+
+    def _fail(self, it: QueueItem, why: str, action: str = "failed") -> None:
+        from bridge import butler_activity
+        it.status, it.error = "failed", why
+        self._cut = {t: i for t, i in self._cut.items() if i != it.id}      # RETRY starts afresh
+        butler_activity.refused(it, why, action)
 
     def _went(self, it: QueueItem) -> None:
         """A Butler's message left the queue: its card in the Butler's chat says so
@@ -260,7 +320,46 @@ class PreviewQueue:
         """steer_fn for a queued item, with its sender's name when it has one and when it was
         queued: sent in now, it is no newer than that (bridge/sender.py)."""
         who = {"said_at": it.created or None, **({"sent_by": it.sent_by} if it.sent_by else {})}
-        return self._steer_fn(sid, it.prompt, it.images, **who)
+        if self._stopped(it):
+            return False
+        if it.task:
+            return self._steer_task(sid, it, who)
+        if not (hold := retro_hold.of(it)):
+            return self._steer_fn(sid, it.prompt, it.images, **who)
+        try:
+            took = self._steer_fn(sid, it.prompt, it.images, **who, hold=hold)
+        except retro_hold.Held as e:
+            self._unsent(it, e)
+            return False
+        except Exception as e:  # noqa: BLE001 — the turn may have it by now
+            if not hold.maybe(broke=True):
+                raise
+            print(f"[queue] folding in a Retro: {e!r}", file=sys.stderr)
+            self._unsent(it, retro_hold.Held(unsure=True))
+            return False
+        if took:
+            hold.folded()
+        elif hold.maybe():
+            self._unsent(it, retro_hold.Held(unsure=True))      # never queued: it could go twice
+        return took
+
+    def _steer_task(self, sid: str, it: QueueItem, who: dict) -> bool:
+        """_steer_item for a Butler's message that is bound to its task."""
+        # On disk as on its way first, so a restart in between doesn't send it again (_load).
+        it.status, it.job_id = "running", f"sending-{it.id}"
+        try:
+            if self._path:
+                try:
+                    self._save()
+                except OSError:
+                    pass
+            took = self._steer_fn(sid, it.prompt, it.images, **who)
+        finally:
+            it.status, it.job_id = "queued", None
+        if took is cardbind.UNKNOWN:
+            from bridge import butler
+            self._fail(it, butler.UNSURE, "unsure")
+        return bool(took)
 
     def _follow_up(self, sid: str, nxt: QueueItem, running: list) -> None:
         """Send `nxt` into the session's answered turn whose child lives on
@@ -289,7 +388,7 @@ class PreviewQueue:
     def enqueue(self, sid: str, *, text, prompt, images, model, effort,
                 permission_mode, width, sel, surface, chat_id, project,
                 run_job_id=None, agent=None, label=None, link=None, ref=None,
-                flow=None, flow_by=None, sent_by=None, sent_why=None, style=None, bold=False) -> str:
+                flow=None, flow_by=None, sent_by=None, sent_why=None, style=None, bold=False, task=None) -> str:
         with self._lock:
             b = self._bucket(sid)
             item = QueueItem(
@@ -298,7 +397,7 @@ class PreviewQueue:
                 effort=effort, permission_mode=permission_mode, width=width,
                 sel=list(sel or []), surface=surface, run_job_id=run_job_id,
                 agent=agent, label=label, link=link, ref=ref, created=time.time(),
-                flow=flow, flow_by=flow_by, sent_by=sent_by, sent_why=sent_why, style=style, bold=bold)
+                flow=flow, flow_by=flow_by, sent_by=sent_by, sent_why=sent_why, style=style, bold=bold, task=task)
             b["items"].append(item)
             if sent_by in (None, "", "dashboard") and self._steer_fn is not None and self._prefer_steer_fn is not None \
                     and not b["paused"] and self._prefer_steer_fn(sid):
@@ -309,10 +408,17 @@ class PreviewQueue:
                 except Exception:  # noqa: BLE001 — a failed steer just leaves it queued
                     took = False
                 if took:
-                    item.status, item.result, item.started = "done", "folded into the running turn", time.time()
+                    item.status, item.result, item.started = "done", FOLDED, time.time()
             self._entering = item.id
             self._advance(sid, b)
             self._entering = None
+            if item.status == "queued" and (hold := retro_hold.of(item)):
+                if hold.last:
+                    self._unsent(item, retro_hold.Held(
+                        "the Butler was busy, and it came through another machine: only that one knows whether the "
+                        "device may still send, so it can't wait here"))
+                else:
+                    hold.mark("waiting")
             self._touch(sid, b)
             return item.id
 
@@ -321,6 +427,7 @@ class PreviewQueue:
         """Called when ANY run in this session finishes (queue item or not). Marks
         the matching item terminal, then starts the next queued one."""
         with self._lock:
+            retro_hold.ended(job_id)
             b = self._bucket(sid)
             # More than one when prompts went into the same child as follow-ups.
             for it in [x for x in b["items"] if x.job_id == job_id and x.status == "running"]:
@@ -422,8 +529,15 @@ class PreviewQueue:
             it = next((x for x in b["items"] if x.id == item_id), None)
             if why := _refused(it, "remove"):
                 return why
+            if it.status == "queued" and (hold := retro_hold.of(it)):
+                hold.failed(retro_hold.Held("it was taken out of the Butler's queue"))
             b["items"].remove(it)
             self._touch(sid, b)
+
+    def has_run(self, run: str) -> bool:
+        """Whether the prompt with this turn id still waits here."""
+        with self._lock:
+            return any(it.run_job_id == run and it.status == "queued" for b in self._q.values() for it in b["items"])
 
     def withdraw(self, sid: str, dead) -> list:
         """Drop the queued items `dead(item, turn)` picks (`turn`: the one that ran it, also before a
@@ -475,7 +589,8 @@ class PreviewQueue:
         all -- as the next turn, started at once. (True, "steered" | "started"),
         or (False, why) and it keeps its place: "gone" (not a queued prompt of
         this session), "automatic", "batch" (a batch's step), "paused" (the queue is held),
-        "busy" (a turn runs that can't take a message, e.g. it is ending).
+        "busy" (a turn runs that can't take a message, e.g. it is ending). A held Retro that failed is
+        "unsent", or "unsure" when that turn may have it.
         Under the lock, so the queue can't also start it on its own."""
         with self._lock:
             b = self._bucket(sid)
@@ -487,6 +602,11 @@ class PreviewQueue:
                 self._went(it)
                 self._touch(sid, b)
                 return True, "steered"
+            if it.status == "failed" or not b["paused"] and self._stopped(it):
+                self._touch(sid, b)
+                if hold := retro_hold.of(it):
+                    return False, "unsure" if hold.state() == "unsure" else "unsent"
+                return False, "gone"
             if b["paused"]:
                 return False, "paused"
             if any(x.status == "running" for x in b["items"]):
@@ -496,7 +616,12 @@ class PreviewQueue:
             b["items"].remove(it)
             fq = next((k for k, x in enumerate(b["items"]) if x.status == "queued"), len(b["items"]))
             b["items"].insert(fq, it)
-            job_id = self._run_fn(it)
+            try:
+                job_id = self._run_fn(it)
+            except retro_hold.Held as e:
+                self._unsent(it, e)
+                self._touch(sid, b)
+                return False, "unsent"
             if job_id:
                 it.status, it.job_id, it.started = "running", job_id, time.time()
                 self._went(it)
@@ -549,12 +674,41 @@ class PreviewQueue:
         if jid and self._interrupt_fn:
             self._interrupt_fn(jid)
 
-    def retry(self, sid: str, item_id: str) -> "str | None":
+    def retry(self, sid: str, item_id: str, may=None) -> "str | None":
+        """Run a finished item again. `may`: for a Retro with pictures, whether who asks may send to
+        that Butler (retro.resend)."""
         with self._lock:
             b = self._bucket(sid)
             it = next((x for x in b["items"] if x.id == item_id), None)
             if why := _refused(it, "retry"):
                 return why
+            was = it.status, it.job_id
+        pics = None
+        if it.surface == "retro":
+            from bridge import retro
+            try:
+                pics = retro.resend(sid, it, may)       # not under the lock: it copies files
+            except retro.Refused as e:
+                if e.code not in ("access", "sending") and it.status == "failed":
+                    with self._lock:
+                        it.error = str(e)
+                        self._touch(sid, b)
+                return Unsent(e)
+        with self._lock:
+            if it not in b["items"] or (it.status, it.job_id) != was:
+                if pics:
+                    pics.drop()         # another tap was first
+                return "gone"
+            if pics:
+                try:
+                    retro.resent(pics.run, pics.hold)
+                except BaseException:
+                    pics.drop()
+                    raise
+            if hold := retro_hold.of(it):
+                hold.mark("again")
+                if not (pics and pics.hold):
+                    it.sent_why = None      # pressed on this machine: its own person's say from here on
             it.status = "queued"
             it.job_id = None
             it.result = None
@@ -562,9 +716,11 @@ class PreviewQueue:
             it.cost = None
             it.elapsed = None
             it.started = None
-            it.images = []          # the original upload files were cleaned after the run
-            it.run_job_id = None
+            it.images = pics.paths if pics else []      # the original upload files were cleaned after the run
+            it.run_job_id = pics.run if pics else None
             self._advance(sid, b)
+            if it.status == "queued" and (hold := retro_hold.of(it)):
+                hold.mark("waiting")
             self._touch(sid, b)
 
     def clear_done(self, sid: str) -> None:
@@ -630,10 +786,17 @@ class PreviewQueue:
     # --- persistence -------------------------------------------------------
 
     def _save(self) -> None:
+        cut = {i: t for t, i in self._cut.items()}
         data = {
             sid: {
                 "paused": b["paused"], "rev": b["rev"],
-                "items": [asdict(it) for it in b["items"]],
+                # A Butler's message a restart cut stays that on disk until it is settled (_stopped).
+                # `task` only where there is one: a Mystical from before it drops every row with a field it
+                # doesn't know (_load), and your own messages aren't to go with a Butler's.
+                "items": [{**{k: v for k, v in asdict(it).items() if k != "task" or v},
+                           **({"status": "running", "job_id": cut[it.id]}
+                              if it.task and it.status == "queued" and it.id in cut else {})}
+                          for it in b["items"]],
             }
             for sid, b in self._q.items()
         }
@@ -711,7 +874,8 @@ def _default_run_fn(item: QueueItem):
         effort=item.effort, permission_mode=item.permission_mode,
         session_id=item.session_id, origin="preview-queue",
         account_slot=slot, runtime=runtime, flow=item.flow, flow_by=item.flow_by, bold=item.bold,
-        sent_by=item.sent_by, sent_why=item.sent_why, style=item.style, said_at=item.created or None)
+        sent_by=item.sent_by, sent_why=item.sent_why, style=item.style, said_at=item.created or None,
+        **({"hold": hold} if (hold := retro_hold.of(item)) else {}))
     return job.id if job else None
 
 
@@ -736,9 +900,9 @@ def _default_prefer_steer(sid: str) -> bool:
 
 
 def _default_steer(sid: str, text: str, images: list, sent_by: "str | None" = None,
-                   said_at: "float | str | None" = sender.NOW) -> bool:
+                   said_at: "float | str | None" = sender.NOW, hold=None) -> bool:
     from bridge import runner
-    return runner.steer(sid, text, list(images or []), sent_by=sent_by, said_at=said_at)
+    return runner.steer(sid, text, list(images or []), sent_by=sent_by, said_at=said_at, **({"hold": hold} if hold else {}))
 
 
 def _default_idle_job(sid: str):
@@ -854,8 +1018,8 @@ def cancel(sid, item_id):
     return get().cancel(sid, item_id)
 
 
-def retry(sid, item_id):
-    return get().retry(sid, item_id)
+def retry(sid, item_id, may=None):
+    return get().retry(sid, item_id, may)
 
 
 def clear_done(sid):

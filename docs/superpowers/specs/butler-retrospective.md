@@ -49,6 +49,19 @@ review doesn't advance the next review's starting point. Only a worker that
 still owns a building card can publish questions. The Butler receives a message
 only on submission and can read the saved answers with `butler_retro_result`.
 
+**Submit and Dismiss from a device that may be behind** (a phone) go to `butler/retro/send` and
+`butler/retro/drop`, with the `butler`, `id` and `exact` that `GET butler/retro` gave. `exact` covers every
+item and draft; without it on the view, this machine is older or the device may not. Whatever moved
+since is refused before anything goes out, and the same submit sent again returns its first receipt
+(`bridge/retro_replies.py`). Its pictures go as they were added, in copies made before the retro is
+closed, or nothing goes (`bridge/retro_pictures.py`); `pictures` on the view says this machine does that. RETRY on the queued message sends
+those same pictures again, or nothing, and says why. `butler/retro/submit` and `dismiss` still act on the open retro, for this
+machine's own screens. Either way a card is answered only while it is the very one the item shows, and
+through the node port only by a device that may answer that task.
+A paired device's Retro that has to wait starts only in the folder, on the branch and with the access it was sent with, else it fails and says why
+(`bridge/retro_hold.py`); `delivery` on the receipt and on the view says how far its message got:
+`delivered` is that the agent's process was given it, not that the model read it.
+
 Code lives in `bridge/retro.py` and `bridge/retro_review.py`. The two web clients
 poll the same draft. Telegram keeps the existing ready notification. Tests in
 `tests/test_retro.py` and `tests/test_retro_node.py` use scripted model replies.
