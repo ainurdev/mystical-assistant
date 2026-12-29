@@ -5,7 +5,7 @@
 
    The offline line and the notice stay where they are, over and under the list, and take what they need while there is room. When there
    isn't, as with the largest text, they scroll within less, and the list keeps its part. */
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { plainTitle, type Chat } from "../../../shared/node/index.ts";
@@ -69,13 +69,13 @@ export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, rowOf, ma
     return () => sub.remove();
   }, [deep, covered]);
 
-  const frame = useRef<HostInstance>(null), over = useKeyboardOver(frame), { bottom } = useSafeAreaInsets();
+  const frame = useRef<HostInstance>(null), [over, measure] = useKeyboardOver(frame), { bottom } = useSafeAreaInsets();
   if (!ctx || !now || !desk) return <Wait />;
   const title = card ? "Request" : view.k === "task" ? "Task" : view.k === "home" ? "" : TITLES[view.k];
   const gone = !now.board && now.problem;
   return (
     <Panel.Provider value={ctx}>
-      <View ref={frame} testID="butler-panel" style={{ flex: 1, paddingBottom: over }}>
+      <View ref={frame} testID="butler-panel" onLayout={measure} style={{ flex: 1, paddingBottom: over }}>
         {deep && (
           <Tap label={`Back from ${title}`} onPress={back} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: TAP, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: c.line }}>
             <Icon name="chevron-left" size={20} /><Txt w="600" color={c.txh}>{title}</Txt>
@@ -155,16 +155,22 @@ function Home({ go }: { go: (v: View_) => void }) {
   );
 }
 
-/** How much of this view the keyboard covers, measured as ChatBody does. */
-function useKeyboardOver(ref: { current: HostInstance | null }): number {
-  const [over, setOver] = useState(0);
-  useEffect(() => {
-    const ios = Platform.OS === "ios";
-    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (e) => {
-      ref.current?.measureInWindow((_x, y, _w, h) => setOver(Math.max(0, Math.round(y + h - e.endCoordinates.screenY))));
-    });
-    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setOver(0));
-    return () => { show.remove(); hide.remove(); };
+/**
+ * How much of this view the keyboard covers, measured as ChatBody does. While the keyboard is up this view can change height, as when a
+ * notice goes and the room under it with it, so its `onLayout` measures again. The room it leaves is inside it, so that never sets it off.
+ */
+function useKeyboardOver(ref: { current: HostInstance | null }): [over: number, measure: () => void] {
+  const [over, setOver] = useState(0), top = useRef<number | null>(null), asked = useRef(0);
+  const measure = useCallback(() => {
+    const at = top.current, n = ++asked.current;
+    // A size that comes after the keyboard went, or after a newer one was asked for, is of no use.
+    if (at !== null) ref.current?.measureInWindow((_x, y, _w, h) => { if (n === asked.current) setOver(Math.max(0, Math.round(y + h - at))); });
   }, [ref]);
-  return over;
+  useEffect(() => {
+    const ios = Platform.OS === "ios", to = (y: number | null) => { top.current = y; measure(); };
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (e) => to(e.endCoordinates.screenY));
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => { to(null); setOver(0); });
+    return () => { show.remove(); hide.remove(); to(null); };
+  }, [measure]);
+  return [over, measure];
 }
