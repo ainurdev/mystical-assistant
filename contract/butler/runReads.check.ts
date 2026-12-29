@@ -5,9 +5,7 @@
  * taken from the answer: a desktop that read on by mistake would else pass as an older one.
  *
  *   BUTLER_DESKTOP     another checkout to hold the phone against. Then BUTLER_RUN_READS has to be said too.
- *   BUTLER_RUN_READS   "refused": from f36f1f9c on, e2b8b040 included. "read": before it, as the bridge of this checkout is.
- *
- * When this checkout's own bridge gets that rule, OWN below has to change with it.
+ *   BUTLER_RUN_READS   "refused": a bridge with the one-hop rule (butler.here_only), as this checkout's own is (OWN below). "read": one from before it.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -17,7 +15,7 @@ import { after, test } from "node:test";
 import { createMystical, type LinkRequest, type NodeLink, type NodePairing } from "../../shared/node/index.ts";
 import { createButlerClient, createButlerDesk, mayTask, type ButlerDesk, type Task } from "../../shared/butler/index.ts";
 
-const OWN = "read", desktop = process.env.BUTLER_DESKTOP, reads = process.env.BUTLER_RUN_READS ?? (desktop ? "" : OWN);
+const OWN = "refused", desktop = process.env.BUTLER_DESKTOP, reads = process.env.BUTLER_RUN_READS ?? (desktop ? "" : OWN);
 if (reads !== "refused" && reads !== "read") throw new Error('BUTLER_RUN_READS has to say "refused" or "read" for that desktop.');
 
 const HERE = "5d".repeat(16), PHONE = "f0".repeat(16), OTHER = "0e".repeat(16);

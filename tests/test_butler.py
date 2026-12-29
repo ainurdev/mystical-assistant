@@ -37,6 +37,9 @@ def b(world, runs, monkeypatch):  # noqa: F811
 
         def start(self):
             pass
+
+        def cancel(self):
+            pass
     monkeypatch.setattr(butler.threading, "Timer", Timer)
     monkeypatch.setattr(spinoff_follow, "_gh_pr", lambda cwd, branch: None)
     monkeypatch.setattr(runner, "bridge_status", lambda chat_id: {})

@@ -64,7 +64,9 @@ def line(asked, monkeypatch, tmp_path):  # noqa: F811
 
     b.load, b.queue, b.end, b.steer = load, queue, end, steer
     load()
-    queue("Build it", by=butler.SENT_BY)
+    # As a Butler starts its task (butler._start). In the queue such a row needs the attempt that tell() writes on it.
+    runner.start_streaming_job(CHAT, "Build it", [], project=config.BASE_PATH, session_id=sid, sent_by=butler.SENT_BY)
+    runner.live_job(sid).proc = SimpleNamespace(poll=lambda: 0)
     yield b
     state.release_run(sid)
 

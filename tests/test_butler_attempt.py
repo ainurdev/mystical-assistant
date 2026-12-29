@@ -62,6 +62,15 @@ def everything(b, t):
     return now, butler._attempts(t["id"]), slots, queue_manager.get().snapshot(now["session"] or "-")["items"]
 
 
+@pytest.fixture(autouse=True)
+def _nobody_left_in_line():
+    """A row left waiting makes the next sweep of a later file's tests arm a timer for it."""
+    yield
+    with closing(store._connect()) as c:
+        c.execute("DELETE FROM butler_lock_slots WHERE boot='x'")
+        c.commit()
+
+
 def in_line(b, t, sid):
     """It waits for a lock."""
     with closing(store._connect()) as c:
