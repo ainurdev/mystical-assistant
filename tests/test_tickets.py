@@ -362,6 +362,19 @@ def test_a_set_approved_after_its_session_moved_on_keeps_the_flows_branch(make_s
     assert s.state["feature_branch"] == "feat/usage-bars"
 
 
+def test_a_set_builds_in_the_nested_repo_the_flow_named(make_set):
+    s = make_set({"01": None}, build=False)
+    code = os.path.join(s.main, "code")
+    _git(s.main, "clone", "-q", s.main, code)
+    paths.step_done(s.flow, "t0", choice="tickets", branch="feat/usage-bars")
+    assert "code" in s.build() and s.state["status"] == "stopped"      # which repo isn't clear: nothing is made
+    assert "feat/usage-bars" not in _git(s.main, "branch")
+    paths.step_done(s.flow, "t0", repo="code")
+    assert s.build() == "" and s.state["feature_branch"] == "feat/usage-bars"
+    assert "feat/usage-bars" in _git(code, "branch") and "feat/usage-bars" not in _git(s.main, "branch")
+    assert "tk/x/01-x" in _git(code, "branch")
+
+
 def test_how_a_ticket_ends_is_judged(make_set):
     """One set, one ticket per outcome; 05-08 wait on 01-04."""
     s = make_set({"01": None, "02": None, "03": None, "04": None,

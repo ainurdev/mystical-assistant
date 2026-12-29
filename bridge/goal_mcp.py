@@ -172,6 +172,11 @@ _PATH_TOOLS = [
                                           "ListRivendellTasks is one of your tools, call it first, and "
                                           "when an open task covers the work its key leads the name as "
                                           "written, e.g. fix/NRA-61-login-redirect."},
+                "repo": {"type": "string",
+                         "description": "When the next step builds and the code is in another git repo than "
+                                        "this session's folder, like one nested inside it: that repo's "
+                                        "folder, absolute or relative to the session's. Also when a build "
+                                        "waits because the repo isn't clear and the user said which."},
             },
         },
     },
@@ -218,7 +223,7 @@ def _call(name: str, args: dict) -> str:
         return _bridge("/local/flow/set", {k: str(args[k]) for k in ("path", "why", "skill") if args.get(k)},
                        "record a path")
     if name == "StepDone":
-        return _bridge("/local/flow/done", {k: str(args[k]) for k in ("choice", "branch") if args.get(k)},
+        return _bridge("/local/flow/done", {k: str(args[k]) for k in ("choice", "branch", "repo") if args.get(k)},
                        "mark a step done")
     if name in ("ListRivendellTasks", "CreateRivendellTask"):
         return _rivendell(name, args)

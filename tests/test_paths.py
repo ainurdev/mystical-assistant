@@ -453,7 +453,7 @@ def test_build_here_failure_enqueues_nothing_and_tells_the_user(fake_queue, next
     from bridge import flowbranch, runner
     sent = []
     monkeypatch.setattr(store, "get_session", lambda sid: {"cwd": "/p", "chat_id": 1, "title": "T", "project": "p"})
-    monkeypatch.setattr(flowbranch, "flow_files", lambda sid, since: ["/p/G.md"])
+    monkeypatch.setattr(flowbranch, "flow_files", lambda sid, since, src: ["/p/G.md"])
     monkeypatch.setattr(flowbranch, "ensure_feature_branch", lambda s, slug, prefix: ("feat/t", "/wt"))
     def boom(*a, **k):
         raise flowbranch.FlowBranchError("pop conflict")
@@ -661,6 +661,58 @@ def test_build_here_builds_on_the_branch_the_agent_named_or_the_repaired_title(r
     paths.step_done(other, t, choice="here")                 # no name given: the title, repaired
     assert paths.continue_after_turn(_end(other, t)) is True
     assert _git(store.get_session(other)["cwd"], "rev-parse", "--abbrev-ref", "HEAD") == "feat/update-modal-redesign"
+
+
+@pytest.fixture
+def nested_session(repo_session, monkeypatch):
+    """The chat's folder is a repo with one commit; the code is in a repo inside it."""
+    from bridge import runner
+    sid, main = repo_session
+    code = _repo_copy(os.path.join(main, "code"), _build_proj)
+    with open(os.path.join(code, "app.py"), "w") as f:
+        f.write("app\n")
+    _git(code, "add", "-A")
+    _git(code, "commit", "-qm", "app")
+    told = []
+    monkeypatch.setattr(runner, "_notify", lambda chat, text, *a, **k: told.append(text))
+    return sid, main, code, told
+
+
+def test_build_here_builds_in_the_nested_repo_the_flow_wrote_in(nested_session, fake_queue, nextstep_on):
+    sid, main, code, _ = nested_session
+    t = _turn(sid, "/mattpocock-skills:grill-with-docs add X")
+    _wrote(sid, t, os.path.join(code, "GLOSSARY.md"))
+    paths.step_done(sid, t, choice="here", branch="feat/x")
+    assert paths.continue_after_turn(_end(sid, t)) is True
+    cwd = store.get_session(sid)["cwd"]
+    assert os.path.isfile(os.path.join(cwd, "app.py")) and os.path.isfile(os.path.join(cwd, "GLOSSARY.md"))
+    assert "feat/x" in _git(code, "branch") and "feat/x" not in _git(main, "branch")
+    assert _git(code, "status", "--porcelain") == ""         # carried, not copied
+
+
+def test_build_here_asks_which_repo_when_a_nested_one_may_hold_the_code(nested_session, server, fake_queue, nextstep_on,
+                                                                        flows_on):
+    """2026-12-29: a design flow wrote only its drafts, and its build got an empty worktree of the outer repo."""
+    sid, main, code, told = nested_session
+    monkey_csid = "cn1"
+    store.set_claude_session_id(sid, monkey_csid)
+    done = lambda **kw: server.post("/local/flow/done", {"claude_session_id": monkey_csid, **kw})["obj"]["text"]  # noqa: E731
+    t = _turn(sid, "/mattpocock-skills:grill-with-docs add X")
+    _wrote(sid, t, os.path.join(main, "GLOSSARY.md"))        # the grill's own file says nothing about the code
+    said = done(choice="here", branch="feat/x")
+    assert "StepDone again" in said and "code" in said       # told while its turn still runs
+    assert paths.continue_after_turn(_end(sid, t)) is False  # it named none: nothing is made
+    assert store.get_session(sid)["cwd"] == main and not fake_queue.items and "code" in told[-1]
+    assert "feat/x" not in _git(main, "branch") + _git(code, "branch")
+
+    t = _turn(sid, "the one in code")                        # the user says which: the waiting build starts, once
+    assert "nope" in done(repo="nope")
+    assert "build-here" in done(repo="code")
+    assert paths.get(sid)["done"] == ["grill"]
+    assert paths.continue_after_turn(_end(sid, t)) is True
+    cwd = store.get_session(sid)["cwd"]
+    assert os.path.isfile(os.path.join(cwd, "app.py")) and _git(cwd, "rev-parse", "--abbrev-ref", "HEAD") == "feat/x"
+    assert "feat/x" not in _git(main, "branch") and os.path.isfile(os.path.join(main, "GLOSSARY.md"))
 
 
 # --- the FLOW chip: REVIEW and AUDIT steps, per-session overrides, skipping ----------

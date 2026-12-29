@@ -298,7 +298,7 @@ _PONY_RE = re.compile(r"\s*/(?:ponytail:)?ponytail-(review|audit)\b")
 # The SETTINGS switches one session may override: from the prompt box (AUTO NEXT STEPS, AUTO PICKS,
 # SMART ZONE), and DESIGN PACK through the API alone (the blind test's pack arm).
 OPTIONS = ("nextstep", "autopick", "smartzone", "designpack")
-_STORED = ("path", "skill", "by", "why", "at", "end", "done", "skipped", "next", "overrides", "branch", "base", "bold")
+_STORED = ("path", "skill", "by", "why", "at", "end", "done", "skipped", "next", "overrides", "branch", "repo", "base", "bold")
 # shortcut: a session keeps its last 50 flows, oldest dropped; raise it if FLOWS should reach further back.
 _PAST = 50
 
@@ -511,7 +511,7 @@ def get(session_id: str) -> "dict | None":
         if not f:
             return None
         return {**{k: f[k] for k in ("path", "by", "why", "at", "skill")}, "done": list(f["done"]), "end": f.get("end"), "next": _next(f),
-                "auto": _eff(f, "nextstep"), "overrides": dict(f.get("overrides") or {}), "branch": f.get("branch"), "base": f.get("base"), "bold": bool(f.get("bold")),
+                "auto": _eff(f, "nextstep"), "overrides": dict(f.get("overrides") or {}), "branch": f.get("branch"), "repo": f.get("repo"), "base": f.get("base"), "bold": bool(f.get("bold")),
                 "skipped": list(f.get("skipped") or []), "stations": [list(st) for st in _stations(f)]}
 
 
@@ -669,14 +669,36 @@ def _rechoose(f: dict, choice: "str | None") -> None:
     _save_locked()
 
 
+_BUILDS = ("build", "build-here")   # the steps that make the feature branch
+
+
+def repo_unclear(session_id: str) -> str:
+    """Why the build this flow does next can't tell which repo to work in, "" when it can:
+    asked while the agent's turn still runs, so it can name one."""
+    from bridge import flowbranch
+    f = get(session_id) or {}
+    nxt = f.get("next") or {}
+    if nxt.get("station") not in _BUILDS or nxt.get("started"):
+        return ""
+    try:
+        flowbranch.code_checkout(store.get_session(session_id) or {}, flowbranch.written(session_id, f["at"]),
+                                 f.get("repo") or "")
+    except flowbranch.FlowBranchError as e:
+        return str(e)
+    return ""
+
+
 def step_done(session_id: str, turn_id: str, choice: "str | None" = None,
-              branch: "str | None" = None) -> "str | None":
+              branch: "str | None" = None, repo: "str | None" = None) -> "str | None":
     """Mark the station this turn worked on done: the one its own command (_step_skill)
     names when it is a station of the path (the ones before it too), else the first one
     not done. Return the next station, or None at the end. A resume nudge's turn counts
     as the turn it resumes, so a StepDone said again there moves nothing. `branch`: the
     feature branch the agent named for the build; the latest usable one is kept, one said
-    again in the same turn too, and so is the grill's `choice` until the next step starts."""
+    again in the same turn too, and so is the grill's `choice` until the next step starts.
+    `repo`: the folder of the repo the build works in (flowbranch.code_checkout), kept the
+    same way. Said in a later turn while the build still waits to start, it finishes no
+    step: the build starts when that turn ends."""
     turn_id, prompt = _carried(session_id, turn_id)
     skill = _step_skill(prompt)
     if branch:
@@ -689,10 +711,17 @@ def step_done(session_id: str, turn_id: str, choice: "str | None" = None,
             return None
         if branch:
             f["branch"] = branch
+        if repo:
+            f["repo"] = repo
+        if branch or repo:
             _save_locked()
         if f["last"] == turn_id:
             _rechoose(f, choice)
             return (f["next"] or {}).get("station")
+        if repo and not skill and (nxt := f["next"]) and nxt["station"] in _BUILDS and not nxt.get("started"):
+            nxt["turn_id"] = turn_id
+            _save_locked()
+            return nxt["station"]
         named = next((st for st, sk, _ in _all(f) if skill and sk == skill), None)
         if named in f["done"]:
             return (f["next"] or {}).get("station")   # a re-run of a finished step moves nothing
@@ -1018,21 +1047,29 @@ def _branch_off(session_id: str, sess: dict, flow: dict, chat_id, title: str = "
     flow's own files carried there and committed, the drafts it wrote copied there while the
     DESIGN PACK gate is open, and the session moved in, so the step's commits land there. The branch is the one the flow's agent named (StepDone),
     else feat/ and the session's title, or `title` for a session too new to have one.
-    None when the files couldn't move: they are back where they were, the user is told,
-    and the step waits."""
+    The repo is the one that holds the code (flowbranch.code_checkout). None when that isn't
+    clear or the files couldn't move (they are back where they were): the user is told, and
+    the step waits."""
     from bridge import flowbranch, git, runner
     # shortcut: a title says how the session began, not what is built, and it is all a StepDone
     # with no branch, or a BUILD with its grill off, leaves; give SetPath a branch too if that bites.
     prefix, slug = (flowbranch.branch_name(flow.get("branch"))
                     or ("feat", flowbranch.title_slug(sess.get("title") or title)))
     branch = f"{prefix}/{slug}"
+    here = flowbranch._checkout(sess)  # noqa: SLF001
+    try:
+        src = flowbranch.code_checkout(sess, flowbranch.written(session_id, flow["at"]), flow.get("repo") or "")
+    except flowbranch.FlowBranchError as e:
+        print(f"[paths] {branch} waits: {e}", file=sys.stderr)
+        runner._notify(chat_id, f"The build waits: {e}. Reply with the repo to build in.")  # noqa: SLF001
+        return None
     try:
         drafts = flowbranch.drafts(session_id, flow["at"]) if design_pack(session_id) else []
-        cut = git.current_branch(flowbranch._checkout(sess))  # noqa: SLF001 — what the branch is cut from
-        branch, co = flowbranch.ensure_feature_branch(sess, slug, prefix)
-        flowbranch.copy_drafts(flowbranch._checkout(sess), co, drafts)  # noqa: SLF001
-        flowbranch.carry_and_commit(flowbranch._checkout(sess), co,  # noqa: SLF001
-                                    flowbranch.flow_files(session_id, flow["at"]), slug,
+        cut = git.current_branch(src)   # what the branch is cut from
+        branch, co = flowbranch.ensure_feature_branch({"cwd": src}, slug, prefix)
+        for d in {here, src}:
+            flowbranch.copy_drafts(d, co, drafts)
+        flowbranch.carry_and_commit(src, co, flowbranch.flow_files(session_id, flow["at"], src), slug,
                                     ours=flowbranch.added_lines(session_id, flow["at"]))
     except Exception as e:  # noqa: BLE001 — the step waits for the user instead
         print(f"[paths] {branch} stopped: {e}", file=sys.stderr)

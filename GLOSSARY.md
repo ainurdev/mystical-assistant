@@ -73,7 +73,7 @@ A short teaching note that the Explanatory and Learning **Output styles** add to
 _Avoid_: tip, note, callout
 
 **Feature branch**:
-The branch a **Flow** builds on, in a worktree of its own. It is named for what is being built, as `type/short-name`, by the agent that hands over to the build **Step**; when a task covers the work, the task's key leads the name. The session's title names it only when the agent gave no name.
+The branch a **Flow** builds on, in a worktree of its own, made in the git repo that holds the code: the chat's folder, or a repo nested inside it. It is named for what is being built, as `type/short-name`, by the agent that hands over to the build **Step**; when a task covers the work, the task's key leads the name. The session's title names it only when the agent gave no name.
 _Avoid_: flow branch, session branch
 
 **Base branch**:
