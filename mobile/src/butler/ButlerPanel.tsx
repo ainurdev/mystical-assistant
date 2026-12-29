@@ -6,7 +6,7 @@
    The offline line and the notice stay where they are, over and under the list, and take what they need while there is room. When there
    isn't, as with the largest text, they scroll within less, and the list keeps its part. */
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, View, type HostInstance } from "react-native";
+import { ActivityIndicator, BackHandler, Keyboard, Platform, ScrollView, useWindowDimensions, View, type HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { plainTitle, type Chat } from "../../../shared/node/index.ts";
 import type { Part } from "../../../shared/eventRows/index.ts";
@@ -69,13 +69,16 @@ export function ButlerPanel({ nodeId, chatId, machineName, onOpenChat, rowOf, ma
     return () => sub.remove();
   }, [deep, covered]);
 
-  const frame = useRef<HostInstance>(null), [over, measure] = useKeyboardOver(frame), { bottom } = useSafeAreaInsets();
+  const frame = useRef<HostInstance>(null), { scale } = useWindowDimensions(), [over, measure] = useKeyboardOver(frame, scale), { bottom } = useSafeAreaInsets();
+  // Each part's place is rounded to a whole pixel by itself, so the notice, which ends the panel, can end one pixel after it. Its button is as
+  // high as the notice, so over the phone's bar or the keyboard that pixel is kept free.
+  const edge = now?.notice && (over || bottom) ? 1 / scale : 0;
   if (!ctx || !now || !desk) return <Wait />;
   const title = card ? "Request" : view.k === "task" ? "Task" : view.k === "home" ? "" : TITLES[view.k];
   const gone = !now.board && now.problem;
   return (
     <Panel.Provider value={ctx}>
-      <View ref={frame} testID="butler-panel" onLayout={measure} style={{ flex: 1, paddingBottom: over }}>
+      <View ref={frame} testID="butler-panel" onLayout={measure} style={{ flex: 1, paddingBottom: over + edge }}>
         {deep && (
           <Tap label={`Back from ${title}`} onPress={back} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: TAP, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: c.line }}>
             <Icon name="chevron-left" size={20} /><Txt w="600" color={c.txh}>{title}</Txt>
@@ -158,13 +161,14 @@ function Home({ go }: { go: (v: View_) => void }) {
 /**
  * How much of this view the keyboard covers, measured as ChatBody does. While the keyboard is up this view can change height, as when a
  * notice goes and the room under it with it, so its `onLayout` measures again. The room it leaves is inside it, so that never sets it off.
+ * In whole pixels: rounded to whole points it could be half a point short, which is more than a pixel.
  */
-function useKeyboardOver(ref: { current: HostInstance | null }): [over: number, measure: () => void] {
+function useKeyboardOver(ref: { current: HostInstance | null }, scale: number): [over: number, measure: () => void] {
   const [over, setOver] = useState(0), top = useRef<number | null>(null), asked = useRef(0);
   const measure = useCallback(() => {
     const at = top.current, n = ++asked.current;
     // A size that comes after the keyboard went, or after a newer one was asked for, is of no use.
-    if (at !== null) ref.current?.measureInWindow((_x, y, _w, h) => { if (n === asked.current) setOver(Math.max(0, Math.round(y + h - at))); });
+    if (at !== null) ref.current?.measureInWindow((_x, y, _w, h) => { if (n === asked.current) setOver(y + h - at); });
   }, [ref]);
   useEffect(() => {
     const ios = Platform.OS === "ios", to = (y: number | null) => { top.current = y; measure(); };
@@ -172,5 +176,6 @@ function useKeyboardOver(ref: { current: HostInstance | null }): [over: number, 
     const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => { to(null); setOver(0); });
     return () => { show.remove(); hide.remove(); to(null); };
   }, [measure]);
-  return [over, measure];
+  // Up to the next pixel, but not for what a sum of fractions is off by.
+  return [Math.max(0, Math.ceil(over * scale - 0.01) / scale), measure];
 }

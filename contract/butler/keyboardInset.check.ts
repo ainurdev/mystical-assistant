@@ -2,7 +2,9 @@
  * node --test contract/butler/keyboardInset.check.ts: what the Butler tab leaves for the keyboard while it is up and a notice comes or goes,
  * in the app's own screens. A notice keeps the phone's own bar clear under the whole tab, so the tab changes height with it. The phone is
  * pretend: a window, what stands above the tab, the keyboard's events, and a size and `onLayout` for the tab alone, from the space the app
- * itself leaves under it. Whether a real phone sends the same events is for an emulator.
+ * itself leaves under it. Its places are whole pixels, rounded as Yoga rounds them (yoga/algorithm/PixelGrid.cpp): each part's place in the
+ * part around it by itself, so what ends a tab whose top is between two pixels can end one pixel after the tab. What a real phone sends, and
+ * where it draws, is for an emulator.
  */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
@@ -14,13 +16,18 @@ type Props = Record<string, unknown>;
 type Took = (x: number, y: number, w: number, h: number) => void;
 interface ReactLike { createElement(t: string, p: object): unknown; useImperativeHandle(r: unknown, f: () => object, on: unknown[]): void }
 const TALL = 800, TOP = 170, KEYS = 500, NOTE = /^Your note for: /;
-const flat = (style: unknown) => Object.assign({}, ...[style].flat(9).filter(Boolean) as object[]) as { paddingBottom?: number };
+/** One pixel of the usual pretend phone. */
+const PX = 1 / 2;
+const flat = (style: unknown) => Object.assign({}, ...[style].flat(9).filter(Boolean) as object[]) as { paddingBottom?: number; borderTopWidth?: number; height?: number };
+/** To a whole pixel, as Yoga does. */
+const whole = (px: number) => Math.floor(px + 0.5 + 1e-4);
 
-async function setup(t: TestContext, bar: number, os: "android" | "ios" = "android") {
-  const phone = { window: TALL, asked: 0, late: null as (() => void)[] | null, laid: null as string | null }, ears: Record<string, Set<(e: object) => void>> = {};
+async function setup(t: TestContext, bar: number, os: "android" | "ios" = "android", scale = 1 / PX, tall = TALL) {
+  const phone = { window: tall, asked: 0, late: null as (() => void)[] | null, laid: null as string | null }, ears: Record<string, Set<(e: object) => void>> = {};
   const x: Harness = await openBoard(t, false, (h) => {
     const React = h.React as unknown as ReactLike;
     Object.assign(h.reactNative, {
+      useWindowDimensions: () => ({ width: 400, height: tall, scale, fontScale: 1 }),
       Platform: { OS: os, select: (o: Props) => o[os] ?? o["default"] },
       Keyboard: { addListener: (k: string, f: (e: object) => void) => { (ears[k] ??= new Set()).add(f); return { remove: () => { ears[k]!.delete(f); } }; }, dismiss() {} },
       View: ({ ref, ...p }: Props) => {
@@ -39,7 +46,14 @@ async function setup(t: TestContext, bar: number, os: "android" | "ios" = "andro
   /** Where the tab is: from under the header to the window's end, less what the app keeps free under it. */
   function place() {
     const mine = panel(), under = x.nodes().filter((k) => k !== mine && all(k).includes(mine)).reduce((n, k) => n + (flat(k.props["style"]).paddingBottom ?? 0), 0);
-    return { y: TOP, h: phone.window - TOP - under };
+    const y = whole(TOP * scale);
+    return { y: y / scale, h: (whole((phone.window - under) * scale) - y) / scale, under };
+  }
+  /** Where a notice of one line and its button end, in pixels, for a tab that starts `top` pixels down the window. The button makes it as high as it is. */
+  function button(top: number) {
+    const x_ = at("butler-notice") ?? assert.fail("no notice"), line = flat(x_.props["style"]).borderTopWidth! * scale, own = all(x_).find((k) => k.props["accessibilityLabel"] === "Dismiss this note")!, tall_ = flat(typeof own.props["style"] === "function" ? (own.props["style"] as (s: object) => unknown)({ pressed: false }) : own.props["style"]).height! * scale;
+    const to = (phone.window - place().under - (flat(panel().props["style"]).paddingBottom ?? 0)) * scale, from = to - line - tall_, y = whole(top) + whole(from - top);
+    return { notice: y + whole(to) - whole(from), high: whole(from + line + tall_) - whole(from + line), end: y + whole(line) + whole(from + line + tall_) - whole(from + line), need: tall_ };
   }
   /** The phone lays it out, and tells the tab when its place changed, until nothing does. */
   async function lay() {
@@ -55,8 +69,8 @@ async function setup(t: TestContext, bar: number, os: "android" | "ios" = "andro
   const wait = async (ok: () => boolean, what: string) => { for (let i = 0; i < 40 && !ok(); i++) await x.calm(200); assert.ok(ok(), `${what}: ${x.texts().slice(-40).join(" | ")}`); await lay(); };
   const send = async (what: "Show" | "Hide", top: number) => { for (const f of [...ears[`keyboard${os === "ios" ? "Will" : "Did"}${what}`] ?? []]) f({ endCoordinates: { screenY: top } }); await x.settle(); await lay(); };
   await wait(() => x.has(/^Retro/), "the board");
-  return { ...x, phone, at, panel, lay, wait, ears, all,
-    up: (top = KEYS) => send("Show", top), down: () => send("Hide", TALL),
+  return { ...x, phone, button, at, panel, lay, wait, ears, all,
+    up: (top = KEYS) => send("Show", top), down: () => send("Hide", tall),
     async window(h: number) { phone.window = h; await lay(); },
     notice: () => !!at("butler-notice"),
     pad: () => flat(panel().props["style"]).paddingBottom ?? 0,
@@ -75,21 +89,48 @@ for (const [os, bar] of [["android", 0], ["android", 24], ["android", 48], ["ios
   test(`${os}, a bar of ${bar}: while the keyboard is up, all of the list can be reached as a notice goes and comes`, async (t) => {
     const x = await setup(t, bar, os);
     await recs(x); await dismissOne(x);
-    assert.equal(x.pad(), 0); assert.equal(x.ends(), TALL - bar, "the notice is clear of the bar");
+    const edge = bar ? PX : 0;
+    assert.deepEqual([x.pad(), x.ends()], [edge, TALL - bar - edge], "the notice is clear of the bar");
     await x.up();
-    assert.ok(x.notice()); assert.equal(x.ends(), KEYS, "all of it over the keyboard, and no gap");
+    assert.ok(x.notice()); assert.equal(x.ends(), KEYS - PX, "all of it over the keyboard, and no gap");
     await x.tap("Dismiss this note"); await x.lay();
     assert.ok(!x.notice());
     assert.ok(x.last() <= KEYS, `its last control ends at ${x.last()}, under the keyboard that starts at ${KEYS}`);
     assert.equal(x.ends(), KEYS, "without the notice too");
     // The other way round: it comes while the keyboard is up.
     await x.tap("Put it back"); await x.wait(() => x.sees(/^Put back\./), "another notice");
-    assert.ok(x.notice()); assert.equal(x.ends(), KEYS, "the bar isn't counted twice");
+    assert.ok(x.notice()); assert.equal(x.ends(), KEYS - PX, "the bar isn't counted twice");
     const asked = x.phone.asked; await x.calm(300); await x.lay(); assert.equal(x.phone.asked, asked, "it comes to rest");
     await x.down();
-    assert.deepEqual([x.pad(), x.ends()], [0, TALL - bar]);
+    assert.deepEqual([x.pad(), x.ends()], [edge, TALL - bar - edge]);
     await x.tap("Dismiss this note"); await x.lay();
     assert.deepEqual([x.pad(), x.ends(), x.last()], [0, TALL, TALL - bar - 28], "as it was before the keyboard");
+  });
+}
+
+/** Wherever between two pixels the tab starts, as it does under a header of text. */
+const STARTS = Array.from({ length: 40 }, (_, i) => 440 + i / 20);
+for (const [scale, bar] of [[2.625, 0], [2.625, 24], [2.625, 48], [3.375, 24]] as const) {
+  test(`${scale} pixels to a point, a bar of ${bar}: a notice of one line has its whole button over the bar and the keyboard, and no more room than a pixel or two`, async (t) => {
+    const tall = 2400, keys = 1323, foot = tall - bar * scale, x = await setup(t, bar, "android", scale, tall / scale), px = (n: number) => Math.round(n * scale * 1000) / 1000;
+    const clear = (end: number, when: string) => {
+      const all = STARTS.map((top) => x.button(top)), last = Math.max(...all.map((b) => b.end)), low = Math.max(...all.map((b) => b.notice)), high = Math.min(...all.map((b) => b.notice));
+      t.diagnostic(`${when}: the button ends at ${last}, its notice at ${high} to ${low}, with ${end} free`);
+      assert.ok(last <= end && low <= end, `${when}: the button ends at ${last} and its notice at ${low}, past ${end}`);
+      assert.ok(high >= end - 2, `${when}: a gap, from ${high} to ${end}`); assert.ok(all.every((b) => b.high === b.need), "as high as it was");
+    };
+    await recs(x); await dismissOne(x);
+    if (bar) clear(foot, "over the bar"); else assert.deepEqual([x.pad(), px(x.ends())], [0, tall], "nothing to keep clear of");
+    await x.up(keys / scale); clear(keys, "over the keyboard");
+    await x.tap("Dismiss this note"); await x.lay();
+    assert.equal(px(x.ends()), keys, "without a notice the list goes on to the keyboard, to the pixel");
+    await x.tap("Put it back"); await x.wait(() => x.sees(/^Put back\./), "another notice"); clear(keys, "come back");
+    const asked = x.phone.asked; await x.calm(300); await x.lay(); assert.equal(x.phone.asked, asked, "it comes to rest");
+    await x.window(keys / scale);
+    if (bar) clear(keys - bar * scale, "in a window that ends at the keyboard"); else assert.deepEqual([x.pad(), px(x.ends())], [0, keys]);
+    await x.tap("Dismiss this note"); await x.lay(); assert.deepEqual([x.pad(), px(x.ends())], [0, keys]);
+    await x.window(tall / scale); assert.equal(px(x.ends()), keys);
+    await x.down(); assert.deepEqual([x.pad(), px(x.ends())], [0, tall], "as it was before the keyboard");
   });
 }
 
