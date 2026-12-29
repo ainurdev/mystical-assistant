@@ -1,15 +1,16 @@
 ---
 name: bridge-feature-slice
-description: Use when adding or changing a capability in this repo that users should reach — a new endpoint, panel, command, or piece of session data. Names every file the change has to touch across the bot, the Mini App and the dashboard, in order, so a surface doesn't get left behind. Use before writing code, not after.
+description: Use when adding or changing a capability in this repo that users should reach — a new endpoint, panel, command, or piece of session data. Names every file the change has to touch across the dashboard, the Mini App, the bot, paired desktops and the phone app, in order, so a surface doesn't get left behind. Use before writing code, not after.
 user-invocable: true
 ---
 
-# Wiring a capability across the three surfaces
+# Wiring a capability across every surface
 
 A feature here is never one file. The same capability has to reach a Telegram
 chat, a phone-sized Mini App and a desktop dashboard, each with its own server,
-its own client and its own auth. Leave one out and the product quietly disagrees
-with itself.
+its own client and its own auth, and then paired desktops and the phone app, which
+use the dashboard's routes through the node port. Leave one out and the product
+quietly disagrees with itself.
 
 ## The slice, in order
 
@@ -28,10 +29,36 @@ clean, recent one to copy:
 | 8 | Mini App UI | `bridge/miniapp/web/src/components/` | Sheet/tab, 390px-first. |
 | 9 | Bot | `bridge/dispatch.py` | Only if it deserves a slash command. Add it to `HELP` in the same edit — an undocumented command doesn't exist. |
 | 10 | Live updates | `bridge/pubsub.py` | Only if it changes mid-turn: `publish("session:<id>", …)`, consumed over SSE. |
-| 11 | Tests | `tests/test_<feature>.py` + `tests/test_<feature>_endpoint.py` | Logic and route tested separately. |
+| 11 | Paired devices | `_RUN`, `_WORK`, `_NEVER` in `bridge/node_peer.py`; `_via_owns` in `bridge/dashboard/server.py` | A new dashboard route is open to a device at `admin` by itself. A lower level needs a line here. If the route touches a chat, check the device may see that chat. |
+| 12 | Phone app | `shared/<feature>/`, `mobile/src/<feature>/` | One implementation for Android and iPhone. See the checklist below. |
+| 13 | Tests | `tests/test_<feature>.py` + `tests/test_<feature>_endpoint.py` | Logic and route tested separately. |
 
 Skipping a row is fine when it genuinely doesn't apply — skipping it *by
 forgetting* is the failure. State which rows you're skipping and why.
+
+## The phone app: a checklist
+
+For every web change to user-facing behavior, a flow, a permission, a state or a shared
+API, also a small one with no new route:
+
+1. **Does it apply?** Compare with what one paired desktop can do on another. A pure web
+   layout fix, a shortcut key or a Telegram-only detail usually doesn't.
+2. **It applies:** put the rules and types in `shared/<feature>/` and the screen in
+   `mobile/src/<feature>/`, for both systems at once. Carry over the states (empty, loading,
+   refused, lost reply) and the wording's meaning. The layout can be the phone's own.
+3. **Keep the desktop in charge.** Sessions, tools and credentials stay on it. Use the levels
+   in `bridge/node_peer.py`, keep every confirmation, and never send a write again by itself
+   after a lost reply.
+4. **Test it:** 3–5 focused cases (the change, normal use, a refusal or lost reply) in a
+   `*.check.ts` beside the code or in `contract/<feature>/`. A new route, event or card also
+   goes on its line in `contract/parity/parity.json`. Commands: **bridge-tests**.
+5. **It doesn't apply, or not yet:** write one line in the PR or handoff, "Phone: web-only,
+   because …" or "Phone: applies, not done: …". If `parity.json` has a line for the
+   capability, say it there too.
+
+No `mobile/` in your checkout? The app hasn't reached your base yet (#166). Do steps 1 and 5,
+and don't copy the app in. Its own rules are in `mobile/README.md`, `contract/README.md` and
+`contract/parity/README.md`.
 
 ## Rules that only apply here
 
@@ -57,4 +84,5 @@ forgetting* is the failure. State which rows you're skipping and why.
 2. Both routes answer: `curl -s 127.0.0.1:8790/local/<x>` (the Mini App needs
    forged init-data — see **bridge-eyes**).
 3. Both UIs render it — **bridge-eyes** for the screenshots.
-4. It's live at all: **bridge-ship**.
+4. The phone app has its change and checks, or its one line saying why not.
+5. It's live at all: **bridge-ship**.
