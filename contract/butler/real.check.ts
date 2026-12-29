@@ -333,6 +333,34 @@ test("what was done with a follow-up, and only where this phone may read them", 
   assert.equal(d.getSnapshot().followups.value, undefined);
 });
 
+test("the newest unread finding is on the board and opens as the desktop has it, here and from another machine, and reading marks nothing", async () => {
+  for (const far of [false, true]) {
+    const id = await harbor(far ? { far: true } : {}, far ? [] : TASKS), own = far ? await at<string>("begin", { butler_id: id }) : id, p = phone(), d = p.desk(id), on = { butler_id: own };
+    if (far) await at("add", { ...on, tasks: TASKS });
+    await d.open();
+    assert.deepEqual(d.getSnapshot().board!.updates, { unread: 0 }, `nothing said yet ${far}`);
+    await at("say", { ...on, seq: 1, text: "Finding: the old page has no way back" });
+    await at("say", { ...on, seq: 2, text: "Half of the colours are picked" });
+    const board = () => d.getSnapshot().board!, found = () => d.getSnapshot().updates.value!.items;
+    for (let i = 0; i < 3; i++) { d.suspend(); await d.open(); await d.findUpdates("highlights", ""); }
+    assert.deepEqual(board().updates, { unread: 2, highlight: "#1 · Finding: the old page has no way back" }, `${far}`);
+    assert.deepEqual(found().map((u) => [u.task, u.read]), [[1, false]]);
+    await d.findUpdates("", ""); assert.deepEqual(found().map((u) => u.read), [false, false]);
+    assert.deepEqual(p.writes(), [], "looking marks nothing");
+    await d.findUpdates("highlights", "");
+    assert.equal(await d.markRead(found()), true, said(d));
+    await d.open(); await d.findUpdates("highlights", "");
+    assert.deepEqual([board().updates, found()], [{ unread: 1 }, []]);
+    // Less access: still to read, not to mark. At run nothing of it stays.
+    await at("level", { to: "work" }); await d.findUpdates("", "");
+    assert.deepEqual([found().length, d.getSnapshot().access.act, board().followups], [2, false, null]);
+    assert.equal(await d.markRead(found()), false); assert.deepEqual(p.writes(), ["butler/read"]);
+    await at("level", { to: "run" }); await d.findUpdates("", "");
+    assert.deepEqual([d.getSnapshot().board, d.getSnapshot().updates.value], [null, undefined]);
+    await at("level", { to: "admin" });
+  }
+});
+
 test("what was set aside in a Retro and is due, without one being open", async () => {
   const id = await harbor(), p = phone(), d = p.desk(id), now = Date.now() / 1000;
   // In this order: the next Retro would take up one that is due.

@@ -173,6 +173,10 @@ The mock forgets on a reload, so each of these starts from a fresh one.
     about two fifths of the panel. The offline line and the notice each scroll to their last word, "Try again" and the cross can be tapped, and
     "Stop being a Butler" covers nothing. Scroll the list half way: it stays there while it is read again, and as either line comes, goes or
     grows. The same with a request open, with the keyboard up in a Retro's answer, and with TalkBack. At ordinary text size it looks as before.
+37. **Catch up.** "Harbor release", its strip: Needs you with #1 and #2, then Catch up, then the other tasks. "Unread finding" says
+    "#1 · Finding: the page has no way back" and opens the two unread findings. Back, then Updates: all four, "Twelve notes read" too. Home
+    and back, the connection off and on: still 3 new, and no `butler/read`. Unread finding, Mark these 2 read: "You're caught up.", one
+    `butler/read`, and on the board the row is gone and Updates says 1 new. Studio at `work`: to read, with no button to mark. Largest text at 320 dp.
 
 Seen before that in a browser, with React Native Web and the mock, each in a dark or a light theme.
 At 320 px with large text: the board, a task, an approval, updates, follow-ups, recommendations,

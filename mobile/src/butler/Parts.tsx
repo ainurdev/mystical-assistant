@@ -20,7 +20,7 @@ function Part({ of, children }: { of: PartName; children: ReactNode }) {
 
 // ── Updates ──────────────────────────────────────────────────────────────────
 
-const MODES: [UpdateMode, string][] = [["", "All"], ["unread", "Unread"], ["highlights", "Highlights"], ["reports", "Reports"]];
+const MODES: [UpdateMode, string][] = [["", "All"], ["unread", "Unread"], ["highlights", "Unread findings"], ["reports", "Reports and findings"]];
 
 export function UpdatesView() {
   const { c } = useLook(), { desk, now } = usePanel(), { mode, query, value, loading } = now.updates, dead = useDead();
@@ -34,7 +34,7 @@ export function UpdatesView() {
         {(words.trim() !== query.trim()) && <Buttons><Button label={words.trim() ? "Search" : "Show all"} grow disabled={now.link !== "online"} onPress={() => void desk.findUpdates(mode, words.trim())} /></Buttons>}
       </View>
       {unread.length > 0 && now.access.act && <View style={{ paddingBottom: 10 }}><Buttons><Button label={`Mark these ${unread.length} read`} grow disabled={dead} onPress={() => void desk.markRead(unread)} /></Buttons></View>}
-      {!items.length && !loading && <Hint>{query || mode ? "Nothing matches." : "No task has said anything yet."}</Hint>}
+      {!items.length && !loading && <Hint>{query ? "Nothing matches." : mode === "unread" || mode === "highlights" ? "You're caught up." : mode ? "No reports yet." : "No task has said anything yet."}</Hint>}
       {items.map((u) => <UpdateBox key={u.id} u={u} />)}
       {value?.before !== undefined && <Buttons><Button label={loading ? "Reading…" : "Older updates"} grow disabled={loading || now.link !== "online"} onPress={() => void desk.olderUpdates()} /></Buttons>}
       {loading && !value && <Txt color={c.txm}>Reading…</Txt>}

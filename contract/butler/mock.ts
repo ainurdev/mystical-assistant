@@ -126,10 +126,13 @@ export class MockButler {
   private board(): object {
     const s = this.seed, open = s.followups.filter((f) => f.state === "open"), r = s.retro.retro;
     const lively = r && (r.state === "building" || r.state === "ready");
+    const mine = open.find((f) => f.owes === "you");
+    // butler_updates.summary: the newest unread one that isn't a plain message.
+    const found = s.updates.filter((u) => !u.read && u.kind !== "note").sort((a, b) => b.id - a.id)[0];
     return {
       butler: { id: this.far ?? s.id, title: s.title, name: s.name, busy: false, pinned: s.pinned, since: this.steppedDown ? null : 1 }, counts: { working: 0, done: 0 }, tasks: s.tasks.map((t) => this.view(t)), max_running: 3,
-      updates: { unread: new Set(s.updates.filter((u) => !u.read).map((u) => u.task)).size, highlight: s.updates.find((u) => !u.read)?.heading ?? "" },
-      followups: this.owns() ? { yours: open.filter((f) => f.owes === "you").length, agents: open.filter((f) => f.owes === "agent").length, later: s.followups.filter((f) => f.state === "later").length } : null,
+      updates: { unread: new Set(s.updates.filter((u) => !u.read).map((u) => u.task)).size, ...(found ? { highlight: `#${found.task} · ${found.heading}` } : {}) },
+      followups: this.owns() ? { yours: open.filter((f) => f.owes === "you").length, agents: open.filter((f) => f.owes === "agent").length, later: s.followups.filter((f) => f.state === "later").length, ...(mine ? { first: mine.title } : {}) } : null,
       locks: s.limits, retro: lively ? { id: r.id, seq: r.seq, state: r.state, total: s.retro.items.length, handled: s.retro.items.filter((i) => i.state !== "open").length, ...(s.due?.length ? { due: s.due } : {}) } : s.due?.length ? { due: s.due } : null,
       retro_off: "", health: { archived: 4 }, note: "",
     };
@@ -156,7 +159,7 @@ export class MockButler {
       case "butler": return ok(this.board());
       case "butler/updates": {
         const mode = q.get("mode"), words = (q.get("query") ?? "").toLowerCase(), before = Number(q.get("before")) || Infinity;
-        const all = s.updates.filter((u) => u.id < before && (mode !== "unread" || !u.read) && (mode !== "reports" || u.kind === "report") && (mode !== "highlights" || u.kind !== "note")
+        const all = s.updates.filter((u) => u.id < before && (mode !== "unread" || !u.read) && (mode !== "reports" || u.kind === "report") && (mode !== "highlights" || (!u.read && u.kind !== "note"))
           && `${u.heading} ${u.body} ${u.title}`.toLowerCase().includes(words)).sort((a, b) => b.id - a.id);
         return ok({ items: all.slice(0, 24), ...(all.length > 24 ? { before: all[23]!.id } : {}) });
       }

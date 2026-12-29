@@ -1,5 +1,5 @@
 /* The task board and one task. */
-import { Fragment, useRef } from "react";
+import { Fragment, useRef, type ReactNode } from "react";
 import { Linking, View } from "react-native";
 import { answerThere, briefOf, cardLine, checksWord, COPY_HERE, finished, furtherWord, grouped, GROUPS, labelOf, lineOf, LOOK_WORD, lookOf, mayTask, NO_CHAT_HERE, overlapsOf, placeOf, planWord, tellWord, UNSUPPORTED, waitOf, type Step, type Task } from "../../../shared/butler/index.ts";
 import { readTaskDesigns } from "../../../shared/designBoards/index.ts";
@@ -7,24 +7,28 @@ import { TaskDesigns } from "../designBoards";
 import { Button, Group, Icon, Label, Txt, useLook } from "../sidebar";
 import { Box, Buttons, Hint, LookDot, Prose, Row, Sure, useDead, usePanel, modeWord, when } from "./bits";
 
-export function TaskList({ onTask }: { onTask: (id: string) => void }) {
+/** `children` go between what needs you and the rest, which can be long: every finished task is in it. */
+export function TaskList({ onTask, children }: { onTask: (id: string) => void; children?: ReactNode }) {
   const { now } = usePanel(), board = now.board;
   if (!board) return null;
   const by = grouped(board.tasks);
+  const drawn = GROUPS.map((g) => by[g.id].length > 0 && (
+    <View key={g.id}>
+      <Label>{`${g.word}, ${by[g.id].length}`}</Label>
+      <Group label={g.word}>
+        {by[g.id].map((t, i) => {
+          const look = lookOf(t), line = t.cards[0] ? cardLine(t.cards[0]) : lineOf(t);
+          return <Row key={t.id} first={!i} mark={<LookDot look={look} />} title={`#${t.seq} ${t.title}`} sub={[LOOK_WORD[look], line].filter(Boolean).join(". ")} count={planWord(t.plan).replace(/ steps$/, "")} onPress={() => onTask(t.id)} />;
+        })}
+      </Group>
+    </View>
+  ));
   return (
     <>
       {!board.tasks.length && <Hint>{board.note || UNSUPPORTED.add}</Hint>}
-      {GROUPS.filter((g) => by[g.id].length).map((g) => (
-        <View key={g.id}>
-          <Label>{`${g.word}, ${by[g.id].length}`}</Label>
-          <Group label={g.word}>
-            {by[g.id].map((t, i) => {
-              const look = lookOf(t), line = t.cards[0] ? cardLine(t.cards[0]) : lineOf(t);
-              return <Row key={t.id} first={!i} mark={<LookDot look={look} />} title={`#${t.seq} ${t.title}`} sub={[LOOK_WORD[look], line].filter(Boolean).join(". ")} count={planWord(t.plan).replace(/ steps$/, "")} onPress={() => onTask(t.id)} />;
-            })}
-          </Group>
-        </View>
-      ))}
+      {drawn.slice(0, 1)}
+      {children}
+      {drawn.slice(1)}
       {board.archived > 0 && <Hint>{`${board.archived} finished tasks are put away. Find them on the desktop.`}</Hint>}
     </>
   );
