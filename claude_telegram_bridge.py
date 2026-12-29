@@ -194,7 +194,28 @@ def _setup_landing():
     print(f"Landing page (localhost only): http://127.0.0.1:{config.LANDING_PORT}/")
 
 
+# A stray stop. Which signal stopped us (0: none), and the exit that tells launchd
+# to start us again. `mystical stop` unloads the agent, so its SIGTERM stays stopped
+# whatever we exit with; `mystical restart` and the ⟳ never get here.
+_stop_signal = 0
+STRAY_STOP_EXIT = 75
+
+
+def _under_launchd() -> bool:
+    """Whether launchd runs this process as the Mystical agent (bridge/startup.py)."""
+    from bridge import startup
+    return os.environ.get("XPC_SERVICE_NAME") == startup.BRIDGE_LABEL and os.getppid() == 1
+
+
+def _stray_exit() -> "int | None":
+    """The exit code for a stop nobody asked for, where launchd is there to answer it."""
+    if _stop_signal and not selfupdate.restart_requested and _under_launchd():
+        return STRAY_STOP_EXIT
+    return None
+
+
 def _on_stop_signal(signum, frame):
+    global _stop_signal
     # Flag first, then unwind: runner threads watching their Claude child die must
     # already see shutting_down, or they'd record the killed turn as an error and
     # startup recovery would find nothing to resume.
@@ -203,6 +224,7 @@ def _on_stop_signal(signum, frame):
         # _shutdown would skip the rest of it and the re-exec, and systemd counts
         # a SIGINT death as clean, so Restart=on-failure would leave us down.
         return
+    _stop_signal = signum
     state.shutting_down = True
     raise KeyboardInterrupt
 
@@ -365,6 +387,14 @@ def main():
             selfupdate.run_claude_update()
         print("↻ Restarting after update…")
         selfupdate.exec_self()
+    # A signal that was no restart, under launchd: someone ran
+    # `kill` on us (a chat freeing "its" ports did, three times in one afternoon). The
+    # agent's KeepAlive only answers an unsuccessful exit, so a clean 0 here left
+    # Mystical down until somebody noticed.
+    if code := _stray_exit():
+        print(f"Stopped by {signal.Signals(_stop_signal).name}, not by `mystical stop`: "
+              "exiting non-zero so launchd starts Mystical again.")
+        sys.exit(code)
 
 
 if __name__ == "__main__":

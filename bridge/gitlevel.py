@@ -41,6 +41,8 @@ your token) can. Taking push credentials out of a run's environment below PUSH w
 close that, at the price of everything else in the chat that needs SSH.
 
 Stdlib only, nothing from bridge/: the hooks run this file as a script under -I.
+The one thing beside the level this hook checks is bridge/selfguard.py (loaded by
+path, stdlib only too): a command that would kill the bridge itself is refused.
 Levels live in one JSON file (GIT_LEVEL_FILE, else ~/.mystical/git-level.json) that
 the bridge writes and every hook reads; chats are keyed by the bridge's session id.
 """
@@ -315,6 +317,21 @@ def hook_answer(level: str, command: str) -> "tuple[str, str] | None":
     return "ask", (f"This chat's git level is {level.upper()}: a {_WORD[need]} needs your OK.")
 
 
+def _self_guard(cmd: str) -> "str | None":
+    """bridge/selfguard.py's answer for this command. It sits beside this file and
+    is loaded by path, since -I leaves the script's folder off sys.path. A guard that
+    can't load or breaks never holds a command."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "mystical_selfguard", os.path.join(os.path.dirname(os.path.abspath(__file__)), "selfguard.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.refusal(cmd)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _hook(session: str, project: str) -> int:
     """PreToolUse on Bash: deny on stderr with exit 2, ask as Claude's permissionDecision
     (or, with MYSTICAL_GIT_ASK=card, a Mystical card this hook waits on)."""
@@ -326,6 +343,11 @@ def _hook(session: str, project: str) -> int:
     if isinstance(cmd, list):       # Codex may state a command as its argv
         cmd = shlex.join(str(c) for c in cmd)
     cmd = str(cmd)
+    # Before the level: a kill aimed at the bridge itself, by port, PID or name.
+    why = _self_guard(cmd)
+    if why:
+        print(why, file=sys.stderr)
+        return 2
     level, _ = resolve(session or None, project or None)
     got = hook_answer(level, cmd)
     if not got:
