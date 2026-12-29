@@ -449,7 +449,8 @@ def start_build(flow_session_id: str, folder: str = "") -> str:
         st = {"slug": slug, "parent_session": flow_session_id, "flow": fl, "flow_at": at, "checkout": co,
               "feature_branch": "", "feature_checkout": "", "status": "building", "tickets": {}, "merge_session": "",
               # the branch the flow's agent named, kept here: an approval or a rebuild can come after the session moved on
-              "wanted_branch": (flow.get("branch") if flow.get("at") == at else None) or old.get("wanted_branch") or ""}
+              "wanted_branch": (flow.get("branch") if flow.get("at") == at else None) or old.get("wanted_branch") or "",
+              "wanted_repo": (flow.get("repo") if flow.get("at") == at else None) or old.get("wanted_repo") or ""}
         try:
             tks = parse_dir(folder)
             order(tks)
@@ -535,13 +536,16 @@ def _refresh(folder: str, st: dict) -> None:
 def _branch(st: dict, sess: dict, flow_session_id: str, since) -> None:
     """The feature branch, the one the flow's agent named else feat/<the ticket folder>,
     and what the flow wrote so far carried onto it. A designed flow's drafts (DESIGN PACK
-    gate open) are copied there too, for the merge, and kept for each ticket's checkout."""
+    gate open) are copied there too, for the merge, and kept for each ticket's checkout.
+    It is a branch of the repo that holds the code (flowbranch.code_checkout)."""
     prefix, name = flowbranch.branch_name(st.get("wanted_branch")) or ("feat", st["slug"])
     st["drafts"] = flowbranch.drafts(flow_session_id, since) if paths.design_pack(flow_session_id) else []
-    st["feature_branch"], st["feature_checkout"] = flowbranch.ensure_feature_branch(sess, name, prefix)
-    flowbranch.copy_drafts(st["checkout"], st["feature_checkout"], st["drafts"])
-    flowbranch.carry_and_commit(st["checkout"], st["feature_checkout"],
-                                flowbranch.flow_files(flow_session_id, since), name,
+    src = flowbranch.code_checkout(sess, flowbranch.written(flow_session_id, since), st.get("wanted_repo") or "")
+    st["feature_branch"], st["feature_checkout"] = flowbranch.ensure_feature_branch({"cwd": src}, name, prefix)
+    for d in {st["checkout"], src}:
+        flowbranch.copy_drafts(d, st["feature_checkout"], st["drafts"])
+    flowbranch.carry_and_commit(src, st["feature_checkout"],
+                                flowbranch.flow_files(flow_session_id, since, src), name,
                                 ours=flowbranch.added_lines(flow_session_id, since))
 
 
@@ -746,7 +750,7 @@ def _worktree(st: dict, t: dict, repo: str, home: str) -> tuple:
     if not ok:
         raise RuntimeError(f"worktree failed in {repo}: {out}")
     git.copy_env(repo, wt)
-    flowbranch.copy_drafts(st["checkout"], wt, st.get("drafts") or [])
+    flowbranch.copy_drafts(st["feature_checkout"], wt, st.get("drafts") or [])
     for i, b in enumerate(blockers[1:] if new else []):
         if git._run(wt, "merge", "--no-ff", "--no-edit", b, timeout=60)[0] != 0:  # noqa: SLF001
             return wt, blockers[1 + i:]   # left mid-merge; the rest come after it

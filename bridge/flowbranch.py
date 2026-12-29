@@ -13,6 +13,12 @@ mid-word, and filed every fix under feat/. The title is the fallback only (title
 for a StepDone that named none and a BUILD whose grill is off. A name that exists is
 joined, never given a -2: a flow that comes back to its feature goes on on its branch.
 
+The repo is the one that holds the code, which isn't always the chat's folder: ~/Personal is
+a repo with one empty commit and the code sits in repos inside it, so a build once got a
+worktree with nothing in it (2026-12-29). code_checkout takes the repo StepDone named, else
+the nested one all the flow's files are in, else stops and asks: a flow whose only files are
+its drafts, or a GLOSSARY.md in the chat's folder, says nothing about where the code is.
+
 Only the files this flow's turns wrote move (flow_files), never the whole dirty
 tree: the session's checkout may hold other sessions' half-done edits, and those
 must stay exactly where they are. A stash carries them because it is the one
@@ -127,6 +133,73 @@ def _inside(root: str, p: str) -> bool:
     return bool(root) and os.path.isabs(p) and os.path.realpath(p).startswith(root + os.sep)
 
 
+def _nested_top(path: str, root: str) -> str:
+    """The repo below `root` that holds the file `path`, "" when that is `root`'s own. Only a
+    `.git` directory counts, as in browser.list_projects: a `.git` file is a worktree or a submodule."""
+    root, d = os.path.realpath(root), os.path.realpath(os.path.dirname(path))
+    while d.startswith(root + os.sep):
+        if os.path.isdir(os.path.join(d, ".git")):
+            return d
+        d = os.path.dirname(d)
+    return ""
+
+
+def _ignored(root: str, paths: list[str]) -> set[str]:
+    # quotePath=false, as git.py does: a C-quoted "caf\303\251" would never match (-z needs --stdin)
+    return set(git._run(root, "-c", "core.quotePath=false", "check-ignore", "--", *paths)[1].splitlines()) if paths else set()  # noqa: SLF001
+
+
+def nested_repos(root: str) -> list[str]:
+    """The repos inside `root`, less the ones its git ignores (a vendored clone, a build's checkouts).
+    shortcut: three folders deep and none inside another, as browser.list_projects; a deeper
+    one is found only by the flow's files or its name."""
+    from bridge import browser
+    root, out = os.path.realpath(root), []
+
+    def scan(path: str, depth: int) -> None:
+        for name in browser.list_dirs(path):
+            p = os.path.join(path, name)
+            if os.path.islink(p):
+                continue
+            if os.path.isdir(os.path.join(p, ".git")):
+                out.append(p)
+            elif depth < 3 and not os.path.exists(os.path.join(p, ".git")):
+                scan(p, depth + 1)
+    scan(root, 1)
+    ignored = _ignored(root, out)
+    return [p for p in out if p not in ignored]
+
+
+def _top(d: str) -> str:
+    return git._run(d, "rev-parse", "--show-toplevel")[1].strip() if os.path.isdir(d) else ""  # noqa: SLF001
+
+
+def code_checkout(session: dict, files: list[str], repo: str = "") -> str:
+    """The checkout whose repo a build works in: the one of `repo`, a folder the flow's agent named
+    (absolute, or relative to the session's), else the session's own, or the one nested repo all of
+    `files` (written()) are in. FlowBranchError when a nested repo may hold the code instead."""
+    co = _checkout(session)
+    if repo:
+        named = os.path.expanduser(repo.strip())
+        top = next((t for base in (co, session.get("cwd") or co) if (t := _top(os.path.join(base, named)))), "")
+        if not top:
+            raise FlowBranchError(f"{repo} isn't a git repo in {co}")
+        # the session's own repo by another path: its checkout may be the feature worktree already
+        return co if os.path.realpath(git.main_checkout(top)) == os.path.realpath(git.main_checkout(_top(co) or co)) else top
+    tops = {f: _nested_top(f, co) for f in files}
+    touched = {t for t in tops.values() if t}
+    ignored = _ignored(co, [f for f, t in tops.items() if not t])
+    own = any(not t and f not in ignored and os.path.lexists(f) for f, t in tops.items())
+    if len(touched) == 1 and not own:
+        return touched.pop()
+    if not (repos := sorted(touched) or nested_repos(co)):
+        return co
+    names = [os.path.relpath(r, os.path.realpath(co)) for r in repos]
+    more = f" and {len(names) - 8} more" if len(names) > 8 else ""
+    raise FlowBranchError(f"{co} has other git repos inside it ({', '.join(names[:8])}{more}), and it isn't clear "
+                          "which repo holds the code")
+
+
 def written(session_id: str, since: int) -> list[str]:
     """Files the session's Write/Edit/MultiEdit/NotebookEdit calls touched since
     `since`, inside its checkout, in the order first written. Tool events keep the
@@ -154,12 +227,13 @@ DRAFTS = os.path.join(".mystical", "design-drafts")   # where design-first puts 
 
 
 def drafts(session_id: str, since: int) -> list[str]:
-    """The drafts folders (DRAFTS/<name>, relative to the checkout) the session's writes
-    since `since` went into, in the order first written, as _flow_folder finds tickets."""
-    base = os.path.join(os.path.realpath(_checkout(store.get_session(session_id) or {})), DRAFTS)
+    """The drafts folders (DRAFTS/<name>, relative to the checkout, or to the nested repo they
+    are in) the session's writes since `since` went into, in the order first written, as
+    _flow_folder finds tickets."""
+    root = os.path.realpath(_checkout(store.get_session(session_id) or {}))
     out: list[str] = []
     for p in written(session_id, since):
-        parts = os.path.relpath(os.path.realpath(p), base).split(os.sep)
+        parts = os.path.relpath(os.path.realpath(p), os.path.join(_nested_top(p, root) or root, DRAFTS)).split(os.sep)
         d = os.path.join(DRAFTS, parts[0])
         if len(parts) > 1 and parts[0] != ".." and d not in out:   # a file loose in DRAFTS has no folder
             out.append(d)
@@ -220,14 +294,20 @@ def added_lines(session_id: str, since: int) -> "dict[str, set[str]] | None":
     return out
 
 
-def flow_files(session_id: str, since: int) -> list[str]:
-    """written(), less what git can't carry: the files a carry moves."""
-    out = written(session_id, since)
-    s = store.get_session(session_id) or {}
-    root = os.path.realpath(_checkout(s))
+def flow_files(session_id: str, since: int, src: str = "") -> list[str]:
+    """written(), less what git can't carry: the files a carry moves out of `src`
+    (code_checkout; the session's own checkout without one). Another repo's files stay in it."""
+    co = _checkout(store.get_session(session_id) or {})
+    root = os.path.realpath(src or co)
+    top = "" if root == os.path.realpath(co) else root
+    out = []
+    for p in written(session_id, since):
+        if _nested_top(p, co) == top:
+            out.append(p)
+        else:
+            _log(f"{p} stays out of the carry: in another repo than {root}")
     if out:   # git can't stash what it ignores (.mystical/, so the ticket files) or an untracked file gone again
-        # quotePath=false, as git.py does: a C-quoted "caf\303\251" would never match (-z needs --stdin)
-        ignored = set(git._run(root, "-c", "core.quotePath=false", "check-ignore", "--", *out)[1].splitlines())  # noqa: SLF001
+        ignored = _ignored(root, out)
         keep = []
         for p in out:
             if p in ignored:

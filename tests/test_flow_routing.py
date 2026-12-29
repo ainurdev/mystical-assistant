@@ -111,7 +111,7 @@ def test_a_build_claude_picks_with_its_grill_off_builds_on_its_own_branch(server
     q = []
     monkeypatch.setattr(queue_manager, "enqueue", lambda s, **kw: q.append(kw["prompt"]))
     monkeypatch.setattr(store, "get_session", lambda s: {"cwd": "/p", "chat_id": 1, "title": "A Thing", "project": "p"})
-    monkeypatch.setattr(flowbranch, "flow_files", lambda s, since: [])
+    monkeypatch.setattr(flowbranch, "flow_files", lambda s, since, src: [])
     monkeypatch.setattr(flowbranch, "ensure_feature_branch", lambda s, slug, prefix: (f"{prefix}/{slug}", "/wt"))
     monkeypatch.setattr(flowbranch, "carry_and_commit", lambda *a, **k: True)
     monkeypatch.setattr(store, "set_cwd", lambda *a: None)
