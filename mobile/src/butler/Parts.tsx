@@ -21,11 +21,15 @@ function Part({ of, children }: { of: PartName; children: ReactNode }) {
 // ── Updates ──────────────────────────────────────────────────────────────────
 
 const MODES: [UpdateMode, string][] = [["", "All"], ["unread", "Unread"], ["highlights", "Unread findings"], ["reports", "Reports and findings"]];
+/** Each says only what its own choice looked for: other updates can still be unread. */
+const EMPTY: Record<UpdateMode, string> = { "": "No task has said anything yet.", unread: "No unread updates.", highlights: "No unread findings.", reports: "No reports or findings." };
 
 export function UpdatesView() {
   const { c } = useLook(), { desk, now } = usePanel(), { mode, query, value, loading } = now.updates, dead = useDead();
   const [words, setWords] = useState(query);
   const items = value?.items ?? [], unread = items.filter((u) => !u.read).slice(0, 24);
+  /** An empty list says nothing about now when it couldn't be read again, or when the board, which is read more often, has news for it. */
+  const old = now.link !== "online" || !!now.updates.problem || (!query && (mode === "highlights" ? !!now.board?.updates?.highlight : mode === "unread" && !!now.board?.updates?.unread));
   return (
     <Part of="updates">
       <Group radio label="Which updates">{MODES.map(([m, label], i) => <PickRow key={m} first={!i} label={label} on={mode === m} onPress={() => void desk.findUpdates(m, words)} />)}</Group>
@@ -34,7 +38,7 @@ export function UpdatesView() {
         {(words.trim() !== query.trim()) && <Buttons><Button label={words.trim() ? "Search" : "Show all"} grow disabled={now.link !== "online"} onPress={() => void desk.findUpdates(mode, words.trim())} /></Buttons>}
       </View>
       {unread.length > 0 && now.access.act && <View style={{ paddingBottom: 10 }}><Buttons><Button label={`Mark these ${unread.length} read`} grow disabled={dead} onPress={() => void desk.markRead(unread)} /></Buttons></View>}
-      {!items.length && !loading && <Hint>{query ? "Nothing matches." : mode === "unread" || mode === "highlights" ? "You're caught up." : mode ? "No reports yet." : "No task has said anything yet."}</Hint>}
+      {!items.length && !loading && <Hint>{old ? "Nothing was here when this was last read." : query ? "Nothing matches." : EMPTY[mode]}</Hint>}
       {items.map((u) => <UpdateBox key={u.id} u={u} />)}
       {value?.before !== undefined && <Buttons><Button label={loading ? "Reading…" : "Older updates"} grow disabled={loading || now.link !== "online"} onPress={() => void desk.olderUpdates()} /></Buttons>}
       {loading && !value && <Txt color={c.txm}>Reading…</Txt>}

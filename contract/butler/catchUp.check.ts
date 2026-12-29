@@ -44,10 +44,32 @@ test("the finding opens the unread ones, Updates opens them all again, and only 
   x.world.down.clear(); await x.wait(() => !x.nodes().some((n) => n.props["testID"] === "butler-offline"), "online");
   assert.equal(x.reads(), 0); assert.equal(x.studio.seed.updates.filter((u) => !u.read).length, 3);
   await x.tap("Back from Updates"); await x.tap(/^Unread finding/); await x.wait(() => x.has(/^Mark these 2 read/), "the two findings");
-  await x.tap(/^Mark these 2 read/); await x.wait(() => x.sees("You're caught up."), "none left");
+  await x.tap(/^Mark these 2 read/); await x.wait(() => x.sees("No unread findings."), "none left"); assert.ok(!x.sees(/caught up/i));
   assert.equal(x.reads(), 1);
   await x.tap("Back from Updates");
   await x.wait(() => !x.has(/^Unread finding/), "the board follows"); assert.match(x.rows()[x.place(/^Updates/)]!, /1 new/, "the plain note is still unread");
+  await x.tap(/^Updates/); await x.wait(() => x.sees("Twelve notes read"), "all of them");
+  await x.tap("Unread"); await x.wait(() => x.has(/^Mark these 1 read/), "only the note"); assert.ok(x.sees("Twelve notes read")); assert.equal(x.reads(), 1);
+});
+
+test("an empty list says only what was looked for, and only when it was read: not while offline, refused, or behind the board", async (t) => {
+  const x = await setup(t, ({ studio }) => { studio.seed.updates = []; }), OLD = "Nothing was here when this was last read.", asks = () => x.world.traffic.filter((r) => r.path.includes("butler/updates")).length;
+  await x.tap(/^Updates/); await x.wait(() => x.sees("No task has said anything yet."), "all");
+  for (const [pick, says] of [["Unread", "No unread updates."], ["Reports and findings", "No reports or findings."], ["Unread findings", "No unread findings."]] as const) { await x.tap(pick); await x.wait(() => x.sees(says), says); }
+  // Left open, it isn't read again by itself, and doesn't go on saying what the board knows to be over.
+  const n = asks();
+  x.studio.seed.updates.push({ id: 9, seq: 9, session: x.studio.task(1).session!, turn: "b9".repeat(16), task: 1, at: 1, title: "Publish the spring page", kind: "finding", heading: "Finding: a late one", body: "Invented.", read: false });
+  await x.wait(() => x.sees(OLD), "the board has a newer one"); assert.ok(!x.sees("No unread findings.")); assert.equal(asks(), n, "nothing more is asked for");
+  await x.tap("Unread findings"); await x.wait(() => x.sees("Finding: a late one"), "read again");
+  x.studio.seed.updates = []; await x.tap("Unread findings"); await x.wait(() => x.sees("No unread findings."), "empty again");
+  for (const way of WAYS) x.world.down.add(way);
+  await x.wait(() => x.sees(OLD), "offline"); assert.ok(!x.sees("No unread findings."));
+  x.world.down.clear(); await x.wait(() => x.sees("No unread findings."), "online");
+  // The desktop answers with an error: the reason, and no word on what there is.
+  const read = x.studio.read.bind(x.studio);
+  x.studio.read = (sub, q) => (sub === "butler/updates" ? { status: 500, body: { error: "The invented desk is shut" } } : read(sub, q));
+  await x.tap("Unread"); await x.wait(() => x.sees(/invented desk is shut/), "why"); assert.ok(!x.sees(/^No unread|caught up/));
+  assert.equal(x.reads(), 0);
 });
 
 test("with nothing new there is no finding, and Updates says so", async (t) => {
