@@ -1,0 +1,212 @@
+--- a/mobile/src/sessions/ChatBody.tsx
++++ b/mobile/src/sessions/ChatBody.tsx
+@@ -7,6 +7,7 @@
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { receivedWords, sayMode, sayProblem, type ChatSession, type QueuePut, type Snapshot } from "../../../shared/sessions/index.ts";
+ import { mix } from "../../../shared/themes";
++import { useSuggestBox, type SuggestBox } from "../composerSuggestions";
+ import { Button, IconButton, Tap, Txt, useLook } from "../sidebar";
+ import { CardDock, Held } from "./Cards";
+ import { useChatSession, useSessions } from "./context";
+@@ -26,6 +27,8 @@
+   limitRow?: boolean;
+   /** One write to the desktop's queue. The session guards it: see ChatSession.queue. */
+   queue?: QueuePut;
++  /** Commands, paths and names for the word at the caret, over the field. It puts text in the draft and sends nothing. */
++  suggest?: (now: Snapshot, session: ChatSession, box: SuggestBox) => ReactNode;
+ }
+ export interface OpenedChat { nodeId: string; chatId: string; project: string; title: string }
+ export interface ChatBodyProps {
+@@ -93,7 +96,7 @@
+ function Composer({ session, now, desktop, bottom, extras }: { session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
+   const { c, theme, face, scale } = useLook();
+   const [focus, setFocus] = useState(false);
+-  const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text;
++  const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
+   const online = now.link === "online", docked = now.cards.length > 0, note = docked && now.notice ? "" : draftNote(now, desktop); // over a card there is room for one of the two, and the notice says it first
+   const ready = online && !!text.trim() && !now.busy && now.turn.state !== "unclear";
+   const queue = extras?.queue, queueing = now.busy === "queue";
+@@ -113,10 +116,11 @@
+         </Txt>
+       )}
+       {!!note && !docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 4, paddingBottom: 8 }}>{note}</Txt>}
++      {extras?.suggest?.(now, session, box)}
+       <View style={{ flexShrink: 1, borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
+         {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
+-        <TextInput testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
+-          onChangeText={session.setDraft} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
++        <TextInput ref={box.field} testID="composer" value={text} multiline editable={now.busy !== "send" && now.busy !== "add" && !queueing}
++          onChangeText={(t) => { box.typed(t); session.setDraft(t); }} onSelectionChange={box.moved} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+           placeholder={adding ? "Add to the work" : now.rows.length ? "Reply" : "What should it do?"} placeholderTextColor={c.txd} accessibilityLabel={`Message to ${desktop}`}
+           style={[{ flexShrink: 1, minHeight: 46, maxHeight: 128 * Math.min(scale, 1.5), paddingHorizontal: 14, paddingTop: 12, paddingBottom: 6, fontSize: 16, color: c.txb, textAlignVertical: "top" }, face("400")]} />
+         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -8,6 +8,7 @@
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
++import { createComposerSuggestions, SuggestionList } from "../composerSuggestions";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+@@ -50,7 +51,9 @@
+     return c;
+   };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
++  const suggestions = createComposerSuggestions({ link });
+   const fresh = (id: string | null) => {
++    suggestions.forget(id);
+     refs.forget(id);
+     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); edits.forget(x); readers.delete(x); reviews.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+@@ -90,7 +93,9 @@
+     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
+     const extras = useMemo<ChatExtras>(() => {
+       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
+-      return { ...own, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
++      return { ...own, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</>,
++        suggest: (now, session, box) => <SuggestionList key={`${now.nodeId}/${now.chatId}`} engine={suggestions} now={now} session={session} box={box}
++          desktop={now.desktop?.info.name ?? "that desktop"} project={now.project?.split("/").pop() || "this project"} /> };
+     }, []);
+     const [pulled, setPulled] = useState(false);
+     // One file an answer named, for the chat it was named in and no other.
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -11,6 +11,7 @@
+ import { LogBox } from "react-native";
+ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
++import { MockSuggestions } from "../../../contract/composerSuggestions/mock.ts";
+ import { withEvents } from "../../../contract/eventRows/mock.ts";
+ import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
+ import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
+@@ -53,11 +54,16 @@
+ places[IDS.studio]!.cwd = { ...places[IDS.studio]!.cwd, [NAMED.tree]: "/home/you/work/.worktrees/shop/wt-checkout" };
+ const projects = addProjects(world, places), profiles = addProfiles(world), named = new MockNamedFiles(world.desktop(IDS.studio));
+ addFiles(world, demoFiles());
++/** After projects and files: folders, worktrees and the tree are theirs. */
++for (const d of world.desktops.values()) new MockSuggestions(d);
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
++/** The next look for a suggestion takes this long: time to type on, leave or change the chat. */
++let slowLook = false;
+ const link: NodeLink = { ...world.link, async request(r) {
+   if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
++  if (slowLook && /api\/(files\/tree|commands)/.test(r.path)) { slowLook = false; await new Promise((ok) => setTimeout(ok, 8_000)); }
+   return world.link.request(r);
+ } };
+ 
+@@ -122,6 +128,7 @@
+         {lose("Lose the reply to the next change of agent or profile", /session\/profile$|api\/profiles$/)}
+         {lose("Lose the reply to the next queued prompt", /queue\/enqueue$/)}
+         <PickRow kind="switch" label="The next change of agent or profile takes 20 seconds" on={slow} onPress={act(() => { slow = !slow; })} />
++        <PickRow kind="switch" label="The next look for a suggestion takes 8 seconds" on={slowLook} onPress={act(() => { slowLook = !slowLook; })} />
+         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
+         <PickRow kind="switch" label="In 15 seconds, remove the basket rules' worktree" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
+         <PickRow kind="switch" label="Move the basket rules to the main checkout" on={false} onPress={act(() => projects.get(IDS.studio)!.moveChat(IDS.longChat, "/home/you/work/shop"))} />
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["withEndings", "Turns that ended every way", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "withEvents", "Records of every kind", "createFilesDemo", "MockNamedFiles", "Files it named"];
++const MOCK = ["withEndings", "Turns that ended every way", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "withEvents", "Records of every kind", "createFilesDemo", "MockNamedFiles", "Files it named", "MockSuggestions", "sample-pack:review"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/deviceRuns/tsconfig.json && tsc -p ../contract/files/tsconfig.json && tsc -p ../contract/fileReferences/tsconfig.json && tsc -p ../contract/turnOutcomes/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/deviceRuns/tsconfig.json && tsc -p ../contract/files/tsconfig.json && tsc -p ../contract/fileReferences/tsconfig.json && tsc -p ../contract/turnOutcomes/tsconfig.json && tsc -p ../contract/composerSuggestions/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+--- a/shared/sessions/fold.ts
++++ b/shared/sessions/fold.ts
+@@ -29,12 +29,12 @@
+ }
+ export type NoteTone = "plain" | "ok" | "bad" | "ask";
+ export type Row =
+-  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean }
++  | { k: "prompt"; key: string; turn: string; text: string; at: number; auto: boolean; person?: true }
+   /** Added to a running turn. */
+-  | { k: "added"; key: string; turn: string; text: string; auto: boolean }
++  | { k: "added"; key: string; turn: string; text: string; auto: boolean; person?: true }
+   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
+   /** `answer`: said by the agent in a turn that is on record as not failed. Left out when nobody knows. */
+-  | { k: "text"; key: string; turn: string; text: string; answer?: true }
++  | { k: "text"; key: string; turn: string; text: string; answer?: true; sound?: true }
+   | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
+   /** Plans, checks, reports and the rest: shared/eventRows. */
+   | { k: "event"; key: string; turn: string; row: EventRow }
+@@ -43,6 +43,10 @@
+ 
+ /** Text sent by Mystical itself or by a page, not by a person (bridge/sender.py). */
+ const automatic = (by: string | null | undefined): boolean => !!by && /^(mystical:|browser$)/.test(by);
++/** Said by a person for sure: PEOPLE of bridge/sender.py. No sender at all proves nothing. */
++const person = (by: string | null | undefined): { person?: true } => (by && /^(?:dashboard|miniapp|telegram|native|you)$/.test(by) ? { person: true } : {});
++/** The turn's row says "done" and gives no reason for failing. A row that says both, or gives a reason that can't be read, proves nothing. */
++const soundly = (turn: { status?: unknown; outcome?: unknown }): { sound?: true } => (turn.status === "done" && (turn.outcome === undefined || turn.outcome === null) ? { sound: true } : {});
+ 
+ /** Enough to tell two events apart, without the fields a stored copy gains or loses. */
+ function sign(e: RunEvent): string {
+@@ -80,10 +84,10 @@
+ /** An error's own words can hold a path, a command or a key, so they stay on the desktop. */
+ const BROKE = "An error came up here. Its details are on the desktop.";
+ 
+-export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by">, given: readonly RunEvent[], o: FoldOptions): Row[] {
++export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by"> & { status?: unknown; outcome?: unknown }, given: readonly RunEvent[], o: FoldOptions): Row[] {
+   const events = withoutRunCommands(given);      // a Run's command can hold a password
+   const rows: Row[] = [];
+-  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by) });
++  if (turn.prompt.trim()) rows.push({ k: "prompt", key: `${turn.id}:p`, turn: turn.id, text: turn.prompt, at: turn.started, auto: automatic(turn.sent_by), ...person(turn.sent_by) });
+   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
+   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
+   let said = "";
+@@ -106,7 +110,7 @@
+       case "text":
+         if (!e.text.trim()) return;
+         said = e.text.trim();
+-        rows.push({ k: "text", key, turn: turn.id, text: e.text, ...sure });
++        rows.push({ k: "text", key, turn: turn.id, text: e.text, ...sure, ...soundly(turn) });
+         return;
+       case "result":
+         // The last thing said comes a second time as the result.
+@@ -146,7 +150,7 @@
+         work(key).steps.push({ key, name: "Background work ended", text: `${e.text} (${e.state})`, state: e.state === "failed" ? "failed" : "done" });
+         return;
+       case "steer":
+-        rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by) });
++        rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by), ...person(e.sent_by) });
+         return;
+       case "error": if (!o.ending) note(key, "bad", BROKE); return;
+       case "stopped": if (!o.ending) note(key, "plain", "The turn was stopped."); return;
+--- a/shared/sessions/session.ts
++++ b/shared/sessions/session.ts
+@@ -227,7 +227,7 @@
+       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
+       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
+       const state = !going ? "over" : turn.state === "live" && turn.lingering ? "lingering" : "live", row = readsChats() ? "desktop" : "phone", after = turns[i + 1];
+-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${t.outcome?.code}/${row}/${after?.id}`;
++      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${t.outcome?.code}/${t.outcome == null}/${row}/${after?.id}`;
+       let have = folded.get(t.id);
+       if (have?.of !== of) {
+         const { turn: shown, events } = withoutRunDetails(t, joinLive(own, now)), ending = endingOf(t, events, { state, row, next: after });
+--- a/contract/parity/parity.json
++++ b/contract/parity/parity.json
+@@ -71,7 +71,7 @@
+   {"id": "SES-19", "name": "Where time and context went", "phase": 2, "dashboard": "works", "miniapp": "works", "bot": "missing", "phone": "missing: the slice shows it for the open chat", "needs": "slice:usage", "source": ["bridge/meter.py", "bridge/attribution.py"], "test": "tests/test_meter.py", "routes": ["GET sessions/*/breakdown", "GET sessions/*/meter"]},
+   {"id": "SES-20", "name": "Claude limits", "phase": 4, "dashboard": "works", "miniapp": "works", "bot": "works", "phone": "missing: the slice shows it, asked for by a tap", "needs": "slice:usage", "source": ["bridge/usage.py"], "test": "tests/test_usage.py", "routes": ["GET usage"]},
+   {"id": "SES-21", "name": "Request inspector", "phase": 4, "dashboard": "works", "miniapp": "missing", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/inspector.py"], "test": "tests/test_inspector.py", "routes": ["GET inspector", "POST inspector", "POST inspector#clear", "POST inspector#off", "POST inspector#on"]},
+-  {"id": "SES-22", "name": "Complete commands and paths", "phase": 2, "dashboard": "works", "miniapp": "reduced: commands, no paths or code names", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/commands.py", "bridge/complete.py"], "test": "tests/test_commands.py", "routes": ["GET commands", "GET complete/paths", "GET complete/symbols"]},
++  {"id": "SES-22", "name": "Complete commands and paths", "phase": 2, "dashboard": "works", "miniapp": "reduced: commands, no paths or code names", "bot": "missing", "phone": "reduced: words of the chat at once; commands, paths and names of its own checkout after a press; no names in the code for a worktree, and nothing outside the project", "needs": "desktop", "proof": {"level": "check", "at": "mobile/src/composerSuggestions/SuggestionList.tsx", "check": "contract/composerSuggestions/composerSuggestions.check.ts :: a suggestion goes in on a press"}, "source": ["bridge/commands.py", "bridge/complete.py"], "test": "tests/test_commands.py", "routes": ["GET commands", "GET complete/paths", "GET complete/symbols"]},
+   {"id": "SES-23", "name": "Archive, copy, rename, compact", "phase": 2, "dashboard": "works", "miniapp": "reduced: compacting only", "bot": "missing", "phone": "missing: no screen", "needs": "app", "source": ["bridge/store.py"], "test": "tests/test_relocate_duplicate.py", "routes": ["POST sessions/*/archive", "POST sessions/*/archive-unused", "POST sessions/*/autocompact", "POST sessions/*/duplicate", "POST sessions/*/lifecycle", "POST sessions/*/move", "POST sessions/*/relocate", "POST sessions/*/retitle"]},
+   {"id": "SES-24", "name": "Attach files", "phase": 2, "dashboard": "works", "miniapp": "works", "bot": "works", "phone": "reduced: photos and files with a message or an answer; a sent picture isn't shown in the chat", "needs": "app", "proof": {"level": "check", "at": "mobile/src/controls/Files.tsx", "check": "mobile/src/controls/controls.check.ts :: files: checked when picked, sent once with a message, then gone"}, "source": ["bridge/miniapp/server.py", "bridge/node_run.py"], "test": "tests/test_attachment_endpoint.py", "routes": ["GET attachment"]},
+   {"id": "AGT-01", "name": "Several Claude logins", "phase": 4, "dashboard": "works", "miniapp": "reduced: limits and switching; no signing in", "bot": "works", "phone": "reduced: a chat is moved to a login some profile uses; adding one and signing in stay on the desktop", "needs": "app", "proof": {"level": "check", "at": "mobile/src/profiles/AgentPage.tsx", "check": "contract/profiles/profiles.check.ts :: A25 another Claude login is a move too"}, "source": ["bridge/accounts.py"], "test": "tests/test_accounts.py", "routes": ["GET accounts", "POST accounts", "POST accounts#add", "POST accounts#auto_switch", "POST accounts#disable", "POST accounts#enable", "POST accounts#login_begin", "POST accounts#login_cancel", "POST accounts#login_submit", "POST accounts#order", "POST accounts#remove"]},

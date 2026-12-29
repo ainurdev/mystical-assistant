@@ -1,0 +1,14 @@
+{"about": "Written by real_answers.py from the bridge at 89bc66d1, over an invented weather service.",
+"levels": {"GET weather": ["admin"], "GET weather/search": ["admin"], "POST weather/place": ["admin"], "POST weather/unit": ["admin"]},
+"answers": [
+{"name": "weather", "body": {"available": true, "temp": 11, "cond": "OVERCAST", "hi": 14, "lo": 7, "wind": "12 km/h", "hum": "80%", "unit": "C", "loc": "Mocktown, Made-up Region, NL", "sunrise": "07:12", "sunset": "17:21", "tz": "Etc/Pretend"}},
+{"name": "the service failed after 10 minutes", "body": {"available": true, "temp": 11, "cond": "OVERCAST", "hi": 14, "lo": 7, "wind": "12 km/h", "hum": "80%", "unit": "C", "loc": "Mocktown, Made-up Region, NL", "sunrise": "07:12", "sunset": "17:21", "tz": "Etc/Pretend"}},
+{"name": "the service failed and there is nothing older", "body": {"available": false, "temp": null, "cond": "OFFLINE", "hi": null, "lo": null, "wind": "—", "hum": "—", "sunrise": null, "sunset": null, "tz": null, "unit": "C", "loc": "Mocktown, Made-up Region, NL"}},
+{"name": "Fahrenheit", "body": {"available": true, "temp": 52, "cond": "OVERCAST", "hi": 14, "lo": 7, "wind": "8 mph", "hum": "80%", "unit": "F", "loc": "Mocktown, Made-up Region, NL", "sunrise": "07:12", "sunset": "17:21", "tz": "Etc/Pretend"}},
+{"name": "nothing about now", "body": {"available": true, "temp": 0, "cond": "CLEAR", "hi": 14, "lo": 7, "wind": "0 km/h", "hum": "0%", "unit": "C", "loc": "Mocktown, Made-up Region, NL", "sunrise": "07:12", "sunset": "17:21", "tz": "Etc/Pretend"}},
+{"name": "nothing about the day", "body": {"available": true, "temp": 11, "cond": "OVERCAST", "hi": null, "lo": null, "wind": "12 km/h", "hum": "80%", "unit": "C", "loc": "Mocktown, Made-up Region, NL", "sunrise": null, "sunset": null, "tz": "Etc/Pretend"}},
+{"name": "nothing at all", "body": {"available": true, "temp": 0, "cond": "CLEAR", "hi": null, "lo": null, "wind": "0 km/h", "hum": "0%", "unit": "C", "loc": "Mocktown, Made-up Region, NL", "sunrise": null, "sunset": null, "tz": null}},
+{"name": "an unknown sky", "body": {"available": true, "temp": 11, "cond": "—", "hi": 14, "lo": 7, "wind": "12 km/h", "hum": "80%", "unit": "C", "loc": "Mocktown, Made-up Region, NL", "sunrise": "07:12", "sunset": "17:21", "tz": "Etc/Pretend"}},
+{"name": "0 degrees", "body": {"available": true, "temp": 0, "cond": "CLEAR", "hi": 14, "lo": 7, "wind": "12 km/h", "hum": "80%", "unit": "C", "loc": "Mocktown, Made-up Region, NL", "sunrise": "07:12", "sunset": "17:21", "tz": "Etc/Pretend"}},
+{"name": "a place nobody chose", "body": {"available": true, "temp": 11, "cond": "OVERCAST", "hi": 14, "lo": 7, "wind": "12 km/h", "hum": "80%", "unit": "C", "loc": "SAN FRANCISCO", "sunrise": "07:12", "sunset": "17:21", "tz": "Etc/Pretend"}}
+]}

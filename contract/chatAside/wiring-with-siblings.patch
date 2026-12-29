@@ -1,0 +1,246 @@
+diff --git a/mobile/package.json b/mobile/package.json
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/deviceRuns/tsconfig.json && tsc -p ../contract/files/tsconfig.json && tsc -p ../contract/fileReferences/tsconfig.json && tsc -p ../contract/turnOutcomes/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/deviceRuns/tsconfig.json && tsc -p ../contract/files/tsconfig.json && tsc -p ../contract/fileReferences/tsconfig.json && tsc -p ../contract/turnOutcomes/tsconfig.json && tsc -p ../contract/chatAside/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["withEndings", "Turns that ended every way", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "withEvents", "Records of every kind", "createFilesDemo", "MockNamedFiles", "Files it named"];
++const MOCK = ["withEndings", "Turns that ended every way", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door", "MockAside", "Passages to ask about", "withEvents", "Records of every kind", "createFilesDemo", "MockNamedFiles", "Files it named"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -14,6 +14,7 @@
+ import { withEvents } from "../../../contract/eventRows/mock.ts";
+ import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
+ import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
++import { ASIDE, asideChats, MockAside } from "../../../contract/chatAside/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+@@ -40,6 +41,8 @@
+ addReceived(studioSpec);
+ const laptopSpec = specs.find((d) => d.id === IDS.laptop)!;
+ laptopSpec.chats.push({ ...twin, chat: { ...twin.chat, id: TEAM_CHAT, title: "Glaze for the kiln door" } });
++/** The same answers on two desktops, under one chat id: a passage must reach the one it was picked on. */
++for (const s of [studioSpec, laptopSpec]) s.chats.push(...asideChats(Date.now() / 1000));
+ /** Studio: everything. Laptop: reads all, drives its own. Attic server: a guest there. Old tower isn't paired. */
+ const world = createMockWorld(specs, { latencyMs: 80 });
+ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+@@ -54,10 +57,16 @@
+ const projects = addProjects(world, places), profiles = addProfiles(world), named = new MockNamedFiles(world.desktop(IDS.studio));
+ addFiles(world, demoFiles());
+ 
++const aside = new MockAside(world.desktop(IDS.studio));
++new MockAside(world.desktop(IDS.laptop));
++/** The next explanation takes this long: time to press again, go back or leave the app. */
++let slowAside = false;
++
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
+ const link: NodeLink = { ...world.link, async request(r) {
+   if (slow && r.method === "POST" && /session\/profile$|api\/profiles$/.test(r.path)) { slow = false; await new Promise((ok) => setTimeout(ok, 20_000)); }
++  if (slowAside && r.method === "POST" && /\/chat\/(?:explain|translate)$/.test(r.path)) { slowAside = false; await new Promise((ok) => setTimeout(ok, 15_000)); }
+   return world.link.request(r);
+ } };
+ 
+@@ -133,6 +142,10 @@
+         {(["work", "run"] as const).map((to) => (
+           <PickRow key={to} kind="switch" label={`In 30 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 30_000); }} />
+         ))}
++        {(["experimental", "explain", "translate"] as const).map((k) => <PickRow key={k} kind="switch" label={`Studio has ${k} on`} on={aside.on[k]} onPress={act(() => { aside.on[k] = !aside.on[k]; })} />)}
++        <PickRow kind="switch" label="The first passage answer's turn says done and failed" on={aside.turns.has(ASIDE.good)} onPress={act(() => { if (!aside.turns.delete(ASIDE.good)) aside.turns.set(ASIDE.good, { outcome: { code: "crashed" } }); })} />
++        <PickRow kind="switch" label="The next explanation takes 15 seconds" on={slowAside} onPress={act(() => { slowAside = !slowAside; })} />
++        {lose("Lose the reply to the next explanation", /\/chat\/(?:explain|translate)$/)}
+         <PickRow kind="switch" label="Keep drafts over a restart of the app" on={keeps} onPress={() => void keepChats(!keeps).then(() => again((n) => n + 1))} />
+         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
+         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+diff --git a/mobile/src/sessions/rows.tsx b/mobile/src/sessions/rows.tsx
+--- a/mobile/src/sessions/rows.tsx
++++ b/mobile/src/sessions/rows.tsx
+@@ -6,6 +6,7 @@
+ import { NamedFiles } from "../fileReferences";
+ import { EventRowView, type EventRowViewProps } from "../eventRows";
+ import type { EndingContext } from "../../../shared/turnOutcomes/index.ts";
++import { AskAside } from "../chatAside";
+ import { Icon, Tap, Txt, useLook } from "../sidebar";
+ import { TurnEnd } from "../turnOutcomes";
+ import { Glyph, TAP } from "./glyph";
+@@ -89,7 +90,7 @@
+   switch (row.k) {
+     case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
+-    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /></View>;
++    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /><AskAside text={row.text} said={row.said} /></View>;
+     case "event": return <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} />;
+     case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;
+     case "work": return <Work row={row} open={open} onOpen={onOpen} />;
+diff --git a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -8,6 +8,8 @@
+ import { controlRights, createMystical, withholdReceived } from "../../../shared/node/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
++import { blocksOf } from "../../../shared/sessions/index.ts";
++import { createChatAside } from "../chatAside";
+ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from "../controls";
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+@@ -19,7 +21,7 @@
+ import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+ import { ChatBody, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
+ import { DETAIL_TABS, Group, HOME, Label, SidebarShell, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+-import { FilesTab, FoundMessage, ProjectTab, WithNamedFiles, WorktreeNote } from "./Chat";
++import { FilesTab, FoundMessage, ProjectTab, WithAside, WithNamedFiles, WorktreeNote } from "./Chat";
+ import { confirmStart } from "./confirm";
+ import { useFonts } from "./fonts";
+ import { toLook, worn, type LookPrefs } from "./look";
+@@ -50,7 +52,9 @@
+     return c;
+   };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
++  const aside = createChatAside({ link, blocksOf });
+   const fresh = (id: string | null) => {
++    aside.forget(id);
+     refs.forget(id);
+     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); edits.forget(x); readers.delete(x); reviews.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+@@ -153,8 +157,10 @@
+                 <>
+                   <WithNamedFiles refs={refs} at={at} desktop={nameAt(at.ref.machine)} onBrowse={() => { setNamed(null); nav.openDetail("files"); }}
+                     onOpen={(file) => { setNamed({ machine: at.ref.machine, id: at.ref.id, file }); nav.openDetail("files"); }}>
+-                    <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
+-                      onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
++                    <WithAside aside={aside} at={at} desktop={nameAt(at.ref.machine)} level={desktops.level(at.ref.machine)}>
++                      <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
++                        onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
++                    </WithAside>
+                   </WithNamedFiles>
+                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
+                 </>
+diff --git a/mobile/src/shell/Chat.tsx b/mobile/src/shell/Chat.tsx
+--- a/mobile/src/shell/Chat.tsx
++++ b/mobile/src/shell/Chat.tsx
+@@ -1,6 +1,7 @@
+ /* What the app adds round an open chat: a message a search led to, where the chat works, and the
+    Project tab. Each reads the open chat itself, so it can't speak for another one. */
+ import { useEffect, useMemo, useState, type ReactNode } from "react";
++import { ChatAsideHost, gateOf as asideGateOf, type ChatAside } from "../chatAside";
+ import { MessageSheet, targetOf, type PhoneControls } from "../controls";
+ import { FileReferencesHost, gateOf, useHandedFile, type FileReferences, type FileTarget } from "../fileReferences";
+ import { FilesDetail } from "../files";
+@@ -35,6 +36,13 @@
+   return <FilesDetail client={client} edits={edits} machine={at.machine} project={at.project} folder={folder} openFile={file} onFileClosed={onFileClosed} />;
+ }
+ 
++/** Round a chat: a passage of an answer, explained or translated by that desktop after a person's yes. `level`: from the lists, which can be newer than the open chat's. */
++export function WithAside({ aside, at, desktop, level, children }: { aside: ChatAside; at: ChatContext; desktop: string; level: Level | null; children: ReactNode }) {
++  const open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null, there = now?.desktop?.rights.level ?? null;
++  const gate = now && asideGateOf({ online: now.link === "online", access: now.access, level: level && level !== "admin" ? level : there, chat: now.chat });
++  return <ChatAsideHost aside={aside} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} chat={now?.title ?? "This chat"} gate={gate} locale={Intl.DateTimeFormat().resolvedOptions().locale}>{children}</ChatAsideHost>;
++}
++
+ /** What the phone knows of the folder. For a chat it was never told of, such as one just made, the desktop is asked once. */
+ async function folderOf(pins: Pins, nodeId: string, chatId: string): Promise<Pin | null> {
+   const p = await pins.known(nodeId, chatId);
+diff --git a/shared/sessions/fold.ts b/shared/sessions/fold.ts
+--- a/shared/sessions/fold.ts
++++ b/shared/sessions/fold.ts
+@@ -8,6 +8,7 @@
+  *
+  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
+  */
++import type { Said } from "../chatAside/said.ts";
+ import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
+ import type { TurnEnding } from "../turnOutcomes/index.ts";
+ import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
+@@ -34,7 +35,7 @@
+   | { k: "added"; key: string; turn: string; text: string; auto: boolean }
+   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
+   /** `answer`: said by the agent in a turn that is on record as not failed. Left out when nobody knows. */
+-  | { k: "text"; key: string; turn: string; text: string; answer?: true }
++  | { k: "text"; key: string; turn: string; text: string; answer?: true; /** An answer beyond doubt, and where it is stored (shared/chatAside). */ said?: Said }
+   | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
+   /** Plans, checks, reports and the rest: shared/eventRows. */
+   | { k: "event"; key: string; turn: string; row: EventRow }
+diff --git a/shared/sessions/session.ts b/shared/sessions/session.ts
+--- a/shared/sessions/session.ts
++++ b/shared/sessions/session.ts
+@@ -22,6 +22,7 @@
+ } from "../node/index.ts";
+ import { withoutRunDetails } from "../deviceRuns/index.ts";
+ import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
++import { saidIn } from "../chatAside/said.ts";
+ import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
+ import type { Draft, Shelf } from "./shelf.ts";
+ import { sayMode } from "./mode.ts";
+@@ -227,11 +228,14 @@
+       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
+       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
+       const state = !going ? "over" : turn.state === "live" && turn.lingering ? "lingering" : "live", row = readsChats() ? "desktop" : "phone", after = turns[i + 1];
+-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${t.outcome?.code}/${row}/${after?.id}`;
++      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${JSON.stringify(t.outcome)}/${row}/${after?.id}`;
+       let have = folded.get(t.id);
+       if (have?.of !== of) {
+         const { turn: shown, events } = withoutRunDetails(t, joinLive(own, now)), ending = endingOf(t, events, { state, row, next: after });
+-        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(shown, withoutFailures(t, events), { live: going, ending })) });
++        const made = foldTurn(shown, withoutFailures(t, events), { live: going, ending });
++        // From the stored events alone: the live list has no numbers, and its turn isn't on record as finished.
++        if (!going) for (const r of made) if (r.k === "text" && r.answer) { const said = saidIn(t, own, r.text); if (said) r.said = said; }
++        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], made) });
+       }
+       next.push(...have.rows);
+     }
+diff --git a/shared/sessions/sessions.check.ts b/shared/sessions/sessions.check.ts
+--- a/shared/sessions/sessions.check.ts
++++ b/shared/sessions/sessions.check.ts
+@@ -8,6 +8,7 @@
+ import assert from "node:assert/strict";
+ import { readdirSync, readFileSync } from "node:fs";
+ import { test } from "node:test";
++import { ASIDE, asideChats, MockAside } from "../../contract/chatAside/mock.ts";
+ import { createDemoWorld, createMockWorld, demoDesktops, IDS } from "../../contract/mock/index.ts";
+ import { createMystical } from "../node/index.ts";
+ import { foldTurn, joinLive } from "./fold.ts";
+@@ -462,7 +463,7 @@
+ test("nothing here reaches the mock, React or a platform", () => {
+   const dir = new URL("./", import.meta.url);
+   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
+-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/eventRows\/index\.ts$|^\.\.\/fileReferences\/answered\.ts$|^\.\.\/deviceRuns\/index\.ts$|^\.\.\/turnOutcomes\/index\.ts$/, f);
++    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/chatAside\/said\.ts$|^\.\.\/eventRows\/index\.ts$|^\.\.\/fileReferences\/answered\.ts$|^\.\.\/deviceRuns\/index\.ts$|^\.\.\/turnOutcomes\/index\.ts$/, f);
+   }
+ });
+ 
+@@ -748,3 +749,16 @@
+   assert.equal(see(s).mode.failed, true, "a profile nobody can read says nothing");
+   d.controls.profiles = profiles;
+ });
++
++test("only an answer of a turn that ended well can be asked about, until its row says otherwise", async () => {
++  const specs = demoDesktops(); specs.find((d) => d.id === IDS.studio)!.chats.push(...asideChats(Date.UTC(2026, 11, 25, 9) / 1000));
++  const k = setup({}, memory(), specs); k.world.pairNow(IDS.studio, { network: "both", level: "admin", kind: "mine" });
++  const d = new MockAside(k.world.desktop(IDS.studio)), s = await opened(k, ASIDE.chat);
++  const said = () => see(s).rows.flatMap((r) => (r.k === "text" && r.said ? [r.said] : []));
++  assert.deepEqual(said(), [{ turn: ASIDE.good, from: 0, to: 1 }, { turn: ASIDE.last, from: 8, to: 9 }]);
++  // No new event comes with it: only the row changes.
++  d.turns.set(ASIDE.good, { outcome: "" });
++  void s.open();
++  await k.clock.pass(1000);
++  assert.deepEqual(said().map((x) => x.turn), [ASIDE.last]);
++});

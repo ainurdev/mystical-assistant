@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["../../shared/backgroundControls", "."],
+  "exclude": ["*.check.ts"]
+}

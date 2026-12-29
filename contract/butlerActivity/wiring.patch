@@ -1,0 +1,301 @@
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/package.json b/mobile/package.json
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/butlerActivity/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "withEvents", "Records of every kind"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "withEvents", "Records of every kind", "withButlerActivity", "Butler with nothing to tell"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/src/data/rows.ts b/mobile/src/data/rows.ts
+--- a/mobile/src/data/rows.ts
++++ b/mobile/src/data/rows.ts
+@@ -12,7 +12,7 @@
+   list.filter((c) => !gone.includes(c.project) && !(c.copyOf && paired.includes(c.copyOf))).map((c) => ({
+     machine: c.nodeId, id: c.id, workspace: projects.find((p) => p.id === c.project)?.workspace ?? "default", project: c.project, at: c.at,
+     title: c.unsure ? `May not have been sent: ${c.title}` : c.title,
+-    ...(c.branch ? { branch: c.branch } : {}), ...(c.lane && !c.unsure ? { lane: c.lane } : {}),
++    ...(c.branch ? { branch: c.branch } : {}), ...(c.task ? { task: c.task } : {}), ...(c.lane && !c.unsure ? { lane: c.lane } : {}),
+   }));
+ 
+ /** The kinds that say something about the connection, and not about one chat or one call. */
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -10,6 +10,7 @@
+ import { useState } from "react";
+ import { LogBox } from "react-native";
+ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
++import { actBetween, BUTLER_CHATS, withButlerActivity } from "../../../contract/butlerActivity/mock.ts";
+ import { withEvents } from "../../../contract/eventRows/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+@@ -21,7 +22,7 @@
+ 
+ LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
+ 
+-const specs = withEvents(demoDesktops());
++const specs = withButlerActivity(withEvents(demoDesktops()));
+ /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
+ const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
+ twin.chat.id = IDS.shortChat;
+@@ -104,6 +105,7 @@
+         {(["work", "run"] as const).map((to) => (
+           <PickRow key={to} kind="switch" label={`In 15 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 15_000); }} />
+         ))}
++        <PickRow kind="switch" label="In 15 seconds, the sample Butler sends a message between turns" on={false} onPress={() => { setTimeout(() => actBetween(studio, BUTLER_CHATS.butler, Date.now() / 1000), 15_000); }} />
+         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
+         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+       </Group>
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/src/sessions/ChatBody.tsx b/mobile/src/sessions/ChatBody.tsx
+--- a/mobile/src/sessions/ChatBody.tsx
++++ b/mobile/src/sessions/ChatBody.tsx
+@@ -11,6 +11,7 @@
+ import { CardDock, Held } from "./Cards";
+ import { useChatSession, useSessions } from "./context";
+ import { Glyph, TAP } from "./glyph";
++import { ActivityGone, useActivity, type ActivityFrom } from "../butlerActivity";
+ import type { EventRowViewProps } from "../eventRows";
+ import { Transcript } from "./Transcript";
+ 
+@@ -31,7 +32,9 @@
+   chatId: string;
+   /** The desktop's name as this phone saved it, for before it has answered. */
+   machineName?: string;
+-  /** A prompt went to a new chat instead. */
++  /** This chat's desktop and the chats, as the app's lists have them: what a Butler's cards may show and lead to. */
++  lists: Pick<ActivityFrom, "seen" | "listed">;
++  /** A prompt went to a new chat instead, or somebody opens the chat of a Butler's agent. */
+   onOpenChat?: (chat: OpenedChat) => void;
+   extras?: ChatExtras;
+ }
+@@ -135,11 +138,12 @@
+   );
+ }
+ 
+-export function ChatBody({ nodeId, chatId, machineName, onOpenChat, extras }: ChatBodyProps) {
++export function ChatBody({ nodeId, chatId, machineName, lists, onOpenChat, extras }: ChatBodyProps) {
+   const { c } = useLook();
+   const inset = useSafeAreaInsets(), sessions = useSessions();
+   const box = useRef<HostInstance>(null), keys = useKeyboardOver(box);
+   const at = useChatSession(nodeId, chatId);
++  const activity = useActivity(at.session ? at : null, { ...lists, onOpen: onOpenChat });
+   const [moving, setMoving] = useState(false), [trouble, setTrouble] = useState("");
+   if (!at.session) {
+     return (
+@@ -171,7 +175,8 @@
+           <Button label="Try again" onPress={() => void session.open()} />
+         </View>
+       )}
+-      <Transcript session={session} now={now} desktop={desktop} events={extras?.events} />
++      <Transcript session={session} now={now} desktop={desktop} events={extras?.events} activity={activity} />
++      {activity.gone && !stuck && now.link === "online" && <ActivityGone onRead={() => void session.open()} />}
+       <Line now={now} session={session} desktop={desktop} />
+       {now.access === "read" || now.access === "mirror" || now.access === "none" ? <ReadOnly now={now} desktop={desktop} bottom={bottom} /> : (
+         <>
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/src/sessions/rows.tsx b/mobile/src/sessions/rows.tsx
+--- a/mobile/src/sessions/rows.tsx
++++ b/mobile/src/sessions/rows.tsx
+@@ -3,6 +3,8 @@
+ import { View } from "react-native";
+ import { fade, mix } from "../../../shared/themes";
+ import type { Row, Step } from "../../../shared/sessions/index.ts";
++import { isActivity } from "../../../shared/butlerActivity/index.ts";
++import { ActivityCard, type Activity } from "../butlerActivity";
+ import { EventRowView, type EventRowViewProps } from "../eventRows";
+ import { Icon, Tap, Txt, useLook } from "../sidebar";
+ import { Glyph, TAP } from "./glyph";
+@@ -81,13 +83,13 @@
+   );
+ }
+ 
+-export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenChat }: { row: Row } & Omit<EventRowViewProps, "row">) {
++export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenChat, activity }: { row: Row; activity?: Activity } & Omit<EventRowViewProps, "row">) {
+   const { c } = useLook();
+   switch (row.k) {
+     case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
+     case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /></View>;
+-    case "event": return <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} />;
++    case "event": return isActivity(row.row) ? <ActivityCard row={row.row} open={open} onOpen={onOpen} activity={activity} /> : <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} />;
+     case "work": return <Work row={row} open={open} onOpen={onOpen} />;
+     case "note": {
+       const color = { plain: c.txm, ok: c.ok, bad: c.err, ask: c.ask }[row.tone];
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/src/sessions/Transcript.tsx b/mobile/src/sessions/Transcript.tsx
+--- a/mobile/src/sessions/Transcript.tsx
++++ b/mobile/src/sessions/Transcript.tsx
+@@ -4,6 +4,8 @@
+ import { useCallback, useMemo, useRef, useState } from "react";
+ import { FlatList, View, type FlatListInstance } from "react-native";
+ import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
++import { foldKey, shownRows } from "../../../shared/butlerActivity/index.ts";
++import type { Activity } from "../butlerActivity";
+ import type { EventRowViewProps } from "../eventRows";
+ import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
+ import { Glyph, TAP } from "./glyph";
+@@ -21,12 +23,12 @@
+   return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
+ }
+ 
+-export function Transcript({ session, now, desktop, events }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat"> }) {
++export function Transcript({ session, now, desktop, events, activity }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat">; activity: Activity }) {
+   const { c, theme } = useLook();
+   const list = useRef<FlatListInstance>(null);
+   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+   const [far, setFar] = useState(false);
+-  const data = useMemo(() => [...now.rows].reverse(), [now.rows]);
++  const data = useMemo(() => [...shownRows(now.rows, activity.gate)].reverse(), [now.rows, activity.gate]);
+   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
+   const live = liveLine(now, desktop);
+   const top = now.older !== "none" ? null
+@@ -35,7 +37,7 @@
+   return (
+     <View style={{ flex: 1 }}>
+       <FlatList ref={list} testID="transcript" inverted data={data} extraData={open} keyExtractor={(r) => r.key}
+-        renderItem={({ item }) => <RowView row={item} open={open.has(item.key)} onOpen={flip} {...events} />}
++        renderItem={({ item }) => <RowView row={item} open={open.has(foldKey(item, activity.gate))} onOpen={flip} {...events} activity={activity} />}
+         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
+         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
+         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}
+@@ -54,7 +56,7 @@
+       {!data.length && (
+         <View pointerEvents="none" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", padding: 28 }}>
+           <Txt color={c.txd} lead={1.45} style={{ textAlign: "center" }}>
+-            {now.link === "opening" ? `Reading this chat from ${desktop}…` : now.link === "online" ? "Nothing said here yet." : `This phone has no copy of this chat, and ${desktop} isn't connected.`}
++            {now.link === "opening" ? `Reading this chat from ${desktop}…` : now.link === "online" ? now.older === "none" ? "Nothing said here yet." : "The newest turns had nothing for you. There are earlier messages." : `This phone has no copy of this chat, and ${desktop} isn't connected.`}
+           </Txt>
+         </View>
+       )}
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -142,7 +142,7 @@
+             slots={{
+               chat: (at) => (
+                 <>
+-                  <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
++                  <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras} lists={{ seen: data.loading ? undefined : data.machines.find((m) => m.id === at.ref.machine) ?? null, listed: data.chats }}
+                     onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
+                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
+                 </>
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/mobile/src/sidebar/types.ts b/mobile/src/sidebar/types.ts
+--- a/mobile/src/sidebar/types.ts
++++ b/mobile/src/sidebar/types.ts
+@@ -74,6 +74,8 @@
+   /** When you last asked it something. */
+   at: Seconds;
+   starred?: boolean;
++  /** The Butler's task it was made for: that Butler's chat id there, and the task's number. */
++  task?: { butler: string; n: number };
+   /** The plugin that started it ("Rivendell"). It lists under Plugins only. */
+   plugin?: string;
+ }
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/shared/sessions/fold.ts b/shared/sessions/fold.ts
+--- a/shared/sessions/fold.ts
++++ b/shared/sessions/fold.ts
+@@ -8,6 +8,7 @@
+  *
+  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
+  */
++import { withActivity } from "../butlerActivity/index.ts";
+ import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
+ import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
+ 
+@@ -168,7 +169,7 @@
+     }
+   };
+ 
+-  const read = readEvents(turn.id, events, o);
++  const read = withActivity(readEvents(turn.id, events, o), events);
+   events.forEach((e, i) => {
+     const key = `${turn.id}:${i}`, own = read.get(i);
+     if (own) { if ("row" in own) rows.push({ k: "event", key, turn: turn.id, row: own.row }); return; }
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/shared/sessions/index.ts b/shared/sessions/index.ts
+--- a/shared/sessions/index.ts
++++ b/shared/sessions/index.ts
+@@ -12,6 +12,7 @@
+  * folder imports a mock, React or a platform API.
+  */
+ import { madeHere, readOnly, removedThere, type Chat, type Mystical, type Problem, type Result, type Rights } from "../node/index.ts";
++import { taskOf, type TaskOf } from "../butlerActivity/index.ts";
+ import { createSession, type ChatSession, type Clock, type LinkState } from "./session.ts";
+ import { openShelf, pruneShelves, type KeyValue, type Shelf } from "./shelf.ts";
+ import { sayProblem } from "./words.ts";
+@@ -47,6 +48,8 @@
+   unsure?: true;
+   /** The machine whose chat this is a copy of. */
+   copyOf?: string;
++  /** The Butler's task it was made for, by the desktop's own list. */
++  task?: TaskOf;
+   madeHere: boolean;
+   /** Why this phone can't write in it, or null. */
+   readOnly: "level" | "other_machine" | null;
+@@ -141,6 +144,7 @@
+   const listed = (nodeId: string, deviceId: string, rights: Rights, shelf: Shelf, c: Chat & { workspace?: unknown }, lane: ListedChat["lane"]): ListedChat => ({
+     ...(shelf.draft(c.id)?.unsure ? { unsure: true as const } : {}),
+     ...(c.mirror || c.origin?.startsWith("mirror:") ? { copyOf: c.mirror?.node ?? c.origin!.slice(7) } : {}),
++    ...(taskOf(c) ? { task: taskOf(c)! } : {}),
+     nodeId, id: c.id, title: c.title ?? "New chat", project: c.project, ...(c.branch ? { branch: c.branch } : {}),
+     ...(typeof c.workspace === "string" ? { workspace: c.workspace } : {}), ...(lane ? { lane } : {}),
+     at: c.asked ?? c.updated, madeHere: madeHere(c, deviceId), readOnly: readOnly(c, deviceId, rights),
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/shared/sessions/sessions.check.ts b/shared/sessions/sessions.check.ts
+--- a/shared/sessions/sessions.check.ts
++++ b/shared/sessions/sessions.check.ts
+@@ -453,7 +453,7 @@
+ test("nothing here reaches the mock, React or a platform", () => {
+   const dir = new URL("./", import.meta.url);
+   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
+-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/eventRows\/index\.ts$/, f);
++    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/(?:eventRows|butlerActivity)\/index\.ts$/, f);
+   }
+ });
+ 
+diff --color -ruN -x '*.orig' -x node_modules -x butlerActivity a/shared/sessions/session.ts b/shared/sessions/session.ts
+--- a/shared/sessions/session.ts
++++ b/shared/sessions/session.ts
+@@ -20,6 +20,7 @@
+   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer,
+   type Run, type RunEvent, type StoredEvent, type Turn,
+ } from "../node/index.ts";
++import { ACTIVITY, checkIns, hush, joinActivity } from "../butlerActivity/index.ts";
+ import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
+ import type { Draft, Shelf } from "./shelf.ts";
+ import { sayMode } from "./mode.ts";
+@@ -212,15 +213,19 @@
+   function draw(): void {
+     const by = new Map<string, StoredEvent[]>();
+     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
+-    const first = older === "none" ? 0 : turns.find((t) => by.has(t.id))?.seq ?? 0;
++    const first = older === "none" ? 0 : turns.find((t) => by.get(t.id)?.some((e) => e.type !== ACTIVITY))?.seq ?? 0;   // a late card can join a turn that isn't read yet
++    const auto = checkIns(turns);
+     const next: Row[] = [];
+     for (const t of turns) {
+       if (t.seq < first) continue;
+       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
+       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
+-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}`;
++      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}/${t.status}`;
+       let have = folded.get(t.id);
+-      if (have?.of !== of) folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, joinLive(own, now), { live: going })) });
++      if (have?.of !== of) {
++        const all = joinActivity(own, now, joinLive), { quiet, events } = auto.has(t.id) ? hush(t, all) : { quiet: false, events: all };
++        folded.set(t.id, have = { of, rows: quiet ? [] : keepSame(have?.rows ?? [], foldTurn(t, events, { live: going })) });
++      }
+       next.push(...have.rows);
+     }
+     rows = next;

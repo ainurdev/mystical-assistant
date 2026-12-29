@@ -1,0 +1,505 @@
+diff --git a/shared/sessions/session.ts b/shared/sessions/session.ts
+index 538a4030..4249e556 100644
+--- a/shared/sessions/session.ts
++++ b/shared/sessions/session.ts
+@@ -20,6 +20,7 @@ import {
+   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer,
+   type Run, type RunEvent, type StoredEvent, type Turn,
+ } from "../node/index.ts";
++import { explainMark, isCard, refuseAllow, refuseAnswer, refuseText, refuseWords, sameAsk, sayNoted } from "../cardDetails/index.ts";
+ import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
+ import type { Draft, Shelf } from "./shelf.ts";
+ import { sayMode } from "./mode.ts";
+@@ -143,8 +144,8 @@ export interface ChatSession {
+    * mode and every card, and reads both anew. It sends nothing and puts nothing back.
+    */
+   recheck(): Promise<void>;
+-  /** One tap on the card shown under `key`. */
+-  answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope): Promise<void>;
++  /** One tap on the card shown under `key`. `words` go with a deny, where the card's agent takes them. */
++  answerPermission(key: string, choice: "allow" | "deny", scope?: AllowScope, words?: string): Promise<void>;
+   answerQuestion(key: string, answers: QuestionAnswer[]): Promise<void>;
+   dismissHeld(): void;
+   dismissNotice(): void;
+@@ -230,7 +231,7 @@ export function createSession(o: SessionDeps): ChatSession {
+   }
+ 
+   function setCards(jobId: string, run: Pick<Run, "pending">): void {
+-    cards = run.pending.map((card) => {
++    cards = run.pending.filter(isCard).map((card) => {
+       const ref: CardRef = { chatId, jobId, card };
+       const had = cards.find((c) => sameCard(c.ref, ref));
+       return had ? { ...had, ref } : { key: `${jobId}/${card.request_id}/${++shown}`, ref, state: "open" };
+@@ -437,9 +438,10 @@ export function createSession(o: SessionDeps): ChatSession {
+       everyMs: o.everyMs ?? 1000, sleep: clock.sleep,
+       onRun(run, fresh) {
+         if (g !== gen) return;
+-        const was = [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key).join()].join("|");
++        // An explanation comes to the same card, with no event of its own.
++        const mark = () => [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key + explainMark(c.ref.card)).join()].join("|"), was = mark();
+         adopt(jobId, run, fresh);
+-        if (was === [live?.next, turn.state, turn.lingering, turn.boot, cards.map((c) => c.key).join()].join("|")) return;
++        if (was === mark()) return;
+         draw();
+         changed();
+       },
+@@ -724,10 +726,13 @@ export function createSession(o: SessionDeps): ChatSession {
+     await load(true);
+   }
+ 
+-  async function answer(key: string, act: (ref: CardRef) => ReturnType<DesktopClient["answerQuestion"]>): Promise<void> {
++  /** `refuse`: why this answer can't go. `worded`: it carries a reason, so say when nobody confirms that. */
++  async function answer(key: string, act: (ref: CardRef) => ReturnType<DesktopClient["answerQuestion"]>, refuse: (ref: CardRef) => string | null, worded = false): Promise<void> {
+     const view = cards.find((c) => c.key === key);
+     if (!view) { say("warn", "That card is no longer there. Nothing was sent."); return changed(); }
+     if (view.state !== "open" || !ready()) return;
++    const no = refuse(view.ref);
++    if (no) { say("warn", `Nothing was sent. ${no}`); return changed(); }
+     const { ref } = view, g = gen;
+     const show = (state: CardView["state"]) => { cards = cards.map((c) => (c.key === key ? { ...c, state } : c)); changed(); };
+     busy = "answer"; notice = null;
+@@ -737,12 +742,16 @@ export function createSession(o: SessionDeps): ChatSession {
+     if (!look.ok) { say("warn", `Nothing was sent. ${sayProblem(look.problem, name())}`); return after(look.problem); }
+     // `gen` moved: the app was away or the picture was read anew, so this tap was for another one.
+     if (g !== gen || closed) { busy = null; say("warn", "The chat was read again before your answer left. Nothing was sent."); return changed(); }
+-    if (!look.value.pending.some((card) => sameCard({ ...ref, card }, ref))) {
++    if (look.value.exited || !look.value.pending.some((card) => isCard(card) && sameCard({ ...ref, card }, ref) && sameAsk(card, ref.card))) {
+       say("warn", "The card changed or went away before your answer. Nothing was sent.");
+       return after(null);
+     }
+     const got = await act(ref);
+-    if (got.ok) return again(ref.jobId);
++    if (got.ok) {
++      const unheard = worded ? sayNoted(got.value.noted, name()) : null;
++      if (unheard) say("warn", unheard);
++      return again(ref.jobId);
++    }
+     const p = got.problem;
+     if (p.kind !== "conflict" && p.kind !== "uncertain") {
+       say("warn", `Nothing was sent. ${sayProblem(p, name())}`);
+@@ -818,8 +827,9 @@ export function createSession(o: SessionDeps): ChatSession {
+       changed();
+     },
+     setDraft, send, add, queue, stop, recheck,
+-    answerPermission: (key, choice, scope) => answer(key, (ref) => client.answerPermission(ref, choice, scope ? { scope } : {})),
+-    answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers)),
++    answerPermission: (key, choice, scope, words) => answer(key, (ref) => client.answerPermission(ref, choice, { ...(scope ? { scope } : {}), ...(words?.trim() ? { say: words.trim() } : {}) }),
++      ({ card }) => (choice !== "deny" ? refuseAllow(card, name()) : words?.trim() ? refuseWords(card) ?? refuseText(words) : null), !!words?.trim()),
++    answerQuestion: (key, answers) => answer(key, (ref) => client.answerQuestion(ref, answers), ({ card }) => refuseAnswer(card, answers, name())),
+     dismissHeld() { held = null; changed(); },
+     dismissNotice() { notice = null; changed(); },
+   };
+diff --git a/shared/sessions/sessions.check.ts b/shared/sessions/sessions.check.ts
+index 7063cdee..77082e58 100644
+--- a/shared/sessions/sessions.check.ts
++++ b/shared/sessions/sessions.check.ts
+@@ -426,7 +426,7 @@ test("the queue gets a prompt once, never in doubt, and never for a third machin
+ test("nothing here reaches the mock, React or a platform", () => {
+   const dir = new URL("./", import.meta.url);
+   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
+-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$/, f);
++    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/cardDetails\/index\.ts$/, f);
+   }
+ });
+ 
+diff --git a/mobile/src/sessions/Cards.tsx b/mobile/src/sessions/Cards.tsx
+index 49d5b8e9..16eb499f 100644
+--- a/mobile/src/sessions/Cards.tsx
++++ b/mobile/src/sessions/Cards.tsx
+@@ -4,9 +4,11 @@
+    must not land on this one. */
+ import { useEffect, useState, type ReactNode } from "react";
+ import { ScrollView, TextInput, View } from "react-native";
++import { asksForSecret, denyComputer, guidanceOf, refuseText } from "../../../shared/cardDetails/index.ts";
+ import { asking, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+ import { fade, mix } from "../../../shared/themes";
+-import { Button, Icon, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
++import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words } from "../cardDetails";
++import { Button, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
+ import { TAP } from "./glyph";
+ import { Markdown } from "./Markdown";
+ import { clockOf } from "./rows";
+@@ -24,10 +26,10 @@ function AskButton({ label, disabled, onPress }: { label: string; disabled: bool
+   );
+ }
+ 
+-function Shell({ kind, view, count, folded, title, children, foot }: { kind: string; view: CardView; count: number; folded: boolean; title: string; children: ReactNode; foot: ReactNode }) {
++function Shell({ kind, view, count, folded, typing = false, title, children, foot }: { kind: string; view: CardView; count: number; folded: boolean; /** The keyboard is up for a field of this card. */ typing?: boolean; title: string; children: ReactNode; foot: ReactNode }) {
+   const { c, theme, height, scale } = useLook();
+   const [mine, setMine] = useState<boolean | null>(null);
+-  const shut = mine ?? folded;
++  const shut = mine ?? (folded && !typing);
+   // What is asked comes before what happened to it, so the note never pushes the command away from Allow.
+   // Typing folds it; once the keyboard goes, it is as you left it.
+   useEffect(() => { setMine(null); }, [folded]);
+@@ -42,18 +44,26 @@ function Shell({ kind, view, count, folded, title, children, foot }: { kind: str
+       </View>
+       {!shut && (
+         <>
+-          <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 4, gap: 8 }}>
++          {/* The text gives way first; with large text over a keyboard the buttons scroll too. */}
++          <ScrollView style={{ flexGrow: 0, flexShrink: 1000 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 4, gap: 8 }}>
+             {children}
+             {!!view.note && <Txt size={13.5} lead={1.4} color={c.warn}>{view.note}</Txt>}
+           </ScrollView>
+-          <View style={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 13 }}>{foot}</View>
++          {!!foot && <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 13 }}>{foot}</ScrollView>}
+         </>
+       )}
+     </View>
+   );
+ }
+ 
+-interface CardProps { view: CardView; session: ChatSession; now: Snapshot; desktop: string; count: number; folded: boolean }
++interface CardProps { view: CardView; session: ChatSession; now: Snapshot; desktop: string; count: number; folded: boolean; words: Words }
++
++/** Whether the keyboard is up for a field of this card. The composer's folds the card, its own must not. */
++function useTyping(folded: boolean): [boolean, () => void] {
++  const [on, set] = useState(false);
++  useEffect(() => { if (!folded) set(false); }, [folded]);
++  return [on, () => set(true)];
++}
+ 
+ function useArmed(): boolean {
+   const [on, set] = useState(false);
+@@ -63,36 +73,30 @@ function useArmed(): boolean {
+ /** The buttons' own words while an answer is on its way. */
+ const busyWord = (v: CardView, desktop: string): string | null => (v.state === "sending" ? `Sending to ${desktop}…` : v.state === "checking" ? "Looking what became of it…" : null);
+ 
+-function Permission({ view, session, now, desktop, count, folded }: CardProps) {
+-  const { c, theme } = useLook();
++function Permission({ view, session, now, desktop, count, folded, words }: CardProps) {
++  const { c } = useLook(), [typing, type] = useTyping(folded);
+   const armed = useArmed(), a = asking(view.ref.card, desktop), wait = busyWord(view, desktop);
+   const dead = !armed || now.link !== "online" || !!now.busy;
+-  const scopes = view.ref.card.scopes ?? [];
++  const d = useCardDetails(view.ref.card, desktop, a, words), scopes = d.refuse ? [] : view.ref.card.scopes ?? [], shut = dead || !!d.noAllow || !!d.guidance;
+   return (
+-    <Shell kind="Approval" view={view} count={count} folded={folded} title={a.title} foot={
++    <Shell kind="Approval" view={view} count={count} folded={folded} typing={typing} title={d.title} foot={
+       wait ? <Button label={wait} disabled grow onPress={() => {}} /> : (
+         <View style={{ gap: 8 }}>
++          <DetailsFoot parts={d} disabled={!!now.busy} onTyping={type} />
+           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+-            <Button label="Deny" grow disabled={dead} onPress={() => void session.answerPermission(view.key, "deny")} />
+-            <AskButton label="Allow once" disabled={dead} onPress={() => void session.answerPermission(view.key, "allow")} />
++            <Button label={d.deny} grow disabled={dead || d.noDeny} onPress={() => void session.answerPermission(view.key, "deny", undefined, d.say)} />
++            {!d.refuse && <AskButton label="Allow once" disabled={shut} onPress={() => void session.answerPermission(view.key, "allow")} />}
+           </View>
+           {scopes.length > 0 && (
+             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+-              {scopes.includes("turn") && <Button label="Allow for this turn" grow disabled={dead} onPress={() => void session.answerPermission(view.key, "allow", "turn")} />}
+-              {scopes.includes("chat") && <Button label="Allow in this chat" grow disabled={dead} onPress={() => void session.answerPermission(view.key, "allow", "chat")} />}
++              {scopes.includes("turn") && <Button label="Allow for this turn" grow disabled={shut} onPress={() => void session.answerPermission(view.key, "allow", "turn")} />}
++              {scopes.includes("chat") && <Button label="Allow in this chat" grow disabled={shut} onPress={() => void session.answerPermission(view.key, "allow", "chat")} />}
+             </View>
+           )}
+         </View>
+       )}>
+-      <Txt size={16} w="700" color={c.txb} lead={1.35}>{a.title}</Txt>
+-      {a.mono ? (
+-        <View style={{ paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel3 }}>
+-          <Txt selectable mono size={13} lead={1.5} color={c.txh}>{a.body}</Txt>
+-        </View>
+-      ) : <Markdown text={a.body} />}
+-      {!!a.cwd && <Txt mono size={12} color={c.txd}>{`In ${a.cwd}`}</Txt>}
+-      {!!a.why && <Txt size={13} lead={1.45} color={c.txm}>{a.why}</Txt>}
+-      {!!a.warn && <Txt size={13.5} lead={1.4} w="600" color={c.warn}>{a.warn}</Txt>}
++      <Txt size={16} w="700" color={c.txb} lead={1.35}>{d.title}</Txt>
++      <DetailsBody parts={d} card={view.ref.card} asked={a} prose={(text) => <Markdown text={text} />} />
+     </Shell>
+   );
+ }
+@@ -100,19 +104,19 @@ function Permission({ view, session, now, desktop, count, folded }: CardProps) {
+ interface Pick { labels: string[]; notes: string }
+ 
+ function Questions({ view, session, now, desktop, count, folded }: CardProps) {
+-  const { c, theme, face } = useLook();
++  const { c, theme, face } = useLook(), [typing, type] = useTyping(folded);
+   const armed = useArmed(), wait = busyWord(view, desktop), questions = view.ref.card.questions ?? [];
+   const [picks, setPicks] = useState<Pick[]>(() => questions.map(() => ({ labels: [], notes: "" })));
+   const set = (i: number, p: Partial<Pick>) => setPicks((all) => all.map((x, k) => (k === i ? { ...x, ...p } : x)));
+-  const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim());
++  const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim()) && !picks.some((p) => p.notes.trim() && refuseText(p.notes));
+   const send = () => void session.answerQuestion(view.key, questions.map((q, i) => ({ header: q.header, labels: picks[i]?.labels ?? [], ...(picks[i]?.notes.trim() ? { notes: picks[i].notes.trim() } : {}) })));
+   return (
+-    <Shell kind="Question" view={view} count={count} folded={folded} title={questions[0]?.question ?? "Question"} foot={
++    <Shell kind="Question" view={view} count={count} folded={folded} typing={typing} title={questions[0]?.question ?? "Question"} foot={
+       <View style={{ flexDirection: "row" }}>
+         <AskButton label={wait ?? (full ? "Send answer" : questions.length > 1 ? "Answer each one first" : "Pick one to answer")} disabled={!!wait || !full || !armed || now.link !== "online" || !!now.busy} onPress={send} />
+       </View>}>
+       {questions.map((q, i) => {
+-        const p = picks[i] ?? { labels: [], notes: "" };
++        const p = picks[i] ?? { labels: [], notes: "" }, key = asksForSecret(q), wrong = p.notes.trim() ? refuseText(p.notes) : null;
+         return (
+           <View key={i} accessibilityRole={q.multiSelect ? undefined : "radiogroup"} style={{ gap: 7, marginTop: i ? 10 : 0 }}>
+             <Txt size={16} w="700" color={c.txb} lead={1.35}>{q.question}</Txt>
+@@ -132,9 +136,10 @@ function Questions({ view, session, now, desktop, count, folded }: CardProps) {
+                 </Tap>
+               );
+             })}
+-            <TextInput value={p.notes} editable={!wait} onChangeText={(notes) => set(i, { notes })} multiline placeholder="Or say it in your own words" placeholderTextColor={c.txd}
++            {key ? <Txt testID="no-keys" size={13.5} lead={1.4} color={c.txm}>{`Type a key only on ${desktop}. Pick a choice here, or answer there.`}</Txt> : <TextInput value={p.notes} editable={!wait} onFocus={type} onChangeText={(notes) => set(i, { notes })} multiline placeholder="Or say it in your own words" placeholderTextColor={c.txd}
+               accessibilityLabel={`Your own words for: ${q.question}`}
+-              style={[{ minHeight: TAP, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15, color: c.txb, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel2 }, face("400")]} />
++              style={[{ minHeight: TAP, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15, color: c.txb, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel2 }, face("400")]} />}
++            {!!wrong && <Txt size={13} lead={1.4} color={c.err} accessibilityLiveRegion="polite">{wrong}</Txt>}
+           </View>
+         );
+       })}
+@@ -142,26 +147,24 @@ function Questions({ view, session, now, desktop, count, folded }: CardProps) {
+   );
+ }
+ 
+-/** A key request, or a kind newer than this app. It can't be answered here, and says where it can. */
+-function Elsewhere({ view, desktop, count, folded }: CardProps) {
+-  const { c } = useLook();
+-  const secret = view.ref.card.kind === "secret";
++/** A key request, computer use, or a kind newer than this app. It says where it can be answered; computer use can be denied here too. */
++function Elsewhere({ view, session, now, desktop, count, folded }: CardProps) {
++  const armed = useArmed(), wait = busyWord(view, desktop), about = guidanceOf(view.ref.card, desktop), no = denyComputer(view.ref.card);
++  if (!about) return null;
+   return (
+-    <Shell kind="Needs you" view={view} count={count} folded={folded} title={`Answer this on ${desktop}`} foot={null}>
+-      <View style={{ flexDirection: "row", gap: 10 }}>
+-        <Icon name="monitor" size={18} />
+-        <Txt lead={1.45} style={{ flex: 1 }}>{`${secret ? "The agent asks for a key or password" : "This app doesn't know this kind of card"}. Answer it on ${desktop}.`}</Txt>
+-      </View>
+-      {!!view.ref.card.summary && <Txt size={13.5} color={c.txm}>{view.ref.card.summary}</Txt>}
++    <Shell kind="Needs you" view={view} count={count} folded={folded} title={about.title} foot={no && (
++      <Button label={wait ?? "Deny"} grow disabled={!!wait || !armed || now.link !== "online" || !!now.busy} onPress={() => void session.answerQuestion(view.key, no)} />
++    )}>
++      <Special about={about} />
+     </Shell>
+   );
+ }
+ 
+-export function CardDock(p: Omit<CardProps, "view" | "count">) {
+-  const { cards } = p.now, view = cards[0];
++export function CardDock(p: Omit<CardProps, "view" | "count" | "words">) {
++  const { cards } = p.now, view = cards[0], words = useWords(p.now.nodeId, view?.ref);
+   if (!view) return null;
+-  const One = view.ref.card.kind === "permission" ? Permission : view.ref.card.kind === "question" ? Questions : Elsewhere;
+-  return <One key={view.key} {...p} view={view} count={cards.length} />;
++  const One = view.ref.card.kind === "permission" ? Permission : view.ref.card.kind === "question" && !guidanceOf(view.ref.card, p.desktop) ? Questions : Elsewhere;
++  return <One key={view.key} {...p} words={words} view={view} count={cards.length} />;
+ }
+ 
+ export function Held({ session, now, desktop, onElsewhere, busy }: { session: ChatSession; now: Snapshot; desktop: string; onElsewhere: () => void; busy: boolean }) {
+diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
+index 9cd27edf..6b57c4a5 100644
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -10,6 +10,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
+ import { useState } from "react";
+ import { LogBox } from "react-native";
+ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
++import { CARDS } from "../../../contract/cardDetails/fixtures.ts";
++import { addCardDetails } from "../../../contract/cardDetails/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+ import type { Level, NodeLink } from "../../../shared/node/index.ts";
+@@ -41,6 +43,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+ const places = demoProjects();
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+ const projects = addProjects(world, places), profiles = addProfiles(world);
++const cards = addCardDetails(world);
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
+@@ -103,6 +106,8 @@ function Tools() {
+         {(["work", "run"] as const).map((to) => (
+           <PickRow key={to} kind="switch" label={`In 15 seconds, lower Studio to ${to === "work" ? "Work" : "Run"}`} on={false} onPress={() => { setTimeout(() => studio.setLevel(to), 15_000); }} />
+         ))}
++        <PickRow kind="switch" label="Explanations of commands never come" on={cards.stuck} onPress={act(() => { cards.stuck = !cards.stuck; })} />
++        <PickRow kind="switch" label="In 15 seconds, the waiting command is another one" on={false} onPress={() => { setTimeout(() => cards.replace(IDS.studio, CARDS.tidy.request_id, CARDS.plain), 15_000); }} />
+         <PickRow kind="switch" label="Restart Studio" on={false} onPress={act(() => studio.restart())} />
+         <PickRow kind="switch" label="Restart Attic server" on={false} onPress={act(() => attic.restart())} />
+       </Group>
+diff --git a/mobile/package.json b/mobile/package.json
+index e4b8d807..7bd8615c 100644
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/cardDetails/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
+index d28de37b..79bc4e65 100644
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "addCardDetails", "SHOP_TEST_KEY", "look at basket rule"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --git a/contract/cardDetails/session.check.ts b/contract/cardDetails/session.check.ts
+new file mode 100644
+index 00000000..f8417bdb
+--- /dev/null
++++ b/contract/cardDetails/session.check.ts
+@@ -0,0 +1,155 @@
++/**
++ * node --test contract/cardDetails/session.check.ts
++ *
++ * The same cards through the chat's own session and the mock desktop: what leaves, how often, and
++ * what doesn't. It comes with the wiring, since it needs both.
++ */
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { denyComputer, explanationOf } from "../../shared/cardDetails/index.ts";
++import { createMystical } from "../../shared/node/index.ts";
++import { createSessions, type ChatSession, type KeyValue } from "../../shared/sessions/index.ts";
++import { createDemoWorld, IDS } from "../mock/index.ts";
++import { asCard, CARDS, commandCard } from "./fixtures.ts";
++import { addCardDetails } from "./mock.ts";
++
++const breathe = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
++function handClock() {
++  let t = Date.UTC(2026, 11, 25, 9), waiting: { at: number; go(): void }[] = [];
++  return {
++    now: () => t,
++    sleep: (ms: number) => new Promise<void>((go) => { waiting.push({ at: t + ms, go }); }),
++    async pass(ms: number) {
++      await breathe();
++      for (const end = t + ms; t < end;) {
++        t = Math.min(end, t + 500);
++        const due = waiting.filter((w) => w.at <= t);
++        waiting = waiting.filter((w) => w.at > t);
++        for (const w of due) w.go();
++        await breathe();
++      }
++    },
++  };
++}
++async function asked(word: string) {
++  const clock = handClock(), world = createDemoWorld({ clock, latencyMs: 0 }), extra = addCardDetails(world, clock), app = createMystical(world), kept = new Map<string, string>();
++  const storage: KeyValue = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
++  let n = 0;
++  const sessions = createSessions({ app, storage, clock, newKey: () => `draft-${String(++n).padStart(4, "0")}` }), s: ChatSession = await sessions.session(IDS.studio, IDS.shortChat);
++  await clock.pass(500);
++  s.setDraft(word);
++  void s.send();
++  await clock.pass(2000);
++  const see = () => s.getSnapshot(), sent = () => world.traffic.filter((r) => r.path.endsWith("/respond")).map((r) => r.body as Record<string, unknown>);
++  assert.equal(see().cards.length, 1, `${word}: a card waits`);
++  return { clock, world, extra, s, see, sent, kept, card: () => see().cards[0]!, desk: world.desktop(IDS.studio), saved: () => JSON.stringify([...kept.values()]) };
++}
++
++test("an explanation arrives on the card that is there, and an answer needs none", async () => {
++  const k = await asked("explain"), { key } = k.card();
++  assert.equal(explanationOf(k.card().ref.card)?.state, "loading");
++  let told = 0;
++  k.s.subscribe(() => told++);
++  await k.clock.pass(5000);
++  assert.equal(explanationOf(k.card().ref.card)?.state, "ready");
++  assert.ok(told > 0, "the screen heard of it with no other event");
++  assert.equal(k.card().key, key, "the buttons didn't start over");
++  const q = await asked("explain");
++  q.extra.stuck = true;
++  void q.s.answerPermission(q.card().key, "allow");
++  await q.clock.pass(1000);
++  assert.deepEqual(q.sent().map((b) => b.behavior), ["allow"]);
++});
++
++test("a reason leaves once with its Deny, is said to be unheard, and is never stored", async () => {
++  const k = await asked("explain"), { key } = k.card();
++  void k.s.answerPermission(key, "deny", undefined, "  Use the staging copy.  ");
++  void k.s.answerPermission(key, "deny", undefined, "Use the staging copy.");
++  await k.clock.pass(3000);
++  assert.deepEqual(k.sent().map((b) => [b.behavior, b.message]), [["deny", "Use the staging copy."]]);
++  assert.deepEqual(k.extra.words.map((w) => w.reached), [true]);
++  assert.equal(k.see().notice, null);
++  assert.ok(!k.saved().includes("staging copy"));
++  const c = await asked("codex");
++  await c.s.answerPermission(c.card().key, "deny", undefined, "Use the staging copy.");
++  assert.equal(c.sent().length, 0);
++  assert.match(c.see().notice!.text, /only yes or no/);
++  void c.s.answerPermission(c.card().key, "deny");
++  await c.clock.pass(1000);
++  assert.deepEqual(c.sent().map((b) => [b.behavior, b.message]), [["deny", undefined]]);
++  // A desktop that doesn't say "noted": the Deny stands, and its words may not.
++  const u = await asked("explain"), inner = u.desk.handle.bind(u.desk);
++  u.desk.handle = (...a) => { const got = inner(...a); return a[2].endsWith("/respond") ? { ...got, body: { ...(got.body as object), noted: false } } : got; };
++  void u.s.answerPermission(u.card().key, "deny", undefined, "Not now.");
++  await u.clock.pass(1000);
++  assert.match(u.see().notice!.text, /didn't confirm/);
++});
++
++test("what can't be allowed here isn't, whatever the screen asks for", async () => {
++  for (const word of ["part", "signin", "helpers", "key"]) {
++    const k = await asked(word);
++    await k.s.answerPermission(k.card().key, "allow");
++    await k.s.answerPermission(k.card().key, "allow", "chat");
++    assert.equal(k.sent().length, 0, word);
++    assert.equal(k.see().cards.length, 1, `${word} still waits`);
++    if (word === "key") continue;
++    void k.s.answerPermission(k.card().key, "deny", undefined, "Not from here.");
++    await k.clock.pass(1000);
++    assert.deepEqual(k.sent().map((b) => [b.behavior, b.message]), [["deny", "Not from here."]], word);
++  }
++  const c = await asked("computer"), { card } = c.card().ref;
++  await c.s.answerQuestion(c.card().key, [{ header: "Computer", labels: ["Allow apps"] }, { header: "Also", labels: [] }]);
++  assert.equal(c.sent().length, 0);
++  void c.s.answerQuestion(c.card().key, denyComputer(card)!);
++  await c.clock.pass(1000);
++  assert.deepEqual(c.sent().map((b) => b.answers), [[{ header: "Computer", labels: ["Deny"] }, { header: "Also", labels: [] }]]);
++  const p = await asked("paste");
++  await p.s.answerQuestion(p.card().key, [{ header: "Key", labels: [], notes: "hunter-made-up" }]);
++  assert.equal(p.sent().length, 0);
++  assert.ok(!p.saved().includes("hunter-made-up"));
++});
++
++test("another card under the same id gets neither the tap nor the explanation", async () => {
++  for (const next of [commandCard("npm run publish-page", { meta: { explain: true } }), { ...CARDS.tidy, cmd: { ...CARDS.tidy.cmd!, cwd: "/home/you/other" } }]) {
++    const k = await asked("explain");
++    await k.clock.pass(5000);
++    const { key } = k.card();
++    k.extra.replace(IDS.studio, "mock-cmd", next);
++    void k.s.answerPermission(key, "allow");
++    await k.clock.pass(2000);
++    assert.equal(k.sent().length, 0);
++    assert.match(k.see().notice!.text, /changed or went away/);
++    if (next.cmd!.digest !== CARDS.tidy.cmd!.digest) assert.equal(explanationOf(k.card().ref.card)?.state, "none", "the old words don't come along");
++  }
++});
++
++test("a lost reply, lost access, unpairing and leaving: nothing goes twice or later", async () => {
++  const k = await asked("explain");
++  k.world.lose("request", (r) => r.path.endsWith("/respond"));
++  void k.s.answerPermission(k.card().key, "deny", undefined, "Not now.");
++  await k.clock.pass(20_000);
++  assert.equal(k.sent().length, 1);
++  assert.match(k.card().note!, /still waits/);
++  for (const cut of [(x: typeof k) => x.desk.removeDevice(), (x: typeof k) => { x.world.down.add("lan"); }]) {
++    const x = await asked("explain"), { key } = x.card();
++    cut(x);
++    void x.s.answerPermission(key, "allow");
++    await x.clock.pass(10_000);
++    assert.equal(x.sent().length, 0);
++    assert.equal(x.see().cards.length, 0);
++  }
++  const a = await asked("explain"), { key } = a.card();
++  await a.s.suspend();
++  await a.s.answerPermission(key, "deny", undefined, "Not now.");
++  void a.s.open();
++  await a.clock.pass(3000);
++  assert.equal(a.sent().length, 0);
++  assert.notEqual(a.card().key, key, "back again, the buttons start over");
++});
++
++test("an entry that is no card doesn't end the app", async () => {
++  const k = await asked("explain"), inner = k.desk.handle.bind(k.desk);
++  k.desk.handle = (...a) => { const got = inner(...a), b = got.body as { pending?: unknown[] }; return Array.isArray(b?.pending) ? { ...got, body: { ...b, pending: [null, { kind: "permission" }, ...b.pending] } } : got; };
++  await k.clock.pass(2000);
++  assert.deepEqual(k.see().cards.map((c) => c.ref.card.request_id), [asCard(CARDS.tidy).request_id]);
++});

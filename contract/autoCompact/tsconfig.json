@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["../../shared/autoCompact", "."],
+  "exclude": ["*.check.ts"]
+}

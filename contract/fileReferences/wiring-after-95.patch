@@ -1,0 +1,281 @@
+diff --git a/mobile/package.json b/mobile/package.json
+index a1c9a59..a4586ec 100644
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/chatReports/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/files/tsconfig.json && tsc -p ../contract/fileReferences/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/chatReports/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
+index 97d17da..c2e3a5c 100644
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "withEvents", "Records of every kind", "MockReports", "Reports, kept and not"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "withEvents", "Records of every kind", "MockReports", "Reports, kept and not", "createFilesDemo", "MockNamedFiles", "Files it named"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
+index c77b2df..9993344 100644
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -12,6 +12,8 @@ import { LogBox } from "react-native";
+ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+ import { withEvents } from "../../../contract/eventRows/mock.ts";
+ import { addReports } from "../../../contract/chatReports/mock.ts";
++import { addFiles, demoFiles } from "../../../contract/files/mock.ts";
++import { MockNamedFiles, NAMED, namedChats } from "../../../contract/fileReferences/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+ import type { Level, NodeLink } from "../../../shared/node/index.ts";
+@@ -32,6 +34,7 @@ specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === IDS.edit
+ const studioSpec = specs.find((d) => d.id === IDS.studio)!, careful = studioSpec.profiles!.find((p) => p.id === "p_careful")!;
+ studioSpec.profiles = [...studioSpec.profiles!, { ...careful, id: "p_second", name: "Careful, second login", account: "2" }];
+ Object.assign(studioSpec.chats.find((c) => c.chat.id === IDS.shortChat)!.chat, { profile_id: "p_careful", permission_mode: null });
++studioSpec.chats.push(...namedChats(Date.now() / 1000));
+ /** Studio: everything. Laptop: reads all, drives its own. Attic server: a guest there. Old tower isn't paired. */
+ const world = createMockWorld(specs, { latencyMs: 80 });
+ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+@@ -42,7 +45,9 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+ // Each stands in front of the one before it, so projects come first.
+ const places = demoProjects();
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+-const projects = addProjects(world, places), profiles = addProfiles(world);
++places[IDS.studio]!.cwd = { ...places[IDS.studio]!.cwd, [NAMED.tree]: "/home/you/work/.worktrees/shop/wt-checkout" };
++const projects = addProjects(world, places), profiles = addProfiles(world), named = new MockNamedFiles(world.desktop(IDS.studio));
++addFiles(world, demoFiles());
+ addReports(world);
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+@@ -102,6 +107,9 @@ function Tools() {
+         <PickRow kind="switch" label="In 15 seconds, put the reading list on the second login" on={false} onPress={() => { setTimeout(() => Object.assign(studio["chats"].get(IDS.shortChat)!.chat, { profile_id: "p_second", permission_mode: null }), 15_000); }} />
+         <PickRow kind="switch" label="In 15 seconds, remove the basket rules' worktree" on={false} onPress={() => { setTimeout(() => { const r = projects.get(IDS.studio)!.repos.get("/shop")!; r.trees = r.trees.filter((t) => t.branch !== "wt/checkout"); }, 15_000); }} />
+         <PickRow kind="switch" label="Move the basket rules to the main checkout" on={false} onPress={act(() => projects.get(IDS.studio)!.moveChat(IDS.longChat, "/home/you/work/shop"))} />
++        <PickRow kind="switch" label="In 15 seconds, move 'Files it named, in a worktree' to fix/rounding" on={false} onPress={() => { setTimeout(() => projects.get(IDS.studio)!.moveChat(NAMED.tree, "/home/you/work/.worktrees/shop/fix-rounding"), 15_000); }} />
++        <PickRow kind="switch" label="The agent of 'Files it named' went on in wt/checkout" on={named.rows.has(NAMED.main)}
++          onPress={act(() => { if (!named.rows.delete(NAMED.main)) named.rows.set(NAMED.main, { work_cwd: "/home/you/work/.worktrees/shop/wt-checkout" }); })} />
+         <PickRow kind="switch" label="Queue a prompt at Studio, in the reading list" on={false} onPress={act(() => { studio.queueThere(IDS.shortChat, "Queued at the desktop"); })} />
+         <PickRow kind="switch" label="Queue a Butler update at Studio, in the reading list" on={false} onPress={act(() => { studio.queueThere(IDS.shortChat, "A helper finished", true); })} />
+         {(["work", "run"] as const).map((to) => (
+diff --git a/mobile/src/sessions/rows.tsx b/mobile/src/sessions/rows.tsx
+index c4b510b..d342e8c 100644
+--- a/mobile/src/sessions/rows.tsx
++++ b/mobile/src/sessions/rows.tsx
+@@ -4,6 +4,7 @@ import { View } from "react-native";
+ import { fade, mix } from "../../../shared/themes";
+ import type { Row, Step } from "../../../shared/sessions/index.ts";
+ import { EventRowView, type EventRowViewProps } from "../eventRows";
++import { NamedFiles } from "../fileReferences";
+ import { Icon, Tap, Txt, useLook } from "../sidebar";
+ import { Glyph, TAP } from "./glyph";
+ import { Markdown } from "./Markdown";
+@@ -86,7 +87,7 @@ export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenC
+   switch (row.k) {
+     case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
+-    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /></View>;
++    case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /><NamedFiles text={row.text} answer={row.answer} /></View>;
+     case "event": return <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} />;
+     case "work": return <Work row={row} open={open} onOpen={onOpen} />;
+     case "note": {
+diff --git a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
+index bba20b4..a206f0f 100644
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -4,6 +4,7 @@ import { addNetworkStateListener } from "expo-network";
+ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+ import { AppState, useColorScheme, View } from "react-native";
+ import { SafeAreaProvider } from "react-native-safe-area-context";
++import { createEdits, createFilesClient, type FilesClient } from "../../../shared/files/index.ts";
+ import { controlRights, createMystical } from "../../../shared/node/index.ts";
+ import { createProfilesClient, openHolds, type ProfilesClient } from "../../../shared/profiles/index.ts";
+ import { pinWorktrees } from "../../../shared/projects/index.ts";
+@@ -11,6 +12,7 @@ import { chatExtras, createPhoneControls, queueTargetFrom, useTranscripts } from
+ import { createDesktops } from "../data/desktops";
+ import { keepIn } from "../data/keep";
+ import { quietLink, ruleless } from "../data/quiet";
++import { createFileReferences, type FileTarget } from "../fileReferences";
+ import { createPairing, DesktopConnection, InScroller, PairDesktop, PairedDesktops } from "../pairing";
+ import type { Parts } from "../parts";
+ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+@@ -19,7 +21,7 @@ import { ChatBody, SessionDetail, SessionsProvider, type ChatExtras } from "../s
+ import { DETAIL_TABS, Group, HOME, Label, SidebarShell, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+ import { createReports, recordDetail, type RenderText } from "../chatReports";
+ import { MarkdownText } from "../projectDocs";
+-import { FoundMessage, ProjectTab, WithReports, WorktreeNote } from "./Chat";
++import { FilesTab, FoundMessage, ProjectTab, WithNamedFiles, WithReports, WorktreeNote } from "./Chat";
+ import { confirmStart } from "./confirm";
+ import { useFonts } from "./fonts";
+ import { toLook, worn, type LookPrefs } from "./look";
+@@ -31,7 +33,7 @@ const EVERY_MS = 10_000;
+ /** A report's text, by the docs' own reader. Nothing in it can be pressed. */
+ const drawText: RenderText = (text) => <MarkdownText text={text} />;
+ /** The right panel's tabs that are built. */
+-const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project");
++const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "files" || t.key === "project");
+ 
+ export function createApp({ node, storage, picker, tools }: Parts) {
+   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
+@@ -42,6 +44,8 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
+   const reports = createReports({ link });
+   const reviews = new Map<string, ProfilesClient>();
++  const refs = createFileReferences({ link }), edits = createEdits(), readers = new Map<string, FilesClient>();
++  const filesOn = (id: string): FilesClient => { let c = readers.get(id); if (!c) readers.set(id, c = createFilesClient(link, id)); return c; };
+   const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), chatThere: (id, chat) => profilesOn(id).chat(chat) });
+   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
+   const profilesOn = (id: string): ProfilesClient => {
+@@ -52,7 +56,8 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
+   const fresh = (id: string | null) => {
+     reports.forget(id);
+-    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
++    refs.forget(id);
++    for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); edits.forget(x); readers.delete(x); reviews.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+   };
+   // Android builds the screen anew when the text size changes, and this outlives it.
+@@ -93,6 +98,9 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+       return { ...own, events: { detail: recordDetail }, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
+     }, []);
+     const [pulled, setPulled] = useState(false);
++    // One file an answer named, for the chat it was named in and no other.
++    const [named, setNamed] = useState<{ machine: string; id: string; file: FileTarget } | null>(null);
++    useEffect(() => { if (named && !data.loading && !data.machines.some((m) => m.id === named.machine)) setNamed(null); }, [named, data]);
+ 
+     useEffect(() => {
+       let timer: ReturnType<typeof setInterval> | undefined, net = "";
+@@ -148,16 +156,21 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+             slots={{
+               chat: (at) => (
+                 <>
++                  <WithNamedFiles refs={refs} at={at} desktop={nameAt(at.ref.machine)} onBrowse={() => { setNamed(null); nav.openDetail("files"); }}
++                    onOpen={(file) => { setNamed({ machine: at.ref.machine, id: at.ref.id, file }); nav.openDetail("files"); }}>
+                   <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
+                     <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
+                       onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
+                   </WithReports>
++                  </WithNamedFiles>
+                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
+                 </>
+               ),
+               detail: (tab, at) => (tab === "project"
+                 ? <ProjectTab at={at} client={desktops.projects(at.ref.machine)} level={desktops.level(at.ref.machine)} pins={pins}
+                     workspace={at.machine?.workspaces.find((w) => w.id === at.project?.workspace)?.name} onNewChat={(c) => { places.pick(c); newIn(c.nodeId, c.project); }} />
++                : tab === "files" ? <FilesTab at={at} client={filesOn(at.ref.machine)} edits={edits} file={named?.machine === at.ref.machine && named.id === at.ref.id ? named.file : null}
++                    onFileClosed={() => { setNamed(null); nav.back(); }} onFileGone={(file) => setNamed((n) => (n?.file === file ? null : n))} />
+                 : <SessionDetail nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} />),
+               runOptions: (m, p) => {
+                 const level = m && desktops.level(m.id);
+diff --git a/mobile/src/shell/Chat.tsx b/mobile/src/shell/Chat.tsx
+index b91f5f3..a3b593f 100644
+--- a/mobile/src/shell/Chat.tsx
++++ b/mobile/src/shell/Chat.tsx
+@@ -1,8 +1,10 @@
+ /* What the app adds round an open chat: a message a search led to, where the chat works, and the
+    Project tab. Each reads the open chat itself, so it can't speak for another one. */
+ import { useEffect, useMemo, useState, type ReactNode } from "react";
+-import { ChatReports, gateOf, type RenderText, type Reports } from "../chatReports";
++import { ChatReports, gateOf as reportGate, type RenderText, type Reports } from "../chatReports";
+ import { MessageSheet, targetOf, type PhoneControls } from "../controls";
++import { FileReferencesHost, gateOf, useHandedFile, type FileReferences, type FileTarget } from "../fileReferences";
++import { FilesDetail } from "../files";
+ import { ProjectDetail } from "../projects";
+ import { useChatSession } from "../sessions";
+ import { Txt, useLook, type ChatContext } from "../sidebar";
+@@ -10,6 +12,7 @@ import type { Snapshot } from "../../../shared/sessions/index.ts";
+ import type { PlacedChat, Pin, Pins } from "../../../shared/projects/index.ts";
+ import type { Checkout, ProjectsClient } from "../../../shared/projects/index.ts";
+ import type { Level } from "../../../shared/node/index.ts";
++import type { Edits, FilesClient } from "../../../shared/files/index.ts";
+ 
+ /** Over its chat until it is closed. Another hit in the same chat opens it again. */
+ export function FoundMessage({ controls, at, desktop }: { controls: PhoneControls; at: ChatContext; desktop: string }) {
+@@ -21,10 +24,25 @@ export function FoundMessage({ controls, at, desktop }: { controls: PhoneControl
+ /** Round a chat: its reports and plans open here, by what its desktop said last. */
+ export function WithReports({ reports, at, desktop, renderText, children }: { reports: Reports; at: ChatContext; desktop: string; renderText: RenderText; children: ReactNode }) {
+   const open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null;
+-  const gate = now && gateOf({ access: now.access, level: now.desktop?.rights.level, chat: now.chat as PlacedChat | null });
++  const gate = now && reportGate({ access: now.access, level: now.desktop?.rights.level, chat: now.chat as PlacedChat | null });
+   return <ChatReports reports={reports} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} gate={gate} renderText={renderText}>{children}</ChatReports>;
+ }
+ 
++/** Round a chat: the files its answers name open in Files, after a person saw which ones. */
++export function WithNamedFiles({ refs, at, desktop, onOpen, onBrowse, children }: { refs: FileReferences; at: ChatContext; desktop: string; onOpen: (file: FileTarget) => void; onBrowse: () => void; children: ReactNode }) {
++  const open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null;
++  const gate = now && gateOf({ access: now.access, level: now.desktop?.rights.level, chat: now.chat as PlacedChat | null });
++  return <FileReferencesHost refs={refs} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} project={at.project?.name} gate={gate} onOpen={onOpen} onBrowse={onBrowse} onMoved={() => void open.session?.open()}>{children}</FileReferencesHost>;
++}
++
++/** The Files tab (#72), in the folder the desktop names for the open chat. */
++export function FilesTab({ at, client, edits, file, onFileClosed, onFileGone }: { at: ChatContext; client: FilesClient; edits: Edits; file: FileTarget | null; onFileClosed: () => void; onFileGone: (file: FileTarget) => void }) {
++  const { c } = useLook(), open = useChatSession(at.ref.machine, at.ref.id), chat = open.session ? open.now.chat as PlacedChat | null : null;
++  const folder = useHandedFile({ file, folder: chat?.cwd ?? null, shown: !!at.machine && !!at.project, onGone: onFileGone });
++  if (!at.machine || !at.project) return <Txt color={c.txm} style={{ padding: 16 }}>{`${at.machine?.name ?? "That desktop"} hasn't said which project this is.`}</Txt>;
++  return <FilesDetail client={client} edits={edits} machine={at.machine} project={at.project} folder={folder} openFile={file} onFileClosed={onFileClosed} />;
++}
++
+ /** What the phone knows of the folder. For a chat it was never told of, such as one just made, the desktop is asked once. */
+ async function folderOf(pins: Pins, nodeId: string, chatId: string): Promise<Pin | null> {
+   const p = await pins.known(nodeId, chatId);
+diff --git a/shared/sessions/fold.ts b/shared/sessions/fold.ts
+index 4869bd0..2ff28ef 100644
+--- a/shared/sessions/fold.ts
++++ b/shared/sessions/fold.ts
+@@ -10,6 +10,7 @@
+  */
+ import { readEvents, stepExtra, withoutRunCommands, type EventRow } from "../eventRows/index.ts";
+ import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
++import { answersIn } from "../fileReferences/answered.ts";
+ 
+ export interface Step {
+   key: string;
+@@ -31,7 +32,8 @@ export type Row =
+   /** Added to a running turn. */
+   | { k: "added"; key: string; turn: string; text: string; auto: boolean }
+   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
+-  | { k: "text"; key: string; turn: string; text: string }
++  /** `answer`: said by the agent in a turn that is on record as not failed. Left out when nobody knows. */
++  | { k: "text"; key: string; turn: string; text: string; answer?: true }
+   | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
+   /** Plans, checks, reports and the rest: shared/eventRows. */
+   | { k: "event"; key: string; turn: string; row: EventRow };
+@@ -78,6 +80,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
+   const open = new Map<string, Step>();   // steps still waiting for their end, by tool id
+   const asks = new Map<string, { row: Extract<Row, { k: "note" }>; what: string }>();
+   let said = "";
++  const sure = answersIn(events) ? { answer: true as const } : {};
+   const work = (key: string): Extract<Row, { k: "work" }> => {
+     const last = rows.at(-1);
+     if (last?.k === "work") return last;
+@@ -96,7 +99,7 @@ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by
+       case "text":
+         if (!e.text.trim()) return;
+         said = e.text.trim();
+-        rows.push({ k: "text", key, turn: turn.id, text: e.text });
++        rows.push({ k: "text", key, turn: turn.id, text: e.text, ...sure });
+         return;
+       case "result":
+         // The last thing said comes a second time as the result.
+diff --git a/shared/sessions/sessions.check.ts b/shared/sessions/sessions.check.ts
+index 44ea57b..2227577 100644
+--- a/shared/sessions/sessions.check.ts
++++ b/shared/sessions/sessions.check.ts
+@@ -453,7 +453,7 @@ test("the queue gets a prompt once, never in doubt, and never for a third machin
+ test("nothing here reaches the mock, React or a platform", () => {
+   const dir = new URL("./", import.meta.url);
+   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
+-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/eventRows\/index\.ts$/, f);
++    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/eventRows\/index\.ts$|^\.\.\/fileReferences\/answered\.ts$/, f);
+   }
+ });
+ 

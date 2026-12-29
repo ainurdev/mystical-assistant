@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["../../shared/composerSuggestions", "."],
+  "exclude": ["*.check.ts"]
+}

@@ -1,0 +1,255 @@
+diff --git a/mobile/package.json b/mobile/package.json
+index 25539b3a..a1c9a593 100644
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/eventRows/tsconfig.json && tsc -p ../contract/chatReports/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+diff --git a/mobile/scripts/check-production.mjs b/mobile/scripts/check-production.mjs
+index 98c857e2..97d17da6 100644
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "withEvents", "Records of every kind"];
++const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "withEvents", "Records of every kind", "MockReports", "Reports, kept and not"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+diff --git a/mobile/src/dev/mock.tsx b/mobile/src/dev/mock.tsx
+index c80add5d..d75eee9c 100644
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -11,6 +11,7 @@ import { useState } from "react";
+ import { LogBox } from "react-native";
+ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+ import { withEvents } from "../../../contract/eventRows/mock.ts";
++import { addReports } from "../../../contract/chatReports/mock.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+ import type { Level, NodeLink } from "../../../shared/node/index.ts";
+@@ -42,6 +43,7 @@ for (const name of Object.keys(DEMO_PAIRING) as DemoName[]) {
+ const places = demoProjects();
+ for (const [id, d] of world.desktops) places[id] ??= { repos: Object.fromEntries(d.spec.projects.map((p) => [p, repoOf(p)])) };
+ const projects = addProjects(world, places), profiles = addProfiles(world);
++addReports(world);
+ 
+ /** The next change of agent or profile takes this long: time to go back, leave or close the app. */
+ let slow = false;
+diff --git a/mobile/src/eventRows/EventRowView.tsx b/mobile/src/eventRows/EventRowView.tsx
+index fbb2795f..d4b67be7 100644
+--- a/mobile/src/eventRows/EventRowView.tsx
++++ b/mobile/src/eventRows/EventRowView.tsx
+@@ -24,6 +24,8 @@ export interface EventRowViewProps {
+   onOpen: (key: string) => void;
+   /** Make these once, outside render, or every row is drawn again with each event. */
+   slots?: EventSlots;
++  /** What is behind an open row, by the part that reads it whole. Null leaves the row's own texts. Make it once, outside render. */
++  detail?: (row: EventRow) => ReactNode;
+   /** A chat on the same desktop. Without it no button is shown. */
+   onOpenChat?: (chatId: string) => void;
+ }
+@@ -104,8 +106,8 @@ function Quiet({ row }: { row: EventRow }) {
+   );
+ }
+ 
+-function Card({ row, open, onOpen, onOpenChat }: Omit<EventRowViewProps, "slots">) {
+-  const { c, theme } = useLook(), tone = useTone(row.outcome), note = noteOf(row), chat = onOpenChat && row.chat, more = opens({ ...row, chat: chat || undefined });
++function Card({ row, open, onOpen, onOpenChat, detail }: Omit<EventRowViewProps, "slots">) {
++  const { c, theme } = useLook(), tone = useTone(row.outcome), note = noteOf(row), chat = onOpenChat && row.chat, own = detail?.(row) ?? null, more = own !== null || opens({ ...row, chat: chat || undefined });
+   const mark = row.kind === "checks" ? MARK[row.outcome] ?? "what" : undefined, icon = mark ? { g: mark } : ICON[row.kind], tint = row.outcome === "none" ? c.txm : tone;
+   const head = (
+     <>
+@@ -126,9 +128,9 @@ function Card({ row, open, onOpen, onOpenChat }: Omit<EventRowViewProps, "slots"
+       {row.progress && <Bar {...row.progress} />}
+       {!open && !!row.tease && <Items items={[{ text: row.tease }]} open={false} />}
+       {!!row.items?.length && <Items items={row.items} open={open} />}
+-      {open && more && (row.parts?.length || chat) ? (
++      {open && more && (own !== null || row.parts?.length || chat) ? (
+         <View style={{ gap: 12, paddingHorizontal: 12, paddingBottom: 12 }}>
+-          {row.parts?.map((p, i) => <Long key={i} part={p} />)}
++          {own ?? row.parts?.map((p, i) => <Long key={i} part={p} />)}
+           {chat && onOpenChat ? <Button label="Open its chat" onPress={() => onOpenChat(chat)} /> : null}
+         </View>
+       ) : null}
+@@ -136,9 +138,9 @@ function Card({ row, open, onOpen, onOpenChat }: Omit<EventRowViewProps, "slots"
+   );
+ }
+ 
+-export const EventRowView = memo(function EventRowView({ row, open, onOpen, slots, onOpenChat }: EventRowViewProps) {
++export const EventRowView = memo(function EventRowView({ row, open, onOpen, slots, onOpenChat, detail }: EventRowViewProps) {
+   const own = isSlot(row.kind) && row.event ? slots?.[row.kind]?.({ row, event: row.event, open, onOpen }) : null;
+   if (own !== null && own !== undefined && own !== false) return own;
+-  return row.quiet ? <Quiet row={row} /> : <Card row={row} open={open} onOpen={onOpen} onOpenChat={onOpenChat} />;
++  return row.quiet ? <Quiet row={row} /> : <Card row={row} open={open} onOpen={onOpen} onOpenChat={onOpenChat} detail={detail} />;
+ });
+ 
+diff --git a/mobile/src/sessions/ChatBody.tsx b/mobile/src/sessions/ChatBody.tsx
+index ab0e270c..b52e6cbf 100644
+--- a/mobile/src/sessions/ChatBody.tsx
++++ b/mobile/src/sessions/ChatBody.tsx
+@@ -17,7 +17,7 @@ import { Transcript } from "./Transcript";
+ /** What another part of the app adds to the composer. What isn't given isn't drawn. */
+ export interface ChatExtras {
+   /** What other parts draw of the chat's events, and how a helper's or an agent's chat opens. Made once, outside render. */
+-  events?: Pick<EventRowViewProps, "slots" | "onOpenChat">;
++  events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail">;
+   /** Model, permissions, attachments: at the left of the composer's bar, in place of the mode's
+    *  name. After a change call `session.open()`, which reads the chat again.
+    *  A change to Bypass while a turn runs also allows the cards that wait (`now.cards`): ask first. */
+diff --git a/mobile/src/sessions/Transcript.tsx b/mobile/src/sessions/Transcript.tsx
+index d7d7f5b8..08867a36 100644
+--- a/mobile/src/sessions/Transcript.tsx
++++ b/mobile/src/sessions/Transcript.tsx
+@@ -21,7 +21,7 @@ export function liveLine(s: Snapshot, desktop: string): { text: string; lane: "w
+   return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
+ }
+ 
+-export function Transcript({ session, now, desktop, events }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat"> }) {
++export function Transcript({ session, now, desktop, events }: { session: ChatSession; now: Snapshot; desktop: string; events?: Pick<EventRowViewProps, "slots" | "onOpenChat" | "detail"> }) {
+   const { c, theme } = useLook();
+   const list = useRef<FlatListInstance>(null);
+   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+diff --git a/mobile/src/sessions/rows.tsx b/mobile/src/sessions/rows.tsx
+index de33d391..c4b510ba 100644
+--- a/mobile/src/sessions/rows.tsx
++++ b/mobile/src/sessions/rows.tsx
+@@ -81,13 +81,13 @@ function Work({ row, open, onOpen }: { row: Extract<Row, { k: "work" }>; open: b
+   );
+ }
+ 
+-export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenChat }: { row: Row } & Omit<EventRowViewProps, "row">) {
++export const RowView = memo(function RowView({ row, open, onOpen, slots, onOpenChat, detail }: { row: Row } & Omit<EventRowViewProps, "row">) {
+   const { c } = useLook();
+   switch (row.k) {
+     case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
+     case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /></View>;
+-    case "event": return <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} />;
++    case "event": return <EventRowView row={row.row} open={open} onOpen={onOpen} slots={slots} onOpenChat={onOpenChat} detail={detail} />;
+     case "work": return <Work row={row} open={open} onOpen={onOpen} />;
+     case "note": {
+       const color = { plain: c.txm, ok: c.ok, bad: c.err, ask: c.ask }[row.tone];
+diff --git a/mobile/src/shell/App.tsx b/mobile/src/shell/App.tsx
+index 6d1d9f97..bba20b4b 100644
+--- a/mobile/src/shell/App.tsx
++++ b/mobile/src/shell/App.tsx
+@@ -17,7 +17,9 @@ import { AgentPage, LinkRow, ProfilesPage } from "../profiles";
+ import { DesktopPanel, nameOf, WorktreeChoice } from "../projects";
+ import { ChatBody, SessionDetail, SessionsProvider, type ChatExtras } from "../sessions";
+ import { DETAIL_TABS, Group, HOME, Label, SidebarShell, toPrefs, useSidebarNav, type KeptStart, type NavState, type SidebarPrefs } from "../sidebar";
+-import { FoundMessage, ProjectTab, WorktreeNote } from "./Chat";
++import { createReports, recordDetail, type RenderText } from "../chatReports";
++import { MarkdownText } from "../projectDocs";
++import { FoundMessage, ProjectTab, WithReports, WorktreeNote } from "./Chat";
+ import { confirmStart } from "./confirm";
+ import { useFonts } from "./fonts";
+ import { toLook, worn, type LookPrefs } from "./look";
+@@ -26,6 +28,8 @@ import { shield } from "./shield";
+ 
+ /** How often the lists are read while the app is in front. */
+ const EVERY_MS = 10_000;
++/** A report's text, by the docs' own reader. Nothing in it can be pressed. */
++const drawText: RenderText = (text) => <MarkdownText text={text} />;
+ /** The right panel's tabs that are built. */
+ const TABS = DETAIL_TABS.filter((t) => t.key === "session" || t.key === "project");
+ 
+@@ -36,6 +40,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+   /** For the pages that review a profile, and nothing else: its answers have the deny rules in them. */
+   const whole = createMystical({ link: pins.link, pairing: node.pairing });
+   const holds = openHolds({ storage, machines: async () => (await base.machines()).map((m) => m.id) });
++  const reports = createReports({ link });
+   const reviews = new Map<string, ProfilesClient>();
+   const controls = createPhoneControls({ app: base, picker, holds, queueTarget: queueTargetFrom(pins), chatThere: (id, chat) => profilesOn(id).chat(chat) });
+   /** Its writes go out under a hold (controls.holding), so it is the only one the pages get. */
+@@ -46,6 +51,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+   };
+   const { app } = controls, keep = keepIn(storage), desktops = createDesktops(app, storage, { link, guard: controls }), { sessions, places } = desktops;
+   const fresh = (id: string | null) => {
++    reports.forget(id);
+     for (const x of id === null ? desktops.data().machines.map((m) => m.id) : [id]) { controls.clear(x); reviews.delete(x); void pins.forget(x); }
+     void desktops.clear(id).then(desktops.refresh);
+   };
+@@ -84,7 +90,7 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+     const nameAt = (id: string) => data.machines.find((m) => m.id === id)?.name ?? "That desktop";
+     const extras = useMemo<ChatExtras>(() => {
+       const own = chatExtras(controls, { onReviewAgent: ({ nodeId, chatId, to }) => setAgent({ nodeId, chatId, start: to === undefined ? null : { id: to }, on: true }) });
+-      return { ...own, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
++      return { ...own, events: { detail: recordDetail }, options: (now, session) => <><WorktreeNote pins={pins} now={now} desktop={now.desktop?.info.name ?? "that desktop"} />{own.options?.(now, session)}</> };
+     }, []);
+     const [pulled, setPulled] = useState(false);
+ 
+@@ -142,8 +148,10 @@ export function createApp({ node, storage, picker, tools }: Parts) {
+             slots={{
+               chat: (at) => (
+                 <>
+-                  <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
+-                    onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
++                  <WithReports reports={reports} at={at} desktop={nameAt(at.ref.machine)} renderText={drawText}>
++                    <ChatBody nodeId={at.ref.machine} chatId={at.ref.id} machineName={at.machine?.name} extras={extras}
++                      onOpenChat={(to) => nav.openChat({ machine: to.nodeId, id: to.chatId, project: to.project, title: to.title })} />
++                  </WithReports>
+                   <FoundMessage controls={controls} at={at} desktop={nameAt(at.ref.machine)} />
+                 </>
+               ),
+diff --git a/mobile/src/shell/Chat.tsx b/mobile/src/shell/Chat.tsx
+index a0f74040..e127bce2 100644
+--- a/mobile/src/shell/Chat.tsx
++++ b/mobile/src/shell/Chat.tsx
+@@ -1,6 +1,7 @@
+ /* What the app adds round an open chat: a message a search led to, where the chat works, and the
+    Project tab. Each reads the open chat itself, so it can't speak for another one. */
+-import { useEffect, useMemo, useState } from "react";
++import { useEffect, useMemo, useState, type ReactNode } from "react";
++import { ChatReports, gateOf, type RenderText, type Reports } from "../chatReports";
+ import { MessageSheet, targetOf, type PhoneControls } from "../controls";
+ import { ProjectDetail } from "../projects";
+ import { useChatSession } from "../sessions";
+@@ -17,6 +18,13 @@ export function FoundMessage({ controls, at, desktop }: { controls: PhoneControl
+   return <MessageSheet controls={controls} message={target && target !== read ? message : null} words={target?.q ?? ""} desktop={desktop} onClose={() => setRead(target)} />;
+ }
+ 
++/** Round a chat: its reports and plans open here, by what its desktop said last. */
++export function WithReports({ reports, at, desktop, renderText, children }: { reports: Reports; at: ChatContext; desktop: string; renderText: RenderText; children: ReactNode }) {
++  const open = useChatSession(at.ref.machine, at.ref.id), now = open.session ? open.now : null;
++  const gate = now && gateOf({ access: now.access, level: now.desktop?.rights.level, chat: now.chat as PlacedChat | null });
++  return <ChatReports reports={reports} nodeId={at.ref.machine} chatId={at.ref.id} desktop={desktop} gate={gate} renderText={renderText}>{children}</ChatReports>;
++}
++
+ /** What the phone knows of the folder. For a chat it was never told of, such as one just made, the desktop is asked once. */
+ async function folderOf(pins: Pins, nodeId: string, chatId: string): Promise<Pin | null> {
+   const p = await pins.known(nodeId, chatId);
+diff --git a/shared/eventRows/read.ts b/shared/eventRows/read.ts
+index bb70b9e3..852e4f4f 100644
+--- a/shared/eventRows/read.ts
++++ b/shared/eventRows/read.ts
+@@ -233,7 +233,7 @@ export function readEvents(turn: string, events: readonly RunEvent[], o: { live:
+   let started = 0, tries: { row: EventRow; n: number; e: Fields } | null = null, driving: EventRow | null = null, before = "", odd: { row: EventRow; n: number } | null = null;
+ 
+   const put = (i: number, d: Draft): EventRow => {
+-    const row: EventRow = { key: `${turn}:${i}`, turn, ...d, ...(isSlot(d.kind) ? { event: events[i]! } : {}) };
++    const row: EventRow = { key: `${turn}:${i}`, turn, ...d, ...(isSlot(d.kind) || d.kind === "report" || d.kind === "proposal" ? { event: events[i]! } : {}) };
+     if (row.parts && !row.parts.length) delete row.parts;
+     out.set(i, { row });
+     return row;
+diff --git a/shared/eventRows/rows.ts b/shared/eventRows/rows.ts
+index e62b0659..9178a501 100644
+--- a/shared/eventRows/rows.ts
++++ b/shared/eventRows/rows.ts
+@@ -41,7 +41,7 @@ export interface EventRow {
+   /** A line between other rows, rather than a card. */
+   quiet?: true;
+   /** For the owner of `kind`: the very object that came, with every field it had, never a copy. Only on a
+-   *  SlotKind row, in memory, and not to be drawn, logged or stored: it can hold more than a row says. */
++   *  SlotKind row, a report and a proposal, in memory, and not to be drawn, logged or stored: it can hold more than a row says. */
+   event?: RunEvent;
+ }
+ 

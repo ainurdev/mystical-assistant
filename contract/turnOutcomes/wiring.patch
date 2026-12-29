@@ -1,0 +1,456 @@
+--- /dev/null
++++ b/contract/turnOutcomes/session.check.ts
+@@ -0,0 +1,134 @@
++/** The ends inside the chat engine, over the mock desktops. It needs wiring.patch, so it comes with it. */
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { createMockWorld, demoDesktops, IDS } from "../mock/index.ts";
++import { createMystical, type NodeLink } from "../../shared/node/index.ts";
++import { createSessions, type ChatSession, type KeyValue, type Row } from "../../shared/sessions/index.ts";
++import { contrast, THEMES, themeOf } from "../../shared/themes/index.ts";
++import { endingContext, sayEnding, WITHHELD } from "../../shared/turnOutcomes/index.ts";
++import { readMessage } from "../../mobile/src/controls/search.ts";
++import { ENDING_CHATS, withEndings } from "./mock.ts";
++
++const breathe = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
++function setup(grant: "run" | "work" | "admin" = "admin", spoil?: (path: string, body: { turns?: { status: string; outcome?: unknown }[] }) => void) {
++  let t = Date.UTC(2026, 11, 25, 9), waiting: { at: number; go(): void }[] = [];
++  const clock = { now: () => t, sleep: (ms: number) => new Promise<void>((go) => { waiting.push({ at: t + ms, go }); }) };
++  const pass = async (ms: number) => {
++    await breathe();
++    for (const end = t + ms; t < end;) { t = Math.min(end, t + 500); const due = waiting.filter((w) => w.at <= t); waiting = waiting.filter((w) => w.at > t); for (const w of due) w.go(); await breathe(); }
++  };
++  const specs = withEndings(demoDesktops()), twin = structuredClone(specs.find((d) => d.id === IDS.studio)!.chats.find((c) => c.chat.id === ENDING_CHATS.signIn)!);
++  Object.assign(twin.turns[0]!, { status: "done", outcome: null });
++  twin.events = [];
++  specs.find((d) => d.id === IDS.laptop)!.chats.push(twin);         // the same chat and turn ids on another desktop
++  const world = createMockWorld(specs, { clock, latencyMs: 0 });
++  world.pairNow(IDS.studio, { kind: "mine", level: grant, network: "both" } as never);
++  world.pairNow(IDS.laptop, { kind: "mine", level: "work", network: "both" } as never);
++  const ask = world.link.request.bind(world.link);
++  world.link.request = (async (r) => { const got = structuredClone(await ask(r)); spoil?.(r.path, (got.body ?? {}) as never); return got; }) as NodeLink["request"];
++  const data = new Map<string, string>();
++  const storage: KeyValue = { getItem: async (k) => data.get(k) ?? null, setItem: async (k, v) => { data.set(k, v); }, removeItem: async (k) => { data.delete(k); }, getAllKeys: async () => [...data.keys()] };
++  let n = 0;
++  const sessions = createSessions({ app: createMystical(world), storage, clock, newKey: () => `draft-${String(++n).padStart(4, "0")}` });
++  const open = async (chat: string, node: string = IDS.studio) => { const s = await sessions.session(node, chat); await pass(1000); return s; };
++  return { world, sessions, pass, open, data };
++}
++const rows = (s: ChatSession): readonly Row[] => s.getSnapshot().rows;
++const ends = (s: ChatSession) => rows(s).flatMap((r) => (r.k === "end" ? [r.ending] : []));
++const says = (s: ChatSession) => { const e = ends(s).at(-1); return e ? sayEnding(e, endingContext(s.getSnapshot(), "Studio")) : null; };
++const clean = (s: ChatSession) => assert.doesNotMatch(JSON.stringify(rows(s).filter((r) => r.k === "end" || r.k === "note" || r.k === "text")), /PRIVATE/);
++
++test("a history: every end is said once, in its turn, and no error's words are", async () => {
++  const k = setup(), s = await k.open(ENDING_CHATS.every);
++  while (s.getSnapshot().older === "more") { void s.loadOlder(); await k.pass(1000); }
++  assert.deepEqual(ends(s).map((e) => e.cause), ["timeout", "auth", "credits", "overloaded", "context", "outdated", "silent", "failed", "interrupted", "stopped", "agent_login", "delivered", "empty", "restarted", "stopped", "limit"]);
++  assert.ok(rows(s).some((r) => r.k === "text" && r.text === "Here is the whole list of rules."), "the answer of a turn that failed after it");
++  assert.equal(ends(s).find((e) => e.cause === "restarted")?.after, "carried");
++  assert.equal(rows(s).filter((r) => r.k === "note" && r.tone === "bad").length, 0);
++  assert.equal(new Set(rows(s).map((r) => r.key)).size, rows(s).length);
++  clean(s);
++  const odd = await k.open(ENDING_CHATS.odd);
++  assert.deepEqual(ends(odd).map((e) => e.cause), ["newer", "mixed", "unsaid", "unsaid", "unsaid", "unseen", "newer", "delivered", "delivered", "overloaded"]);
++  clean(odd);
++});
++
++test("a found message: shown where its turn ended well or its result is marked as good, else a fixed line", async () => {
++  const k = setup(), client = createMystical(k.world).desktop(IDS.studio);
++  let shown = 0, not = 0;
++  for (const id of [ENDING_CHATS.every, ENDING_CHATS.odd]) {
++    const page = await client.chat(id);
++    assert.ok(page.ok);
++    for (const e of page.value.events.filter((x) => x.type === "text" || x.type === "result")) {
++      const turn = page.value.turns.find((t) => t.id === e.turn_id) as { status: string; outcome?: unknown }, x = e as { text?: string; result?: string; is_error?: boolean };
++      const got = await readMessage(client, { nodeId: IDS.studio, project: "/shop", chatId: id, turnId: e.turn_id, seq: e.seq }), hit = got.ok ? got.value.parts.find((p) => p.hit) : undefined;
++      const may = (turn.status === "done" && !turn.outcome) || x.is_error === false;
++      assert.equal(hit?.text, may ? x.text ?? x.result : WITHHELD);
++      assert.doesNotMatch(JSON.stringify(got), /PRIVATE/);
++      if (may) shown++; else not++;
++    }
++  }
++  assert.ok(shown >= 3 && not > 10, `${shown} ${not}`);
++});
++
++test("live: a failure is told when it is over, a late reason takes its place, and a new turn ends the advice", async () => {
++  let reason = false;
++  const k = setup("admin", (path, b) => { if (reason && /sessions\/[0-9a-f]{32}/.test(path)) for (const t of b.turns ?? []) if (t.status === "error") t.outcome = { code: "timeout", detail: "PRIVATE" }; });
++  const s = await k.open(ENDING_CHATS.signIn), old = ends(s)[0];
++  assert.equal(old?.cause, "auth");
++  s.setDraft("broken build");
++  void s.send();
++  await k.pass(2000);
++  assert.equal(s.getSnapshot().turn.state, "live");
++  assert.deepEqual(ends(s).map((e) => [e.cause, e.after]), [["auth", "turn"]]);
++  await k.pass(6000);
++  assert.deepEqual(ends(s).map((e) => [e.cause, e.background]), [["auth", 0], ["unsaid", 1]]);
++  clean(s);
++  const kept = rows(s)[0];
++  reason = true;
++  await s.open();
++  await k.pass(1000);
++  assert.equal(ends(s).at(-1)?.cause, "timeout", "no new event came, only the row changed");
++  assert.equal(rows(s)[0], kept, "other rows aren't drawn again");
++  await k.sessions.suspend();
++  assert.match(says(s)?.next ?? "", /isn't connected/);
++  k.sessions.resume();
++  await k.pass(2000);
++  assert.match(says(s)?.next ?? "", /send a message/);
++  assert.doesNotMatch([...k.data.values()].join(), /timeout|unsaid/, "nothing of it is stored");
++});
++
++test("a stop is no failure", async () => {
++  const k = setup(), s = await k.open(ENDING_CHATS.phone);
++  assert.doesNotMatch(says(s)?.next ?? "", /by itself/);
++  s.setDraft("long read");
++  void s.send();
++  await k.pass(3000);
++  void s.stop();
++  await k.pass(4000);
++  assert.deepEqual([ends(s).at(-1)?.cause, says(s)?.tone], ["stopped", "quiet"]);
++  assert.equal(rows(s).filter((r) => r.k === "note" && /stopped/.test(r.text)).length, 0, "said once");
++});
++
++test("the same ids on another desktop, and access that is taken away", async () => {
++  const k = setup(), one = await k.open(ENDING_CHATS.signIn), two = await k.open(ENDING_CHATS.signIn, IDS.laptop);
++  assert.deepEqual([ends(one).length, ends(two).length], [1, 0]);
++  k.world.pairNow(IDS.studio, { kind: "mine", level: "run", network: "both" } as never);
++  void one.open();
++  await k.pass(9000);
++  assert.deepEqual([one.getSnapshot().access, rows(one).length], ["none", 0]);
++});
++
++test("at \"run\" only the events tell", async () => {
++  const k = setup("run"), got = k.sessions.start({ nodeId: IDS.studio, project: "/shop", text: "broken build", confirm: async (s) => s.send() });
++  await k.pass(9000);
++  const made = await got;
++  assert.ok(made.ok && made.sent);
++  const s = await k.open(made.chatId);
++  assert.deepEqual(ends(s).map((e) => [e.cause, e.basis]), [["unsaid", "none"]]);
++  assert.doesNotMatch(says(s)?.next ?? "", /by itself/);
++  clean(s);
++});
++
++test("the words can be read in every theme, and the edge be seen", () => {
++  for (const { key } of THEMES) for (const [t, least] of [["txm", 4.5], ["txb", 4.5], ["err", 3], ["warn", 3]] as const) { const { c } = themeOf(key); assert.ok(contrast(c[t], c.panel2) >= least, `${key} ${t} ${contrast(c[t], c.panel2).toFixed(2)}`); }
++});
+--- a/mobile/package.json
++++ b/mobile/package.json
+@@ -4,7 +4,7 @@
+   "version": "0.1.0",
+   "main": "index.ts",
+   "scripts": {
+-    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
++    "check": "python3 -B ../contract/parity/check.py && tsc --noEmit && tsc -p tsconfig.checks.json && tsc -p ../contract/tsconfig.json && tsc -p ../contract/projects/tsconfig.json && tsc -p ../contract/profiles/tsconfig.json && tsc -p ../contract/turnOutcomes/tsconfig.json && tsc -p ../shared/sessions/tsconfig.json && node --import ../shared/themes/extless.mjs --test 'src/**/*.check.ts' 'modules/**/*.check.ts' '../shared/**/*.check.ts' '../contract/**/*.check.ts'",
+     "check:production": "node scripts/check-production.mjs",
+     "android:sdk": "scripts/android.sh sdk",
+     "android:emulator": "scripts/android.sh emulator",
+--- a/mobile/scripts/check-production.mjs
++++ b/mobile/scripts/check-production.mjs
+@@ -7,7 +7,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+-const MOCK = ["createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door"];
++const MOCK = ["withEndings", "Turns that ended every way", "createDemoWorld", "createMockWorld", "MockDesktop", "Attic server", "Old tower", "mock-route-token", "Split the basket rules", "Lose the reply to", "MockProjects", "MockProfiles", "wt/checkout", "Careful, second login", "INVENTED-TEAMMATE", "Glaze for the kiln door"];
+ const REAL = "Pair a desktop to start";
+ 
+ function bundles(platform, ...more) {
+--- a/mobile/src/controls/Find.tsx
++++ b/mobile/src/controls/Find.tsx
+@@ -3,6 +3,7 @@
+ import { TextInput, View } from "react-native";
+ import { controlRights, messageKey, type ControlProblem, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
+ import type { Snapshot } from "../../../shared/sessions/index.ts";
++import { provenHit } from "../../../shared/turnOutcomes/index.ts";
+ import { Button, Group, Tap, Txt, useLook } from "../sidebar";
+ import { Note, Sheet } from "./parts";
+ import type { PhoneControls } from "./phone.ts";
+@@ -65,7 +66,7 @@
+   return <Sheet open={!!message} title="Found message" tall onClose={onClose}>{last && <MessageView controls={controls} message={last} words={words} desktop={desktop} onShow={onShow} />}</Sheet>;
+ }
+ 
+-type State = { of: string; hits: SearchHit[] } | { of: string; problem: ControlProblem } | null;
++type State = { of: string; hits: (SearchHit & { withheld: boolean })[] } | { of: string; problem: ControlProblem } | null;
+ 
+ export function FindInChat({ controls, now, desktop, onShow }: { controls: PhoneControls; now: Snapshot; desktop: string; onShow?: (m: MessageRef) => void }) {
+   const { c, theme, face } = useLook();
+@@ -76,7 +77,7 @@
+     if (!long || !may || id === undefined || project === undefined) return;
+     let on = true;
+     const t = setTimeout(() => {
+-      void controls.app.desktop(nodeId).controls.searchChat({ id, project, title }, q).then((r) => { if (on) setState(r.ok ? { of: q, hits: r.value } : { of: q, problem: r.problem }); });
++      void controls.app.desktop(nodeId).controls.searchChat({ id, project, title }, q).then((r) => { if (on) setState(r.ok ? { of: q, hits: r.value.map((h) => provenHit(h)) } : { of: q, problem: r.problem }); });
+     }, WAIT_MS);
+     return () => { on = false; clearTimeout(t); };
+   }, [controls, nodeId, id, project, title, q, long, may]);
+@@ -99,10 +100,10 @@
+       {hits.length > 0 && (
+         <Group>
+           {hits.map((h, i) => (
+-            <Tap key={h.message ? messageKey(h.message) : i} label={`${h.kind ? WHAT[h.kind] : "Found"}: ${h.snippet}`} disabled={!h.message} onPress={() => setOpen(h.message)}
++            <Tap key={h.message ? messageKey(h.message) : i} label={`${h.kind && !h.withheld ? WHAT[h.kind] : "Found"}: ${h.snippet}`} disabled={!h.message} onPress={() => setOpen(h.message)}
+               style={{ gap: 3, minHeight: 56, paddingHorizontal: 12, paddingVertical: 9, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
+-              <Txt size={12.5} color={c.txd}>{h.kind ? WHAT[h.kind] : "Found"}</Txt>
+-              <Marked text={h.snippet} words={q} />
++              <Txt size={12.5} color={c.txd}>{h.kind && !h.withheld ? WHAT[h.kind] : "Found"}</Txt>
++              <Marked text={h.snippet} words={h.withheld ? "" : q} />
+             </Tap>
+           ))}
+         </Group>
+--- a/mobile/src/controls/search.ts
++++ b/mobile/src/controls/search.ts
+@@ -6,6 +6,7 @@
+  * for all there is.
+  */
+ import { controlRights, messageKey, pageAt, receivedChat, SEARCH_MIN, type ControlResult, type DesktopClient, type MessageRef, type SearchHit } from "../../../shared/node/index.ts";
++import { provenHit, WITHHELD, withoutFailures } from "../../../shared/turnOutcomes/index.ts";
+ import type { Scope, SidebarData, TranscriptHit, TranscriptResult } from "../sidebar/types";
+ import { createStore, type Store } from "./store.ts";
+ 
+@@ -41,7 +42,7 @@
+             const workspace = spaceOf(h);
+             if (h.nodeId !== m.id || (scope.machine !== null && scope.workspace !== null && workspace !== scope.workspace)) continue;
+             found.set(h.message ? messageKey(h.message) : `${h.nodeId}/${h.chatId}`, {
+-              machine: h.nodeId, id: h.chatId, workspace, project: h.project ?? "", title: h.title ?? "Untitled chat", at: h.at ?? 0, snippet: h.snippet,
++              machine: h.nodeId, id: h.chatId, workspace, project: h.project ?? "", title: h.title ?? "Untitled chat", at: h.at ?? 0, snippet: provenHit(h).snippet,
+               ...(h.message ? { turn: h.message.turnId, seq: h.message.seq } : {}),
+             });
+           }
+@@ -74,10 +75,10 @@
+   if (ref.seq === null) return { ok: true, value: { prompt: turn.prompt, promptHit: true, parts: [] } };
+   const parts: Found["parts"] = [];
+   let steps = 0;
+-  for (const e of got.value.events) {
+-    if (e.turn_id !== ref.turnId || e.seq > ref.seq) continue;
++  const own = got.value.events.filter((e) => e.turn_id === ref.turnId && e.seq <= ref.seq!);
++  for (const e of withoutFailures(turn, own, { cut: true }) as typeof own) {
+     const x = e as { text?: unknown; result?: unknown }, hit = e.seq === ref.seq;
+-    const text = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null;
++    const said = e.type === "text" || e.type === "steer" ? x.text : e.type === "result" ? x.result : null, text = hit && said === "" ? WITHHELD : said;
+     if (typeof text !== "string" || !text.trim()) { if (e.type === "tool") steps++; continue; }
+     // The last thing said comes a second time as the result.
+     if (hit && parts.at(-1)?.text.trim() === text.trim()) { parts.at(-1)!.hit = true; continue; }
+--- a/mobile/src/dev/mock.tsx
++++ b/mobile/src/dev/mock.tsx
+@@ -12,6 +12,7 @@
+ import { createMockWorld, DEMO_PAIRING, demoDesktops, IDS, type DemoName } from "../../../contract/mock/index.ts";
+ import { addReceived, TEAM_CHAT } from "../../../contract/mock/received.ts";
+ import { addProfiles } from "../../../contract/profiles/mock.ts";
++import { withEndings } from "../../../contract/turnOutcomes/mock.ts";
+ import { addProjects, demoProjects, repoOf } from "../../../contract/projects/mock.ts";
+ import type { Level, NodeLink } from "../../../shared/node/index.ts";
+ import type { KeyValue } from "../../../shared/sessions/index.ts";
+@@ -21,7 +22,7 @@
+ 
+ LogBox.ignoreAllLogs();      // its banner covers the composer; the lines are still in logcat
+ 
+-const specs = demoDesktops();
++const specs = withEndings(demoDesktops());
+ /** The same chat id on two desktops, as after a copied state folder: they must stay apart. */
+ const twin = specs.find((d) => d.id === IDS.laptop)!.chats[0]!;
+ twin.chat.id = IDS.shortChat;
+--- a/mobile/src/sessions/ChatBody.tsx
++++ b/mobile/src/sessions/ChatBody.tsx
+@@ -19,6 +19,8 @@
+    *  name. After a change call `session.open()`, which reads the chat again.
+    *  A change to Bypass while a turn runs also allows the cards that wait (`now.cards`): ask first. */
+   options?: (now: Snapshot, session: ChatSession) => ReactNode;
++  /** The app shows #90's ChatLimit above the composer, so the transcript leaves what to do about a limit to it. */
++  limitRow?: boolean;
+   /** One write to the desktop's queue. The session guards it: see ChatSession.queue. */
+   queue?: QueuePut;
+ }
+@@ -181,7 +183,7 @@
+           <Button label="Try again" onPress={() => void session.open()} />
+         </View>
+       )}
+-      <Transcript session={session} now={now} desktop={desktop} />
++      <Transcript session={session} now={now} desktop={desktop} limitRow={extras?.limitRow} />
+       <Line now={now} session={session} desktop={desktop} />
+       {now.access === "read" || now.access === "mirror" || now.access === "none" ? <ReadOnly now={now} desktop={desktop} bottom={bottom} /> : (
+         <>
+--- a/mobile/src/sessions/rows.tsx
++++ b/mobile/src/sessions/rows.tsx
+@@ -3,7 +3,9 @@
+ import { View } from "react-native";
+ import { fade, mix } from "../../../shared/themes";
+ import type { Row, Step } from "../../../shared/sessions/index.ts";
++import type { EndingContext } from "../../../shared/turnOutcomes/index.ts";
+ import { Icon, Tap, Txt, useLook } from "../sidebar";
++import { TurnEnd } from "../turnOutcomes";
+ import { Glyph, TAP } from "./glyph";
+ import { Markdown } from "./Markdown";
+ 
+@@ -80,12 +82,13 @@
+   );
+ }
+ 
+-export const RowView = memo(function RowView({ row, open, onOpen }: { row: Row; open: boolean; onOpen: (key: string) => void }) {
++export const RowView = memo(function RowView({ row, open, onOpen, context }: { row: Row; open: boolean; onOpen: (key: string) => void; /** For an "end" row only. */ context?: EndingContext }) {
+   const { c } = useLook();
+   switch (row.k) {
+     case "prompt": return <Said text={row.text} foot={`${clockOf(row.at)}${row.auto ? ", sent by Mystical" : ""}`} wash={row.auto ? 0 : 0.09} />;
+     case "added": return <Said text={row.text} foot={row.auto ? "Added by Mystical" : "Added to the work"} wash={row.auto ? 0 : 0.09} />;
+     case "text": return <View style={{ marginTop: 14 }}><Markdown text={row.text} /></View>;
++    case "end": return context ? <TurnEnd ending={row.ending} context={context} /> : null;
+     case "work": return <Work row={row} open={open} onOpen={onOpen} />;
+     case "note": {
+       const color = { plain: c.txm, ok: c.ok, bad: c.err, ask: c.ask }[row.tone];
+--- a/mobile/src/sessions/Transcript.tsx
++++ b/mobile/src/sessions/Transcript.tsx
+@@ -4,6 +4,7 @@
+ import { useCallback, useMemo, useRef, useState } from "react";
+ import { FlatList, View, type FlatListInstance } from "react-native";
+ import type { ChatSession, Snapshot } from "../../../shared/sessions/index.ts";
++import { endingContext } from "../../../shared/turnOutcomes/index.ts";
+ import { Button, LaneDot, Tap, Txt, useLook } from "../sidebar";
+ import { Glyph, TAP } from "./glyph";
+ import { RowView } from "./rows";
+@@ -20,12 +21,16 @@
+   return { lane: "work", text: turn.boot ? `${turn.boot[0]?.toUpperCase()}${turn.boot.slice(1)}…` : "Working…" };
+ }
+ 
+-export function Transcript({ session, now, desktop }: { session: ChatSession; now: Snapshot; desktop: string }) {
++export function Transcript({ session, now, desktop, limitRow = false }: { session: ChatSession; now: Snapshot; desktop: string; limitRow?: boolean }) {
+   const { c, theme } = useLook();
+   const list = useRef<FlatListInstance>(null);
+   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+   const [far, setFar] = useState(false);
+   const data = useMemo(() => [...now.rows].reverse(), [now.rows]);
++  const { link, access, cards, chat } = now;
++  // eslint-disable-next-line react-hooks/exhaustive-deps -- of the chat and its cards only what the words depend on
++  const context = useMemo(() => endingContext({ link, access, cards, chat }, desktop, limitRow), [link, access, cards.length > 0, chat?.origin, chat?.node, desktop, limitRow]);
++  const extra = useMemo(() => ({ open, context }), [open, context]);
+   const flip = useCallback((key: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(key)) n.add(key); return n; }), []);
+   const live = liveLine(now, desktop);
+   const top = now.older !== "none" ? null
+@@ -33,8 +38,8 @@
+       : now.madeHere ? `Started on this phone. ${desktop} doesn't notify you about it, and doesn't carry it on after a restart.` : null;
+   return (
+     <View style={{ flex: 1 }}>
+-      <FlatList ref={list} testID="transcript" inverted data={data} extraData={open} keyExtractor={(r) => r.key}
+-        renderItem={({ item }) => <RowView row={item} open={open.has(item.key)} onOpen={flip} />}
++      <FlatList ref={list} testID="transcript" inverted data={data} extraData={extra} keyExtractor={(r) => r.key}
++        renderItem={({ item }) => <RowView row={item} open={open.has(item.key)} onOpen={flip} context={item.k === "end" ? context : undefined} />}
+         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={9} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled"
+         maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
+         onEndReachedThreshold={1.5} onEndReached={() => void session.loadOlder()}
+--- a/shared/node/wire.ts
++++ b/shared/node/wire.ts
+@@ -75,6 +75,10 @@
+   elapsed: number | null;
+   cost: number | null;
+   sent_by?: string | null;
++  /** What ran it: "claude:1", "acp:codex". */
++  runtime?: string | null;
++  /** Why it failed, with status "error" only. For endingOf() of shared/turnOutcomes: `detail` can be an exception's own text, so it is never shown. */
++  outcome?: { code?: string; label?: string; detail?: string; agent?: string } | null;
+   /** Paths on the desktop of the files sent with the prompt. Kept there about a week. */
+   attachments?: string[];
+   /** The outline, on a read with `tail` only. */
+--- a/shared/sessions/fold.ts
++++ b/shared/sessions/fold.ts
+@@ -8,6 +8,7 @@
+  *
+  * Nothing is dropped in silence. An event this app doesn't know gets a plain line.
+  */
++import type { TurnEnding } from "../turnOutcomes/index.ts";
+ import { isKnown, type KnownEvent, type QuestionAnswer, type RunEvent, type Turn } from "../node/index.ts";
+ 
+ export interface Step {
+@@ -31,7 +32,9 @@
+   | { k: "added"; key: string; turn: string; text: string; auto: boolean }
+   | { k: "work"; key: string; turn: string; steps: Step[]; running: boolean }
+   | { k: "text"; key: string; turn: string; text: string }
+-  | { k: "note"; key: string; turn: string; tone: NoteTone; text: string };
++  | { k: "note"; key: string; turn: string; tone: NoteTone; text: string }
++  /** Why it ended, where there is something to say: shared/turnOutcomes. Always the last row of its turn. */
++  | { k: "end"; key: string; turn: string; ending: TurnEnding };
+ 
+ /** Text sent by Mystical itself or by a page, not by a person (bridge/sender.py). */
+ const automatic = (by: string | null | undefined): boolean => !!by && /^(mystical:|browser$)/.test(by);
+@@ -66,7 +69,11 @@
+ export interface FoldOptions {
+   /** The turn may still go on: its open steps are running and its open cards still wait. */
+   live: boolean;
++  /** endingOf() of this turn. */
++  ending?: TurnEnding | null;
+ }
++/** An error's own words can hold a path, a command or a key, so they stay on the desktop. */
++const BROKE = "An error came up here. Its details are on the desktop.";
+ 
+ export function foldTurn(turn: Pick<Turn, "id" | "prompt" | "started" | "sent_by">, events: readonly RunEvent[], o: FoldOptions): Row[] {
+   const rows: Row[] = [];
+@@ -96,7 +103,8 @@
+         return;
+       case "result":
+         // The last thing said comes a second time as the result.
+-        if (e.is_error) note(key, "bad", e.result.trim() || "The turn ended with an error.");
++        // Never drawn: its words may be the error's own, and the end's row says the rest.
++        if (e.is_error) { if (!o.ending) note(key, "bad", BROKE); }
+         else if (e.result.trim() && e.result.trim() !== said) rows.push({ k: "text", key, turn: turn.id, text: e.result });
+         said = e.result.trim();
+         return;
+@@ -133,8 +141,8 @@
+       case "steer":
+         rows.push({ k: "added", key, turn: turn.id, text: e.text, auto: automatic(e.sent_by) });
+         return;
+-      case "error": note(key, "bad", e.message); return;
+-      case "stopped": note(key, "plain", "The turn was stopped."); return;
++      case "error": if (!o.ending) note(key, "bad", BROKE); return;
++      case "stopped": if (!o.ending) note(key, "plain", "The turn was stopped."); return;
+       case "permission": {
+         const what = e.summary || e.tool_name;
+         asks.set(e.request_id, { row: note(key, "ask", `Asked for approval: ${what}`), what });
+@@ -177,6 +185,7 @@
+   if (!o.live) for (const a of asks.values()) { a.row.tone = "plain"; a.row.text += "\nNo answer is recorded."; }
+   const last = rows.at(-1);
+   if (o.live && last?.k === "work") last.running = true;
++  if (o.ending) rows.push({ k: "end", key: `${turn.id}:end`, turn: turn.id, ending: o.ending });
+   return rows;
+ }
+ 
+--- a/shared/sessions/sessions.check.ts
++++ b/shared/sessions/sessions.check.ts
+@@ -462,7 +462,7 @@
+ test("nothing here reaches the mock, React or a platform", () => {
+   const dir = new URL("./", import.meta.url);
+   for (const f of readdirSync(dir).filter((x) => x.endsWith(".ts") && !x.endsWith(".check.ts"))) {
+-    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$/, f);
++    for (const [, from] of readFileSync(new URL(f, dir), "utf8").matchAll(/^(?:import|export|\})[^;]*? from "([^"]+)"/gm)) assert.match(from ?? "", /^\.\/[a-z]+\.ts$|^\.\.\/node\/index\.ts$|^\.\.\/profiles\/modes\.ts$|^\.\.\/turnOutcomes\/index\.ts$/, f);
+   }
+ });
+ 
+--- a/shared/sessions/session.ts
++++ b/shared/sessions/session.ts
+@@ -20,6 +20,7 @@
+   type AllowScope, type CardRef, type Chat, type ChatPage, type Desktop, type DesktopClient, type Problem, type QuestionAnswer, type Received,
+   type Run, type RunEvent, type StoredEvent, type Turn,
+ } from "../node/index.ts";
++import { endingOf, withoutFailures } from "../turnOutcomes/index.ts";
+ import { foldTurn, joinLive, keepSame, type Row } from "./fold.ts";
+ import type { Draft, Shelf } from "./shelf.ts";
+ import { sayMode } from "./mode.ts";
+@@ -220,13 +221,17 @@
+     for (const e of stored) { const l = by.get(e.turn_id); if (l) l.push(e); else by.set(e.turn_id, [e]); }
+     const first = older === "none" ? 0 : turns.find((t) => by.has(t.id))?.seq ?? 0;
+     const next: Row[] = [];
+-    for (const t of turns) {
++    for (const [i, t] of turns.entries()) {
+       if (t.seq < first) continue;
+       const own = by.get(t.id) ?? [], now = live?.id === t.id ? live.events : past.get(t.id) ?? [];
+       const going = t.id === turn.id ? turn.state === "live" || turn.state === "unclear" : false;
+-      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${going}/${t.prompt.length}`;
++      const state = !going ? "over" : turn.state === "live" && turn.lingering ? "lingering" : "live", row = readsChats() ? "desktop" : "phone", after = turns[i + 1];
++      const of = `${own.length}/${own.at(-1)?.seq}/${now.length}/${live?.id === t.id ? live.next : ""}/${state}/${t.prompt.length}/${t.status}/${JSON.stringify(t.outcome)}/${row}/${after?.id}`;
+       let have = folded.get(t.id);
+-      if (have?.of !== of) folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, joinLive(own, now), { live: going })) });
++      if (have?.of !== of) {
++        const events = joinLive(own, now), ending = endingOf(t, events, { state, row, next: after });
++        folded.set(t.id, have = { of, rows: keepSame(have?.rows ?? [], foldTurn(t, withoutFailures(t, events), { live: going, ending })) });
++      }
+       next.push(...have.rows);
+     }
+     rows = next;
