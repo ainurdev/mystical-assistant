@@ -17,6 +17,7 @@
     },
     "android": {
       "package": "com.ainurdev.mystical",
+      "versionCode": 2,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#060a0a",

@@ -25,7 +25,7 @@ npm run android:stop
 
 `-- release` builds what a person gets (no sample data, the native link). `-- debug` needs Metro: `EXPO_PUBLIC_MYSTICAL_MOCK=1 npm run metro`; in a Mystical chat, start that with Run, not as a background command.
 
-`scripts/android.sh adb …` is adb for this emulator alone. The device, its APKs and logs live in `../.mystical/android`; the script never touches your other virtual devices, a real phone or the usual adb server. It builds for x86_64; `MYSTICAL_ABI=arm64-v8a` builds for a phone. A release here is signed with the template's public debug key, so it is for testing only.
+`scripts/android.sh adb …` is adb for this emulator alone. The device, its APKs and logs live in `../.mystical/android`; the script never touches your other virtual devices, a real phone or the usual adb server. It builds for x86_64; `MYSTICAL_ABI=arm64-v8a` builds for a phone. A release here is signed with the template's public debug key, so it is for testing only. Raise `android.versionCode` in `app.json` for each build a phone should update to: `android/` is made from it every time.
 
 ## Where things plug in
 
