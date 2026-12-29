@@ -5,9 +5,10 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { IDS } from "../mock/index.ts";
+import { BUTLER_IDS } from "./index.ts";
 import { openBoard } from "./screens.ts";
 
-const ROLE = /^Stop being a Butler, /, SHEET = "Stop being a Butler?";
+const ROLE = /^Stop being a Butler, /, SHEET = "Stop being a Butler?", YES = /^Make it an ordinary chat$/;
 type Node = ReturnType<Awaited<ReturnType<typeof openBoard>>["nodes"]>[number];
 async function setup(t: TestContext) {
   const x = await openBoard(t), all = (k: Node): Node[] => [k, ...k.kids.flatMap(all)];
@@ -43,13 +44,14 @@ test("with it open: a refresh leaves it, lost access takes it away, and nothing 
   assert.ok(x.sees(SHEET)); assert.deepEqual(x.texts().filter((s) => /open|Nothing was sent|ordinary/.test(s)), said, "as it was read");
   x.world.desktop(IDS.studio).setLevel("run");
   await x.wait(() => x.count(ROLE) === 0, "the row went");
-  assert.equal(x.count(/^Make it an ordinary chat$/), 0); assert.equal(x.writes().length, 0);
+  assert.equal(x.count(YES), 0); assert.equal(x.writes().length, 0);
 });
 
 test("on another desktop's Butler it is about that one", async (t) => {
   const x = await setup(t);
   x.world.desktop(IDS.laptop).experimental = true;
   await x.session();
+  listSays(x, undefined);     // what Studio says has no say in Laptop's
   await x.tap("Back to the chat"); await x.tap(/^Back to the sidebar/); await x.wait(() => x.has(/Checkout/), "Laptop's Butler"); await x.tap(/Checkout/);
   await x.wait(() => x.has("About this chat"), "its chat"); await x.calm(300); await x.tap("About this chat"); await x.wait(() => x.has("Butler"), "its tabs"); await x.tap("Butler"); await x.wait(() => x.has(/Try the payment page/), "its board");
   assert.equal(x.count(/Stop being a Butler/), 0);
@@ -61,18 +63,44 @@ test("on another desktop's Butler it is about that one", async (t) => {
   assert.deepEqual([...new Set(asked.map((r) => (r as { nodeId?: string }).nodeId))], [IDS.laptop]);
 });
 
-test("a desktop whose list doesn't say which chats are Butlers: its board does, and Session has the way back all the same", async (t) => {
-  const x = await setup(t), d = x.world.desktop(IDS.studio), plain = d.handle.bind(d);
-  let left = 0;
+/** What Studio's list says of its Butler from now on. Its board goes on saying that it is one. */
+function listSays(x: Awaited<ReturnType<typeof setup>>, butler: boolean | undefined) {
+  const d = x.world.desktop(IDS.studio), plain = d.handle.bind(d), read = { n: 0 };
   d.handle = (...a) => {
     const got = plain(...a), b = got.body as { sessions?: Record<string, unknown>[] } | null;
     if (!Array.isArray(b?.sessions)) return got;
-    left++;
-    return { ...got, body: { ...b, sessions: b.sessions.map(({ butler: _, ...row }) => row) } };
+    read.n++;
+    return { ...got, body: { ...b, sessions: b.sessions.map(({ butler: _, ...row }) => (butler === undefined ? row : { ...row, butler })) } };
   };
-  await x.appState("background"); await x.appState("active"); await x.wait(() => left > 0, "the list read again"); await x.calm(300);
-  await x.wait(() => x.has("Session"), "the tabs"); await x.session();
-  assert.equal(x.count(ROLE), 1); await x.sheet(); assert.equal(x.writes().length, 0);
+  return read;
+}
+
+test("where the list and the board don't agree, the review refuses it, so Session doesn't offer it", async (t) => {
+  for (const says of [undefined, false]) {
+    const x = await setup(t);
+    await x.session();
+    // Changed there since the row was drawn: the page reads the list anew, and has no yes.
+    const read = listSays(x, says);
+    await x.sheet(); await x.wait(() => x.sees(/list and this chat's board don't agree/), "refused");
+    assert.equal(x.count(YES), 0); await x.tap("Close"); await x.wait(() => !x.sees(SHEET), "closed");
+    const before = read.n;
+    await x.appState("background"); await x.appState("active"); await x.wait(() => read.n > before, "the list read again");
+    // A list that says no takes the board's tab away as well. One that says nothing leaves it, and the board still says yes.
+    await x.wait(() => x.has("Butler") === (says === undefined) && x.has(/^Manage chat/), "Session, by the new list"); await x.calm(1000);
+    assert.equal(x.count(/Stop being a Butler/), 0, `the list says ${says}`); assert.equal(x.writes().length, 0);
+    await x.end();
+  }
+});
+
+test("a Butler with nothing left open: Session leads to its review and a yes, for that very chat, which goes with the access", async (t) => {
+  const x = await setup(t), d = x.world.desktop(IDS.studio), plain = d.handle.bind(d);
+  for (const k of x.studio.seed.tasks) k.state = "done";
+  d.handle = (...a) => (a[1] === "GET" && a[2] === "/node/api/automations" ? { status: 200, body: { automations: [] } } : plain(...a));
+  await x.session(); await x.sheet(); await x.wait(() => x.count(YES) === 1, "what it means, and the yes");
+  assert.ok(x.grab(YES), "it could be pressed"); assert.ok(x.sees("Studio")); assert.ok(x.sees(new RegExp(`id …${BUTLER_IDS.butler.slice(-6)}`)));
+  assert.equal(x.writes().length, 0);
+  d.setLevel("run");
+  await x.wait(() => x.count(YES) === 0, "no yes without the access"); assert.equal(x.writes().length, 0);
 });
 
 test("a notice at the foot of the board stays clear of the phone's own bar", async (t) => {
