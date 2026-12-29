@@ -206,7 +206,7 @@ def test_a_restart_between_the_close_and_the_line_brings_no_old_slot_back(r, mon
         r.a.job.end()
         r.go()
     with monkeypatch.context() as m:
-        m.setattr(locks, "task_over", lambda task: None)
+        m.setattr(locks, "task_over", lambda *a: None)
         if how == "cancelled":
             r.cancel()
         else:
