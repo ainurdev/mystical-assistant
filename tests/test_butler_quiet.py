@@ -121,6 +121,7 @@ def test_only_a_paired_machine_may_call_a_turn_a_check_in(gone, monkeypatch):  #
     """The sending half is tests/test_node_mirror.py's."""
     sent, real = [], runner.start_streaming_job
     monkeypatch.setattr(dash, "_via_owns", lambda via, s: True)
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
     monkeypatch.setattr(runner, "start_streaming_job", lambda *a, **k: sent.append(k.get("sent_by")) or real(*a, **k))
     body = {"prompt": "moved", "session_id": gone.s["id"], "auto": True, "butler_follow": True}
     assert _dash("_run", CHAT, body, via="gondor") == 200

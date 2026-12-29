@@ -197,22 +197,173 @@ def _via_owns(via: "str | None", session_id: "str | None") -> bool:
             and not str(s.get("origin") or "").startswith("mirror:"))
 
 
+def _via_granted(via: "str | None", sub: str, method: str = "POST") -> bool:
+    """Whether that device is still paired, let in and at a level that has `method` /local/<sub>, as
+    nodes.json says now. The node port asked when the request came in; an answer to a card asks
+    again right before it counts, as _via_owns alone holds for a chat a removed device made."""
+    from bridge import node_peer, node_trust
+    if not via:
+        return True
+    p = node_trust.peer(via)
+    return bool(p) and p.get("network") != "off" and node_peer.allowed(p.get("level"), method, sub)
+
+
+def _via_pairing(via: "str | None") -> "tuple | None":
+    """Which pairing that device is let in by now. Paired again it keeps its id and has a new one of these, which is
+    another grant; its level, network and name change without."""
+    from bridge import node_trust
+    p = node_trust.peer(via) if via else None
+    return (p.get("paired"), p.get("invite")) if p else None
+
+
+def _via_reads_chat(via: "str | None", sid: "str | None", sub: str) -> bool:
+    """Whether a request may read, at GET /local/<sub>, what belongs to this chat. Always, from this machine.
+    A paired device needs its access as it is now, a chat of this dashboard's owner, as the chat's own page
+    asks (/local/sessions/<id>), and what _via_owns gives."""
+    if not via:
+        return True
+    s = store.get_session(sid) if sid else None
+    return bool(s) and s["chat_id"] == _chat() and _via_granted(via, sub, "GET") and _via_owns(via, sid)
+
+
+def _via_reads_turn(via: "str | None", job) -> bool:
+    """Whether a request may read this turn: its words, open cards and result. Always, from this machine.
+    A paired device: as _via_reads_chat. Until 2026-12-27 the turn's id was enough for one of
+    the owner's own devices to read a turn of another person this machine's bot lets in. Reading is no yes to
+    answering, stopping or steering it (_via_controls)."""
+    return _via_reads_chat(via, job.store_session_id, f"run/{job.id}")
+
+
+def _via_controls(via: "str | None", session_id: "str | None", sub: str) -> bool:
+    """Whether a request may act through POST /local/<sub> on this session: answer, stop or steer its
+    turn, or set its git level. Always, from this machine. A paired device needs its access as it is now,
+    what _via_owns gives, and a chat that is this dashboard's owner's: _via_owns doesn't ask whose
+    it is, and a machine can hold chats of the others its bot lets in (ALLOWED_CHAT_IDS), which until
+    2026-12-27 one of the owner's own devices could answer, stop and steer by their turn's id."""
+    if not via:
+        return True
+    s = store.get_session(session_id) if session_id else None
+    return bool(s) and s["chat_id"] == _chat() and _via_granted(via, sub) and _via_owns(via, session_id)
+
+
+def _via_queues(via: "str | None", chat: int, sid: str) -> bool:
+    """Whether a request may touch this chat's queue: always from this machine, through the node port only
+    for one of the owner's devices at admin, and a chat whose turns it may touch."""
+    if not via:
+        return True
+    s = store.get_session(sid) if sid else None
+    return bool(s) and s["chat_id"] == chat and _owner_admin(via) and _via_granted(via, "queue") and _via_owns(via, sid)
+
+
+def _via_may_reply(via: "str | None", s: "dict | None", child: "str | None" = None) -> bool:
+    """Whether a request may answer cards of the Butler `s`, or the card of its task's session
+    `child`: what _via_owns gives on the chats themselves, and one case more (below). The
+    device's access is read again here, right before the answer. Until 2026-12-27 the board asked nothing, so any paired device could allow a command
+    in the owner's own tasks.
+
+    A device that made the Butler here may answer the tasks it started here (origin "butler"):
+    they do what that device's own chat asked. What goes on to another machine, the Butler's own
+    turns or one task's, goes with this machine's access there, so only for one of the
+    owner's own devices at admin. A copy of another machine's Butler, for none: one hop."""
+    from bridge import butler, node_run
+    if not via:
+        return True
+    if not _via_granted(via, "butler/reply") or not s or not _via_owns(via, s["id"]):
+        return False
+    if butler._remote(s):  # noqa: SLF001
+        return _owner_admin(via)
+    if not child:
+        return True
+    c = store.get_session(child)
+    if not c or c["chat_id"] != s["chat_id"]:
+        return False
+    if node_run.current(c):
+        return _owner_admin(via) and _via_owns(via, child)
+    if c.get("origin") == "butler":
+        return (butler.task_of(child) or {}).get("butler") == s["id"]
+    return _via_owns(via, child)
+
+
+def _via_butler_refused(via: str, s: "dict | None", task: "str | None") -> bool:
+    """Whether a paired device's respond, tell or retro/submit is refused: each can answer a
+    task's card (a tell answers the question it waits on, a submit the cards in it). `task` as the
+    body names it, None for a submit: every task that waits on a card."""
+    from bridge import butler
+    if not _via_may_reply(via, s):
+        return True
+    if butler._remote(s):  # noqa: SLF001
+        return False                # its tasks are that machine's, which asks for itself
+    if task is None:
+        ts = [t for t in butler.tasks(s["id"]) if getattr(butler._job_of(t), "pending", None)]  # noqa: SLF001
+    else:
+        try:
+            ts = [butler.find(s["id"], task)]
+        except butler.Refused:
+            return False            # none, or several: the route says so
+    return not all(_via_may_reply(via, s, t["session"]) for t in ts if t.get("session"))
+
+
+# What a paired device's board can do besides answering cards. Reads, follow-ups, and a Retro's submit
+# and dismiss have their own checks or none on purpose.
+_BUTLER_ACTS = {"elevate", "step-down", "task", "add", "clear", "pin", "dismiss", "read", "locks", "recs/start",
+                "recs/dismiss", "recs/note", "retro/start", "retro/stop", "retro/item"}
+
+
+def _via_may_act(via: str, what: str, s: "dict | None", child: "str | None" = None, node: str = "") -> bool:
+    """Whether a paired device may do butler/<what> on the chat `s`: at a level that has it now, and
+    where it may answer that chat's cards, as each of these starts, stops or sets work there. `node`:
+    the work goes on to that machine, with this one's access, so only for the owner's own device at
+    admin. A pin and a dismissal stay in this machine's own row, a copy of another machine's Butler
+    included, so there one hop doesn't come into it. Until 2026-12-27 any paired device could do all of this."""
+    if not s or not _via_granted(via, "butler/" + what):
+        return False
+    if what in ("pin", "dismiss"):
+        return _owner_admin(via) or _via_owns(via, s["id"])
+    return _via_may_reply(via, s, child) and (not node or _owner_admin(via))
+
+
+def _shots_of(job, listed: bool) -> str:
+    """The folder in UPLOAD_DIR for files that go into a running turn, with an answer or a message: one of its own, in
+    the turn's. So a device that may read the chat may open them (_via_owns_upload), by the record of the turn, which
+    is this machine's. The event that lists them is no proof: one can come from another machine, a share or a copy.
+    Before 2026-12-27 the folder was named after nothing.
+
+    It still is where nothing would list them (`listed`: a card that is gone, an Allow), so that a late answer doesn't
+    make an old turn's files new to runner._prune_uploads; and for a turn followed from another machine
+    (node_run.adopt), whose id is that machine's word: it names no folder here."""
+    own = uuid.uuid4().hex
+    mine = (listed and job is not None and re.fullmatch(r"[0-9a-f]{32}", job.id) and getattr(job, "remote_job", "") != job.id
+            and store.turn_session(job.id) == job.store_session_id)
+    return os.path.join(job.id, own) if mine else own
+
+
 def _via_owns_upload(via: str, p: str) -> bool:
     """Through the node port, an upload only of a turn in a session that device made
     here (UPLOAD_DIR/<job id>/...): what node_run fetches for the chat it follows,
-    never another chat's pictures."""
-    up = os.path.realpath(config.UPLOAD_DIR)
-    fp = os.path.realpath(p or "")
+    never another chat's pictures, nor one of another person this machine's bot lets in.
+    By the path as written first, so nothing is looked up on disk for a caller that may not
+    have it, and then by where its links lead."""
+    up, at = os.path.realpath(config.UPLOAD_DIR), os.path.normpath(p or "")
+    top = next((d for d in (up, os.path.abspath(config.UPLOAD_DIR)) if at.startswith(d + os.sep)), None)
+    if not top or not _via_owns_upload_of(via, name := at[len(top) + 1:].split(os.sep, 1)[0]):
+        return False
+    fp = os.path.realpath(p)
     if not fp.startswith(up + os.sep):
         return False
-    name = fp[len(up) + 1:].split(os.sep, 1)[0]
+    to = fp[len(up) + 1:].split(os.sep, 1)[0]
+    return to == name or _via_owns_upload_of(via, to)
+
+
+def _via_owns_upload_of(via: str, name: str) -> bool:
+    """The same for a folder of UPLOAD_DIR by its name."""
     job = runner.get_job(name)
     # A turn long over has no job any more; its folder is named by its turn id
     # (a job's id is its turn's), which the store still knows. A retro reply's image
     # (UPLOAD_DIR/retro-<item>) belongs to its Butler's chat.
     from bridge import retro
     sid = job.store_session_id if job else (store.turn_session(name) or retro.upload_owner(name))
-    return bool(sid) and _via_owns(via, sid)
+    s = store.get_session(sid) if sid else None
+    return bool(s) and s["chat_id"] == _chat() and _via_owns(via, sid)
 
 
 def _abs_project(project) -> str | None:
@@ -843,6 +994,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "No such chat."}, 404)
             return self._json(*butler_overlap.get(s, _via(self)))
         if (multi := multi_api.get(path[len("/local/"):], qs, chat)) is not None:
+            if path == "/local/butler" and (via := _via(self)) and multi[1] == 200:
+                from bridge import butler, butler_replies
+                s = store.get_session((qs.get("session") or [""])[0])
+                multi = (butler_replies.offered(multi[0], bool(butler._remote(s)),  # noqa: SLF001
+                                                lambda child: _via_may_reply(via, s, child)), 200)
             if path == "/local/butler" and not _via_owns(_via(self), (qs.get("session") or [""])[0]):
                 multi[0].pop("followups", None)
             return self._json(*multi)
@@ -983,6 +1139,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"notices": notices.changelog(), "project": selfupdate.project()})
         if path == "/local/queue":
             sid = (qs.get("session", [""])[0] or "").strip()
+            if sid and not _via_queues(_via(self), chat, sid):
+                return self._json({"error": "not found"}, 404)
             return self._json(queue_manager.snapshot(sid) if sid else
                               {"session_id": "", "seq": 0, "paused": False, "items": []})
         if path == "/local/flows":
@@ -1150,20 +1308,30 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/local/sync/"):
             # The work in a project here, for a paired device that syncs it to itself
             # (bridge/node_sync.py). Reads only; a chat's own checkout only when that
-            # device may read the chat.
+            # device may read the chat (_via_reads_chat); else the project's, as for a chat that isn't there.
             from bridge import node_sync
-            via = _via(self)
+            via, sub = _via(self), path[len("/local/"):]
+            pairing = _via_pairing(via)
+            if not _via_granted(via, sub, "GET"):
+                return self._json({"error": "not found"}, 404)      # since the node port let it in
+            of = []
 
             def cwd_of(sid):
-                s = store.get_session(sid)
-                return s.get("cwd") if s and _via_owns(via, sid) else None
+                if not _via_reads_chat(via, sid, sub):
+                    return None
+                of.append(sid)
+                return (store.get_session(sid) or {}).get("cwd")
             got, code, ctype = node_sync.serve(path[len("/local/sync/"):], qs, cwd_of)
+            # Git and hashing there can take minutes: asked again before any of it is said, of the same pairing.
+            if (_via_pairing(via) != pairing or not _via_granted(via, sub, "GET")
+                    or not all(_via_reads_chat(via, sid, sub) for sid in of)):
+                return self._json({"error": "not found"}, 404)
             if isinstance(got, bytes):
                 return self._send(got, code, ctype)
             return self._json(got, code)
         if path == "/local/attachment":
             p = qs.get("path", [""])[0]
-            if (via := _via(self)) and not _via_owns_upload(via, p):
+            if (via := _via(self)) and not (_via_granted(via, "attachment", "GET") and _via_owns_upload(via, p)):
                 return self._json({"error": "not found"}, 404)
             from bridge import node_content
             if (there := node_content.unmark(p)):
@@ -1177,7 +1345,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._attachment(p)
         if path.startswith("/local/run/"):
             job = runner.get_job(path[len("/local/run/"):])
-            if not job or not _via_owns(_via(self), job.store_session_id):
+            if not job or not _via_reads_turn(_via(self), job):
                 return self._json({"error": "not found"}, 404)
             try:
                 cursor = int(qs.get("cursor", ["0"])[0])
@@ -1728,6 +1896,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(butler_locks_node.answer(via, body))
         if path.startswith("/local/butler/followup/") and not _via_owns(_via(self), str(body.get("session_id") or "")):
             return self._json({"error": "not found"}, 404)
+        if (via := _via(self)) and path in ("/local/butler/respond", "/local/butler/reply", "/local/butler/tell",
+                                            "/local/butler/retro/submit"):
+            from bridge import butler_replies, experimental
+            if not experimental.enabled():
+                return self._json({"error": "EXPERIMENTAL is off"}, 409)
+            s = store.get_session(str(body.get("session_id") or ""))
+            if not s or s["chat_id"] != chat:
+                return self._json({"error": "not found"}, 404)
+            if path == "/local/butler/reply":
+                return self._json(*butler_replies.post(s, body, lambda child: _via_may_reply(
+                    via, store.get_session(s["id"]), child)))
+            if _via_butler_refused(via, s, None if path.endswith("/submit") else str(body.get("task") or "")):
+                return self._json({"error": "not found"}, 404)
+        if via and path.startswith("/local/butler/") and (act := path[len("/local/butler/"):]) in _BUTLER_ACTS:
+            from bridge import butler, experimental
+            if not experimental.enabled():
+                return self._json({"error": "EXPERIMENTAL is off"}, 409)
+            s = store.get_session(str(body.get("session_id") or ""))
+            if not s or s["chat_id"] != chat:
+                return self._json({"error": "not found"}, 404)
+            return self._json(*butler.post("butler/" + act, body, s, lambda child, node="": _via_may_act(
+                via, act, store.get_session(s["id"]), child, node)))
         if (multi := multi_api.post(path[len("/local/"):], body, chat)) is not None:
             return self._json(*multi)
         if path == "/local/notices":
@@ -2778,11 +2968,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/git-level":
             # One scope's pick: {scope: machine|project|chat, key, level (null clears)}.
             via = _via(self)
-            if via and not (_owner_admin(via) or (body.get("scope") == "chat"
-                                                  and _via_owns(via, str(body.get("key") or "")))):
+            chats = [body.get("key")] if body.get("scope") == "chat" else []
+            chats += [body["session"]] if body.get("session") else []      # the answer tells of this one
+            if via and not (_via_granted(via, "git-level") and (body.get("scope") == "chat" or _owner_admin(via))
+                            and all(_via_controls(via, str(c or ""), "git-level") for c in chats)):
                 # Through the node port: a hub sets the level of its own chat's session here
                 # (node_run.push_git_level). This machine's and its projects' levels are its
-                # owner's, so only from one of the owner's own devices at admin.
+                # owner's, so only from one of the owner's own devices at admin. A chat's, whoever
+                # asks, only when it's this owner's and the device may act on it (_via_controls).
                 return self._json({"error": "only a chat-scope level for a session this device runs"}, 403)
             if not via and (far := _git_level_far(body.get("session"), "POST", body)) is not None:
                 return self._json(*far)
@@ -3296,7 +3489,14 @@ class Handler(BaseHTTPRequestHandler):
                            "job_id": job_id, "notes": got.get("notes") or []})
 
     def _run(self, chat, body):
-        if (via := _via(self)) and not _via_owns(via, (body.get("session_id") or "").strip()):
+        via = _via(self)
+        far_sid, pairing = str(body.get("session_id") or "").strip(), _via_pairing(via)
+
+        def may() -> bool:
+            """Asked now, and again right before the turn starts: the steps between can take long (the
+            guard's model call, the pictures), and the device may be removed or lowered meanwhile."""
+            return not via or (_via_controls(via, far_sid, "run") and _via_pairing(via) == pairing)
+        if not may():
             # Through the node port a turn runs in a session that device made here
             # (POST /local/sessions first), never a fresh one with this machine's
             # origin, nor one of this machine's own chats.
@@ -3399,9 +3599,12 @@ class Handler(BaseHTTPRequestHandler):
                                          origin="dashboard",
                                          ponytail=ponytail, account_slot=account_slot,
                                          runtime=runtime, flow=flow, bold=bold,
-                                         flow_by=body.get("by") if flow else None, style=style)
+                                         flow_by=body.get("by") if flow else None, style=style,
+                                         **({"may": may} if via else {}))
         if job is None:
             runner._cleanup_uploads(job_id)
+            if not may():
+                return self._json({"error": "this device may not run here any more"}, 403)
             return self._json({"error": "busy"}, 409)
         from bridge import butler
         butler.user_spoke(job.store_session_id, prompt or "(pictures)", via, body.get("auto") is True)
@@ -3525,29 +3728,41 @@ class Handler(BaseHTTPRequestHandler):
 
     def _respond(self, job_id, body):
         job = runner.get_job(job_id)
-        if not job or not _via_owns(_via(self), job.store_session_id):
+        if not job or not _via_controls(_via(self), job.store_session_id, f"run/{job_id}/respond"):
             return self._json({"error": "not found"}, 404)
         rid = (body.get("request_id") or "").strip()
         if not rid:
             return self._json({"error": "missing request_id"}, 400)
+        reply = body.get("reply")       # the exact card (bridge/cardbind.py), when the caller names it
+        if reply is not None and (not isinstance(reply, str) or not reply
+                                  or body.get("behavior") not in ("allow", "deny")):
+            return self._json({"error": "`reply` is the card's, and goes with a `behavior`"}, 400)
         behavior = "deny" if body.get("behavior") == "deny" else "allow"
         # A deny can say what to do instead (the prompt box under the card);
         # `noted` tells the client the words reached the model with it.
         note = (body.get("message") or "").strip()[:4000] if behavior == "deny" else ""
-        # Files pasted in the box go with the answer, saved the way a steer's are.
+        # Files pasted in the box go with the answer, saved the way a steer's are (_shots_of).
         images = body.get("images") or []
         if not isinstance(images, list) or len(images) > config.UPLOAD_MAX_COUNT:
             return self._json({"error": f"too many images (max {config.UPLOAD_MAX_COUNT})"}, 413)
-        shot_id = uuid.uuid4().hex
+        card = next((p.get("kind") for p in list(job.pending) if p.get("request_id") == rid), None)
+        shot_id = _shots_of(job, card == "question" or card == "permission" and behavior == "deny")
         try:
             paths = _save_images(shot_id, images) if images else []
         except ValueError as e:
             runner._cleanup_uploads(shot_id)
             return self._json({"error": str(e)}, 413)
+        except OSError:
+            runner._cleanup_uploads(shot_id)      # a full disk: not some of them
+            raise
+        if not _via_controls(_via(self), job.store_session_id, f"run/{job_id}/respond"):
+            runner._cleanup_uploads(shot_id)      # taken back while the pictures were saved
+            return self._json({"error": "not found"}, 404)
         from bridge import sender
         by = _said_by(self, body)       # an automatic message can answer a card from another machine (node_run._join)
         if not job.respond(rid, behavior=behavior, answers=body.get("answers"), message=note or None,
-                           images=paths or None, **({"sent_by": by} if by and not sender.person(by) else {})):
+                           images=paths or None, **({"expect": reply} if reply is not None else {}),
+                           **({"sent_by": by} if by and not sender.person(by) else {})):
             runner._cleanup_uploads(shot_id)
             return self._json({"error": "no such pending request"}, 409)
         from bridge import butler
@@ -3557,7 +3772,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _interrupt(self, job_id, body):
         job = runner.get_job(job_id)
-        if not job or not _via_owns(_via(self), job.store_session_id):
+        if not job or not _via_controls(_via(self), job.store_session_id, f"run/{job_id}/interrupt"):
             return self._json({"error": "not found"}, 404)
         if not job.interrupt():
             return self._json({"error": "not running"}, 409)
@@ -3568,7 +3783,7 @@ class Handler(BaseHTTPRequestHandler):
         runs here steers it (node_run's RemoteJob.steer). The queue's op=steer is
         by session, which a hub at "run" access can't reach and needn't know."""
         job = runner.get_job(job_id)
-        if not job or not _via_owns(_via(self), job.store_session_id):
+        if not job or not _via_controls(_via(self), job.store_session_id, f"run/{job_id}/steer"):
             return self._json({"error": "not found"}, 404)
         text = (body.get("text") or "").strip()
         if not text:
@@ -3576,12 +3791,18 @@ class Handler(BaseHTTPRequestHandler):
         images = body.get("images") or []
         if not isinstance(images, list) or len(images) > config.UPLOAD_MAX_COUNT:
             return self._json({"error": f"too many images (max {config.UPLOAD_MAX_COUNT})"}, 413)
-        shot_id = uuid.uuid4().hex
+        shot_id = _shots_of(job, job.status == "running")
         try:
             paths = _save_images(shot_id, images) if images else []
         except ValueError as e:
             runner._cleanup_uploads(shot_id)
             return self._json({"error": str(e)}, 413)
+        except OSError:
+            runner._cleanup_uploads(shot_id)      # a full disk: not some of them
+            raise
+        if not _via_controls(_via(self), job.store_session_id, f"run/{job_id}/steer"):
+            runner._cleanup_uploads(shot_id)      # taken back while the pictures were saved
+            return self._json({"error": "not found"}, 404)
         # runner.steer finds the session's live job: only while this one runs, so
         # it lands in the turn the hub is following.
         if job.status != "running" or not runner.steer(job.store_session_id, text, paths,
@@ -3597,6 +3818,9 @@ class Handler(BaseHTTPRequestHandler):
         the same key the run slot uses — so queued prompts serialise with normal
         chat runs in that session and run strictly one at a time."""
         sid = (body.get("session_id") or "").strip()
+        if (via := _via(self)) and not (_via_queues(via, chat, sid)
+                                        and (op != "move" or _via_queues(via, chat, str(body.get("to") or "").strip()))):
+            return self._json({"error": "not found"}, 404)
         if op == "enqueue":
             if not sid:
                 return self._json({"error": "session required"}, 400)
@@ -3671,14 +3895,16 @@ class Handler(BaseHTTPRequestHandler):
             images = body.get("images") or []
             if not isinstance(images, list) or len(images) > config.UPLOAD_MAX_COUNT:
                 return self._json({"error": f"too many images (max {config.UPLOAD_MAX_COUNT})"}, 413)
-            # Their own dir, not the running turn's: the steer can arrive after
-            # that turn's uploads were written, and pruning is by age anyway.
-            shot_id = uuid.uuid4().hex
+            # A dir of their own: the steer can arrive after that turn's uploads were written.
+            shot_id = _shots_of(runner.live_job(sid), True)
             try:
                 paths = _save_images(shot_id, images) if images else []
             except ValueError as e:
                 runner._cleanup_uploads(shot_id)
                 return self._json({"error": str(e)}, 413)
+            except OSError:
+                runner._cleanup_uploads(shot_id)      # a full disk: not some of them
+                raise
             if not runner.steer(sid, text, paths, sent_by=_said_by(self, body, text), **_said_at(self, body)):
                 runner._cleanup_uploads(shot_id)
                 return self._json({"error": "nothing running"}, 409)

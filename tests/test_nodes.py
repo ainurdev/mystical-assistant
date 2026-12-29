@@ -1166,6 +1166,7 @@ def test_the_nodes_steer_route_steers_only_its_own_running_job(monkeypatch):
     box = {}
     h._json = lambda obj, code=200: box.update(obj=obj, code=code)
     monkeypatch.setattr(dash, "_via", lambda handler: box.get("via"))
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
 
     box["via"] = "dev1"
     h._steer_job(job.id, {"text": "go left"})

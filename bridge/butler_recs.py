@@ -298,9 +298,10 @@ def _claim(taken: dict):
     return claim
 
 
-def start(b: dict, ids) -> int:
+def start(b: dict, ids, check=None) -> int:
     """Your Start: each becomes one task on this board, all of them or none. One that was started
-    already is passed by, so a second click changes nothing. Returns how many tasks it filed."""
+    already is passed by, so a second click changes nothing. Returns how many tasks it filed.
+    `check(c, made)`: asked first in that transaction, for a paired device's tap (butler._device_files)."""
     if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
         raise Refused("Pick at least one recommendation.")
     if not butler.is_butler(b):
@@ -322,8 +323,14 @@ def start(b: dict, ids) -> int:
                   "brief": "\n\n".join(filter(None, (r["brief"], provenance.words(r["why"], r["origin"], r["sources"], b["id"]),
                                                      "The user started this from the Butler's recommendation.")))}
                  for r in picks]
+        take = _claim({i: (rid, 0) for i, rid in enumerate(batch)})
+
+        def claim(c, made: list, take=take) -> None:
+            if check:
+                check(c, made)
+            take(c, made)
         try:
-            butler.add(b, tasks, by="you", claim=_claim({i: (rid, 0) for i, rid in enumerate(batch)}))
+            butler.add(b, tasks, by="you", claim=claim)
         except _Taken:       # another tap filed one of them just now: look again, start what is left
             continue
         butler._publish(b["id"])  # noqa: SLF001
@@ -456,11 +463,11 @@ def get(b: "dict | None") -> "tuple[dict, int]":
     return view(b), 200
 
 
-def post(what: str, body: dict, b: dict) -> "tuple[dict, int]":
+def post(what: str, body: dict, b: dict, check=None) -> "tuple[dict, int]":
     """POST butler/recs/start {ids}, butler/recs/dismiss {id, on} and butler/recs/note {id, text, rev}.
     Refused is answered by butler.post."""
     if what == "start":
-        start(b, body.get("ids"))
+        start(b, body.get("ids"), check)
     elif what == "dismiss":
         dismiss(b, str(body.get("id") or ""), body.get("on") is not False)
     elif what == "note":

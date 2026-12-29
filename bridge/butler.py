@@ -66,7 +66,7 @@ import time
 import uuid
 from contextlib import closing
 
-from bridge import askcmd, cmdexplain, config, store
+from bridge import askcmd, cardbind, cmdexplain, config, store
 from bridge.butler_quiet import FOLLOW_SENT_BY, QUIET, follow_ids, strip
 
 # Claude's session cron (CronCreate and its list and delete) is off too: it lives in the process of one turn, and
@@ -250,7 +250,8 @@ def set_pin(s: dict, on: bool, name: "str | None" = None, logo_data: "str | None
                 m.pop(k, None)
             else:
                 m[k] = v
-    store.edit_butler(s["id"], change)
+    if store.edit_butler(s["id"], change) is None:      # it stepped down since `s` was read: nothing was kept
+        raise Refused("This chat isn't a Butler.")
     _publish(s["id"])
 
 
@@ -281,7 +282,9 @@ def from_user(sent_by: "str | None", text: str) -> bool:
 def set_dismissed(s: dict, on: bool) -> None:
     if meta(s) is None:
         raise Refused("This chat isn't a Butler.")
-    store.edit_butler(s["id"], lambda m: m.update(dismissed=time.time()) if on else m.pop("dismissed", None))
+    if store.edit_butler(s["id"], lambda m: m.update(dismissed=time.time()) if on
+                         else m.pop("dismissed", None)) is None:
+        raise Refused("This chat isn't a Butler.")
     _publish(s["id"])
 
 
@@ -457,6 +460,10 @@ _finished: dict = {}     # task id -> (state, updated, at, its board row)
 
 class Refused(Exception):
     pass
+
+
+class Denied(Refused):
+    """The paired device that asked may not: answered as if it weren't there."""
 
 
 # ------- what a Butler is ------------------------------------------------------------
@@ -1183,6 +1190,8 @@ def _cards(t: dict, job) -> list:
             c["input"] = {k: (v if not isinstance(v, str) else v[:4000]) for k, v in list(inp.items())[:12]}
         c.update(askcmd.about(p))    # the command whole: `input` above cuts it
         c["job_id"] = getattr(job, "id", "")
+        if reply := cardbind.of(job, p):
+            c["reply"] = reply       # an exact answer can be taken (butler_replies)
         out.append(cmdexplain.seen(job, c))
     return out
 
@@ -2020,14 +2029,57 @@ def locks(s: "dict | None") -> "tuple[dict, int]":
     return butler_locks.view(s["id"]), 200
 
 
-def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
-    """POST butler/<what>: elevate, step-down, respond, tell, task, add, pin, dismiss, clear, followup/*,
+def _for_device(what: str, body: dict, s: "dict | None", may) -> dict:
+    """A board action a paired device asked for, right before it is done: `may(None)` for the chat,
+    `may(session)` for a task's own, `may(None, node=...)` for work that goes on to another machine
+    (dashboard/server.py _via_may_act). What only a Butler has is refused for a chat that isn't one
+    any more, whatever the board it was read from said. Ending a former Butler's task still works:
+    its tasks run on. Returns the body, its task by id, so the one that was checked is the one changed."""
+    if not s or not may(None):
+        raise Denied("not found")
+    ending = what == "task" and body.get("state") != "queued"
+    if what not in ("elevate", "step-down") and not ending and not is_butler(s):
+        raise Refused("This chat isn't a Butler.")
+    if what != "task" or _remote(s):
+        return body                 # a Butler elsewhere: that machine asks the same for its tasks
+    t = find(s["id"], str(body.get("task") or ""), history=not ending)
+    if (t.get("session") and store.get_session(t["session"]) and not may(t["session"])
+            or not ending and t.get("node") and not may(None, node=t["node"])):
+        raise Denied("not found")
+    return {**body, "task": t["id"]}
+
+
+def _device_files(bid: str, may):
+    """add's `claim` for a paired device: asked again inside the transaction that files the tasks, so a
+    grant or a role taken back meanwhile files and starts none."""
+    def claim(c, made: list) -> None:
+        if not may(None) or any(t["node"] and not may(None, node=t["node"]) for t in made):
+            raise Denied("not found")
+        r = c.execute("SELECT butler FROM sessions WHERE id=?", (bid,)).fetchone()
+        if not r or not is_butler(dict(r)):
+            raise Refused("This chat isn't a Butler.")
+    return claim
+
+
+def post(path: str, body: dict, s: "dict | None", may=None) -> "tuple[dict, int]":
+    """POST butler/<what>: elevate, step-down, respond, reply, tell, task, add, pin, dismiss, clear, followup/*,
     recs/*. A pin and
     a dismissal are kept here even for a Butler on another machine (see NAME_MAX); the rest goes to
-    that machine."""
+    that machine. `may`: a paired device asked, and this says what it may (_for_device)."""
     if not s:
         return {"error": "No such chat."}, 404
     what = path.split("/", 1)[1] if "/" in path else ""
+    if what == "reply":
+        from bridge import butler_replies
+        return butler_replies.post(s, body)     # forwards by itself, once the ids fit
+    if may:
+        s = store.get_session(s["id"])
+        try:
+            body = _for_device(what, body, s, may)
+        except Denied:
+            return {"error": "not found"}, 404
+        except Refused as e:
+            return {"error": str(e)}, 400
     if what == "dismiss":
         try:
             set_dismissed(s, body.get("on") is not False)
@@ -2079,7 +2131,7 @@ def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
             update(s, str(body.get("task") or ""), str(body.get("state") or ""), str(body.get("note") or ""))
             return view(s), 200
         if what == "add":
-            add(s, body.get("tasks") or [], by="you")
+            add(s, body.get("tasks") or [], by="you", claim=_device_files(s["id"], may) if may else None)
             return view(s), 200
         if what == "clear":
             remove_finished(s)
@@ -2100,12 +2152,14 @@ def post(path: str, body: dict, s: "dict | None") -> "tuple[dict, int]":
             return butler_followups.post(what.split("/", 1)[1], body, s)
         if what.startswith("recs/"):
             from bridge import butler_recs
-            return butler_recs.post(what.split("/", 1)[1], body, s)
+            return butler_recs.post(what.split("/", 1)[1], body, s, _device_files(s["id"], may) if may else None)
         if what.startswith("retro/"):
             from bridge import retro
             if not is_butler(s):
                 return {"error": "This chat isn't a Butler."}, 400
             return retro.post(what.split("/", 1)[1], body, s)
+    except Denied:
+        return {"error": "not found"}, 404
     except Refused as e:
         return {"error": str(e)}, 400
     return {"error": "No such route."}, 404

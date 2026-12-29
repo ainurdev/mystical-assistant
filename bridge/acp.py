@@ -803,10 +803,11 @@ def card_answered(job, text) -> None:
             turn.answers.append(text)
 
 
-def answer(job, request_id, allow: bool, scope: str = "") -> bool:
+def answer(job, request_id, allow: bool, scope: str = "", card: "dict | None" = None) -> bool:
     """A click on a card. False when no such card is waiting. `scope` is ignored:
-    ACP's options are picked by kind (pick_option), _once first."""
-    card = next((p for p in list(job.pending) if p.get("request_id") == request_id), None)
+    ACP's options are picked by kind (pick_option), _once first. `card`: the one the
+    caller checked, never another that has its id by now."""
+    card = card or next((p for p in list(job.pending) if p.get("request_id") == request_id), None)
     return card is not None and _settle(job, card, bool(allow))
 
 

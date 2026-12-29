@@ -68,7 +68,7 @@ import threading
 import time
 import uuid
 
-from bridge import askcmd, cmdexplain, config, node_client, node_content, node_trust, sender, state, store
+from bridge import askcmd, cardbind, cmdexplain, config, node_client, node_content, node_trust, sender, state, store
 
 NODE_GRACE = 300
 END_WAIT_S = 30  # a new prompt waits this long for the node to end a background wait
@@ -488,6 +488,7 @@ def _job_class():
             answers: "list | None" = None,
             images: "list | None" = None,
             sent_by: "str | None" = None,
+            expect: "str | None" = None,
         ) -> bool:
             if not self.remote_job:
                 return False
@@ -501,6 +502,8 @@ def _job_class():
             if sent_by:
                 body.update(sent_by=sent_by, auto=True)
             card = not request_id.startswith("bg:")
+            if expect is not None and not card:
+                return False
             with self._lock:
                 entry = next(
                     (p for p in self.pending if p.get("request_id") == request_id), None
@@ -509,8 +512,11 @@ def _job_class():
                 # answer, and a second press would send another. Marked before the
                 # call, not after: _follow can read the node's copy of this answer
                 # while the call is still returning, and would store it beside ours below.
-                if card and (entry is None or request_id in self.resolved):
+                if card and (entry is None or request_id in self.resolved
+                             or not cardbind.fits(self, entry, expect)):
                     return False
+                if card and entry.get("reply"):
+                    body["reply"] = entry["reply"]     # its own name for this card: checked there too
                 if card:
                     self.resolved.add(request_id)
             try:

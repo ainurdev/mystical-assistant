@@ -591,6 +591,7 @@ def test_a_machine_that_takes_a_steer_for_another_keeps_who_sent_it(w, monkeypat
     job, got = _child(w, monkeypatch), []
     monkeypatch.setattr(runner, "steer", lambda sid, text, paths=None, sent_by=None, said_at=None: got.append(sent_by) or True)
     monkeypatch.setattr(dash, "_via_owns", lambda via, sid: True)
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
     monkeypatch.setattr(job, "snapshot", lambda cursor: {})
     h = _dash(monkeypatch, tmp_path, "hub")
     h._steer_job(job.id, {"text": "⧖ x", **body})

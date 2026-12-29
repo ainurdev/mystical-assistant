@@ -64,7 +64,9 @@ def pair(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
     monkeypatch.setattr(runner, "_jobs", {})
     p.prefs = {}
-    monkeypatch.setattr(node_trust, "read", lambda: {"id": "f" * 32, "remotes": [dict(GONDOR)]})
+    monkeypatch.setattr(node_trust, "read", lambda: {
+        "id": "f" * 32, "remotes": [dict(GONDOR)],
+        "peers": [{"id": "f" * 32, "kind": "mine", "level": "work", "network": "lan", "paired": 1.0}]})   # as gondor has it
     monkeypatch.setattr(node_trust, "remote", lambda n: dict(GONDOR) if n == GONDOR["id"] else None)
     monkeypatch.setattr(node_trust, "prefs", lambda: p.prefs)
     monkeypatch.setattr(node_client, "online", lambda n, max_age=20: p.up)
@@ -285,9 +287,9 @@ def test_a_helper_whose_folder_went_isnt_run_in_another(pair, monkeypatch):
     job = SimpleNamespace(node=GONDOR["id"], remote_sid=None)
     with pytest.raises(node_client.NodeError, match="gondor has no folder for it"):
         node_run._new_remote_session(job, kid["id"], rel)  # noqa: SLF001
-    monkeypatch.setattr(dash, "_via_owns", lambda via, sid: True)
+    r = store.create_session(CHAT, rel, origin="node:" + "f" * 32)["id"]
     with pytest.raises(node_client.NodeError, match="is gone there"):
-        node_client.api(GONDOR["id"], "POST", "/local/run", {"prompt": "x", "session_id": "r", "cwd": cwd})
+        node_client.api(GONDOR["id"], "POST", "/local/run", {"prompt": "x", "session_id": r, "cwd": cwd})
     # An older machine opens its own pick instead of saying so: caught by what it opened.
     monkeypatch.setattr(node_client, "api", lambda *a, **k: {"session": {"id": "r1", "cwd": pair.blu}})
     with pytest.raises(node_client.NodeError, match="so nothing ran"):

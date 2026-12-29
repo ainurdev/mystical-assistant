@@ -123,7 +123,9 @@ def _dash(via=None):
     return h, box
 
 
-def test_the_node_keeps_the_hubs_level_for_the_hubs_session_only():
+def test_the_node_keeps_the_hubs_level_for_the_hubs_session_only(monkeypatch):
+    from bridge.dashboard import server as dash
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
     theirs = store.create_session(CHAT, "/org/node-side", origin="node:hubdev")
     mine = store.create_session(CHAT, "/org/node-side", origin="dashboard")
     h, box = _dash("hubdev")

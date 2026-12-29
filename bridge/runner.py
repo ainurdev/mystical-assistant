@@ -30,7 +30,7 @@ import threading
 import time
 import uuid
 
-from bridge import (accounts, acp, acp_agents, agents, aifeatures, askcmd, chat_images, check_waits, cmdexplain, config, devserver,
+from bridge import (accounts, acp, acp_agents, agents, aifeatures, askcmd, cardbind, chat_images, check_waits, cmdexplain, config, devserver,
                     experimental, git, inspector, integrations, ladder, limits, machine,
                     native_activity, notices, outputstyles, paths, profiles, pubsub, qshort, relevance, reports, savers, sender, state,
                     store, team, tgask, tgtopics, transcript_jsonl, transcript_page, ux_mcp, waits)
@@ -1426,8 +1426,12 @@ class Job:
 
     def respond(self, request_id: str, *, behavior: str = "allow",
                 message: str | None = None, answers: list | None = None,
-                images: list | None = None, sent_by: str | None = None) -> bool:
+                images: list | None = None, sent_by: str | None = None,
+                expect: str | None = None) -> bool:
         """Answer a pending can_use_tool request. Returns False if unknown.
+
+        `expect`: the exact card the answer is for (bridge/cardbind.py). Another one under
+        the same request id is unknown.
 
         `sent_by`: who answered a question, when it wasn't you (bridge/sender.py).
 
@@ -1438,12 +1442,14 @@ class Job:
         (the route and both clients already carry a respond): deny stops the
         command, an answer headed `notify` ticks its checkbox."""
         if request_id.startswith("bg:"):
+            if expect is not None:
+                return False
             pick = next((a for a in answers or [] if isinstance(a, dict) and a.get("header") == "notify"), None)
             return self.background(request_id[3:], stop=behavior == "deny" and pick is None,
                                    notify=None if pick is None else "on" in (pick.get("labels") or []))
         with self._lock:
             entry = next((p for p in self.pending if p["request_id"] == request_id), None)
-            if entry is None:
+            if entry is None or not cardbind.fits(self, entry, expect):
                 return False
             self.pending = [p for p in self.pending if p["request_id"] != request_id]
 
@@ -1561,7 +1567,7 @@ class Job:
                 "now": time.time(),      # this clock, for a machine that follows it (sender.here)
                 "events": self.events[cursor:],
                 "next_cursor": len(self.events),
-                "pending": [cmdexplain.seen(self, askcmd.public(p)) for p in self.pending],
+                "pending": [cmdexplain.seen(self, cardbind.public(self, p)) for p in self.pending],
                 "boot": self.boot,
                 # Done answering, its child kept for a background command that can
                 # wake it: a hub following this turn from another machine keeps
@@ -1694,8 +1700,11 @@ class AcpJob(Job):
     # ACP's permission answer is allow/deny only: a deny's note can't ride it.
     takes_notes = False
 
-    def respond(self, request_id, *, behavior="allow", message=None, answers=None, images=None, sent_by=None):
+    def respond(self, request_id, *, behavior="allow", message=None, answers=None, images=None, sent_by=None,
+                expect=None):
         card = next((p for p in list(self.pending) if p.get("request_id") == request_id), None)
+        if expect is not None and (card is None or not cardbind.fits(self, card, expect)):
+            return False
         if card is not None and card.get("gateway"):
             from bridge import gateway
             # Answered before the card goes: the paused turn watches for it to go,
@@ -1705,7 +1714,7 @@ class AcpJob(Job):
                 self.pending = [p for p in self.pending if p.get("request_id") != request_id]
             return True
         return self.driver.answer(self, request_id, behavior == "allow",
-                                  scope=_card_scope(answers))
+                                  scope=_card_scope(answers), **({"card": card} if expect is not None else {}))
 
     def set_run_settings(self, model=None, permission_mode=None):
         return self.driver.set_options(self, model=model, mode=permission_mode)
@@ -4511,7 +4520,8 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
                         flow: str | None = None, flow_by: str | None = None, bold: bool = False,
                         sent_by: str | None = None, sent_why: str | None = None,
                         style: str | None = None,
-                        said_at: "float | str | None" = sender.NOW) -> Job | None:
+                        said_at: "float | str | None" = sender.NOW,
+                        may=None) -> Job | None:
     """Acquire the busy lock and start a streaming run. Returns None if busy.
 
     Resolves (or creates) the store session and runs it in the session's own cwd
@@ -4558,8 +4568,12 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     request through. Only Claude Code has the sandbox, so a session on another agent,
     or on a paired machine, refuses the run. Never resumed, like skip_pack.
 
+    may: asked once the slot is held and before anything of the turn is kept or started,
+    here or on a paired machine. False: no turn, None. For a sender whose access can end
+    while the wait below runs (the dashboard's _run, for a paired device).
+
     Claims only THIS session's run slot, so a run in another project/session keeps
-    going; returns None only if this very session already has an in-flight turn,
+    going; returns None only if `may` says no, this very session already has an in-flight turn,
     or once the bridge is going down."""
     if state.shutting_down:
         # _shutdown stops the children it can see: a claude spawned now would
@@ -4578,6 +4592,9 @@ def start_streaming_job(chat_id: int, prompt: str, image_paths: list[str],
     if not state.acquire_run(session["id"], chat_id):
         return None
     try:
+        if may and not may():
+            state.release_run(session["id"])
+            return None
         from bridge import node_run  # local import: node_run reaches this module
         if not native_resume and node_run.remote_of(session):
             # This chat's turns run on a paired node: the node runs it, this machine

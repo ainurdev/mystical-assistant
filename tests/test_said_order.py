@@ -259,9 +259,10 @@ def test_a_forwarded_prompt_and_steer_carry_their_age(monkeypatch):
 def test_a_machine_takes_the_age_only_from_a_paired_one_and_guesses_nothing(line, monkeypatch):
     from bridge.dashboard import server as dash
     b, got = line, []
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
     monkeypatch.setattr(dash, "_via_owns", lambda via, s: True)
     monkeypatch.setattr(runner, "get_job", lambda jid: SimpleNamespace(
-        store_session_id=b.sid, status="running", snapshot=lambda cursor=0: {}))
+        id="j", store_session_id=b.sid, status="running", snapshot=lambda cursor=0: {}))
     monkeypatch.setattr(runner, "steer", lambda sid, text, paths=None, **k: got.append(k.get("said_at", "now")) or True)
     for age in (90, None, "90", -5, float("nan"), True):
         _dash("_steer_job", "j", {"text": "x", **({} if age is None else {"said_ago": age})}, via="gondor")

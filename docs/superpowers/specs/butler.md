@@ -44,6 +44,16 @@ A Butler:
   permission cards with "Task #N · <its chat> ↗". Your tap goes to `butler/respond`, which answers the
   child's job directly. The Butler may answer a *question* you already answered in its chat
   (`butler_answer`, recorded in the task's note), never a permission.
+  A client that may be behind (a phone) uses `butler/reply` instead: it names the board's Butler, the
+  task, the job, the request, its kind and the card's own `reply`, and answers that exact card or none
+  (`butler_replies.py`, `cardbind.py`). A card without `reply` can't be answered this way: its machine,
+  or the one its task runs on, is older, or this device may not. Through the node port every way to
+  answer a card asks what the task's own chat would (`dashboard/server.py` `_via_may_reply`).
+- **Its other actions from a paired device** (make it a Butler, step down, add, start a recommendation, a
+  task's state, clear, locks, mark read, Retro start, stop and drafts) ask the same (`_via_may_act`), again
+  right before they count: the owner's own device at admin, or the device that made the Butler here. Work
+  for another machine takes the first. A pin or dismissal is this machine's own, so a copy of another
+  machine's Butler takes one too, from the owner's device at admin. Reading the board is not part of this.
 
 ## Outcomes and attention
 

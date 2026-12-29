@@ -36,7 +36,8 @@ Which chats: the dashboard lets a request that came this way run and follow
 turns only in sessions that same device created here (dashboard/server.py
 _via_owns), so a guest at "run" can't continue the owner's own chats. One of the
 owner's own devices ("mine") at admin can: it lists this machine's chats and
-carries them on from there (bridge/node_mirror.py).
+carries them on from there (bridge/node_mirror.py). A Butler's board asks the same
+before anything on it can answer a card (_via_may_reply there) or changes it (_via_may_act).
 
 Unauthenticated, while pairing is open: /node/pair/hello and /node/pair/finish.
 Their bodies, and any request that doesn't name a paired device with a fresh
@@ -68,7 +69,7 @@ _RUN = [
     ),
     ("GET", r"butler(/(retro|updates|recs|locks|followups|overlap))?|locks/calls"),
     ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt|steer)|sessions|session/settings|git-level|chat-images/upload|locks/answer|checks/cancel"
-     r"|butler/(elevate|step-down|respond|tell|task|add|clear|pin|read|locks|recs/(start|dismiss|note)|followup/(save|defer|resolve|reopen)"
+     r"|butler/(elevate|step-down|respond|reply|tell|task|add|clear|pin|read|locks|recs/(start|dismiss|note)|followup/(save|defer|resolve|reopen)"
      r"|retro/(start|stop|item|submit|dismiss))"),
 ]
 _WORK = [

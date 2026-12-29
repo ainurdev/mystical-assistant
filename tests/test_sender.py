@@ -104,9 +104,10 @@ def test_the_dashboard_names_you_and_a_paired_machine_names_its_sender(b, monkey
     from bridge.dashboard import server as dash
     sid, got = b.s["id"], []
     monkeypatch.setattr(dash, "_via_owns", lambda via, s: True)
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
     monkeypatch.setattr(runner, "steer", lambda sid, text, paths=None, sent_by=None, **k: got.append(sent_by) or True)
     monkeypatch.setattr(runner, "get_job", lambda jid: SimpleNamespace(
-        store_session_id=sid, status="running", snapshot=lambda cursor=0: {}, takes_notes=False,
+        id="j", store_session_id=sid, status="running", pending=[], snapshot=lambda cursor=0: {}, takes_notes=False,
         respond=lambda rid, sent_by=None, **k: got.append(sent_by) or True))
     _dash("_queue", "steer", CHAT, {"text": "hi", "session_id": sid})
     # Your own browser can't be told to say something else.

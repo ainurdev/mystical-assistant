@@ -222,6 +222,7 @@ def test_a_chat_here_running_there_hears_of_a_message_there(arda, b, monkeypatch
 def test_a_turn_from_a_paired_machine_counts_only_when_typed(gone, monkeypatch):
     sid = gone.s["id"]
     monkeypatch.setattr(dash, "_via_owns", lambda via, s: True)
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
     assert _dash("_run", CHAT, {"prompt": "carry on", "session_id": sid, "auto": True}, via="gondor") == 200
     assert _hidden(sid) and "butler_said" not in _row(sid)
     assert _dash("_run", CHAT, {"prompt": "carry on", "session_id": sid}, via="gondor") == 200
@@ -292,6 +293,7 @@ def test_a_machine_from_before_this_leaves_it_dismissed_until_it_can_say(arda, m
 def test_what_a_machine_says_is_kept_per_source(gone, monkeypatch):
     sid = gone.s["id"]
     monkeypatch.setattr(dash, "_via_owns", lambda via, s: True)
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
     for via in (None, "gondor"):
         assert _dash("_run", CHAT, {"prompt": "hi", "session_id": sid}, via=via) == 200
     assert set(_row(sid)["butler_said"]) == {"", "gondor"}
@@ -299,9 +301,10 @@ def test_what_a_machine_says_is_kept_per_source(gone, monkeypatch):
 
 def test_a_steer_from_a_paired_machine_counts_only_when_typed(gone, monkeypatch):
     sid = gone.s["id"]
+    monkeypatch.setattr(dash, "_via_granted", lambda via, sub: True)
     monkeypatch.setattr(dash, "_via_owns", lambda via, s: True)
     monkeypatch.setattr(runner, "get_job", lambda jid: SimpleNamespace(
-        store_session_id=sid, status="running", snapshot=lambda cursor=0: {}))
+        id="j1", store_session_id=sid, status="running", snapshot=lambda cursor=0: {}))
     assert _dash("_steer_job", "j1", {"text": "MCP loaded, carry on", "auto": True}, via="gondor") == 200
     assert _hidden(sid) and "butler_said" not in _row(sid)
     assert _dash("_steer_job", "j1", {"text": "stop, do this"}, via="gondor") == 200

@@ -525,10 +525,11 @@ def _cancel_cards(job, note):
             _settle(job, card, "cancel", note)
 
 
-def answer(job, request_id, allow: bool, scope: str = "") -> bool:
+def answer(job, request_id, allow: bool, scope: str = "", card: "dict | None" = None) -> bool:
     """A click on a card. "turn"/"chat" scope is acceptForSession: the session is
-    this turn's app-server, so it reaches the end of the turn."""
-    card = next((p for p in list(job.pending) if p.get("request_id") == request_id), None)
+    this turn's app-server, so it reaches the end of the turn. `card`: the one the
+    caller checked, never another that has its id by now."""
+    card = card or next((p for p in list(job.pending) if p.get("request_id") == request_id), None)
     if card is None:
         return False
     return _settle(job, card, ("acceptForSession" if scope else "accept") if allow else "decline")
