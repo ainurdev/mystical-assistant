@@ -113,7 +113,7 @@ export const main = {
   // The open session's transcript. The live read is keyed by the session alone: its cursor (and
   // the first read's tail) ride in meta.extra, and meta.take merges each delta once, in order
   // (App). Polled while a turn runs. An older page is a one-off read with `before`.
-  session: read<Transcript, { id: string; cursor?: number; tail?: number; before?: number }>("/local/sessions/:id", { ms: 1500, delta: true }),
+  session: read<Transcript, { id: string; cursor?: number; tail?: number; before?: number; upto?: string; lean?: 1; rev?: string }>("/local/sessions/:id", { ms: 1500, delta: true }),
   running: read<RunningInfo>("/local/running", { ms: 4000, hidden: true }, () => runningHints),
   // Polled only while the session runs or an agent does (AgentsPill).
   agents: read<AgentsInfo, { session: string }>("/local/agents", { ms: 1500 }),

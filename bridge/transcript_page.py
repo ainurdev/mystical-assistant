@@ -1,17 +1,25 @@
 """Tail-slice an assembled transcript ({session, turns, events, next_cursor})
 down to the last N event-bearing turns, so a 2608-event session doesn't ship
-whole on first open. Applied AFTER assembly (store or native JSONL — 37ms for
-the worst session, so re-querying isn't worth plumbing SQL for), which keeps
-one implementation for both sources.
+whole on first open. Applied AFTER assembly, which keeps one implementation for
+both sources: a native JSONL is parsed whole, and for a stored chat the events are
+stubs (store.transcript_index) whose payloads are read for the kept ones alone.
 
-The turns list and next_cursor pass through untouched: turns are cheap (max
-observed 34 rows) and the dashboard's TURNS tab needs them all, while
+A long Butler chat broke two more assumptions: 1,300 turns of which 1,220 are its own
+check-ins. Three turns were three check-ins that said nothing, so the chat opened on
+an empty page (reach, quiet_turns), and every read shipped every turn's prompt, 5 MB
+of them (lean_rows). Those two are for a client that asks with `lean`; for any other
+the shape is what it was.
+
+The turns list and next_cursor pass through tail_slice untouched: the dashboard's TURNS tab needs them all, while
 next_cursor must keep meaning "the live head" so forward polling is unaffected.
 summarize() gives each turn the outline that tab draws before its events are
 cut, so a turn behind the tail still says what it answered and asked.
 first_line() is the one line of an answer that outline shows, and so do the
 bell's done line and Rivendell's pings. Stdlib only."""
+import hashlib
+import json
 import re
+import threading
 
 from bridge import butler_quiet
 
@@ -56,6 +64,90 @@ def tail_slice(data: dict, tail: int, before: int | None = None) -> dict:
     out["oldest_seq"] = first["seq"] if first else None
     out["tail_from"] = first["turn_id"] if (first and has_older) else None
     return out
+
+
+REACH_MAX = 30          # turns that show, in one page going back to a place
+
+
+def reach(data: dict, tail: int, before: "int | None", upto: "str | None", read) -> "tuple[int, list]":
+    """(the `tail` for tail_slice, the ids of the quiet turns it takes in): enough turns that
+    `tail` of them show. `upto`: and back to this turn, REACH_MAX at most, so going back to a
+    place far up is a page or two and not one read per three turns. Reads the words of the
+    check-ins it passes and of no other turn (butler_quiet.says_nothing)."""
+    turns = data.get("turns") or []
+    order = {t["id"]: i for i, t in enumerate(turns)}
+    of: dict = {}
+    bearing = set()
+    for e in data.get("events") or []:
+        of.setdefault(e["turn_id"], []).append(e)
+        if e["type"] != "butler_activity" and (before is None or e["seq"] < before):
+            bearing.add(e["turn_id"])
+    goal = order.get(upto, len(turns))
+    shown, quiet, n = 0, [], 0
+    for tid in sorted(bearing, key=lambda t: order.get(t, -1), reverse=True):
+        if shown >= tail and (order.get(tid, -1) < goal or shown >= REACH_MAX):
+            break
+        n += 1
+        i = order.get(tid, -1)
+        if i >= 0 and butler_quiet.says_nothing(turns[i], of[tid], read):
+            quiet.append(tid)
+        else:
+            shown += 1
+    return n, quiet
+
+
+LEAN_BLOCK = 100
+
+
+def lean_rows(turns: list, rev: "str | None") -> "tuple[list, str]":
+    """(the rows a client doesn't have as they are now, the rev that names them all). A rev is
+    "<seq of the last turn>.<a digest per LEAN_BLOCK rows>", so it needs no memory here: a poll
+    where nothing moved sends no rows, and a turn that ended sends its own block."""
+    had = (rev or "").partition(".")[2]
+    out, digests = [], []
+    for i in range(0, len(turns), LEAN_BLOCK):
+        block = turns[i:i + LEAN_BLOCK]
+        bare = [{k: v for k, v in t.items() if k not in ("prompt", "prompt_cut")} for t in block]
+        digests.append(hashlib.blake2b(json.dumps(bare).encode(), digest_size=6).hexdigest())
+        if had[i // LEAN_BLOCK * 12:][:12] != digests[-1]:
+            out += block
+    return out, f"{turns[-1]['seq'] if turns else -1}.{''.join(digests)}"
+
+
+def rev_seq(rev: "str | None") -> int:
+    """The last turn a client with this rev holds; -1 for none, or a rev that isn't one."""
+    head = (rev or "").partition(".")[0]
+    return int(head) if head.isdecimal() else -1
+
+
+_OUTLINED = ("text", "result", "question", "question_answered", "steer", "tool")   # what summarize reads the payload of
+_sums: dict = {}                        # chat -> {turn id: (what it was made from, its sum)}
+_sums_lock = threading.Lock()
+SUMS_KEEP = 16
+
+
+def outline(session_id: str, data: dict, read) -> dict:
+    """summarize() for stubs (store.transcript_index), reading only the turns that changed since
+    the chat's last outline. A turn's outline is made from its events and whether it is a
+    check-in; events are only ever added, so their seqs say whether it still holds."""
+    turns, of = data.get("turns") or [], {}
+    for e in data.get("events") or []:
+        of.setdefault(e["turn_id"], []).append(e)
+    quiet = butler_quiet.follow_ids({"sent_by": None, "prompt": "", **t} for t in turns)
+    keys = {t["id"]: (t["id"] in quiet, tuple(e["seq"] for e in of.get(t["id"], ()))) for t in turns}
+    with _sums_lock:
+        had = _sums.get(session_id) or {}
+    stale = [e for tid, k in keys.items() if (had.get(tid) or (None,))[0] != k for e in of.get(tid, ())]
+    whole = read([e["seq"] for e in stale if e["type"] in _OUTLINED])
+    fresh = summarize({"turns": turns, "events": [whole.get(e["seq"], e) for e in stale]})["turns"]
+    now = {t["id"]: had[t["id"]] if (had.get(t["id"]) or (None,))[0] == keys[t["id"]] else (keys[t["id"]], t["sum"])
+           for t in fresh}
+    with _sums_lock:
+        _sums.pop(session_id, None)
+        _sums[session_id] = now
+        while len(_sums) > SUMS_KEEP:
+            _sums.pop(next(iter(_sums)))
+    return {**data, "turns": [{**t, "sum": now[t["id"]][1]} for t in turns]}
 
 
 ANSWER_MAX = 240

@@ -55,7 +55,8 @@ import type { ComposerMulti } from "./components/Composer";
 import { TalkingPill } from "./components/MultiRows";
 import { SwitchDialog } from "./components/SwitchDialog";
 import { providerLock, providerRows } from "./lib/providers";
-import { activeOf, mergeDelta, type Turn } from "./chat";
+import { activeOf, mergeDelta, withPrompts, withSums, type Turn } from "./chat";
+import { leanAsk, settle, type Rows } from "./lib/leanread";
 import { ckId, turnRows } from "./lib/checkpoints";
 import { cachedChat, keepChat } from "./lib/chatcache";
 import { hideQuiet } from "./lib/butler";
@@ -535,6 +536,8 @@ export function App() {
   const ctxTimer = useRef<number | null>(null);
 
   const seqRef = useRef(0);
+  // The turn rows the last read left here, which the next one's `rev` names (lib/leanread).
+  const rowsRef = useRef<Rows | null>(null);
   // First load asks for the last N event-bearing turns only; the rest stays
   // server-side behind a "load older" control. 3 keeps the worst measured
   // session's first payload at ~53KB gzipped (10 still shipped 81% of it —
@@ -992,6 +995,7 @@ export function App() {
       return s ? [s, ...rest] : rest.length === prev.length ? prev : rest;
     });
     seqRef.current = 0;
+    rowsRef.current = null;
     // `older` is NOT reset here: the outgoing session's turns stay on screen
     // (dimmed) until the new transcript lands, and zeroing `from` now would
     // lift their render cut — every pre-tail prompt mounts above the viewport
@@ -1015,6 +1019,7 @@ export function App() {
     const kept = fresh ? undefined : cachedChat(id);
     if (kept) {
       seqRef.current = kept.cursor;
+      rowsRef.current = kept.rows ?? null;
       putOlder(kept.older);
       setTurns(kept.turns);
       setBoot(kept.boot ?? null);
@@ -1907,6 +1912,7 @@ export function App() {
   // read that lands twice is harmless). A turn starting or ending reads at once (the effect
   // below), which also catches the final delta the moment a turn completes.
   const firstAsk = useRef(false);
+  const askedRows = useRef<Rows | null>(null);
   const liveRead = main.session({ id: sessionId ?? "" });
   const liveQ = useQuery({
     ...liveRead, enabled: !!sessionId, staleTime: 0, gcTime: 0,
@@ -1916,10 +1922,16 @@ export function App() {
     meta: {
       extra: () => {
         firstAsk.current = seqRef.current === 0;
-        return { cursor: seqRef.current, ...(firstAsk.current ? { tail: TAIL_TURNS } : {}) };
+        askedRows.current = rowsRef.current;
+        // Going back to where you were reading: the first page reaches it.
+        const to = restoreTo.current;
+        return { cursor: seqRef.current, ...leanAsk(askedRows.current),
+                 ...(firstAsk.current ? { tail: TAIL_TURNS, upto: to && to !== "bottom" ? to.turn : undefined } : {}) };
       },
-      take: (t: Transcript) => {
+      take: (got: Transcript) => {
         if (sessionIdRef.current !== sessionId) return;   // an answer for the session just left
+        const { t, rows } = settle(got, askedRows.current);
+        rowsRef.current = rows;
         const first = firstAsk.current;
         const held = staleTurns.current;
         staleTurns.current = false;
@@ -1967,7 +1979,7 @@ export function App() {
   // still the session left's (staleTurns) or the open one hasn't landed.
   useEffect(() => {
     if (!sessionId || staleTurns.current || loadingSession) return;
-    keepChat(sessionId, { turns: rawTurns, cursor: seqRef.current, older: olderRef.current, boot, savers });
+    keepChat(sessionId, { turns: rawTurns, cursor: seqRef.current, older: olderRef.current, rows: rowsRef.current, boot, savers });
   }, [sessionId, rawTurns, older, boot, savers, loadingSession]);
 
   // Fetch the page of turns before the oldest loaded one and prepend it.
@@ -1975,14 +1987,15 @@ export function App() {
   // full turns list (empty), their events just fill in, and turn order comes
   // from store seq. seqRef is untouched on purpose — this response's
   // next_cursor is the live head, not a forward delta marker.
-  const loadOlder = useCallback(async (tail = TAIL_TURNS) => {
+  const loadOlder = useCallback(async (tail = TAIL_TURNS, upto?: string) => {
     const o = olderRef.current;
     // staleTurns: mid-swap `older` still describes the session being left —
     // paging with its seq against the new session id would merge nonsense.
     if (!sessionId || staleTurns.current || !o.has || o.loading || o.seq == null) return;
     putOlder({ ...o, loading: true });
     try {
-      const t = await api.transcript(sessionId, 0, { tail, before: o.seq });
+      const asked = rowsRef.current;
+      const { t } = settle(await api.transcript(sessionId, 0, { tail, before: o.seq, upto, ...leanAsk(asked) }), asked);
       if (sessionIdRef.current !== sessionId) return;   // switched away mid-flight
       setTurns((prev) => mergeDelta(prev, t));
       putOlder({ has: !!t.has_older, seq: t.oldest_seq ?? o.seq,
@@ -1990,6 +2003,36 @@ export function App() {
     } catch {
       if (sessionIdRef.current === sessionId) putOlder({ ...olderRef.current, loading: false });
     }
+  }, [sessionId]);
+
+  // What a lean read leaves for after the first paint: the outlines of the turns whose events
+  // aren't here, for the TURNS tab. Once per open; a chat back from lib/chatcache has them.
+  const lacksSums = !loadingSession && !!rowsRef.current && rawTurns.some((t) => !t.sum && !t.events.length && t.status !== "running");
+  useEffect(() => {
+    if (!sessionId || !lacksSums) return;
+    let live = true;
+    api.chatOutline(sessionId).then((r) => { if (live && r.sums) setTurns((prev) => withSums(prev, r.sums!)); })
+      .catch(() => { /* the tab's rows go without an answer line until the next open */ });
+    return () => { live = false; };
+  }, [sessionId, lacksSums]);
+  // The whole words of a check-in's prompt (StoreTurn.prompt_cut), read when you reach for one:
+  // copy, send again, or the TURNS search.
+  const promptsAsk = useRef<{ id: string; got: Promise<Record<string, string>> } | null>(null);
+  const wholePrompts = useCallback((): Promise<Record<string, string>> => {
+    if (!sessionId) return Promise.resolve({});
+    if (!turnsRef.current.some((t) => t.prompt_cut)) return Promise.resolve(Object.fromEntries(turnsRef.current.map((t) => [t.id, t.prompt])));
+    if (promptsAsk.current?.id === sessionId) return promptsAsk.current.got;
+    const got = api.chatPrompts(sessionId).then((r) => {
+      const all = r.prompts ?? {};
+      if (sessionIdRef.current !== sessionId) return {};   // you moved on: nothing may land in another chat
+      setTurns((prev) => withPrompts(prev, all));
+      return all;
+    });
+    const ask = { id: sessionId, got };
+    promptsAsk.current = ask;
+    const over = () => { if (promptsAsk.current === ask) promptsAsk.current = null; };
+    got.then(over, () => { over(); notify("error", "Couldn’t read that prompt. Try again."); });
+    return got;
   }, [sessionId]);
 
   const endRestore = useCallback(() => {
@@ -2099,13 +2142,21 @@ export function App() {
   // actually land on it: a freshly opened transcript is mostly estimated, so the
   // first attempt scrolls past the end and clamps — and a clamp to the bottom is
   // exactly what re-arms follow and drags you back down.
+  const applyRestoreRef = useRef(() => {});
   const applyRestore = useCallback(() => {
     const a = restoreTo.current;
     const el = scrollRef.current;
     if (!a || a === "bottom" || !el) return;
     const top = transcriptNav.current?.turnTop(a.turn);
-    if (top != null) el.scrollTop = top + a.off;
+    if (top == null) return;
+    // On a cold load the turn's height is a guess, and a place deep in a tall turn is past its
+    // end: aimed at blindly, the view lands turns below, where that one never draws to measure.
+    // So its start first, then as far into it as it is tall so far; each growth aims again.
+    const row = el.querySelector<HTMLElement>(`[data-key="${CSS.escape(a.turn)}"]`);
+    el.scrollTop = row ? top + Math.min(a.off, Math.max(0, row.offsetHeight - 1)) : top;
+    if (!row) requestAnimationFrame(() => { if (restoreTo.current === a) applyRestoreRef.current(); });
   }, []);
+  applyRestoreRef.current = applyRestore;
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -2279,12 +2330,14 @@ export function App() {
       // Not in the tail: you'd paged older turns in before leaving. Page them
       // back — a prepend re-runs this effect, so this walks back one page per
       // pass until the row exists. Only with nothing left to load is the bottom
-      // the honest answer to "that place is gone".
-      if (olderRef.current.has && !olderRef.current.loading
+      // the honest answer to "that place is gone". A page on its way is neither: the turns can
+      // change under it (their outlines land, a poll brings a row).
+      if (olderRef.current.loading) return;
+      if (olderRef.current.has
           && restorePages.current < 200) {   // pages ≫ max observed 34 turns
         restorePages.current++;
         if (!pageT.current) pageT.current = window.setTimeout(endRestore, 10000);
-        void loadOlder();
+        void loadOlder(TAIL_TURNS, a.turn);
         return;
       }
       endRestore();
@@ -3969,6 +4022,7 @@ export function App() {
             toChat();
             window.dispatchEvent(new Event("ask:focus"));
           }}
+          onWhole={wholePrompts}
           // Behind a running turn it queues (send), so it never cuts one short.
           onCompact={() => void send("/compact", [], { force: true, noPath: true })} />
       ),
@@ -4321,6 +4375,8 @@ export function App() {
 
   // Context-menu items per target type.
   // Worktrees of the session the context menu is open on — the relocate targets.
+  const ctxCut = ctxMenu?.type === "turn" && !!turns.find((t) => t.id === ctxMenu.id)?.prompt_cut;
+  useEffect(() => { if (ctxCut) wholePrompts().catch(() => {}); }, [ctxCut, wholePrompts]);
   // Must be declared above ctxItems: that useMemo's callback runs during this
   // render pass and reads relocTargets, so a later `const` would be in its TDZ.
   const [relocTargets, setRelocTargets] = useState<{ branch: string }[]>([]);
@@ -4574,13 +4630,19 @@ export function App() {
       const reply = (t?.events ?? [])
         .map((e) => (e.type === "text" ? e.text : ""))
         .filter(Boolean).join("\n\n").trim();
+      // A check-in's prompt came cut: these take it whole. Read as the menu opens (below), so the
+      // click usually finds it here; a copy after a wait is refused by some browsers.
+      const withPrompt = (go: (prompt: string) => void) => () => {
+        if (!t?.prompt_cut) return go(t?.prompt ?? "");
+        wholePrompts().then((all) => { if (all[t.id]) go(all[t.id]); }).catch(() => {});
+      };
       if (t?.prompt)
-        items.push({ icon: "⧉", label: "Copy prompt", onClick: () => copy(t.prompt) });
+        items.push({ icon: "⧉", label: "Copy prompt", onClick: withPrompt(copy) });
       if (reply)
         items.push({ icon: "⧉", label: "Copy reply", onClick: () => copy(reply) });
       if (t?.prompt || reply)
         items.push({ icon: "⧉", label: "Copy turn as Markdown",
-          onClick: () => copy(`**${t?.prompt || "(no prompt)"}**\n\n${reply || "_(no reply)_"}`) });
+          onClick: withPrompt((p) => copy(`**${p || "(no prompt)"}**\n\n${reply || "_(no reply)_"}`)) });
       // A teammate's device run has no prompt box and takes no turn of yours.
       const readOnly = isReadOnly(selected?.origin);
       if (reply && !readOnly)
@@ -4589,7 +4651,7 @@ export function App() {
       if (t?.prompt && !readOnly)
         items.push({ icon: "↻", label: "Send this prompt again",
           hint: "runs it as a new turn in this session",
-          onClick: () => void send(t.prompt, []) });
+          onClick: withPrompt((p) => void send(p, [])) });
       items.push({ divider: true });
     } else if (ctxMenu.type === "terminal") {
       items.push({ icon: "⊙", label: "Copy session title", onClick: () => copy(selected?.title || "session") });

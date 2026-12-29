@@ -14,7 +14,7 @@ import type { Profile, ProfileWrite } from "./lib/profiles";
 import type { Flow, FlowOption, FlowSet, PastFlow } from "./lib/flowview";
 import type { Caps, HelperConfig, MemberInfo } from "./lib/multi";
 import type { BranchPr, BranchStatus } from "./lib/branchrows";
-import { code, fetchFresh, main, posted, queryClient, readWith } from "./lib/queries";
+import { code, fetchFresh, main, posted, queryClient, readWith, urlOf } from "./lib/queries";
 
 // The dashboard server hands out a per-process token in the URL the user opens
 // (http://127.0.0.1:8790/?token=...). We keep it and send it on every
@@ -261,6 +261,8 @@ export interface StoreTurn {
   // The turn's outline (transcript_page.summarize), on a tailed load only: the
   // TURNS tab draws a turn behind the tail cut from it. Absent on a poll.
   sum?: TurnSum;
+  /** `prompt` is only its head: a check-in's, which no chat draws (api.chatPrompts has it whole). */
+  prompt_cut?: 1;
 }
 
 export interface TurnSum {
@@ -479,6 +481,10 @@ export interface Transcript {
   boot?: string | null;
   // Present only when the request carried ?tail= (and the server is new enough
   // to window) — older turns exist beyond the first loaded one.
+  /** A lean read's (lib/leanread): names the turn rows as they are now. Absent from an older bridge. */
+  turns_rev?: string;
+  /** Turns inside this page that say nothing (lib/butler quietFollow); their events are left out. */
+  quiet?: string[];
   has_older?: boolean;
   /** Oldest loaded event seq — the `before` key for the next older page. */
   oldest_seq?: number | null;
@@ -2379,8 +2385,11 @@ export const api = {
   updateClaude: () => req<{ ok: boolean }>("/local/claude/update", { method: "POST", body: {} }),
   pinMessage: (session_id: string, turn: string, seq: number | null, pinned: boolean) =>
     req<{ ok: boolean }>("/local/message-pins", { method: "POST", body: { session_id, turn, seq, pinned } }),
-  transcript: (id: string, cursor: number, opts?: { tail?: number; before?: number }) =>
-    queryClient.fetchQuery({ ...main.session({ id, cursor, tail: opts?.tail || undefined, before: opts?.before || undefined }), staleTime: 0, gcTime: 0 }),
+  transcript: (id: string, cursor: number, opts?: { tail?: number; before?: number; upto?: string; lean?: 1; rev?: string }) =>
+    queryClient.fetchQuery({ ...main.session({ id, cursor, ...opts, tail: opts?.tail || undefined, before: opts?.before || undefined }), staleTime: 0, gcTime: 0 }),
+  // The rest of a lean read (lib/leanread): every turn's outline, or the prompts that came cut.
+  chatOutline: (id: string) => req<{ sums?: Record<string, TurnSum> }>(urlOf("/local/sessions/:id", { id, part: "outline" }), { read: true }),
+  chatPrompts: (id: string) => req<{ prompts?: Record<string, string> }>(urlOf("/local/sessions/:id", { id, part: "prompts" }), { read: true }),
   // A rehydrated turn's attachments are server paths, not blobs — load them back
   // through the upload dir so the transcript can render (and zoom) them.
   attachmentUrl: (path: string) =>

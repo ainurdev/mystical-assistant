@@ -16,7 +16,7 @@ import time
 import uuid
 from contextlib import closing
 
-from bridge import config, imagesize, outcomes, sender
+from bridge import butler_quiet, config, imagesize, outcomes, sender
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -2253,14 +2253,16 @@ def _outcome_signals(c, session_id: str, turn_ids: set) -> dict:
     """What the events say about each failed turn, for outcomes.outcome(). Read
     by session rather than by `turn_id IN (…)` so the query takes one bind param
     and can never hit SQLite's variable limit; the events table is keyed on
-    session_id, so it is the same index either way."""
+    session_id, so it is the same index either way. The failed turns are named by a
+    subquery: without it one old failure read every answer of the chat on every poll."""
     sig = {t: {"errors": [], "has_text": False, "stopped": False,
                "has_result": False, "result_empty": False, "result_text": "",
                "credits": False}
            for t in turn_ids}
     for r in c.execute(
             "SELECT turn_id,type,payload FROM events WHERE session_id=? AND "
-            "type IN ('error','stopped','result','text','ratelimit') ORDER BY seq", (session_id,)):
+            "type IN ('error','stopped','result','text','ratelimit') AND turn_id IN "
+            "(SELECT id FROM turns WHERE session_id=? AND status='error') ORDER BY seq", (session_id, session_id)):
         s = sig.get(r["turn_id"])
         if s is None:
             continue
@@ -2298,6 +2300,24 @@ def session_start_preamble(ev: dict) -> bool:
             and str(ev.get("label") or "").startswith("SessionStart"))
 
 
+def _with_outcomes(c, session_id: str, turns: list) -> list:
+    """Turn rows as a transcript hands them out: attachments as paths, and why a failed one
+    failed (bridge/outcomes.py). Derived on every read, including the incremental ones — a
+    badge must not blink out when a poll re-sends the turn rows against a narrower event window."""
+    failed = {t["id"] for t in turns if t["status"] == "error"}
+    signals = _outcome_signals(c, session_id, failed) if failed else {}
+    for t in turns:
+        t["attachments"] = attachment_paths(t["id"], t["attachments"])
+        if t["id"] in signals:
+            t["outcome"] = outcomes.outcome(t, signals[t["id"]])
+    return turns
+
+
+def _event(r) -> dict:
+    # `at`: when it landed, so a surface can show a turn-relative clock against turns.started.
+    return {**json.loads(r["payload"]), "seq": r["seq"], "turn_id": r["turn_id"], "at": r["ts"]}
+
+
 def transcript(session_id: str, cursor: int = 0) -> dict:
     """Session + its turns + events with seq >= cursor. `next_cursor` is the seq
     to pass next time to get only newer events. SessionStart preambles are left
@@ -2309,32 +2329,84 @@ def transcript(session_id: str, cursor: int = 0) -> dict:
         evrows = c.execute(
             "SELECT seq,turn_id,payload,ts FROM events WHERE session_id=? AND seq>=? ORDER BY seq",
             (session_id, cursor)).fetchall()
-        # Failed turns carry why they failed (bridge/outcomes.py). Derived on
-        # every read, including the incremental ones — a badge must not blink out
-        # when a poll re-sends the turn rows against a narrower event window.
-        failed = {t["id"] for t in turns if t["status"] == "error"}
-        signals = _outcome_signals(c, session_id, failed) if failed else {}
-    events = []
-    for r in evrows:
-        d = json.loads(r["payload"])
-        if session_start_preamble(d):
-            continue
-        d["seq"] = r["seq"]
-        d["turn_id"] = r["turn_id"]
-        # When it landed, so a surface can show a turn-relative clock against
-        # turns.started. Carried on the row since the schema's first version;
-        # it was simply never handed out.
-        d["at"] = r["ts"]
-        events.append(d)
-    for t in turns:
-        t["attachments"] = attachment_paths(t["id"], t["attachments"])
-        if t["id"] in signals:
-            t["outcome"] = outcomes.outcome(t, signals[t["id"]])
+        _with_outcomes(c, session_id, turns)
+    events = [e for e in map(_event, evrows) if not session_start_preamble(e)]
     # From the rows read, not the events kept: a poll whose newest row was left out
     # would otherwise read it again on every poll.
     next_cursor = (evrows[-1]["seq"] + 1) if evrows else cursor
     return {"session": s, "turns": turns, "events": events, "next_cursor": next_cursor}
 
+
+PROMPT_HEAD = 300       # of a check-in's prompt, which no chat draws (transcript_index)
+PROMPT_WHOLE = 10       # the newest turns keep theirs
+
+
+def transcript_index(session_id: str, cursor: int = 0, *, have: "int | None" = None) -> dict:
+    """transcript() without the weight: an event is only {type, seq, turn_id, at}, but for the
+    ones whose payload decides what a page holds (a Butler's cards, a log that may be a
+    preamble). Pick from it, then load those with event_payloads.
+
+    `have`: for a client that knows a prompt may come cut (server.transcript_for, `lean`). A
+    Butler's check-in carries kilobytes of prompt that no chat draws, and a long one has over a
+    thousand: such a prompt comes as its head with `prompt_cut`, whole from prompts(). Turns with
+    seq <= have come with none, the client holds them; -1 = it holds nothing yet."""
+    with closing(_connect()) as c:
+        s = _row(c.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone())
+        if have is None:
+            rows = c.execute("SELECT * FROM turns WHERE session_id=? ORDER BY seq", (session_id,))
+        else:
+            cols = [d[0] for d in c.execute("SELECT * FROM turns LIMIT 0").description
+                    if d[0] not in ("prompt", "session_id", "follow", "said_at")]
+            cut = (f"sent_by='{butler_quiet.FOLLOW_SENT_BY}' AND length(prompt)>{PROMPT_HEAD} AND seq<="
+                   f"(SELECT MAX(seq) FROM turns WHERE session_id=:s)-{PROMPT_WHOLE}")
+            rows = c.execute(
+                f"SELECT {','.join(cols)}, CASE WHEN seq<=:have THEN '' WHEN {cut} THEN substr(prompt,1,{PROMPT_HEAD}) "
+                f"ELSE prompt END AS prompt, CASE WHEN seq>:have AND {cut} THEN 1 END AS prompt_cut "
+                "FROM turns WHERE session_id=:s ORDER BY seq", {"s": session_id, "have": have})
+        turns = [dict(r) for r in rows]
+        for t in turns:
+            if not t.get("prompt_cut", 1):
+                del t["prompt_cut"]
+        evrows = c.execute(
+            "SELECT seq,turn_id,type,ts,CASE WHEN type IN ('log','butler_activity') THEN payload END AS payload "
+            "FROM events WHERE session_id=? AND seq>=? ORDER BY seq", (session_id, cursor)).fetchall()
+        _with_outcomes(c, session_id, turns)
+    events = []
+    for r in evrows:
+        e = _event(r) if r["payload"] else {"type": r["type"], "seq": r["seq"], "turn_id": r["turn_id"], "at": r["ts"]}
+        if not session_start_preamble(e):
+            events.append(e)
+    return {"session": s, "turns": turns, "events": events,
+            "next_cursor": (evrows[-1]["seq"] + 1) if evrows else cursor}
+
+
+def event_payloads(session_id: str, seqs) -> dict:
+    """seq -> the whole event, for these seqs."""
+    seqs, out = sorted(seqs), {}
+    with closing(_connect()) as c:
+        for i in range(0, len(seqs), 500):          # under SQLite's variable limit
+            part = seqs[i:i + 500]
+            for r in c.execute("SELECT seq,turn_id,payload,ts FROM events WHERE session_id=? AND seq IN "
+                               f"({','.join('?' * len(part))})", (session_id, *part)):
+                out[r["seq"]] = _event(r)
+    return out
+
+
+def turn_events_before(session_id: str, turn_ids: list, seq: int) -> list:
+    """These turns' events from before `seq`, for a client that was told a turn was quiet and
+    left out (transcript_page.quiet_turns) and now gets more of it."""
+    with closing(_connect()) as c:
+        return [_event(r) for tid in turn_ids for r in c.execute(
+            "SELECT seq,turn_id,payload,ts FROM events WHERE session_id=? AND seq<? AND turn_id=? ORDER BY seq",
+            (session_id, seq, tid)).fetchall()]
+
+
+def prompts(session_id: str) -> dict:
+    """Turn id -> its whole prompt, for the ones transcript_index cuts."""
+    with closing(_connect()) as c:
+        return {r["id"]: r["prompt"] for r in c.execute(
+            "SELECT id,prompt FROM turns WHERE session_id=? AND sent_by=? AND length(prompt)>?",
+            (session_id, butler_quiet.FOLLOW_SENT_BY, PROMPT_HEAD))}
 
 # ---------------------------------------------------------------------------
 # Multi-agent chats (bridge/channel.py, bridge/handoff.py)

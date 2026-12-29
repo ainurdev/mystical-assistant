@@ -50,7 +50,7 @@ from bridge.miniapp.server import (_SERVABLE, _pre_title, _qs_int, _save_images,
                                    _session_brief,
                                    normalize_model_effort,
                                    save_run_settings, styles_for,
-                                   transcript_for)
+                                   transcript_for, transcript_part)
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web", "dist")
 _HOSTS = {f"127.0.0.1:{config.DASH_PORT}", f"localhost:{config.DASH_PORT}",
@@ -1125,6 +1125,8 @@ class Handler(BaseHTTPRequestHandler):
                 cursor = int(qs.get("cursor", ["0"])[0])
             except ValueError:
                 cursor = 0
+            if (part := qs.get("part", [""])[0]) in ("outline", "prompts"):
+                return self._json(transcript_part(s, part))     # the rest of a lean page
             if not _via(self) and (s.get("origin") or "").startswith("mirror:"):
                 # Another machine's chat: what it added there since the last look first.
                 from bridge import node_client, node_mirror
@@ -1134,7 +1136,9 @@ class Handler(BaseHTTPRequestHandler):
                 from bridge import butler_activity
                 butler_activity.pull(s, wait=0 if cursor else 1)     # one made here, run on another machine
             from bridge import node_content, node_mirror, savers
-            page = transcript_for(s, cursor, tail=_qs_int(qs, "tail"), before=_qs_int(qs, "before"))
+            page = transcript_for(s, cursor, tail=_qs_int(qs, "tail"), before=_qs_int(qs, "before"),
+                                  lean=bool(_qs_int(qs, "lean")), rev=qs.get("rev", [None])[0],
+                                  upto=qs.get("upto", [None])[0])
             if not _via(self):
                 # Another machine's chat: its pictures are that machine's paths, drawn
                 # from there (bridge/node_content.py). Not for a device asking through

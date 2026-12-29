@@ -20,7 +20,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from bridge import (accounts, agent_caps, agents, browser, butler_activity, channel, config, devserver, experimental, gitlevel,
+from bridge import (accounts, agent_caps, agents, browser, butler_activity, butler_quiet, channel, config, devserver, experimental, gitlevel,
                     git, github, goals, multi_api,
                     httpgz, integrations, models, native, outputstyles, profiles, project_config,
                     projectmarks, relevance, reports, runner, state, store, transcript_jsonl,
@@ -337,8 +337,68 @@ def _qs_int(qs: dict, name: str) -> int | None:
         return None
 
 
+def transcript_part(session: dict, part: str) -> dict:
+    """What a lean page (transcript_for) left for later: `outline`, every turn's sum, or
+    `prompts`, the check-ins' prompts whole."""
+    sid = session["id"]
+    if part == "prompts":
+        return {"prompts": store.prompts(sid)}
+    data = butler_activity.past(session, store.transcript_index(sid))
+    data = transcript_page.outline(sid, data, lambda seqs: store.event_payloads(sid, seqs))
+    return {"sums": {t["id"]: t["sum"] for t in data["turns"]}}
+
+
+def _stored_page(session: dict, tail: int, before: "int | None", lean: bool, rev: "str | None",
+                 upto: "str | None") -> dict:
+    """A tailed page of a stored chat, reading the payloads of the events it ships and, for the
+    outline, of the turns that changed since the last one. {} for a chat with no turns here."""
+    sid = session["id"]
+
+    def read(seqs):
+        return store.event_payloads(sid, seqs)
+    data = store.transcript_index(sid, have=transcript_page.rev_seq(rev) if lean else None)
+    if not data["turns"]:
+        return {}
+    data = butler_activity.linked(session, butler_activity.past(session, data))
+    quiet: list = []
+    if lean:
+        tail, quiet = transcript_page.reach(data, tail, before, upto, read)
+        # The newest turn goes whole, quiet or not: a card can still join it.
+        quiet = [t for t in quiet if t != data["turns"][-1]["id"]]
+    else:
+        data = transcript_page.outline(sid, data, read)
+    data = transcript_page.tail_slice(data, tail, before)
+    events = [e for e in data["events"] if e["turn_id"] not in set(quiet)]
+    whole = read([e["seq"] for e in events if isinstance(e["seq"], int) and e["type"] != butler_activity.TYPE])
+    data["events"] = [whole.get(e["seq"], e) for e in events]
+    if lean:
+        data["quiet"] = quiet
+        data["turns"], data["turns_rev"] = transcript_page.lean_rows(data["turns"], rev)
+    return data
+
+
+def _lean_poll(session: dict, cursor: int, rev: "str | None") -> dict:
+    """What is new since `cursor`, with only the turn rows that moved since `rev`."""
+    sid = session["id"]
+    data = store.transcript_index(sid, cursor, have=transcript_page.rev_seq(rev))
+    if not data["turns"]:
+        return {}
+    whole = store.event_payloads(sid, [e["seq"] for e in data["events"]])
+    data["events"] = [whole.get(e["seq"], e) for e in data["events"]]
+    # A page left a quiet check-in's events out. More of one, a card above all, puts it on
+    # screen, so it comes with what it had. The newest turn's were sent.
+    follows = {t["id"] for t in data["turns"][:-1] if t.get("sent_by") == butler_quiet.FOLLOW_SENT_BY}
+    more = [t for t in dict.fromkeys(e["turn_id"] for e in data["events"]) if t in follows]
+    if more:
+        data["events"] = store.turn_events_before(sid, more, cursor) + data["events"]
+    data = butler_activity.linked(session, data)
+    data["turns"], data["turns_rev"] = transcript_page.lean_rows(data["turns"], rev)
+    return data
+
+
 def transcript_for(session: dict, cursor: int = 0,
-                   tail: int | None = None, before: int | None = None) -> dict:
+                   tail: int | None = None, before: int | None = None, *, lean: bool = False,
+                   rev: "str | None" = None, upto: "str | None" = None) -> dict:
     """Unified transcript loader. A session that still lives only as native JSONL
     (started in VSCode and not yet continued through the bridge) renders from that
     JSONL on demand; everything else renders from the store. Same shape either way.
@@ -346,9 +406,16 @@ def transcript_for(session: dict, cursor: int = 0,
     (transcript_page.tail_slice) — turns and next_cursor always ship whole, so
     forward polling is unaffected — and outline every turn first
     (transcript_page.summarize), events cut or not. Without `tail` the shape is
-    unchanged: a poll carries only new events, too few to outline anything."""
-    def page(d: dict) -> dict:
-        d = transcript_page.tail_slice(transcript_page.summarize(d), tail, before) if tail is not None else d
+    unchanged: a poll carries only new events, too few to outline anything.
+
+    `lean`: the client takes a stored chat in parts, for one with a thousand turns. `turns` holds
+    only the rows it doesn't have (`rev`, its last `turns_rev`), without the prompts it has; a
+    check-in's prompt comes cut (`prompt_cut`); a page has `tail` turns that show, names the ones
+    that don't (`quiet`) and leaves their events out; `upto` stretches it back to a turn; the
+    outline is a read of its own (transcript_part). A chat read from a JSONL answers as ever,
+    with no `turns_rev`, as a bridge from before this does."""
+    def page(d: dict, cut: bool = True) -> dict:
+        d = transcript_page.tail_slice(transcript_page.summarize(d), tail, before) if cut and tail is not None else d
         # A turn that has spawned but not yet spoken shows an empty stream, which
         # reads as a hang. Say what it is waiting on — live, so it disappears on
         # the first token rather than being journaled into the transcript.
@@ -364,6 +431,14 @@ def transcript_for(session: dict, cursor: int = 0,
         data = (transcript_jsonl.parse_jsonl(path, cursor) if path
                 else {"turns": [], "events": [], "next_cursor": cursor})
         return page({"session": session, **data})
+    if tail is not None and not cursor:
+        data = _stored_page(session, tail, before, lean, rev, upto)
+        if data:
+            return page(data, cut=False)
+    elif lean and cursor:
+        data = _lean_poll(session, cursor, rev)
+        if data:
+            return page(data)
     data = store.transcript(session["id"], cursor)
     if not cursor:      # a whole read: a poll carries only what is new, and that is recorded
         data = butler_activity.past(session, data)

@@ -22,6 +22,7 @@ import { urlOf } from "../../lib/queries";
 import type { HudSettings } from "../../lib/theme";
 import { ChatImagesScope } from "../../lib/chatimages";
 import { cachedChat, keepChat, type Older } from "../../lib/chatcache";
+import { leanAsk, settle, type Rows } from "../../lib/leanread";
 import { hideQuiet } from "../../lib/butler";
 import { Transcript } from "../Transcript";
 import { ChatChromeContext } from "../../lib/chatchrome";
@@ -59,6 +60,7 @@ export function ChatPane({ id, fresh, project, hud, brief, composer }: {
   // The first read came back: an empty transcript from here on is an empty chat, not one still loading.
   const [read, setRead] = useState(() => !!cachedChat(id));
   const cursor = useRef(0);
+  const rows = useRef<Rows | null>(null);
   const older = useRef<Older>({ has: false, seq: null, from: null, loading: false });
   const scroll = useRef<HTMLDivElement>(null);
   const active = activeOf(turns);
@@ -69,6 +71,7 @@ export function ChatPane({ id, fresh, project, hud, brief, composer }: {
     let live = true, timer = 0;
     const kept = cachedChat(id);
     cursor.current = kept?.cursor ?? 0;
+    rows.current = kept?.rows ?? null;
     older.current = kept?.older ?? { has: false, seq: null, from: null, loading: false };
     setTurns(kept?.turns ?? []);
     setRead(!!kept);
@@ -76,8 +79,11 @@ export function ChatPane({ id, fresh, project, hud, brief, composer }: {
       window.clearTimeout(timer);
       if (!document.hidden) {
         try {
-          const t = await req<Read>(urlOf("/local/sessions/:id", { id, cursor: cursor.current, ...(cursor.current ? {} : { tail: TAIL }) }), { read: true });
+          const asked = rows.current;
+          const got = await req<Read>(urlOf("/local/sessions/:id", { id, cursor: cursor.current, ...leanAsk(asked), ...(cursor.current ? {} : { tail: TAIL }) }), { read: true });
           if (!live) return;
+          const { t, rows: now } = settle(got, asked);
+          rows.current = now;
           if (!cursor.current && t.has_older !== undefined)
             older.current = { has: !!t.has_older, seq: t.oldest_seq ?? null, from: t.tail_from ?? null, loading: false };
           cursor.current = t.next_cursor;
@@ -98,7 +104,7 @@ export function ChatPane({ id, fresh, project, hud, brief, composer }: {
 
   // Handed back to the Main area when you focus this pane (lib/chatcache).
   useEffect(() => {
-    if (read) keepChat(id, { turns: rawTurns, cursor: cursor.current, older: older.current });
+    if (read) keepChat(id, { turns: rawTurns, cursor: cursor.current, older: older.current, rows: rows.current });
   }, [id, rawTurns, read]);
 
   // Where you were reading, kept in the same place the main chat keeps it (lib/scrollmem): a
