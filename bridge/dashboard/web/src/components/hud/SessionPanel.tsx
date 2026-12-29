@@ -5,7 +5,7 @@ import { ArrowUp, Bot, Check, ChevronRight, ChevronsDownUp, Clock, Copy, CornerD
 import { api, type Meter, type MeterHelper, type MeterItem, type MeterWho } from "../../api";
 import { activeOf, type Turn } from "../../chat";
 import { useAiFeatures } from "../../lib/ai";
-import { ckId, fmtElapsed, turnRows, type TurnRow } from "../../lib/checkpoints";
+import { ckId, fmtElapsed, oneLine, turnRows, type TurnRow } from "../../lib/checkpoints";
 import { flowGlobals, flowLabel, flowOf, flowView, movesElsewhere, pastSteps, startedBy, type Flow, type FlowSet, type PastFlow, type StationState } from "../../lib/flowview";
 import { useFlowSettings } from "../../lib/flowsettings";
 import { FLOW_EVENT, flowChanged } from "../../lib/useFlow";
@@ -277,7 +277,7 @@ function Metro({ stops, onJump }: { stops: Stop[]; onJump: (turnId: string) => v
  *  the flow that started them; then your turns, their extras on hover. Numbers come from
  *  bridge/meter.py (the CLI's transcript), the flows from GET /local/flow. */
 export function SessionPanel({
-  sessionId, turns, scrollRef, nav, following, max, onJump, onLatest, onCopy, onReuse, onCompact, butler, butlerTask,
+  sessionId, turns, scrollRef, nav, following, max, onJump, onLatest, onCopy, onReuse, onWhole, onCompact, butler, butlerTask,
 }: {
   /** The Butler this chat is, or works for: a pin can become a follow-up on its board. */
   butler?: string;
@@ -296,6 +296,8 @@ export function SessionPanel({
   onCopy: (text: string) => void;
   /** Put a prompt back in the box — it never sends. */
   onReuse: (text: string) => void;
+  /** The prompts that came cut (TurnRow.cut), whole, by turn. */
+  onWhole: () => Promise<Record<string, string>>;
   /** Send /compact (queued behind a running turn). */
   onCompact: () => void;
 }) {
@@ -412,6 +414,12 @@ export function SessionPanel({
     if (find === null) return;
     listRef.current?.querySelector<HTMLElement>(".ss-t.sel")?.scrollIntoView({ block: "nearest" });
   }, [find === null, sel, q]);
+  // A search looks through a prompt's every word, and copy and send again take all of it.
+  useEffect(() => { if (q) onWhole().catch(() => {}); }, [q, onWhole]);
+  const withWhole = (r: TurnRow, go: (text: string) => void) => {
+    if (!r.cut) return go(r.prompt);
+    onWhole().then((all) => { if (all[r.id]) go(oneLine(all[r.id])); }).catch(() => {});   // App says why
+  };
 
   const tools = (
     <>
@@ -757,11 +765,11 @@ export function SessionPanel({
               ))}</span>
               <small>{ended || (r.secs != null ? fmtElapsed(r.secs) : "")}</small>
               {spend > 0 && <em>{tok(spend)}</em>}
-              <span className="ss-acts">
+              <span className="ss-acts" onMouseEnter={r.cut ? () => { onWhole().catch(() => {}); } : undefined}>
                 <button className="gp-ib" title="copy the prompt" aria-label="copy the prompt"
-                  onClick={(e) => { e.stopPropagation(); onCopy(r.prompt); }}><Copy size={12} /></button>
+                  onClick={(e) => { e.stopPropagation(); withWhole(r, onCopy); }}><Copy size={12} /></button>
                 <button className="gp-ib" title="send again — puts it in the box" aria-label="send again"
-                  onClick={(e) => { e.stopPropagation(); onReuse(r.prompt); }}><CornerDownLeft size={12} /></button>
+                  onClick={(e) => { e.stopPropagation(); withWhole(r, onReuse); }}><CornerDownLeft size={12} /></button>
               </span>
             </div>
           );

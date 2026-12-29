@@ -191,7 +191,9 @@ export function quietFollow(turn: QuietTurn): boolean {
  *  keeps its place and seq (steers are anchored by index, pins by seq). `quiet` on the turn: nothing
  *  else in it is for you. */
 function hushed<T extends QuietTurn>(turn: T): T {
-  if (!turn.events.some((e) => wordsOf(e).includes(MARKER))) return turn;
+  // `quiet` here is the bridge's (its events were left out): it holds until the turn has some, or runs again.
+  if (!turn.events.some((e) => wordsOf(e).includes(MARKER)))
+    return turn.quiet && (turn.events.length || turn.status !== "done") ? { ...turn, quiet: false } : turn;
   let cut = false;
   const events = turn.events.map((e) => {
     const said = wordsOf(e), rest = withoutMarker(said);

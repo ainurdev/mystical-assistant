@@ -21,6 +21,7 @@
  * shortcut: in memory only, the last CAP chats, this window's alone. A reload
  * reads from the bridge as before. */
 import type { Turn } from "../chat";
+import type { Rows } from "./leanread";
 
 export type Older = { has: boolean; seq: number | null; from: string | null; loading: boolean };
 
@@ -29,6 +30,8 @@ export type CachedChat = {
   /** The next delta read's cursor (the transcript's next_cursor). */
   cursor: number;
   older: Older;
+  /** The turn rows the next read's `rev` names (lib/leanread); null = it asks for all of them. */
+  rows?: Rows | null;
   boot?: string | null;
   savers?: string[];
 };

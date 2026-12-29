@@ -16,6 +16,11 @@ No bridge imports: store-level readers use this too.
 import re
 
 QUIET = "[butler:quiet]"
+# What a check-in did rather than said: lib/butler.ts MACHINERY, one copy each. Anything else keeps
+# its turn on screen, a kind of card this list has never heard of included.
+MACHINERY = frozenset(("tool", "tool_done", "thinking", "log", "background", "background_done", "background_set",
+                       "permission_resolved", "question_answered", "secret_answered", "retry", "ratelimit", "resume",
+                       "rule", "computer_state", "browser_mode", "quiet"))
 FOLLOW_SENT_BY = "mystical:butler-follow"   # the turn the Butler gets when a child stops or asks
 _RESUME = "⏮"                               # how every carry-on nudge starts (paths._RESUME)
 _TAIL = re.compile(r"(?:\A|\n)[ \t]*" + re.escape(QUIET) + r"\s*\Z")
@@ -42,6 +47,21 @@ def follow_ids(turns) -> set:
         if on:
             out.add(t["id"])
     return out
+
+
+def says_nothing(turn: dict, events: list, read) -> bool:
+    """A finished check-in with nothing for you, which no chat draws: lib/butler.ts quietFollow.
+    `events`: the whole turn's, as {type, seq}; `read`: seqs -> {seq: event}, asked for the words
+    only when nothing else keeps the turn on screen."""
+    if turn.get("sent_by") != FOLLOW_SENT_BY or turn.get("status") != "done":
+        return False
+    said = [e["seq"] for e in events if e["type"] in ("text", "result")]
+    if not said or any(e["type"] not in MACHINERY for e in events if e["type"] not in ("text", "result")):
+        return False
+    got = list(read(said).values())
+    words = [e.get(e["type"]) or "" for e in got]
+    return (any(QUIET in w for w in words) and not any(e.get("is_error") for e in got)
+            and not any(strip(w).strip() for w in words))
 
 
 def follows(c, session_id: str) -> set:

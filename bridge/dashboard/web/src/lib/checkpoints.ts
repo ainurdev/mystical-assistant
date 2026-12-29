@@ -41,6 +41,7 @@ export interface TurnRow {
   id: string;                  // your prompt's turn — where a tap on the row lands
   n: number;                   // 1-based, your prompts only
   prompt: string;              // one line
+  cut?: boolean;               // of a prompt that came cut (StoreTurn.prompt_cut)
   answer: string;              // the first line of the chain's last answer, "" when none
   started: number | null;
   ended: number | null;        // when the chain's last turn did; null while it runs
@@ -126,6 +127,9 @@ function spanOf(t: Turn, o: ReturnType<typeof outline>, now: number): number | n
   return s == null ? null : Math.max(0, s);
 }
 
+/** A prompt as its row has it. */
+export const oneLine = (prompt: string) => promptLabel(prompt).replace(/\s+/g, " ").trim();
+
 /** The TURNS tab's rows: your prompts, numbered, each with the bridge's resumes
  *  of it — and any turn with no words of yours — folded in, the way the
  *  transcript joins a limit's resume to the turn it carries on. */
@@ -136,7 +140,7 @@ export function turnRows(turns: Turn[], now = Date.now() / 1000): TurnRow[] {
     const secs = spanOf(t, o, now);
     const end = t.status === "running" ? null
       : t.started != null && secs != null ? t.started + secs : o.ended;
-    const prompt = promptLabel(t.prompt || "").replace(/\s+/g, " ").trim();
+    const prompt = oneLine(t.prompt || "");
     const why = resumeOf(prompt);
     const waiting = t.pending[0]?.kind ?? null;
     const row = rows[rows.length - 1];
@@ -159,6 +163,7 @@ export function turnRows(turns: Turn[], now = Date.now() / 1000): TurnRow[] {
       id: t.id, n: rows.length + 1, prompt, answer: o.answer, started: t.started ?? null, ended: end,
       secs, parts: [secs ?? 0], status: o.failed ? "error" : t.status, outcome: o.failed ? t.outcome?.label ?? null : null,
       stopped: o.stopped, model: t.model ?? null, tools: o.tools, waiting, resumes: [], subs: o.subs, ids: [t.id],
+      ...(t.prompt_cut ? { cut: true } : {}),
     });
   }
   return rows;

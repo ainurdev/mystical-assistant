@@ -2,7 +2,9 @@
 // Guards the one thing long-session performance rests on: mergeDelta must hand
 // back the SAME turn objects it was given when a poll brings nothing new for
 // them, so the memoized RunStream can skip re-rendering past turns.
-import { derivePending, mergeDelta } from "./chat.ts";
+import { derivePending, mergeDelta, withPrompts, withSums } from "./chat.ts";
+import { leanAsk, settle } from "./lib/leanread.ts";
+import { hideQuiet } from "./lib/butler.ts";
 import type { StoreEvent, StoreTurn, Transcript } from "./api.ts";
 
 const ok = (cond: boolean, what: string) => {
@@ -113,4 +115,32 @@ console.log("all mergeDelta identity checks passed");
   ts = mergeDelta(ts, page([ev(0, "a"), ev(1, "a"), ev(3, "a", "butler_activity")]));
   const seqs = ts.map((t) => t.events.map((e) => (e as { seq?: number }).seq));
   if (JSON.stringify(seqs) !== "[[0,1,3],[2]]") throw new Error(`late card: ${JSON.stringify(seqs)}`);
+}
+
+// A lean read (lib/leanread): only what moved comes, and the merge still sees every turn.
+{
+  const follow = { ...storeTurn("c", 1), sent_by: "mystical:butler-follow", prompt: "head", prompt_cut: 1 as const };
+  const page = { ...tx([storeTurn("a", 0), follow, storeTurn("b", 2)], [text("b", 9)]), turns_rev: "r1", quiet: ["c"] };
+  const one = settle(page, null);
+  const open = mergeDelta([], one.t);
+  ok(hideQuiet(open).map((t) => !!t.quiet).join() === "false,true,false", "a check-in whose events were left out stays off the screen");
+  ok(leanAsk(one.rows).rev === "r1" && leanAsk(null).rev === undefined, "the next read names the rows it holds");
+
+  const idle = settle({ ...tx([], []), turns_rev: "r1" }, one.rows);
+  ok(mergeDelta(open, idle.t) === open, "no rows and no events: the very same turns");
+
+  const next = settle({ ...tx([{ ...storeTurn("b", 2), prompt: "", status: "error" }, storeTurn("d", 3)], [text("d", 10)]), turns_rev: "r2" }, idle.rows);
+  const moved = mergeDelta(open, next.t);
+  ok(moved.map((t) => t.id).join() === "a,c,b,d", "the turns that didn't come keep their place");
+  ok(moved[2].status === "error" && moved[2].prompt === "p2" && moved[0] === open[0], "the row that moved lands on the prompt held");
+
+  const card = mergeDelta(moved, { ...tx(next.rows!.turns, [{ type: "text", text: "[butler:quiet]", seq: 5, turn_id: "c" },
+    { type: "butler_activity", seq: 11, turn_id: "c" } as unknown as StoreEvent]) });
+  ok(hideQuiet(card)[1].quiet === false, "a card that joins it brings the turn back");
+  const whole = withPrompts(moved, { c: "head and the rest" });
+  ok(whole[1].prompt === "head and the rest" && !whole[1].prompt_cut && whole[0] === moved[0], "a cut prompt comes whole");
+  ok(mergeDelta(whole, next.t)[1].prompt === "head and the rest", "and the next poll keeps it");
+  const sum = { answer: "x", tools: 1, ended: 1, marks: [] };
+  ok(withSums(moved, { a: sum })[0].sum === sum, "the outline lands when it comes");
+  ok(settle(tx([storeTurn("a", 0)], []), one.rows).rows === null, "an older bridge answers whole, and nothing is kept");
 }

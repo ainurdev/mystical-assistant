@@ -51,7 +51,10 @@ export interface Turn {
   // Its outline from a tailed load (StoreTurn.sum), kept across the polls that
   // don't carry one: the TURNS tab reads it until the turn's events are here.
   sum?: TurnSum;
-  // A Butler check-in with nothing for you (lib/butler hideQuiet): the transcript leaves it out.
+  // Its prompt is only the head (StoreTurn.prompt_cut): wholePrompts has the rest.
+  prompt_cut?: 1;
+  // A Butler check-in with nothing for you (lib/butler hideQuiet, or the bridge's word for one
+  // whose events it left out): the transcript leaves it out.
   quiet?: boolean;
 }
 
@@ -143,7 +146,12 @@ export function mergeDelta(prev: Turn[], t: Transcript): Turn[] {
         outcome: st.outcome,
         elapsed: st.elapsed,
         sum: st.sum,
+        ...(st.prompt_cut ? { prompt_cut: 1 as const } : {}),
       });
+  }
+  for (const id of t.quiet ?? []) {
+    const turn = map.get(id);
+    if (turn && !turn.events.length && !turn.quiet) map.set(id, { ...turn, quiet: true });
   }
   // One copy of a turn's events per delta, not one per event: a `some` scan plus a
   // spread per event was O(events²) on a long turn (8.5k events on a session's
@@ -182,6 +190,14 @@ export function mergeDelta(prev: Turn[], t: Transcript): Turn[] {
   if (out.length === prev.length && out.every((x, i) => x === prev[i])) return prev;
   return out;
 }
+
+/** The turns with the outlines a lean read left for later. */
+export const withSums = (turns: Turn[], sums: Record<string, TurnSum>): Turn[] =>
+  turns.map((t) => (sums[t.id] && !t.sum ? { ...t, sum: sums[t.id] } : t));
+
+/** The turns with their cut prompts whole. */
+export const withPrompts = (turns: Turn[], prompts: Record<string, string>): Turn[] =>
+  turns.map((t) => (t.prompt_cut && prompts[t.id] ? { ...t, prompt: prompts[t.id], prompt_cut: undefined } : t));
 
 export function activeOf(turns: Turn[]): Turn | null {
   const last = turns[turns.length - 1];
