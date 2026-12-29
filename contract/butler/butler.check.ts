@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createMystical, rights, type Card, type LinkRequest } from "../../shared/node/index.ts";
-import { butlerAccess, createButlerClient, createButlerDesk, butlerOf, butlersIn, findButlers, gated, groupOf, lineOf, LOOK_WORD, lookOf, itemWord, lacks, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, submittedWords, taskChat, tellWord, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
+import { butlerAccess, createButlerClient, createButlerDesk, createButlers, butlerOf, butlersIn, findButlers, gated, groupOf, lineOf, LOOK_WORD, lookOf, itemWord, lacks, nameOf, noWords, outcomeOf, pictureWords, placeOf, receiptWords, readOnlyWord, sayTrouble, sendWords, submittedWords, taskChat, tellWord, UNSUPPORTED, type ButlerDesk, type Draft, type Task } from "../../shared/butler/index.ts";
 import { IDS, manualClock } from "../mock/index.ts";
 import { addAttempts } from "./attempts.ts";
 import { BUTLER_IDS, createButlerDemo, ELSEWHERE, type ButlerDemoOptions } from "./index.ts";
@@ -792,7 +792,7 @@ test("Retro, delivery: refused for its place keeps every draft, and an over Retr
 });
 
 /** A desk whose polls are the test's own steps. `hold`: the next answer to such a read is kept until `go` is called. */
-async function stepped(s: Awaited<ReturnType<typeof reviewed>>) {
+async function stepped(s: Pick<Awaited<ReturnType<typeof setup>>, "world" | "desktop" | "butler" | "clock" | "studio">) {
   let tick = () => {}, held: { path: RegExp; got?: () => void } | null = null;
   const plain = s.world.link.request.bind(s.world.link), pause = () => new Promise((done) => setTimeout(done, 10));
   s.world.link.request = async (r) => { const got = await plain(r), h = held; if (h && !h.got && r.method === "GET" && h.path.test(r.path)) await new Promise<void>((done) => { h.got = done; }); return got; };
@@ -1058,4 +1058,62 @@ test("a task woken by a message after its end: the tap for how it stood does not
     assert.equal(await s.desk.setTask(now, "cancelled"), true, said(s.desk));
     assert.deepEqual([(acts(s).at(-1) as [string, { attempt: string }])[1].attempt, acts(s).length, s.task(6).state], [now.attempt, sent + 1, "cancelled"], at);
   }
+});
+
+/** Another desk on that Butler, its board, Retro and recommendations read, with an older desktop's board: it names no attempts. */
+async function shown() {
+  const s = await setup({ older: true }), k = await stepped(s);
+  await k.desk.load("recs");
+  const left = () => { const n = k.now(); return [!!n.board, !!n.retro.value, !!n.recs.value, n.access.read, n.access.act]; };
+  return { s, k, left, d: s.world.desktop(IDS.studio) };
+}
+const offline = (w: Awaited<ReturnType<typeof setup>>["world"]) => { w.down.add("lan"); w.down.add("tailscale"); w.down.add("cloudflare"); };
+const ALL = [true, true, true, true, true], NONE = [false, false, false, false, false];
+
+test("Access lost: board and Retro go at once and no late answer brings them back, while silence and a lower right keep what is still allowed", async () => {
+  for (const [how, lose, kind, stays] of [
+    ["run", (x) => x.d.setLevel("run"), "access", NONE], ["another machine", (x) => x.s.world.impostors.add(IDS.studio), "wrong_machine", NONE],
+    ["offline", (x) => offline(x.s.world), "unreachable", ALL], ["work", (x) => x.d.setLevel("work"), undefined, [true, true, true, true, false]],
+  ] as [string, (x: Awaited<ReturnType<typeof shown>>) => void, string | undefined, boolean[]][]) for (const late of ["butler\\?", "butler/retro\\?", "butler/recs\\?"]) {
+    const x = await shown(), go = x.k.hold(new RegExp(late)), on = late === "butler\\?" ? x.k.step() : x.k.desk.load(late.includes("retro") ? "retro" : "recs");
+    await x.k.pause(); lose(x);
+    await x.k.desk.load("updates");
+    assert.deepEqual([x.left(), x.k.now().problem?.kind], [stays, kind], `${how}, ${late}`);
+    go(); await on; await x.k.pause();
+    assert.deepEqual(x.left(), stays, `${how}, ${late}, after the late answer`);
+    if (stays === NONE) assert.deepEqual([x.k.now().problem?.kind, x.k.now().link], [kind, "offline"], how);
+    assert.equal(x.s.posts().length, 0); x.k.stop();
+  }
+});
+
+test("Access lost: a part that is turned down has the rest asked anew, and an ended pairing takes all of it", async () => {
+  for (const [status, body, level, rest, kind] of [[403, { error: "not allowed" }, "run", NONE, "access"], [401, { error: "x", why: "unpaired" }, "admin", NONE, "refused"], [403, { error: "not allowed" }, "admin", [true, true, false, true, true], undefined], [500, { error: "busy" }, "admin", ALL, undefined]] as const) {
+    const x = await shown(), plain = x.s.world.link.request.bind(x.s.world.link);
+    x.s.world.link.request = async (r) => { if (!r.path.includes("butler/recs?")) return plain(r); x.d.setLevel(level); return { status, body }; };
+    await x.k.desk.load("recs");
+    assert.deepEqual([x.left(), x.k.now().problem?.kind], [rest, kind], `${status} ${level}`); x.k.stop();
+  }
+});
+
+test("Access lost: a tap this desktop can't take still finds out, sends nothing, and says why it can't when all is well", async () => {
+  for (const [how, lose, stays, words] of [["run", (x) => x.d.setLevel("run"), NONE, /^Nothing was sent\./], ["switched off", (x) => { x.d.experimental = false; }, NONE, /^Nothing was sent\..*switched off/], ["fine", () => {}, ALL, /doesn't say which attempt/], ["offline", (x) => offline(x.s.world), ALL, /doesn't say which attempt/]] as [string, (x: Awaited<ReturnType<typeof shown>>) => void, boolean[], RegExp][]) {
+    const x = await shown(), t = x.k.now().board!.tasks.find((y) => y.seq === 3)!; lose(x);
+    assert.equal(await x.k.desk.setTask(t, "cancelled"), false);
+    assert.deepEqual([x.left(), x.k.now().busy, x.s.posts().length], [stays, null, 0], how); assert.match(said(x.k.desk), words, how); x.k.stop();
+  }
+});
+
+test("Access lost: a desktop that is removed or paired anew leaves nothing to a late answer, and the new pairing starts from its own reads", async () => {
+  const s = await setup(), plain = s.world.link.request.bind(s.world.link), butlers = createButlers({ app: createMystical(s.world), link: s.world.link, clock: s.clock });
+  const desk = await butlers.desk(IDS.studio, BUTLER_IDS.butler); await desk.open(); await desk.load("retro");
+  assert.ok(desk.getSnapshot().board && desk.getSnapshot().retro.value);
+  let go = () => {}; const gate = new Promise<void>((done) => { go = done; });
+  s.world.link.request = async (r) => { const got = await plain(r); await gate; return got; };
+  const late = [desk.load("retro"), desk.setTask(desk.getSnapshot().board!.tasks.find((t) => t.seq === 3)!, "done")];
+  const gone = () => { const n = desk.getSnapshot(); return [n.board, n.retro.value, n.card, n.access.read, n.access.act]; }, nothing = [null, undefined, null, false, false];
+  butlers.forget(IDS.studio); assert.deepEqual(gone(), nothing, "at once");
+  s.world.link.request = plain; go(); await Promise.all(late);
+  assert.deepEqual([gone(), s.posts().length], [nothing, 0]);
+  const next = await butlers.desk(IDS.studio, BUTLER_IDS.butler); await next.open();
+  assert.notEqual(next, desk); assert.ok(next.getSnapshot().board); assert.deepEqual(gone(), nothing);
 });

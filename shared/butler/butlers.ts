@@ -93,7 +93,7 @@ export function createButlers({ app, link, madeHere, starting, clock = wall }: {
     opened(nodeId, taskChat, f) { from.set(key(nodeId, taskChat), f); },
     openedFrom: (nodeId, chatId) => from.get(key(nodeId, chatId)) ?? null,
     forget(nodeId) {
-      for (const [k, d] of desks) if (d.desk.nodeId === nodeId) { d.desk.suspend(); desks.delete(k); }
+      for (const [k, d] of desks) if (d.desk.nodeId === nodeId) { d.desk.suspend("access"); desks.delete(k); }
       for (const k of from.keys()) if (k.startsWith(`${nodeId}/`)) from.delete(k);
     },
   };

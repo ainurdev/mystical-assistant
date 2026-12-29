@@ -279,7 +279,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); setups.saw(id, now); }
       const may = accessAt(desktops, id), had = reach.get(id);
-      if (had !== may) { reach.set(id, may); endTools(id, may); if (had && had !== "unknown" && may !== "admin" && may !== "unknown") butlers.lowered(id); sessions.heardAccess(id, may === "ended" ? desktops.contact(id).problem : null, !!had && had !== "unknown" && may === "work", had === "work" && may === "admin"); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); controls.transcripts.leave(id); if (may !== "work") placed.unname(id); } }
+      if (had !== may) { reach.set(id, may); endTools(id, may); if (had && (may === "ended" || (had !== "unknown" && may !== "admin" && may !== "unknown"))) butlers.lowered(id); sessions.heardAccess(id, may === "ended" ? desktops.contact(id).problem : null, !!had && had !== "unknown" && may === "work", had === "work" && may === "admin"); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); controls.transcripts.leave(id); if (may !== "work") placed.unname(id); } }
       autos.saw(id);
       flows.saw(id);
       rivendell.saw(id);
