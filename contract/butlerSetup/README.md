@@ -53,8 +53,8 @@ waiting chat, and anything that couldn't be read. A Butler can't be made in a wo
   machine answers or that its level went down, the engine is closed: what the page showed goes, its review can't be said yes
   to, a change that had left is "not known", and only a press asks again.
 - `shell/Agents.tsx` holds both pages. "Make a Butler instead" is under a new chat's options, whose typed words stay unsent.
-  "Make this chat a Butler" and "Stop being a Butler" are in the chat's Session tab, and under its board (`shell/Butler.tsx`),
-  at full access.
+  "Make this chat a Butler" and "Stop being a Butler" are in the chat's Session tab, last of its settings, at full access.
+  Not on the board: it is rare, and there it took a fixed row from the tasks.
 - `shared/sessions` has `remember(nodeId, chat)`. Without it a new Butler at run is gone from the phone's list as soon as it is
   closed, since the desktop lists none there. In the board's `madeHere` it then counts as made here.
 - The mock: `addChatManagement` first, then `addButlerSetup(world, { boards })` with the Butlers of `contract/butler`, then

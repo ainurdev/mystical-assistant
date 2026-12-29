@@ -5,6 +5,7 @@ import type { ChatRef } from "../../../shared/tools/index.ts";
 import { isButlerRow } from "../../../shared/butler/index.ts";
 import type { MadeChat, Role } from "../../../shared/butlerSetup/index.ts";
 import type { ProvidersBook } from "../../../shared/providers/index.ts";
+import { useButler } from "../butler";
 import { ButlerRole, ButlerRoleRow, NewButler, type ButlerSetups } from "../butlerSetup";
 import { Go } from "../chatManagement";
 import { useStore, type PhoneControls } from "../controls";
@@ -58,8 +59,10 @@ export function ToolsRow({ at, controls, onOpen }: { at: ChatContext; controls: 
   return chat && <Go icon="puzzle" label="Agent Tools" sub="The rules that count in this chat, and what agents share" onPress={() => onOpen({ k: "tools", nodeId, chat })} />;
 }
 
-/** The same place: a Butler of this chat, or an ordinary chat again. Not for a chat this phone only reads; every other reason why not is on the page itself. */
+/** The same place, and the only one: a Butler of this chat, or an ordinary chat again. Not for a chat this phone only reads; every other reason why not
+ *  is on the page itself. Where the desktop's list doesn't say which it is, its board does, and only one that this phone may act on. */
 export function RoleRow({ at, controls, onOpen }: { at: ChatContext; controls: PhoneControls; onOpen: (p: AgentPanel) => void }) {
-  const { machine: nodeId, id } = at.ref, row = useStore(controls.rowOf(nodeId, id)), is = row && isButlerRow(row), chat = useChatSession(nodeId, id);
+  const { machine: nodeId, id } = at.ref, row = useStore(controls.rowOf(nodeId, id)), said = row && isButlerRow(row), chat = useChatSession(nodeId, id);
+  const board = useButler(said === null ? nodeId : null, said === null ? id : null)?.now, is = said ?? (board?.board && board.access.why === null ? !board.board.butler.former : null);
   return typeof is !== "boolean" || !chat.session || chat.now.access !== "drive" ? null : <ButlerRoleRow isButler={is} onPress={(to) => onOpen({ k: "role", nodeId, chatId: id, to })} />;
 }

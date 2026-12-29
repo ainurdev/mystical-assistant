@@ -58,7 +58,7 @@ function After({ review: { desktop, title, to }, outcome, onAgain, onClose }: { 
   );
 }
 
-/** The way in, in a chat's own menu and at the end of a Butler's board. */
+/** The way in, among a chat's own settings. */
 export function ButlerRoleRow({ isButler, first, disabled, onPress }: { isButler: boolean; first?: boolean; disabled?: boolean; onPress: (to: Role) => void }) {
   return <LinkRow first={first} disabled={disabled} label={isButler ? "Stop being a Butler" : "Make this chat a Butler"}
     sub={isButler ? "It works by itself again. You see what that means first." : "It hands work to other chats. You see what that means first."} onPress={() => onPress(isButler ? "chat" : "butler")} />;
