@@ -19,6 +19,10 @@ build) is the same window: links go to the desktop's default browser, the page
 draws its title bar (`isLinuxApp()`), and `mystical app` puts it in the app
 launcher. `tests/test_linux_window.py` covers its link policy; the GTK half was
 checked on a private Xvfb + dbus-run-session, never the user's own display.
+Two more clients use the dashboard's `/local/` routes through the node port
+(`bridge/node_peer.py`): **paired desktops**, and the **phone app** (Android and iPhone, one
+React Native codebase in `mobile/` with `shared/` and `contract/`; #166, so an older checkout
+may not have it yet).
 
 ## The one thing that bites everyone
 
@@ -28,6 +32,18 @@ committed fix does nothing until the bridge restarts, and restarting is not
 systemd cgroup and would kill yourself mid-turn. The dashboard's ⟳ (right rail,
 above the changelog) shows what's on disk but not running and makes it live: point
 the user at it rather than restarting. Details: the **bridge-ship** skill.
+
+## A web change is a phone change until you've checked
+
+Before you finish a change to the dashboard or the Mini App that touches what a user sees or
+does, a flow, a permission, a state or a shared API, review it for the phone app. When it
+applies, make it in the shared code, once for Android and iPhone. When it doesn't, write
+"Phone: web-only, because …" in the PR or your handoff. Match what a person can do, not the
+layout. The bar is what one paired desktop can do on another.
+
+The phone manages and runs sessions **on the paired desktop**. Agents, tools and credentials
+stay there, and so do its access levels and confirmations: a phone screen never skips or
+loosens one. Checklist: the **bridge-feature-slice** skill. Checks: **bridge-tests**.
 
 ## Live records
 
@@ -49,6 +65,9 @@ A push runs both of these on what it sends (`.githooks/pre-push`, on with
 `git config core.hooksPath .githooks`; ~5 min, more while another
 suite runs, so an agent pushes in the background)
 and refuses a red one.
+
+The phone app's checks are separate, and a web change that doesn't touch the app needs no
+mobile install: the **bridge-tests** skill says which to run when.
 
 Anything red is your change: run a red test alone first, then check the **bridge-tests**
 skill for the few known to flake or hang. Test env is pinned in `tests/conftest.py`, never
@@ -74,7 +93,7 @@ in a test module (`tests/test_conventions.py` enforces it).
 
 - **bridge-worktree** — where feature work lives, and keeping its data off the live DB.
 - **bridge-ship** — build, restart, and confirm a change is actually live.
-- **bridge-feature-slice** — wiring a capability across all three surfaces.
+- **bridge-feature-slice** — wiring a capability across the web clients, the bot, paired desktops and the phone app.
 - **bridge-eyes** — screenshotting/driving the UIs headlessly to verify frontend work.
-- **bridge-tests** — known flaky/hanging tests, and why test env lives in conftest.
+- **bridge-tests** — known flaky/hanging tests, the phone app's checks, and why test env lives in conftest.
 - **mystical-assistant-design** — the CRT-HUD brand system, tokens, components.

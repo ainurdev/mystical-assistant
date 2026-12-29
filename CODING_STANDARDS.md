@@ -36,6 +36,9 @@ conventions in CLAUDE.md apply as well.
 
 ## Everywhere
 
+- **A web change says what it means for the phone app.** User-facing behavior, a flow, a
+  permission, a state or a shared API: the change is in the shared Android and iPhone code
+  too, or the PR says why it is web-only (checklist: the bridge-feature-slice skill).
 - **Copy follows behaviour.** Text that tells the user what a skill or flow will do changes in
   the same branch as it: the composer buttons' `title` (Composer.tsx), the prompt kinds' facts
   line (`lib/kinds.ts` kindFacts), the AI features' `about` (`bridge/aifeatures.py`) and the

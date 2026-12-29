@@ -1,6 +1,6 @@
 ---
 name: bridge-tests
-description: Use when a test in this repo is red, flaky or hangs, before deciding it isn't your change, when checking that the fix for a busy-machine failure holds — and when writing a test that needs environment variables or touches bridge.config. Lists the tests known to fail only on a busy machine or to hang on macOS, and why test env is pinned in conftest.
+description: Use when a test in this repo is red, flaky or hangs, before deciding it isn't your change, when checking that the fix for a busy-machine failure holds — and when writing a test that needs environment variables or touches bridge.config, or when a change may need the phone app's checks. Lists the tests known to fail only on a busy machine or to hang on macOS, and why test env is pinned in conftest.
 user-invocable: true
 ---
 
@@ -36,6 +36,26 @@ When you add to or clear one of these lists, change `.githooks/pre-push`'s `dese
 
 `.githooks/pre-push` keeps the trees that passed in `<git dir>/mystical-prepush` for a day, so a
 reworded commit pushes at once. Delete that folder to run its checks again.
+
+## The phone app's checks
+
+They are separate from pytest and the two web apps' `npm run check`, and no hook runs them.
+Run what your change touches, once it's finished:
+
+| You changed | Run | Needs |
+|---|---|---|
+| A dashboard route, run event or card | `python3 -B contract/parity/check.py`, from the repo root | Python only |
+| A device's access level, or a limit, mode or effort `shared/node` copies | `python3 -B contract/backend_check.py`, from the repo root | Python only |
+| `mobile/`, `shared/` or `contract/` | `npm run check`, in `mobile/` | `npm ci` there once |
+| What a release bundles: `mobile/index.ts`, sample data, native modules, dependencies | `npm run check:production`, in `mobile/` | the same |
+
+- Any other web change needs none of these and no mobile install: only its own web check.
+- The parity check can't see a new button, field or state, nor the Mini App's own routes.
+  Those need your own look (the checklist in **bridge-feature-slice**).
+- In a Mystical session run them with `run_checks`. Emulator runs are for a change that needs a
+  device to show, and are described in `mobile/README.md`.
+- The files come with the app (#166). Commands read at `1804664c`: if `mobile/README.md` in
+  your checkout says otherwise, it wins.
 
 ## Environment in tests
 
