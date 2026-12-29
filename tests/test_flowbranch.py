@@ -360,3 +360,27 @@ def test_added_lines_reads_the_flows_inputs_from_the_transcript(repo, monkeypatc
     got = flowbranch.added_lines("c1", since)
     assert got == {os.path.realpath(g): {"x", "y", "z", "## PR review"}, os.path.realpath(a): {"new"}}
     assert flowbranch.added_lines("nope", since) is None
+
+
+def test_which_repo_a_build_works_in(repo):
+    pick = lambda files=(), named="", cwd=repo.main: flowbranch.code_checkout({"cwd": cwd}, list(files), named)  # noqa: E731
+    assert pick() == pick([repo.path("README.md")]) == pick(named=".") == repo.main      # one ordinary repo
+    with pytest.raises(flowbranch.FlowBranchError, match="nope"):
+        pick(named="nope")
+
+    def nest(name):
+        os.makedirs(os.path.dirname(repo.path(name)), exist_ok=True)
+        _git(repo.main, "clone", "-q", repo.main, repo.path(name))
+        return os.path.realpath(repo.path(name))
+    with open(repo.path(".gitignore"), "w") as f:
+        f.write("vendor/\n")
+    _git(repo.main, "worktree", "add", "-q", "-b", "side", repo.path("side"))
+    nest("vendor/lib")
+    assert pick([repo.path("README.md")]) == repo.main       # an ignored clone and a worktree change nothing
+    a, b = nest("a"), nest("org/b")
+    for files in ([], [repo.path("README.md")], [os.path.join(a, "README.md"), os.path.join(b, "README.md")],
+                  [os.path.join(a, "README.md"), repo.path("README.md")]):
+        with pytest.raises(flowbranch.FlowBranchError, match="isn't clear"):
+            pick(files)
+    assert pick([os.path.join(b, "README.md")]) == b
+    assert pick(named="a") == pick(named=a) == a and pick(named=".") == repo.main

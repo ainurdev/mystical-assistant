@@ -150,6 +150,16 @@ _GIT_LEVEL_NOTE = (
     "refused, don't retry it or route around it (no --no-verify, no other tool); leave "
     "the change in the working tree and say so.")
 
+# bridge/selfguard.py refuses a kill aimed at the bridge; this says whose the ports
+# are, so a chat neither starts a server on one nor "frees" it. Byte-stable: the ports
+# are read once at boot.
+_SELF_NOTE = (
+    f"Ports {config.MINIAPP_PORT}, {config.DASH_PORT} and {config.LANDING_PORT} on this machine are "
+    "Mystical's own, the app this chat runs in. Don't start a server on them, and before "
+    "you kill by port (`lsof -ti:PORT | xargs kill`, kill-port) look at what holds each "
+    "port: stop only the processes you started, by their own PID. A kill that would take "
+    "Mystical down is refused.")
+
 # Every run is told to ask the UX knowledge base before settling a UI question, and
 # to feed it after research or a pick (bridge/ux_mcp.py): the way to need Mobbin less.
 _UX_NOTE = (
@@ -316,7 +326,8 @@ def _compose_system_prompt(graph: str = "", rivendell: str = "", paths_pack: str
     if butler:   # its own project's found work is a recommendation, never a spin-off (bridge/butler_recs.py)
         from bridge import prompt_pack
         extra = extra.replace(_SPIN_NOTE, prompt_pack.BUTLER_FOUND)
-    parts = [p for p in (config.ASK_SYSTEM_PROMPT.strip(), qshort.NOTE, _LOG_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, _UX_NOTE, extra,
+    parts = [p for p in (config.ASK_SYSTEM_PROMPT.strip(), qshort.NOTE, _LOG_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, _SELF_NOTE,
+                         _UX_NOTE, extra,
                          _HIDDEN_BROWSER_NOTE if config.AI_BROWSER_HEADLESS else "",
                          _CHROME_NOTE if chrome else "",
                          _GRILL_NOTE if aifeatures.enabled("grillcards") else "",
@@ -3903,7 +3914,7 @@ def _agent_extras(job: AcpJob, sess: dict, cwd: str, env: dict, prompt: str,
     if split:
         graph = "\n\n".join(p for p in (_graph_pack_for(job.chat_id, cwd), _dream_pack_for(job.chat_id, cwd)) if p)
         pack = prompt_pack.agent_pack(sess, cwd, tools, graph=graph, rivendell=rivendell_on,
-                                      extra=(_MYSTICAL_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, *role))
+                                      extra=(_MYSTICAL_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, _SELF_NOTE, *role))
         if sess.get("agent_session_id") and prompt_pack.needs_pack(sess):
             text = prompt_pack.wrap(pack, text)
         prompt_pack.sent(sess["id"])
@@ -4019,7 +4030,7 @@ def _consume_codex(job: AcpJob, p: dict, sess: "dict | None", env: dict, acct: s
     if experimental.enabled() and sess:
         text, servers, pack = _agent_extras(job, sess, cwd, env, text, split=True)
     else:
-        pack = "\n\n".join((_MYSTICAL_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE))
+        pack = "\n\n".join((_MYSTICAL_NOTE, _PUSH_NOTE, _GIT_LEVEL_NOTE, _SELF_NOTE))
         if job.store_session_id:
             try:
                 env.update(pushgate.git_level_env(*(_git_level_of(job.store_session_id) or (None, None))))

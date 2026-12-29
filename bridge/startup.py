@@ -588,7 +588,9 @@ def _bridge_plist() -> bytes:
 
     KeepAlive only on an unsuccessful exit: a crash comes back after
     ThrottleInterval, a clean stop stays stopped. `mystical stop` boots the agent
-    out instead of signalling it, so this never fights a deliberate stop."""
+    out instead of signalling it, so this never fights a deliberate stop. A bare
+    `kill` is no deliberate stop: the bridge shuts down cleanly and then exits
+    non-zero (claude_telegram_bridge._stray_exit), so it comes back as well."""
     path = _pinned_path(("claude", "node", "python3"),
                         ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin",
                          "/usr/bin", "/bin", "/usr/sbin", "/sbin"])

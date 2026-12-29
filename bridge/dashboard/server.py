@@ -2298,6 +2298,10 @@ class Handler(BaseHTTPRequestHandler):
                                           store.running_turn_id(s["id"]) or store.latest_turn_id(s["id"]) or "")
                 except ValueError as e:   # an HTTP error would reach Claude as "Could not reach the bridge"
                     return self._json({"text": f"Path not recorded: {e}."})
+                if (why := paths.repo_unclear(s["id"])):
+                    return self._json({"text": f"Path recorded: {f['path']}. But the build can't start: {why}. "
+                                               "Call StepDone with repo, the folder of the repo to build in, "
+                                               "then end your turn. If you don't know which, ask the user."})
                 if (f["next"] or {}).get("station") == "build-here":   # BUILD with its grill off
                     return self._json({"text": f"Path recorded: {f['path']}. End your turn now: the build "
                                                "starts on its own branch when it ends."})
@@ -2308,12 +2312,17 @@ class Handler(BaseHTTPRequestHandler):
             choice = body.get("choice")
             before = paths.get(s["id"])
             nxt = paths.step_done(s["id"], turn, choice if choice in ("here", "tickets") else None,
-                                  str(body.get("branch") or ""))
+                                  str(body.get("branch") or ""), str(body.get("repo") or ""))
             after = paths.get(s["id"])
+            if (why := paths.repo_unclear(s["id"])):
+                return self._json({"text": f"Next: {nxt}, but it can't start: {why}. Call StepDone again with repo, "
+                                           "the folder of the repo to build in. If you don't know which, ask the user."})
             if after["done"] == before["done"]:   # said again, or by a prompt whose step was already done
                 moved = [f"The choice is now {choice}."] if after["path"] != before["path"] else []
                 if after["branch"] != before["branch"]:
                     moved.append(f"The branch is now {after['branch'] or 'unnamed'}.")
+                if after["repo"] != before["repo"]:
+                    moved.append(f"The build works in {after['repo']}.")
                 return self._json({"text": "This step was already marked done"
                                    + (f". {' '.join(moved)} " if moved else ", so nothing changed. ")
                                    + (f"The next one, {nxt}, is already lined up. End your turn now: "

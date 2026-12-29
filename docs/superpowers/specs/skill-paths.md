@@ -170,6 +170,9 @@ whether as tickets or as "BUILD here":
   `type/short-name` the agent named through StepDone, else `feat/` and the session's title.
   "BUILD here" then sends `/implement` naming that worktree as where to work, so the session moves there (as
   `work_cwd` already tracks).
+- The repo is the one that holds the code: the `repo` StepDone named, else the nested repo all the flow's files
+  are in, else the chat's own. When repos are nested in the chat's folder and none of that settles it, nothing is
+  made and the build waits for a repo to be named.
 - What the path wrote before BUILD (the grill's `GLOSSARY.md` / `docs/adr/*`, the spec) is uncommitted. Mystical
   commits **only the files this flow's turns wrote** (from the session's edit record, the FILES marks data) onto
   the feature branch as its first commit, so every ticket starts with those decisions. It never touches other
