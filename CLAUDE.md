@@ -49,7 +49,8 @@ loosens one. Checklist: the **bridge-feature-slice** skill. Checks: **bridge-tes
 
 Diagnosing something a live session did: `~/.bridge_state/` holds `flows.json` (flow steps),
 `preview_queue.json` (queued prompts, with times) and `mystical.log`. Open `bridge.db` with
-`sqlite3 "file:$HOME/.bridge_state/bridge.db?immutable=1"`, which can miss the newest writes.
+`sqlite3 "file:$HOME/.bridge_state/bridge.db?mode=ro"`, or with the bridge down `?immutable=1`,
+which misses the newest writes of a running one.
 
 ## Tests
 

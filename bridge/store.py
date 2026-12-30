@@ -377,6 +377,13 @@ CREATE TABLE IF NOT EXISTS retro_holds (
 """
 
 
+# An idle connection, open as long as the process. Every call here opens the database, asks and
+# closes. When that was the only connection, SQLite folded the write-ahead log into the file and
+# deleted it, and the next call made it again: 66 logs in 12 s on a live bridge, a small read
+# taking 2.4 ms for 0.6 and a write 4.8 ms for 0.4 (2026-12-30).
+_held: "sqlite3.Connection | None" = None
+
+
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(config.BRIDGE_DB, timeout=5.0)
     conn.row_factory = sqlite3.Row
@@ -599,6 +606,11 @@ def init() -> None:
         # Turns left 'running' at startup are orphaned (the bridge restarted). They
         # are claimed — flipped to 'error' AND returned for auto-resume — by
         # claim_orphaned_turns(), which the startup recovery step calls.
+    global _held
+    if _held is not None:
+        _held.close()
+    _held = sqlite3.connect(path, check_same_thread=False)
+    _held.execute("SELECT 1 FROM sqlite_master").fetchall()   # it holds the log once it has read; all of it, so no read stays open
     for suffix in ("", "-wal", "-shm"):
         p = path + suffix
         if os.path.exists(p):
