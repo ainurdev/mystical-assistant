@@ -2060,8 +2060,8 @@ _LIVE_WINDOW = 90.0
 
 def _running_agents(claude_sid: str) -> int:
     """Subagents still in flight for a native session id (0 if it spawned none).
-    Cheap: no subagents dir → two stats; the transcript read behind it is
-    memoized on (mtime, size), and a session busy with agents is quiet."""
+    Cheap: no subagents dir → two stats; the transcript read behind it goes
+    on from where the last one stopped (agents._follow)."""
     return agents.session_agents({"claude_session_id": claude_sid})["running"]
 
 

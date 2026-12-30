@@ -21,7 +21,7 @@ can't open here: it comes back flat, saying so.
 
 Sorting and the three-row fold are the client's: it holds the user's sort, and the
 order changes as often as the status does. Read per poll, so nothing here starts a
-process, and a Claude session's scan is agents.py's own, memoized by file stamp.
+process, and a Claude session's scan is agents.py's own, which reads a file onward.
 """
 
 import glob

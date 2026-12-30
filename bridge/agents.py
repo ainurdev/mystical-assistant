@@ -12,19 +12,50 @@ from bridge import machine, transcript_jsonl
 _AGENT_ID_RE = re.compile(r"^agent-[A-Za-z0-9_]+$")
 _RUN_ID_RE = re.compile(r"^wf_[A-Za-z0-9_-]+$")
 
-# The main transcript's finish marks are re-read on every agents poll
-# (1s/1.5s) to mark subagents done; memoize by (mtime, size) so a poll of an
-# unchanged transcript is a stat, not a full read.
-_completed_cache: "dict[str, tuple]" = {}   # main_path -> ((mtime, size), set)
-_completed_lock = threading.Lock()
+# What the main transcripts say has finished, and what each agent's own file adds up
+# to, for every agents poll (1s/1.5s): path -> _follow's state.
+_completed_cache: "dict[str, dict]" = {}
+_summary_cache: "dict[str, dict]" = {}
+_follow_lock = threading.Lock()              # the two dicts; a file's own state has its own
 # The CLI ends a background agent with a <task-notification> user message naming
 # its task id, and a SendMessage resume answers with the id it restarted.
 _TASK_DONE_RE = re.compile(r"<task-id>([A-Za-z0-9_]+)</task-id>")
 _RESUMED_RE = re.compile(r'"resumedAgentId"\s*:\s*"([A-Za-z0-9_]+)"')
-# Each agent's own file is read once per change for the roster's numbers; a
-# finished agent's file never changes again, so its poll is a stat.
-_summary_cache: "dict[str, tuple]" = {}     # jsonl path -> ((mtime, size), summary)
-_summary_lock = threading.Lock()
+
+
+def _follow(path: str, cache: dict, blank, take) -> "dict | None":
+    """`take(state, record)` for each record of a transcript, its state kept in `cache`: a look
+    reads only the lines the file gained since the last, and one that gained none is a stat. A
+    chat at work writes all the time and a long one is hundreds of MB: read whole at each change,
+    a look at 15 of them took up to 0.3 s of processor time (2026-12-30). None: no such file."""
+    with _follow_lock:
+        st = cache.setdefault(path, {"lock": threading.Lock(), "ino": None, "off": 0})
+    with st["lock"]:
+        try:
+            now = os.stat(path)              # under the lock: an older size would look like a new file
+        except OSError:
+            cache.pop(path, None)
+            return None
+        if now.st_ino != st["ino"] or now.st_size < st["off"]:       # the first look, or written anew
+            st.update(blank(), ino=now.st_ino, off=0)
+        st["mtime"] = now.st_mtime
+        if now.st_size > st["off"]:
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(st["off"])
+                    for line in fh:
+                        try:
+                            rec = json.loads(line.decode("utf-8", "replace"))
+                        except ValueError:
+                            if not line.endswith(b"\n"):
+                                break                                 # half written: the next look's
+                            rec = None
+                        st["off"] += len(line)
+                        if isinstance(rec, dict):
+                            take(st, rec)
+            except OSError:
+                pass
+    return st
 
 
 def _summary(path: str) -> dict:
@@ -32,42 +63,23 @@ def _summary(path: str) -> dict:
     and last wrote — the records' timestamps, since st_ctime is the inode-change
     time (= mtime) on macOS and Linux alike — its model, and how many tools it
     called."""
-    try:
-        st = os.stat(path)
-    except OSError:
+    st = _follow(path, _summary_cache, lambda: {"first": 0.0, "last": 0.0, "model": None, "tools": 0}, _add_up)
+    if st is None:
         return {"started_at": 0.0, "updated_at": 0.0, "model": None, "tools": 0}
-    key = (st.st_mtime, st.st_size)
-    with _summary_lock:
-        ent = _summary_cache.get(path)
-        if ent and ent[0] == key:
-            return ent[1]
-    first = last = 0.0
-    model, tools = None, 0
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(rec, dict):
-                    continue
-                if ts := transcript_jsonl._ts(rec):
-                    first, last = first or ts, ts
-                msg = rec.get("message")
-                if rec.get("type") == "assistant" and isinstance(msg, dict):
-                    m = msg.get("model") or ""
-                    if not model and m and not m.startswith("<"):   # "<synthetic>": an API error, no model
-                        model = transcript_jsonl._short_model(m)
-                    tools += sum(1 for b in msg.get("content") or []
-                                 if isinstance(b, dict) and b.get("type") == "tool_use")
-    except OSError:
-        pass
-    out = {"started_at": first or st.st_mtime, "updated_at": last or st.st_mtime,
-           "model": model, "tools": tools}
-    with _summary_lock:
-        _summary_cache[path] = (key, out)
-    return out
+    return {"started_at": st["first"] or st["mtime"], "updated_at": st["last"] or st["mtime"],
+            "model": st["model"], "tools": st["tools"]}
+
+
+def _add_up(st: dict, rec: dict) -> None:
+    if ts := transcript_jsonl._ts(rec):
+        st["first"], st["last"] = st["first"] or ts, ts
+    msg = rec.get("message")
+    if rec.get("type") == "assistant" and isinstance(msg, dict):
+        m = msg.get("model") or ""
+        if not st["model"] and m and not m.startswith("<"):   # "<synthetic>": an API error, no model
+            st["model"] = transcript_jsonl._short_model(m)
+        st["tools"] += sum(1 for b in msg.get("content") or []
+                           if isinstance(b, dict) and b.get("type") == "tool_use")
 
 
 def _texts(content) -> list[str]:
@@ -120,61 +132,38 @@ def _finished_marks(session: dict) -> set[str]:
     mark is a task-notification rather than a resume."""
     sid = session.get("claude_session_id")
     main = transcript_jsonl.find_transcript(sid) if sid else None
-    if not main:
-        return set()
-    try:
-        st = os.stat(main)
-        key = (st.st_mtime, st.st_size)
-    except OSError:
-        return set()
-    with _completed_lock:
-        ent = _completed_cache.get(main)
-        if ent and ent[0] == key:
-            return ent[1]
-    done: set[str] = set()
-    try:
-        with open(main, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(rec, dict):
-                    continue
-                msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
-                content = msg.get("content")
-                # Where the CLI puts the notification: a user message (older), or
-                # queued, as a queue-operation's content and a queued_command
-                # attachment's prompt (seen 2026-10). Missing the queued form left
-                # a finished background agent "working" while its chat was open.
-                kind = rec.get("type")
-                att = rec.get("attachment") if isinstance(rec.get("attachment"), dict) else {}
-                notes = (_texts(content) if kind == "user"
-                         else [rec.get("content")] if kind == "queue-operation"
-                         else [att.get("prompt")] if kind == "attachment" else [])
-                for txt in notes:
-                    if isinstance(txt, str) and "<task-notification>" in txt:
-                        done.update("agent-" + t for t in _TASK_DONE_RE.findall(txt))
-                if isinstance(content, list):
-                    for b in content:
-                        if isinstance(b, dict) and b.get("type") == "tool_result":
-                            tid = b.get("tool_use_id")
-                            if tid:
-                                done.add(tid)
-                            for txt in _texts(b.get("content")):
-                                for aid in _RESUMED_RE.findall(txt):
-                                    done.discard("agent-" + aid)
-    except OSError:
-        pass
-    with _completed_lock:
-        _completed_cache[main] = (key, done)
-        if len(_completed_cache) > 64:
-            for k in list(_completed_cache)[:len(_completed_cache) - 64]:
-                _completed_cache.pop(k, None)
-    return done
+    st = _follow(main, _completed_cache, lambda: {"done": set()}, _mark) if main else None
+    with _follow_lock:
+        for k in list(_completed_cache)[:-64]:
+            _completed_cache.pop(k)
+    return st["done"] if st else set()
+
+
+def _mark(st: dict, rec: dict) -> None:
+    done = st["done"]
+    msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
+    content = msg.get("content")
+    # Where the CLI puts the notification: a user message (older), or
+    # queued, as a queue-operation's content and a queued_command
+    # attachment's prompt (seen 2026-10). Missing the queued form left
+    # a finished background agent "working" while its chat was open.
+    kind = rec.get("type")
+    att = rec.get("attachment") if isinstance(rec.get("attachment"), dict) else {}
+    notes = (_texts(content) if kind == "user"
+             else [rec.get("content")] if kind == "queue-operation"
+             else [att.get("prompt")] if kind == "attachment" else [])
+    for txt in notes:
+        if isinstance(txt, str) and "<task-notification>" in txt:
+            done.update("agent-" + t for t in _TASK_DONE_RE.findall(txt))
+    if isinstance(content, list):
+        for b in content:
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                tid = b.get("tool_use_id")
+                if tid:
+                    done.add(tid)
+                for txt in _texts(b.get("content")):
+                    for aid in _RESUMED_RE.findall(txt):
+                        done.discard("agent-" + aid)
 
 
 def _workflow_records(subagents_dir: str) -> dict:

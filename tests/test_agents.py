@@ -353,3 +353,40 @@ def test_a_background_agent_ends_on_a_queued_task_notification():
         assert status("agent-a4") == "done"
     finally:
         transcript_jsonl.PROJECTS_DIR = orig
+
+
+def test_a_look_reads_only_what_a_transcript_gained(monkeypatch):
+    """Each line a chat wrote had its whole transcript parsed again, for every open page every 5 s: 14 busy
+    chats with helper agents, 850 MB together, took 2 s of processor time a round, and every other request
+    waited on it (Sentry: GET /local/tree, 2026-12-30)."""
+    root, sid = _fixture()
+    main = os.path.join(root, "-tmp-proj", sid + ".jsonl")
+    own = os.path.join(root, "-tmp-proj", sid, "subagents", "agent-a2.jsonl")
+    monkeypatch.setattr(transcript_jsonl, "PROJECTS_DIR", root)
+    parsed, loads = [], json.loads
+    monkeypatch.setattr(json, "loads", lambda s, **k: (parsed.append(str(s)), loads(s, **k))[1])
+
+    def look():
+        parsed.clear()
+        rows = agents.session_agents({"claude_session_id": sid})["agents"]
+        return {a["agent_id"][-2:]: a for a in rows}, sum('"message"' in s for s in parsed)
+
+    def write(path, text, mode="a"):
+        with open(path, mode) as f:
+            f.write(text)
+
+    def result(tid):
+        return json.dumps({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": tid, "content": "ok"}]}})
+    assert look()[1] == 5 and look()[1] == 0         # every line once, then none
+    write(main, result("T2")[:60])
+    assert look()[0]["a2"]["status"] == "running"    # half a line says nothing yet, and isn't lost
+    write(main, result("T2")[60:] + "\n")
+    rows, n = look()
+    assert (rows["a2"]["status"], n) == ("done", 1)
+    write(own, json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash"}]}}) + "\n")
+    rows, n = look()
+    assert (rows["a2"]["tools"], n) == (1, 1)
+    write(main, result("T1"), "w")                   # written anew, and with no line end: read from its start
+    rows, _ = look()
+    assert (rows["a1"]["status"], rows["a2"]["status"]) == ("done", "running")
