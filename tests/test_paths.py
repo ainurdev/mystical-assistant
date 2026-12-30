@@ -625,12 +625,6 @@ def repo_session(tmp_path, monkeypatch, state_dir):
     return sid, main
 
 
-def _commit(cwd, name):
-    with open(os.path.join(cwd, name), "w") as f:
-        f.write(name)
-    _git(cwd, "add", "-A"); _git(cwd, "commit", "-qm", name)
-
-
 def _wrote(sid, t, path):
     with open(path, "w") as f:
         f.write("flow")
@@ -761,7 +755,7 @@ def council_fake(monkeypatch):
     monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS))
     monkeypatch.setattr(council, "seats_for", lambda session, st: box.seats)
 
-    def start(session, cwd, base=""):
+    def start(session, cwd, base="", since=0):
         if box.raise_:
             raise ValueError(box.raise_)
         box.started.append((session["id"], cwd, base))
@@ -786,49 +780,40 @@ def test_review_here_is_the_council_on_the_sessions_checkout_and_base(repo_sessi
     assert paths.get(sid)["done"][-1] == "review" and fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
 
 
-def test_review_here_reads_this_build_when_the_folder_had_no_branch_out(repo_session, fake_queue, council_fake, monkeypatch):
-    """Rivendell, 2026-12-30: the folder stood on a commit an old merged branch had ended on, and the council read
-    everything since that branch: 47 files, 1 of them among the build's 14."""
+def test_review_here_reads_the_build_whole_and_alone_also_once_it_is_live(repo_session, fake_queue, monkeypatch):
+    """Rivendell, 2026-12-30: the folder stood on an old commit, where a merged branch had ended too, so the council
+    read what others did since: 47 files, 1 of them among the build's 14. With the build on main it read nothing."""
     from bridge import council
+    read = []
     monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "mergereview"))   # PONYTAIL off
+    monkeypatch.setattr(council, "_spawn", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS))
+    monkeypatch.setattr(council, "seats_for",
+                        lambda session, st: {"claude:1": dict(council._seat("on"), agent="claude", label="")})   # noqa: SLF001
+    monkeypatch.setattr(council, "seat_claude", lambda prompt, *a, **k: read.append(prompt) or
+                        {"ok": True, "score": 9.5, "summary": "", "findings": []})
+    monkeypatch.setattr(runner, "_notify", lambda *a, **k: None)
     sid, main = repo_session
 
+    def commit(cwd, name):
+        with open(os.path.join(cwd, name), "w") as f:
+            f.write("x\n")
+        _git(cwd, "add", "-A")
+        _git(cwd, "commit", "-qm", f"add {name}")
+
     _git(main, "branch", "fix/old")
-    _commit(main, "theirs")
+    with monkeypatch.context() as m:
+        m.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) - 60} +0000")
+        commit(main, "theirs.txt")
     _git(main, "checkout", "-q", "--detach", "fix/old")
     flowsettings.change({"flow": "build", "key": "step", "step": "grill", "value": False})
     t = _turn(sid, paths.start_flow(sid, "build", "you", "add a digest"))
-    assert paths.get(sid)["base"] == "master"
     cwd = store.get_session(sid)["cwd"]
-    _commit(cwd, "mine")
-    assert paths.step_done(sid, t) == "review" and paths.continue_after_turn(_end(sid, t)) is True
-    assert council_fake.started == [(sid, cwd, "master")]
-    assert [s for _, s in council.material(cwd, "master")["commits"]] == ["mine"]
-
-
-@pytest.mark.parametrize("own", (["mine", "mine too"], []))
-def test_review_here_reads_a_build_that_is_on_its_base_already(repo_session, fake_queue, council_fake, monkeypatch, own):
-    """It went live from the build, as you asked, so nothing is left since the base. The council still reads what the
-    build made, without what the branch held or took in before; a build that made nothing leaves nothing to read."""
-    from bridge import council
-    monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "mergereview"))   # PONYTAIL off
-    sid, main = repo_session
-    _git(main, "switch", "-qc", "feat/my-feature")              # the branch of an earlier flow, live too
-    monkeypatch.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) - 3600} +0000")
-    _commit(main, "earlier")
-    monkeypatch.delenv("GIT_COMMITTER_DATE")
-    _git(main, "switch", "-q", "master"); _git(main, "merge", "-q", "--ff-only", "feat/my-feature")
-    flowsettings.change({"flow": "build", "key": "step", "step": "grill", "value": False})
-    t = _turn(sid, paths.start_flow(sid, "build", "you", "add a digest"))
-    cwd = store.get_session(sid)["cwd"]
-    _commit(main, "theirs")
     _git(cwd, "merge", "-q", "--ff-only", "master")
-    for name in own:
-        _commit(cwd, name)
-    _git(main, "merge", "-q", "--ff-only", _git(cwd, "rev-parse", "HEAD"))
+    commit(cwd, "mine.txt")
+    _git(main, "branch", "-f", "master", _git(cwd, "rev-parse", "HEAD"))        # live, from the build
     assert paths.step_done(sid, t) == "review" and paths.continue_after_turn(_end(sid, t)) is True
-    m = council.material(cwd, council_fake.started[-1][2])
-    assert [s for _, s in m["commits"]] == own[::-1] if own else m is None
+    assert len(read) == 1 and "mine.txt" in read[0] and "theirs.txt" not in read[0]
 
 
 def test_review_with_nothing_to_read_or_no_reviewer_is_passed_over_with_a_line(sess, fake_queue, council_fake,

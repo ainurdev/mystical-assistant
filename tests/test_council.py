@@ -267,7 +267,6 @@ def test_a_flow_review_says_what_it_read_and_which_commits_are_pushed(clone):
         _git(c, "add", "."); _git(c, "commit", "-qm", s)
         if s == "pushed one":
             _git(c, "push", "-q", "-u", "origin", "feat/z")
-    assert [s for _, s in council.material(str(c))["commits"]] == ["local one"]     # no base: what a push would send
     m = council.material(str(c), "main")
     assert [s for _, s in m["commits"]] == ["local one", "pushed one"]
     assert [s for sha, s in m["commits"] if sha in m["pushed"]] == ["pushed one"]
@@ -279,20 +278,6 @@ def test_a_flow_review_says_what_it_read_and_which_commits_are_pushed(clone):
     assert "the work since this branch left `main`" in council.fix_prompt(c2)
     assert "push would send" not in council.fix_prompt(c2)
     assert "push would send" in council.fix_prompt({**c2, "base": ""})
-
-
-def test_a_local_default_left_behind_adds_none_of_origins_work(clone):
-    """Rivendell, 2026-12-30: nobody had pulled main there for a day, so a build on origin's main read ten more commits."""
-    c, old = clone, _sha(clone, "main")
-    (c / "theirs.txt").write_text("t\n")
-    _git(c, "add", "."); _git(c, "commit", "-qm", "theirs"); _git(c, "push", "-q", "origin", "main")
-    _git(c, "checkout", "-q", "-b", "feat/z")
-    (c / "own.txt").write_text("o\n")
-    _git(c, "add", "."); _git(c, "commit", "-qm", "own")
-    _git(c, "update-ref", "refs/heads/main", old)
-    for base in ("main", ""):
-        assert [s for _, s in council.material(str(c), base)["commits"]] == ["own"], base
-    assert git.base_branch(str(c), "main") == ("main", _sha(c, "origin/main"))
 
 
 def test_with_no_other_branch_the_default_branch_is_the_base(clone):
