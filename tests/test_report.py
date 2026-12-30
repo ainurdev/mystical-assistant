@@ -195,3 +195,30 @@ def test_report_command_sends_the_weekly_report_and_is_in_help(monkeypatch):
     assert len(sent) == 2
     assert all("Week" in t for t in sent)
     assert "/report" in dispatch.HELP
+
+
+# --- what it reads -----------------------------------------------------------
+
+def test_a_weeks_numbers_read_that_weeks_turns_and_no_others(monkeypatch):
+    """SQLite read every turn of every chat and then looked at its date: on a 900 MB
+    store not in memory yet, 0.9 s a query and 5 s a report (Sentry MYSTICAL-2J)."""
+    chat = _fresh_chat()
+    _turn(s := store.create_session(chat, "/p")["id"], f"{s}:1", _at(2026, 8, 18))
+    asked, real = [], store._connect
+
+    def connect():
+        c = real()
+        c.set_trace_callback(asked.append)
+        return c
+    monkeypatch.setattr(store, "_connect", connect)
+    report.weekly(chat, now=NOW)
+    store.today(chat, NOW)
+    store.day_turn_spans(chat, NOW, NOW + 86400)
+    store.tool_images_since(chat, NOW)
+    monkeypatch.undo()
+    reads = [q for q in asked if "FROM turns t" in q]
+    assert len(reads) >= 7
+    with closing(store._connect()) as c:
+        for q in reads:
+            how = [r["detail"] for r in c.execute("EXPLAIN QUERY PLAN " + q)]
+            assert any("t USING INDEX ix_turns_started" in h or "t USING INDEX ix_turns_status" in h for h in how), (how, q)

@@ -78,6 +78,9 @@ CREATE TABLE IF NOT EXISTS turns (
 );
 CREATE INDEX IF NOT EXISTS ix_turns_session ON turns(session_id, seq);
 CREATE INDEX IF NOT EXISTS ix_turns_status ON turns(status);
+-- For what started since a day or a week ago. Those queries say CROSS JOIN: SQLite then starts from
+-- the turns. Left to choose, it goes through every chat and reads all its turns for their dates.
+CREATE INDEX IF NOT EXISTS ix_turns_started ON turns(started);
 CREATE INDEX IF NOT EXISTS ix_sessions_csid ON sessions(claude_session_id);
 
 CREATE TABLE IF NOT EXISTS shares (
@@ -976,14 +979,15 @@ def tool_images_since(chat_id: int, t: float) -> list[tuple[str, str, float]]:
     """(session id, path, ts) for every picture a tool handed back since `t`
     in this chat: the `images` of its tool_done events, which is what the WORK
     zone shows. Only sessions with a turn started since `t` (or still running)
-    are read, each through its own (session_id, seq) key."""
+    are read, each through its own (session_id, seq) key, and of a day's thousands
+    of tool results only the few that name pictures come out to be parsed."""
+    pick = "SELECT t.session_id FROM turns t CROSS JOIN sessions s ON s.id=t.session_id WHERE s.chat_id=? AND "
     with closing(_connect()) as c:
-        sids = [r[0] for r in c.execute(
-            "SELECT DISTINCT t.session_id FROM turns t JOIN sessions s ON s.id=t.session_id "
-            "WHERE s.chat_id=? AND (t.started>=? OR t.status='running')", (chat_id, t))]
+        sids = [r[0] for r in c.execute(f"{pick} t.started>=? UNION {pick} t.status='running'",
+                                        (chat_id, t, chat_id))]
         rows = [(sid, r["payload"], r["ts"]) for sid in sids for r in c.execute(
-            "SELECT payload, ts FROM events WHERE session_id=? AND type='tool_done' AND ts>=?",
-            (sid, t))]
+            "SELECT payload, ts FROM events WHERE session_id=? AND type='tool_done' AND ts>=? "
+            "AND instr(payload, '\"images\"')", (sid, t))]
     out = []
     for sid, payload, ts in rows:
         try:
@@ -2023,7 +2027,7 @@ def today(chat_id: int, since: float) -> dict:
             "COALESCE(SUM(COALESCE(t.tok_in,0) + COALESCE(t.tok_out,0) "
             "  + COALESCE(t.tok_cache_w,0) + COALESCE(t.tok_cache_r,0)), 0) AS tokens, "
             "SUM(t.cost) AS cost "
-            "FROM turns t JOIN sessions s ON s.id = t.session_id "
+            "FROM turns t CROSS JOIN sessions s ON s.id = t.session_id "
             "WHERE s.chat_id=? AND t.started >= ?", (chat_id, since)).fetchone()
     return {"turns": r["turns"], "tokens": r["tokens"], "cost": r["cost"]}
 
@@ -2092,7 +2096,7 @@ def day_turn_spans(chat_id: int, since: float, until: float = float("inf")) -> l
     with closing(_connect()) as c:
         rows = c.execute(
             "SELECT t.started, t.elapsed, s.project FROM turns t "
-            "JOIN sessions s ON s.id = t.session_id "
+            "CROSS JOIN sessions s ON s.id = t.session_id "
             "WHERE s.chat_id=? AND t.started >= ? AND t.started < ? ORDER BY t.started",
             (chat_id, since, until)).fetchall()
     return [dict(r) for r in rows]
@@ -2111,7 +2115,7 @@ def week_by_project(chat_id: int, since: float, until: float) -> list[dict]:
             "SUM(t.tok_in) AS tok_in, SUM(t.tok_out) AS tok_out, "
             "SUM(t.tok_cache_w) AS tok_cache_w, SUM(t.tok_cache_r) AS tok_cache_r, "
             "GROUP_CONCAT(DISTINCT t.model) AS models "
-            "FROM turns t JOIN sessions s ON s.id = t.session_id "
+            "FROM turns t CROSS JOIN sessions s ON s.id = t.session_id "
             "WHERE s.chat_id=? AND t.started >= ? AND t.started < ? "
             "GROUP BY s.project ORDER BY elapsed DESC",
             (chat_id, since, until)).fetchall()
@@ -2131,7 +2135,7 @@ def week_by_day(chat_id: int, since: float, until: float) -> list[dict]:
         return [dict(r) for r in c.execute(
             "SELECT date(t.started, 'unixepoch', 'localtime') AS day, "
             "COUNT(t.id) AS turns, COALESCE(SUM(t.elapsed), 0) AS elapsed "
-            "FROM turns t JOIN sessions s ON s.id = t.session_id "
+            "FROM turns t CROSS JOIN sessions s ON s.id = t.session_id "
             "WHERE s.chat_id=? AND t.started >= ? AND t.started < ? "
             "GROUP BY day ORDER BY day", (chat_id, since, until)).fetchall()]
 
@@ -2145,7 +2149,7 @@ def week_by_hour(chat_id: int, since: float, until: float) -> list[list[int]]:
                 "SELECT CAST(strftime('%w', t.started, 'unixepoch', 'localtime') AS INT) AS wd, "
                 "CAST(strftime('%H', t.started, 'unixepoch', 'localtime') AS INT) AS hr, "
                 "COUNT(t.id) AS n "
-                "FROM turns t JOIN sessions s ON s.id = t.session_id "
+                "FROM turns t CROSS JOIN sessions s ON s.id = t.session_id "
                 "WHERE s.chat_id=? AND t.started >= ? AND t.started < ? "
                 "GROUP BY wd, hr", (chat_id, since, until)):
             grid[(r["wd"] + 6) % 7][r["hr"]] = r["n"]  # SQLite Sunday=0 -> row 6
