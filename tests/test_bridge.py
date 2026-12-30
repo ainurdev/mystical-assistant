@@ -1201,7 +1201,22 @@ def test_a_crash_keeps_last_words_read_after_the_exit(monkeypatch):
     monkeypatch.setattr(state, "shutting_down", False)
     monkeypatch.setattr(config, "AUTO_RESUME", False)
     runner._run_streaming(job, "p", [], config.BASE_PATH)
-    assert job.error_msg == "Segfault in the CLI"
+    assert job.error_msg == "claude exited 3\nSegfault in the CLI"
+
+
+def test_a_crash_says_its_exit_code_and_what_the_cli_said_last(monkeypatch):
+    """Two crash reports of Dec 2026 held only the warnings the CLI starts with: the exit code was
+    dropped, and what came after the start of a long stderr was cut off."""
+    from bridge import outcomes, reports, state
+    warnings = "Ignoring 4 permissions.allow entries from .claude/settings.json\n" * 30
+    _, job = _dying_turn(monkeypatch, "p-why", 1, stderr=warnings + "TypeError: x is not a function\n")
+    monkeypatch.setattr(state, "shutting_down", False)
+    monkeypatch.setattr(config, "AUTO_RESUME", False)
+    runner._run_streaming(job, "p", [], config.BASE_PATH)
+    badge = outcomes.outcome({"status": "error", "elapsed": 4}, {"errors": [job.error_msg]})["detail"]
+    for said in (job.error_msg, badge):
+        assert said.startswith("claude exited 1") and said.endswith("x is not a function"), said
+    assert len("turn crashed: " + job.error_msg) <= reports._CAP
 
 
 def test_an_oom_kill_is_recorded_at_once(monkeypatch):

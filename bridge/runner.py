@@ -1073,6 +1073,13 @@ def _cancellable_call(cmd, cwd, env, timeout, cancel):
                 proc.communicate()
 
 
+def _died(rc: "int | None", err: str) -> str:
+    """What a claude that ended without a result says of itself: its exit code, then the end of its
+    stderr. The start can be warnings it has at every start, which hid both (MYSTICAL-2N). 900,
+    since a crash report keeps 1,000 characters (reports._CAP)."""
+    return f"claude exited {rc}\n{err.strip()[-900:]}".strip()
+
+
 def run_blocking(chat_id: int, prompt: str, resume_id: str | None = None,
                  cwd: str | None = None, timeout: int | None = None, *,
                  model: str | None = None, skip_pack: bool = False,
@@ -1099,8 +1106,7 @@ def run_blocking(chat_id: int, prompt: str, resume_id: str | None = None,
         return ("❌ `claude` not found on PATH.", None, None, True)
 
     if not proc.stdout.strip():
-        err = proc.stderr.strip() or f"claude exited {proc.returncode}"
-        return (f"❌ No output.\n{err[:1500]}", None, None, True)
+        return (f"❌ No output.\n{_died(proc.returncode, proc.stderr)}", None, None, True)
 
     try:
         d = json.loads(proc.stdout)
@@ -4344,11 +4350,10 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             if job.timed_out or not _stopping(proc.returncode):
                 if drain.is_alive():      # the reader can be behind the exit: its last words are the reason
                     drain.join(_LAST_WORDS_S)
-                err = "".join(stderr_tail).strip()
                 if job.timed_out:
                     msg = f"⏱️ No output for {(job.hang_timeout or config.RUN_TIMEOUT) // 60} min — killed as hung."
                 else:
-                    msg = err[:1500] or f"claude exited {proc.returncode}"
+                    msg = _died(proc.returncode, "".join(stderr_tail))
                 job.error_msg = msg
                 job.add({"type": "error", "message": msg})
             job.status = "error"

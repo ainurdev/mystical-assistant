@@ -205,9 +205,12 @@ def outcome(turn: dict, signals: dict) -> "dict | None":
 
     label, detail = _SAYS[code]
     # A message nobody else renders beats the canned line — it is the most
-    # specific thing known about this failure. Trimmed: some are a stack trace.
+    # specific thing known about this failure. Trimmed in the middle: some are a
+    # stack trace, and what a dying process says last is the reason.
     if msg.strip() and not on_screen and code != "agent_login":
-        detail = msg.strip()[:400]
+        detail = msg.strip()
+        if len(detail) > 400:
+            detail = f"{detail[:100]} … {detail[-297:]}"
     out = {"code": code, "label": label, "detail": detail}
     if code == "agent_login":
         out["agent"] = turn["runtime"].split(":", 1)[1]   # whose LOG IN the button opens
