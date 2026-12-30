@@ -435,18 +435,21 @@ def _rehome_moved(s: dict) -> bool:
 # work answered with ~700 KB. Without this, a few tabs pile builds up until each
 # takes 30 s (2026-11-17: four orphaned headless dashboards pinned the bridge).
 # The lock makes concurrent pollers wait for one build instead of each running it;
-# a dashboard POST clears the cache so the user's own change shows on the next poll.
+# a dashboard POST moves _sessions_moved so the user's own change shows on the next poll.
 _SESSIONS_TTL = 2.0
 _sessions_lock = threading.Lock()
-_sessions_cache: dict = {}    # (chat, project) -> (built_at, payload)
+_sessions_cache: dict = {}    # (chat, project) -> (build began, payload)
+_sessions_moved = 0.0         # the last change: a build begun before it answers nobody who asks after it
 
 
-def _mirrors_changed() -> None:
-    _sessions_cache.clear()     # a paired node's chats came in (bridge/node_mirror.py)
+def _sessions_changed() -> None:
+    """A dashboard POST, or a paired node's chats came in (bridge/node_mirror.py)."""
+    global _sessions_moved
+    _sessions_moved = time.time()
 
 
 from bridge import node_mirror as _node_mirror  # noqa: E402
-_node_mirror.on_change(_mirrors_changed)
+_node_mirror.on_change(_sessions_changed)
 
 
 def _butler_brief(m: dict) -> dict:
@@ -557,9 +560,13 @@ def _save_sessions(skey: str, payload: dict) -> None:
 
 
 def _sessions_build(key) -> dict:
+    # Before the lock: how old an answer may be counts from the ask. Counted from when the lock came,
+    # a build slower than the TTL was too old for everyone it kept waiting, and each built the list
+    # again in turn: 36 s a list on a busy Mac (2026-12-30). Now the next build answers them all.
+    oldest = max(time.time() - _SESSIONS_TTL, _sessions_moved)
     with _sessions_lock:
         hit = _sessions_cache.get(key)
-        if hit is None or time.time() - hit[0] > _SESSIONS_TTL:
+        if hit is None or hit[0] < oldest:
             hit = (time.time(), _sessions_payload(*key))
             _sessions_cache[key] = hit
             _sessions_boot.pop(json.dumps(list(key)), None)
@@ -934,7 +941,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._post_api(path, body)
             finally:
-                _sessions_cache.clear()    # a user change shows on the next poll, not 2 s later
+                _sessions_changed()        # a user change shows on the next poll, not 2 s later
                 _sessions_boot.clear()     # ... and never the last run's list again
         except Exception as e:  # noqa: BLE001
             self._safe500(e)
