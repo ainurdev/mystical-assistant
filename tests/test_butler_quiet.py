@@ -127,3 +127,63 @@ def test_only_a_paired_machine_may_call_a_turn_a_check_in(gone, monkeypatch):  #
     assert _dash("_run", CHAT, body, via="gondor") == 200
     assert _dash("_run", CHAT, body) == 200
     assert sent == [FOLLOW, "dashboard"]
+
+
+# --- a finish whose Butler is busy (2026-12-27: one waited 19 minutes behind a grill) ---------
+
+@pytest.fixture
+def ended(b, pings, monkeypatch):  # noqa: F811
+    """A task of a Butler ends its turn. `busy`: the Butler is in a turn, so its queue can't move."""
+    from bridge import queue_manager
+    w = SimpleNamespace(busy=True, pings=pings, fire=b.fire)
+    q = queue_manager.PreviewQueue(run_fn=lambda item: None if w.busy else "job1", publish_fn=lambda sid, snap: None)
+    monkeypatch.setattr(queue_manager, "enqueue", q.enqueue)
+    monkeypatch.setattr(queue_manager, "snapshot", q.snapshot)
+    w.t, = butler.add(b.s, [{"title": "Fix login"}])
+    w.sid = w.t["session"]
+    b.timers.clear()
+
+    def end():
+        job = _job(w.sid, "Pushed it.", _text("Pushed it."), by=butler.SENT_BY,
+                   id=_say(w.sid, "go", butler.SENT_BY, [_result("Pushed it.")]))
+        butler.turn_ended(job, resumed=False)
+        runner._announce_end(job)
+    w.end, w.free = end, lambda: (setattr(w, "busy", False), q.kick_session(b.s["id"]))
+    w.follow, w.late = (lambda: b.timers[0].fn(*b.timers[0].args)), (lambda: b.timers[-1].fn(*b.timers[-1].args))
+    end()
+    return w
+
+
+def test_a_finish_still_waiting_behind_a_busy_butler_pings_you_itself(ended):
+    assert not ended.pings                     # not at once: most waits are seconds
+    ended.fire()
+    (text, body), = ended.pings
+    assert "finished" in text and "task #1 of" in text and body == "Pushed it."
+
+
+def test_a_butler_that_took_the_finish_in_time_leaves_no_second_ping(ended):
+    ended.follow()
+    ended.free()
+    ended.late()
+    assert not ended.pings
+
+
+def test_a_task_sent_back_to_work_meanwhile_pings_nothing(ended):
+    ended.follow()
+    _say(ended.sid, "one more thing", butler.SENT_BY)       # a newer turn: its own end tells
+    ended.late()
+    assert not ended.pings
+
+
+def test_a_task_marked_done_meanwhile_pings_nothing(ended, b):  # noqa: F811
+    ended.follow()
+    butler.update(b.s, "1", "done")
+    ended.late()
+    assert not ended.pings
+
+
+def test_a_task_that_only_waits_is_not_called_finished(ended, monkeypatch):
+    ended.follow()
+    monkeypatch.setattr(butler, "_live", lambda *a: ("waiting", "waiting on a timer"))
+    ended.late()
+    assert not ended.pings
