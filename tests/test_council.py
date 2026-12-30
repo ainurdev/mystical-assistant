@@ -295,6 +295,105 @@ def test_a_local_default_left_behind_adds_none_of_origins_work(clone):
     assert git.base_branch(str(c), "main") == ("main", _sha(c, "origin/main"))
 
 
+@pytest.fixture
+def build(clone, monkeypatch):
+    """A build on feat/z that took in others' work before its first commit, in a clone nobody pulled main in. Every
+    git run gets a second of its own: which branch held a commit first is told by the second."""
+    c, d, now = clone, clone.parent / "d", [1_800_000_000]
+
+    def run(cwd, *a):
+        now[0] += 1
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"{now[0]} +0000")
+        _git(cwd, *a)
+
+    def work(name, cwd=c):
+        (cwd / f"{name}.txt").write_text(name)
+        run(cwd, "add", "."); run(cwd, "commit", "-qm", name)
+
+    def theirs(name, *take):
+        run(d, "pull", "-q", "--ff-only"); work(name, d); run(d, "push", "-q"); run(c, *take or ("fetch", "-q"))
+
+    def read():
+        m = council.material(str(c), "main", since=since)
+        return m and ({s for _, s in m["commits"]}, m["files"])
+
+    run(c.parent, "clone", "-q", "remote.git", "d")
+    run(d, "checkout", "-q", "-b", "feat/dep"); work("dep", d); run(d, "push", "-q", "origin", "feat/dep")
+    run(d, "checkout", "-q", "main")
+    theirs("theirs long ago")
+    since = now[0]
+    run(c, "checkout", "-q", "--no-track", "-b", "feat/z", "origin/main")
+    theirs("theirs before", "pull", "-q", "--ff-only", "origin", "main")     # fetched and taken in in one second
+    return SimpleNamespace(c=c, run=lambda *a: run(c, *a), there=lambda *a: run(d, *a), work=work, theirs=theirs,
+                           read=read, since=since, now=lambda: now[0],
+                           live=lambda: run(c, "push", "-q", "origin", "HEAD:main"))
+
+
+def _plain(b): b.work("one"); b.work("two")
+def _merged(b): b.work("one"); b.theirs("theirs since"); b.run("merge", "-q", "-m", "take in", "origin/main"); b.work("two")
+def _rebased(b): b.work("one"); b.work("two"); b.theirs("theirs since"); b.run("rebase", "-q", "origin/main")
+def _twice(b): b.work("one"); b.live(); b.work("two")
+def _picked(b): b.run("checkout", "-q", "-b", "tmp"); _plain(b); b.run("checkout", "-q", "feat/z"); b.run("cherry-pick", "tmp~1", "tmp")
+def _helped(b):     # by a helper, in a folder of its own
+    h = b.c.parent / "h"
+    b.run("worktree", "add", "-q", "-b", "tmp", str(h)); b.work("one", h); b.work("two", h); b.run("merge", "-q", "--ff-only", "tmp")
+def _after_a_peer(b):   # whose work is only on the local main
+    p = b.c.parent / "p"
+    b.run("worktree", "add", "-q", str(p), "main"); b.run("-C", str(p), "merge", "-q", "--ff-only", "origin/main")
+    b.work("theirs since", p); b.run("merge", "-q", "--ff-only", "main"); _plain(b)
+def _back(b): _plain(b); b.live(); b.work("oops"); b.run("reset", "-q", "--hard", "HEAD~1")
+def _partly(b): _rebased(b); b.run("push", "-q", "origin", "HEAD~1:main")
+def _renamed(b): _plain(b); b.run("checkout", "-q", "-b", "feat/better")
+
+
+def _landed(b, branch):     # on GitHub, by its merge button
+    b.there("fetch", "-q"); b.there("merge", "-q", "--no-ff", "-m", "take in", f"origin/{branch}")
+    b.there("push", "-q"); b.run("fetch", "-q")
+
+
+def _pulled(b): _plain(b); b.run("push", "-q", "origin", "feat/z"); _landed(b, "feat/z"); b.run("merge", "-q", "--ff-only", "origin/main")
+
+
+@pytest.mark.parametrize("made", (_plain, _merged, _rebased, _twice, _picked, _helped, _after_a_peer, _back, _partly, _renamed, _pulled))
+def test_a_build_is_read_whole_and_alone_also_once_it_is_live(build, made):
+    """Pushed to main from the build, in one go or two, its work is still what the review reads: 2026-12-30 found
+    nothing left since the base. And never what others did, however that came in."""
+    made(build)
+    own = {"one", "two"} | ({"take in"} if made in (_merged, _pulled) else set())
+    assert build.read() == (own, 2)
+    build.live()
+    assert build.read() == (own, 2)
+
+
+def test_a_teammates_branch_a_build_stands_on_is_not_its_work(build):
+    build.run("reset", "-q", "--hard", "origin/feat/dep"); build.work("one"); _landed(build, "feat/dep")
+    assert build.read() == ({"one"}, 1)
+
+
+def test_others_work_on_top_of_live_work_comes_along_rather_than_hide_it(build):
+    build.work("one"); build.live(); build.theirs("theirs since"); build.run("merge", "-q", "--ff-only", "origin/main")
+    assert build.read() == ({"one", "theirs since"}, 2)
+
+
+def test_a_base_whose_reflog_is_gone_is_asked_as_it_stands(build):
+    _plain(build)
+    build.run("reflog", "expire", "--expire=all", "refs/remotes/origin/main")
+    assert build.read() == ({"one", "two"}, 2)
+    build.live(); build.run("branch", "-f", "main", "HEAD")
+    build.run("reflog", "expire", "--expire=all", "refs/remotes/origin/main", "refs/heads/main")
+    assert build.read() is None         # nothing left to tell the work by, and no error
+
+
+def test_a_build_on_the_local_main_or_with_nothing_of_its_own(build):
+    assert build.read() is None                                 # it only took in others' work
+    _plain(build)
+    build.run("branch", "-f", "main", "HEAD")                   # merged here, not pushed
+    assert build.read() == ({"one", "two"}, 2)
+    build.live()
+    m = council.material(str(build.c), "main", since=build.since)
+    assert len(m["pushed"]) == len(m["commits"]) == 2           # nobody is asked to reword what is live
+
+
 def test_with_no_other_branch_the_default_branch_is_the_base(clone):
     c = clone
     _git(c, "remote", "set-head", "origin", "main")
@@ -661,6 +760,27 @@ def test_a_round_against_a_base_carries_cut_standards_under_the_argv_cap(rig, mo
     p = seen[0]
     assert "since it left `release/x`" in p and "was cut for size" in p and "main 29" not in p
     assert len(p.encode()) < 128 * 1024
+
+
+def test_a_build_pushed_live_between_rounds_is_still_read_whole(rig, monkeypatch, build):
+    """It ended the run on "nothing left to review", or left what round 1 found out of round 2. An earlier build on
+    the same branch, live too, is not this one's."""
+    monkeypatch.setattr(council, "material", _material)
+    monkeypatch.setattr(council, "counts", _counts)
+    seen = []
+    monkeypatch.setattr(council, "seat_claude", lambda p, *a, **k: seen.append(p) or rig.claude.pop(0))
+    rig.claude, rig.codex = [_said(7.0, _FIX), _said(9.5)], [_said(7.0, _FIX), _said(9.5)]
+    build.work("earlier"); build.live()
+    since = build.now()
+    with pytest.raises(ValueError, match="nothing"):
+        council.start(rig.session, str(build.c), "main", since)
+    build.work("one")
+    assert council.start(rig.session, str(build.c), "main", since)["status"] == "fixing"
+    build.work("fixed"); build.live()
+    council.after_turn(_job(rig, "j1"))
+    assert council.get(rig.sid)["status"] == "passed"
+    assert "one.txt" in seen[1] and "fixed.txt" in seen[1]
+    assert "theirs" not in seen[1] and "earlier" not in seen[1]
 
 
 def test_a_git_failure_stops_the_round_with_its_message(rig, monkeypatch):

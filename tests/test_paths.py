@@ -761,10 +761,11 @@ def council_fake(monkeypatch):
     monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS))
     monkeypatch.setattr(council, "seats_for", lambda session, st: box.seats)
 
-    def start(session, cwd, base=""):
+    def start(session, cwd, base="", since=0):
         if box.raise_:
             raise ValueError(box.raise_)
         box.started.append((session["id"], cwd, base))
+        box.since = since
     monkeypatch.setattr(council, "start", start)
     monkeypatch.setattr(runner, "_notify", lambda chat, text, *a, **k: box.said.append(text))
     box.passed = tickets.council_passed
@@ -802,7 +803,7 @@ def test_review_here_reads_this_build_when_the_folder_had_no_branch_out(repo_ses
     cwd = store.get_session(sid)["cwd"]
     _commit(cwd, "mine")
     assert paths.step_done(sid, t) == "review" and paths.continue_after_turn(_end(sid, t)) is True
-    assert council_fake.started == [(sid, cwd, "master")]
+    assert council_fake.started == [(sid, cwd, "master")] and council_fake.since == paths.get(sid)["at"]
     assert [s for _, s in council.material(cwd, "master")["commits"]] == ["mine"]
 
 
@@ -816,19 +817,21 @@ def test_review_here_reads_a_build_that_is_on_its_base_already(repo_session, fak
     _git(main, "switch", "-qc", "feat/my-feature")              # the branch of an earlier flow, live too
     monkeypatch.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) - 3600} +0000")
     _commit(main, "earlier")
-    monkeypatch.delenv("GIT_COMMITTER_DATE")
     _git(main, "switch", "-q", "master"); _git(main, "merge", "-q", "--ff-only", "feat/my-feature")
     flowsettings.change({"flow": "build", "key": "step", "step": "grill", "value": False})
     t = _turn(sid, paths.start_flow(sid, "build", "you", "add a digest"))
     cwd = store.get_session(sid)["cwd"]
+    monkeypatch.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) - 60} +0000")
     _commit(main, "theirs")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
     _git(cwd, "merge", "-q", "--ff-only", "master")
     for name in own:
         _commit(cwd, name)
     _git(main, "merge", "-q", "--ff-only", _git(cwd, "rev-parse", "HEAD"))
     assert paths.step_done(sid, t) == "review" and paths.continue_after_turn(_end(sid, t)) is True
-    m = council.material(cwd, council_fake.started[-1][2])
+    m = council.material(cwd, council_fake.started[-1][2], since=council_fake.since)
     assert [s for _, s in m["commits"]] == own[::-1] if own else m is None
+    assert council.material(cwd, "master") is None              # not told since when: the base as it stands
 
 
 def test_review_with_nothing_to_read_or_no_reviewer_is_passed_over_with_a_line(sess, fake_queue, council_fake,

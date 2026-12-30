@@ -112,17 +112,30 @@ def test_a_task_of_its_own_starts_from_the_default_branch(repo):
     assert _git(co, "rev-parse", "HEAD") == repo.rev("master")
 
 
-def test_a_folder_with_no_branch_out_starts_a_build_from_the_default_branch(repo):
-    """Rivendell, 2026-12-30: the folder stood on an 11-day-old `git checkout origin/main`, and a build began there."""
+def test_a_folder_with_no_branch_out_is_cut_from_the_default_branch_that_holds_its_commit(repo):
+    """Rivendell, 2026-12-30: the folder stood on an old `git checkout origin/main`, where a merged branch had ended
+    too. A build starts right there, a release main has passed included, but its Base branch isn't that old one."""
+    _git(repo.main, "branch", "fix/old")
     repo.write("new.txt"); _git(repo.main, "add", "-A"); _git(repo.main, "commit", "-qm", "new")
-    _git(repo.main, "checkout", "-q", "--detach", repo.start)
+    _git(repo.main, "checkout", "-q", "--detach", "fix/old")
+    assert git.cut_from(repo.main) == "master"
     _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "x")
-    assert _git(co, "rev-parse", "HEAD") == repo.rev("master")
+    assert _git(co, "rev-parse", "HEAD") == repo.start
 
-    # At a commit the default branch lacks, that is the work to go on from.
+    # Either copy will do: the local one can lack what origin's holds, and hold what that one lacks.
+    _git(repo.main, "remote", "add", "origin", repo.main)
+    _git(repo.main, "update-ref", "refs/remotes/origin/master", "master")
+    _git(repo.main, "branch", "-f", "fix/old", "master")
+    _git(repo.main, "branch", "-f", "master", repo.start)
+    _git(repo.main, "checkout", "-q", "--detach", "fix/old")
+    assert git.cut_from(repo.main) == "master"
+
+    # A commit the default branch lacks is someone's work, and a branch that is out is the base.
     repo.write("try.txt"); _git(repo.main, "add", "-A"); _git(repo.main, "commit", "-qm", "try")
-    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "y")
-    assert _git(co, "rev-parse", "HEAD") == repo.rev("HEAD") != repo.rev("master")
+    _git(repo.main, "branch", "feat/theirs")
+    assert git.cut_from(repo.main) == "feat/theirs"
+    _git(repo.main, "switch", "-q", "fix/old")
+    assert git.cut_from(repo.main) == "fix/old"
 
 
 def test_a_build_starts_from_its_own_checkout_not_the_repos_main_one(repo):

@@ -11,5 +11,6 @@ A **Flow**'s review **Step** is always the **Council**, on every path that has o
 
 - The here paths' REVIEW follows the Flow's REVIEW chip alone and no longer depends on the PONYTAIL switch. AUDIT stays ponytail's.
 - With no Reviewer switched on, or nothing to read, the step is passed over with one line in the chat saying so.
+- Work that is on its Base branch already (live from the build, or its pull request merged with a merge commit) is still read: the base is taken as it stood before it held any of the build's commits, which the reflogs tell (`git.work_start`).
 - The COUNCIL tab's push review keeps its own base (the upstream, then the default branch): what a push would send is a different question from what this branch changed.
 - A ticket session still reviews its own diff with ponytail before its StepDone. The council after MERGE is the fresh read for ticket paths.

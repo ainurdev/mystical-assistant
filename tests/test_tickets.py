@@ -353,6 +353,29 @@ def test_a_set_builds_on_the_branch_the_flow_named(make_set):
     assert s.state["tickets"]["01"]["base"] == "fix/NRA-61-login-redirect"
 
 
+def test_a_set_made_in_a_folder_with_no_branch_out_reads_against_the_default_branch(make_set):
+    s = make_set({"01": None}, build=False)
+    _git(s.main, "branch", "fix/old")
+    _git(s.main, "checkout", "-q", "--detach")
+    assert s.build() == "" and s.state["base"] == "master"
+
+
+def test_a_set_on_a_branch_that_was_here_already_takes_no_base_from_the_folder(make_set):
+    s = make_set({"01": None}, build=False)
+    _git(s.main, "branch", "feat/x")                          # cut from something else, a release branch say
+    assert s.build() == "" and s.state["feature_branch"] == "feat/x" and s.state["base"] == ""
+
+
+def test_a_set_started_again_after_a_failed_start_keeps_its_base(make_set, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+    s = make_set({"01": None}, build=False)
+    with monkeypatch.context() as m:
+        m.setattr(tickets.flowbranch, "carry_and_commit", boom)      # its branch is made by then
+        assert s.build() == "boom" and s.state["status"] == "stopped"
+    assert s.build() == "" and s.state["base"] == "master"
+
+
 def test_a_set_approved_after_its_session_moved_on_keeps_the_flows_branch(make_set):
     s = make_set({"01": None}, build=False, on="approve")
     paths.step_done(s.flow, "t0", choice="tickets", branch="feat/usage-bars")
@@ -1348,13 +1371,38 @@ def test_a_review_that_stops_waits_at_review_until_you_take_it_on(reviewed):
     assert r.queued[-1] == (r.s.flow, "/mattpocock-skills:retro")
 
 
-def test_nothing_to_review_skips_the_step(reviewed):
+def test_a_set_that_went_live_before_its_review_is_still_read(reviewed):
     r = reviewed
     _merge_for_real(r.s)
     _git(r.s.main, "merge", "-q", "--ff-only", "feat/x")       # master holds it already: a push would send nothing
+    r.said = [_said(9.5)]
     paths.step_done(r.merge, store.latest_turn_id(r.merge))
     tickets.after_turn(_merge_job(r.s))
-    assert r.council.get(r.merge) is None
+    c = r.council.get(r.merge)
+    assert r.s.state["base"] == c["base"] == "master" and c["from"] == paths.get(r.s.flow)["at"]
+    assert c["status"] == "passed"
+
+
+@pytest.mark.parametrize("base, upstream, against", (("", "", "master"), ("feat/gone", "", "master"), ("", "master", "")))
+def test_a_set_whose_base_is_not_known_or_gone_reads_against_the_default_branch(reviewed, base, upstream, against):
+    """Unless its branch follows another, a release branch say: then what a push would send."""
+    r = reviewed
+    tickets.save(r.s.folder, {**r.s.state, "base": base})
+    if upstream:
+        _git(r.s.state["feature_checkout"], "branch", "-q", f"--set-upstream-to={upstream}")
+    r.said = [_said(9.5)]
+    r.merged()
+    c = r.council.get(r.merge)
+    assert (c["base"], c["status"]) == (against, "passed")
+
+
+def test_a_set_that_made_nothing_passes_the_review_over_with_a_line(reviewed, monkeypatch):
+    r, said = reviewed, []
+    monkeypatch.setattr(notices, "emit", lambda kind, subject, **kw: said.append((subject, kw.get("body"))))
+    _git(r.s.state["tickets"]["01"]["worktree"], "reset", "-q", "--hard", "feat/x")
+    paths.step_done(r.merge, store.latest_turn_id(r.merge))
+    tickets.after_turn(_merge_job(r.s))
+    assert r.council.get(r.merge) is None and said == [(r.s.flow, "REVIEW passed over: nothing to read since master.")]
     assert r.queued == [(r.s.flow, "/mattpocock-skills:retro")]
     assert paths.get(r.s.flow)["done"][-2:] == ["merge", "review"]
 

@@ -1398,10 +1398,13 @@ def fresh_start(cwd: str) -> str:
     return d if ours else "HEAD"
 
 
-def only_behind(cwd: str) -> bool:
-    """No branch is out here (what `git checkout origin/main` leaves), and the default branch holds the commit: there
-    is no work to go on from, and current_branch would name any old branch that ended on that commit."""
-    return _run(cwd, "symbolic-ref", "-q", "HEAD")[0] != 0 and is_ancestor(cwd, "HEAD", fresh_start(cwd))
+def cut_from(cwd: str) -> str:
+    """The branch a new one made here is cut from (GLOSSARY: Base branch). With none out, as `git checkout origin/main`
+    leaves it, that is the default branch when it holds the commit: current_branch would name any old branch that
+    ended there."""
+    d = default_branch(cwd)
+    none_out = _run(cwd, "symbolic-ref", "-q", "HEAD")[0] != 0
+    return d if none_out and any(is_ancestor(cwd, "HEAD", r) for r in (d, f"origin/{d}")) else current_branch(cwd)
 
 
 def branches(cwd: str) -> list[str]:
@@ -1424,12 +1427,34 @@ def fork_point(cwd: str, *refs: str) -> str:
     return _run(cwd, "merge-base", "HEAD", *have)[1].strip() if have else ""
 
 
-def before_commits(cwd: str, since: int) -> str:
-    """The commit (short) this checkout's branch stood on before the first commit made on it since the time `since`;
-    "" with none made. What it fast-forwarded to before that isn't its work. "@{0}" is the branch's own reflog.
-    shortcut: a merge taken in after that first commit comes along; read commit by commit if one fills a review."""
-    made = _run(cwd, "reflog", "show", f"--since={since}", "--grep-reflog=^commit", "--format=%H", "@{0}")[1].split()
-    return _run(cwd, "rev-parse", "-q", "--verify", "--short", f"{made[-1]}^")[1].strip() if made else ""
+def _tips(cwd: str, ref: str) -> list[tuple[str, int, int]]:
+    """(commit, when it was made, since when `ref` stood there) for each place in its reflog, newest first; only where
+    it stands when the reflog is gone, and nothing when the ref isn't here."""
+    out = (_run(cwd, "reflog", "show", "--no-show-signature", "--date=unix", "--format=%H %ct %gd", ref)[1]
+           or _run(cwd, "log", "-1", "--no-show-signature", "--format=%H %ct {0}", ref, "--")[1])
+    return [(sha, int(made), int(at.rpartition("{")[2].rstrip("}")))       # at: "feat/x@{1798647870}"
+            for sha, made, at in (line.split(" ", 2) for line in out.splitlines())]
+
+
+def work_start(cwd: str, base: str, since: int = 0) -> str:
+    """The commit to read this branch's work from: where it left `base`, or "" when that is neither here nor on origin.
+    The work can be on the base already: live from the build, or its pull request merged. With `since`, when it began,
+    the base is asked as it stood before it held any of it: what this folder made since then, or took in before the
+    base had it.
+    shortcut: others' work taken in on top of live work comes along, and a squash merge taken in hides what it
+    squashed; read commit by commit if that bites."""
+    copies = [_tips(cwd, ref) for ref in (f"refs/heads/{base}", f"refs/remotes/origin/{base}")]
+
+    def had(sha: str, when: int) -> bool:
+        return any(is_ancestor(cwd, sha, next((tip for tip, _, at in c if at <= when), "")) for c in copies)
+
+    work = {sha for sha, made, at in _tips(cwd, "HEAD") if since and made >= since and (made == at or not had(sha, at))}
+
+    def holds(tip: str) -> set:     # what of the work
+        return work and work - set(_run(cwd, "rev-list", *work, "--not", tip)[1].split())
+
+    before = [next((tip for tip, *_ in c if not holds(tip)), "") for c in copies]
+    return fork_point(cwd, *before) or fork_point(cwd, base, f"origin/{base}")
 
 
 def base_branch(cwd: str, recorded: str = "") -> tuple[str, str]:
