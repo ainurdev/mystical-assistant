@@ -18,10 +18,14 @@ anything, a token included. _scrub runs on every event in before_send, so one
 place decides what leaves. It is deliberately blunt (every string capped, every
 breadcrumb dropped): a report is for finding the bug, not for reading the chat.
 
-Slow spots (bridge call, turn start, start-up) go as warning events, not
-traces: SDK 3's spans stream on their own pipeline, which before_send never
-sees, so they would skip the scrubber and the caps. An event grouped by its
-name lands in the same project and carries the time and the phases.
+Slow spots (bridge call, turn start, start-up) are counted here and go as one
+warning event every _TALLY_EVERY, not as traces: SDK 3's spans stream on their
+own pipeline, which before_send never sees, so they would skip the scrubber and
+the caps. One event per slow spot used up the month's reports in three days
+(5,032 of the 5,039 of 2026-12-24 to 27), and Sentry drops everything after
+that, crashes first of all. So a crash has caps of its own, and both the count
+and the caps are kept in the store: a restart sends nothing early, and a bridge
+that crashes at every start doesn't send each one.
 
 A bridge call's time is the bridge's own. A read of GitHub through gh, of
 Rivendell, of the weather service or of a login's meter through the CLI is as
@@ -35,13 +39,13 @@ Sending never waits: capture_* only queues, the SDK's worker thread sends, its
 transport times out in _SEND_TIMEOUT, and a dead receiver changes nothing else.
 """
 
+import json
 import os
 import platform
 import re
 import sys
 import threading
 import time
-from collections import deque
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
@@ -53,19 +57,20 @@ TEAM_HOST = "api.rivendell.ainurhq.cloud"
 VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vendor")
 
 _SEND_TIMEOUT = 5          # seconds, per send, on the SDK's own thread
-_SAME_EVERY = 60           # the same crash at most once a minute
-_SLOW_EVERY = 600          # the same slow spot, by name, at most once in 10 minutes
+_SAME_EVERY = 3600         # the same crash at most once an hour
+_DAY_CAP = 20              # crashes a day from this side
 _CALL_LIMIT = 0.5          # a dashboard request, seconds
 _TURN_LIMIT = 2.0          # a turn's start to the CLI's first line, seconds
-_HOUR_CAP = 100            # reports an hour from this side
+_TALLY_EVERY = 6 * 3600    # seconds of slow spots in one report
+_TALLY_TOP = 20            # the names in one, by the time they took in all
+_TALLY, _SENT = "slow_spots", "crashes_sent"   # the store settings the two are kept in
 _CAP = 1000                # every string, a message included
 _PROMPT_CAP = 120          # a prompt keeps its first line, this long at most
 
 _sdk = None                # sentry_sdk, once the gate said yes
 _team: "dict | None" = None
 _lock = threading.Lock()
-_last: dict = {}           # crash key -> when it was last sent
-_sent: deque = deque()     # send times in the last hour
+_sent: "list | None" = None      # [when, crash key] of the last day's, once read from the store
 STARTED: "float | None" = None   # time.monotonic() at the main script's first line
 _phases: dict = {}         # start-up phase -> seconds since STARTED
 
@@ -248,10 +253,36 @@ def _turn_context(job) -> dict:
 # Slow spots
 # ---------------------------------------------------------------------------
 
-def _slow(name: str, secs: float, surface: str, **context) -> None:
-    _sdk.capture_message(name, level="warning", fingerprint=[name],
-                         tags={"surface": surface, "kind": "slow spot"},
-                         contexts={"slow": {"ms": round(secs * 1000), **context}})
+def _slow(name: str, secs: float, **detail) -> None:
+    """Count one, by name and build: how many, the worst and the sum in ms, the worst one's
+    detail. The first once the count is old enough sends what came before it."""
+    from bridge import selfupdate, store
+    name, ms, now, due = f"{name} @{selfupdate.BOOT_HEAD[:7]}", round(secs * 1000), time.time(), None
+    try:
+        with _lock:
+            tally = store.parse_json(store.get_setting(_TALLY))
+            if tally and now - tally["since"] >= _TALLY_EVERY:
+                due, tally = tally, {}
+            tally = tally or {"since": now, "spots": {}}
+            n, worst, total, was = tally["spots"].get(name) or (0, -1, 0, {})
+            tally["spots"][name] = [n + 1, max(worst, ms), total + ms, detail if ms > worst else was]
+            store.set_setting(_TALLY, json.dumps(tally))      # before the send: one that can't be saved isn't sent again and again
+        if due:
+            _send_tally(due, now)
+    except Exception as e:  # noqa: BLE001 - counting never breaks the request or the turn it counts
+        print(f"reports: a slow spot wasn't counted: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def _send_tally(due: dict, now: float) -> None:
+    top = sorted(due["spots"].items(), key=lambda s: -s[1][2])[:_TALLY_TOP]
+    _sdk.capture_event({
+        "message": "slow spots: bridge", "fingerprint": ["slow spots: bridge"], "level": "warning",
+        "tags": {"kind": "slow spot"},
+        # one line each: Sentry cuts a context's objects off three levels down
+        "contexts": {"slow": {"hours": round((now - due["since"]) / 3600, 1), "names": len(due["spots"]), "spots": [
+            f"{name}: {n} time{'s' * (n > 1)}, worst {worst} ms, average {round(total / n)} ms {json.dumps(detail)[:150]}"
+            for name, (n, worst, total, detail) in top]}},
+    })
 
 
 def bridge_call(method: str, path: str, status, secs: float) -> None:
@@ -260,27 +291,22 @@ def bridge_call(method: str, path: str, status, secs: float) -> None:
     if name == "GET /local/sessions" and "first session list" not in _phases:
         phase("first session list")
     if on() and secs > _CALL_LIMIT and not name.startswith(UNTIMED):
-        _slow(f"bridge call: {name}", secs, "dashboard", status=status, limit_ms=round(_CALL_LIMIT * 1000))
+        _slow(f"bridge call: {name}", secs, status=status)
 
 
 def turn_start(job, secs: float) -> None:
     """A turn's start, after any wait for the session's previous turn, to the
     CLI's first line; job.boot is still what it waited on last."""
-    if not (on() and secs > _TURN_LIMIT):
-        return
-    try:
-        details = _turn_context(job) if job.store_session_id else {}
-        _slow("turn start", secs, "turn", waited_on=job.boot, limit_ms=round(_TURN_LIMIT * 1000), **details)
-    except Exception as e:  # noqa: BLE001 - a report never breaks the turn's reader
-        _sdk.capture_exception(e)
+    if on() and secs > _TURN_LIMIT:
+        _slow("turn start", secs, waited_on=job.boot)
 
 
 _PHASES = ("imports", "store", "servers listening", "first session list")
 
 
 def phase(name: str) -> None:
-    """A start-up phase done. Once all four are in, `start-up: bridge` goes, on
-    every start. In any order: the page can ask for the session list while the
+    """A start-up phase done. Once all four are in, `start-up: bridge` is counted,
+    on every start. In any order: the page can ask for the session list while the
     Mini App's tunnel still holds up "servers listening"."""
     with _lock:
         if STARTED is None or name in _phases:
@@ -288,7 +314,7 @@ def phase(name: str) -> None:
         _phases[name] = round(time.monotonic() - STARTED, 3)
         done = len(_phases) == len(_PHASES)
     if done and on():
-        _slow("start-up: bridge", max(_phases.values()), "start-up", phases=dict(_phases))
+        _slow("start-up: bridge", max(_phases.values()), phases=dict(_phases))
 
 
 # ---------------------------------------------------------------------------
@@ -347,21 +373,31 @@ def _key(event: dict) -> str:
     return str((event.get("logentry") or {}).get("message") or event.get("message"))
 
 
-def _allowed(key: str, every: int) -> bool:
-    now = time.monotonic()
+def _allowed(key: str) -> bool:
+    """Whether a crash is under the caps. The store may be what crashed: then
+    this process's own count holds."""
+    global _sent
+    from bridge import store
+    now = time.time()
     with _lock:
-        while _sent and now - _sent[0] > 3600:
-            _sent.popleft()
-        if len(_sent) >= _HOUR_CAP or now - _last.get(key, -every) < every:
+        try:
+            if _sent is None:
+                _sent = json.loads(store.get_setting(_SENT) or "[]")
+        except Exception:  # noqa: BLE001
+            _sent = []
+        _sent = [s for s in _sent if now - s[0] < 86400]
+        if len(_sent) >= _DAY_CAP or any(k == key and now - t < _SAME_EVERY for t, k in _sent):
             return False
-        _last[key] = now
-        _sent.append(now)
+        _sent.append([now, key])
+        try:
+            store.set_setting(_SENT, json.dumps(_sent))
+        except Exception:  # noqa: BLE001
+            pass
         return True
 
 
 def _before_send(event: dict, hint) -> "dict | None":
-    slow = (event.get("tags") or {}).get("kind") == "slow spot"
-    if not _allowed(_key(event), _SLOW_EVERY if slow else _SAME_EVERY):
+    if (event.get("tags") or {}).get("kind") != "slow spot" and not _allowed(_key(event)):
         return None
     event = _scrub(event, _secrets())
     event["tags"] = {**(event.get("tags") or {}), "side": "bridge", "os": _os()}

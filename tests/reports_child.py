@@ -35,6 +35,7 @@ case = json.loads(sys.argv[1])
 PLANT = case.get("plant") or {}
 reports.DSN = case["dsn"]
 reports.VENDOR = case.get("vendor") or reports.VENDOR
+reports._TALLY_EVERY = case.get("tally_every", reports._TALLY_EVERY)
 selfupdate.BOOT_HEAD = case["release"]
 store.init()
 for inst in case.get("instances", []):
@@ -200,6 +201,8 @@ for srv in SERVERS:            # a request's report is captured just after its a
 out["flushed_on"] = list(FLUSHED_ON)    # before this file's own flush
 if reports.on() and case.get("flush", True):
     reports._sdk.flush(5)
+# counted, not sent yet: by name, without the build
+out["slow"] = {k.split(" @")[0]: v for k, v in store.parse_json(store.get_setting(reports._TALLY)).get("spots", {}).items()}
 out["sentry_imported"] = any(m == "sentry_sdk" or m.startswith("sentry_sdk.") for m in sys.modules)
 out["vendor_on_path"] = reports.VENDOR in sys.path
 out["handler_errors"] = len(ERRORS)

@@ -15,8 +15,8 @@ import type { Breadcrumb, BreadcrumbHint, BrowserOptions, ErrorEvent, EventHint 
  * every default integration is off and only the ones below are named.
  * Breadcrumbs are navigations (the hash route), bridge calls (path only) and
  * clicks (the control's role and data-ctx-type, never its text); anything else
- * is dropped. Slow spots (lib/slow.ts) go out as warnings, capped here with
- * the crashes: the same one by name once in 10 minutes, 100 reports an hour.
+ * is dropped. The same crash goes once an hour, 20 a day; slow spots
+ * (lib/slow.ts) go as one warning every six hours, outside those caps.
  *
  * The scrubber is bridge/reports.py's rules again, on every report before it
  * leaves: the token this page holds, known token shapes, every URL's query,
@@ -26,9 +26,8 @@ import type { Breadcrumb, BreadcrumbHint, BrowserOptions, ErrorEvent, EventHint 
  * Kept free of runtime imports so lib/reports.check.ts can run it under node. */
 
 const FILTERED = "[Filtered]";
-const SAME_EVERY = 60_000; // the same crash at most once a minute
-const SLOW_EVERY = 600_000; // the same slow spot, by name, at most once in 10 minutes
-const HOUR_CAP = 100;       // reports an hour from the page
+const SAME_EVERY = 3_600_000; // the same crash at most once an hour
+const DAY_CAP = 20;        // crashes a day from the page
 const CAP = 1000;          // every string, a message included
 const PROMPT_CAP = 120;    // a prompt keeps its first line, this long at most
 const SHAPES: [RegExp, string][] = [
@@ -145,14 +144,13 @@ export function options(s: ReportsStatus, token: string, ua: string, origin: str
   const held = token.length >= 8 ? [token] : [];
   const last = new Map<string, number>();
   const sent: number[] = [];
-  const fresh = (e: ErrorEvent) => {   // the same crash: its type, message and where it was thrown; a slow spot: its name
+  const fresh = (e: ErrorEvent) => {   // the same crash: its type, message and where it was thrown
     const x = e.exception?.values?.at(-1);
     const top = x?.stacktrace?.frames?.at(-1);
     const key = x ? `${x.type}: ${x.value}@${top?.filename}:${top?.lineno}:${top?.colno}` : String(e.message);
-    const every = e.tags?.kind === "slow spot" ? SLOW_EVERY : SAME_EVERY;
     const now = Date.now();
-    while (sent.length && now - sent[0] >= 3_600_000) sent.shift();
-    if (sent.length >= HOUR_CAP || now - (last.get(key) ?? -every) < every) return false;
+    while (sent.length && now - sent[0] >= 86_400_000) sent.shift();
+    if (sent.length >= DAY_CAP || now - (last.get(key) ?? -SAME_EVERY) < SAME_EVERY) return false;
     last.set(key, now);
     sent.push(now);
     return true;
@@ -165,11 +163,7 @@ export function options(s: ReportsStatus, token: string, ua: string, origin: str
     // the release is the commit the page was built from: Sentry's Vite plugin writes it into the bundle
     initialScope: { tags: tagsFor(ua, s.os ?? ""), user: { username: s.user ?? "" } },
     beforeBreadcrumb: (crumb, hint) => keepBreadcrumb(crumb, hint, origin),
-    beforeSend: (event, hint) => {
-      // SDK 11 stacks every message; a slow spot's is the observer's own, and Sentry would title the issue from it
-      if (event.tags?.kind === "slow spot") delete event.exception;
-      return fresh(event) ? scrubReport(event, hint, held) : null;
-    },
+    beforeSend: (event, hint) => event.tags?.kind === "slow spot" || fresh(event) ? scrubReport(event, hint, held) : null,
   };
 }
 
@@ -196,13 +190,11 @@ export async function startReports(settle: (sink: ((err: unknown) => void) | nul
       ],
     });
     settle((err) => { Sentry.captureException(err); });
-    // slow spots shaped as the bridge's are (bridge/reports.py _slow), so both sides group alike;
-    // a chunk gone after a newer build just means none this load
-    import("./slow").then(({ watchSlowSpots }) => watchSlowSpots((s) => Sentry.captureMessage(s.name, {
-      level: "warning", fingerprint: [s.name],
-      tags: { surface: s.surface, kind: "slow spot" },
-      contexts: { slow: { ms: s.ms, ...s.context } },
-    })), () => {});
+    const build = Sentry.getClient()?.getOptions().release ?? "";
+    // a chunk gone after a newer build just means no slow spots this load. captureEvent, not
+    // captureMessage: SDK 11 stacks a message, and Sentry would title the issue from the stack
+    import("./slow").then(({ countSpot, watchSlowSpots }) =>
+      watchSlowSpots((s) => countSpot(s, build, (report) => { Sentry.captureEvent(report); })), () => {});
   } catch {
     settle(null);   // a page older than the build can't load the chunk: the next load starts it
   }

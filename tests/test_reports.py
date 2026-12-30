@@ -7,10 +7,12 @@ import gzip
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -157,11 +159,9 @@ def test_crashes_from_a_route_the_mini_app_a_thread_and_a_turn_are_sent_once_and
     assert turn["prompt"] == "fix the login page"
     assert turn["session"] == out["session"] and turn["project"] == "p-crash"
     assert turn["model"] == "claude-test-model" and turn["account"] == "default"
-    # A busy machine adds slow spots of its own (any request here can take over 0.5 s); SLOW is one every time.
-    slow = _slow_spots(receiver)
-    assert "bridge call: GET /local/slow/:id" in [_name(ev) for ev in slow]
-    crashes = [ev for ev in receiver.events if ev not in slow]
-    assert len(crashes) == 4, [_name(ev) or ev["exception"]["values"][-1]["value"] for ev in crashes]
+    # The slow call is counted and sends nothing yet: all four are crashes.
+    assert "bridge call: GET /local/slow/:id" in out["slow"]
+    assert len(receiver.events) == 4, [_name(ev) or ev["exception"]["values"][-1]["value"] for ev in receiver.events]
     raw = b"".join(receiver.raw).decode()
     assert "second line" not in raw
     _no_leaks(receiver)
@@ -169,10 +169,43 @@ def test_crashes_from_a_route_the_mini_app_a_thread_and_a_turn_are_sent_once_and
 
 # --- how much, and never in the way ------------------------------------------------------
 
-def test_no_more_than_100_reports_an_hour(receiver):
-    out = _start(["dash101"], receiver.dsn, distinct=True)
-    assert out["codes"] == [500] * 101
-    assert len(receiver.events) == 100
+def test_no_more_than_20_crashes_a_day(receiver):
+    out = _start(["dash21"], receiver.dsn, distinct=True)
+    assert out["codes"] == [500] * 21
+    assert len(receiver.events) == 20
+
+
+@pytest.mark.parametrize("broken_store", [False, True])
+def test_a_crash_at_every_start_is_sent_once_an_hour(monkeypatch, broken_store):
+    """launchd starts a crashed bridge again after 5 s: counted in memory alone, one night of
+    that is a month of reports. With a store that can't answer, one process still sends one."""
+    from bridge import reports, store
+    store.init()
+    store.set_setting(reports._SENT, None)
+    monkeypatch.setattr(reports, "_team", {"name": "mahzi"})
+    monkeypatch.setattr(reports, "_sent", None)
+    if broken_store:
+        def broken(*a):
+            raise sqlite3.DatabaseError("database disk image is malformed")
+        monkeypatch.setattr(store, "get_setting", broken)
+        monkeypatch.setattr(store, "set_setting", broken)
+    clock = types.SimpleNamespace(time=lambda: 1_000_000.0)
+    monkeypatch.setattr(reports, "time", clock)
+
+    def crash(value="port in use"):
+        return reports._before_send({"message": value}, None) is not None
+
+    sent = [crash()]
+    for _ in range(3):
+        if not broken_store:
+            monkeypatch.setattr(reports, "_sent", None)     # a new process
+        sent.append(crash())
+    assert sent == [True, False, False, False]
+    assert crash("another crash")
+    clock.time = lambda: 1_003_601.0
+    assert crash()                                          # still broken an hour later: said again
+    monkeypatch.undo()
+    store.set_setting(reports._SENT, None)
 
 
 def _python310():
@@ -195,12 +228,95 @@ def test_the_vendored_sdk_imports_and_sends_under_python_3_10(receiver):
 
 # --- slow spots ----------------------------------------------------------------------
 
-def _slow_spots(receiver):
-    return [ev for ev in receiver.events if ev["tags"].get("kind") == "slow spot"]
-
-
 def _name(ev):
     return ev.get("logentry", {}).get("formatted") or ev.get("logentry", {}).get("message") or ev.get("message")
+
+
+@pytest.fixture
+def tally(monkeypatch):
+    """The slow spots of a bridge in this process: `sent` holds its reports, `at(hours)` sets the clock."""
+    from bridge import reports, selfupdate, store
+    store.init()
+    store.set_setting(reports._TALLY, None)
+    sent, start = [], time.time()
+    monkeypatch.setattr(reports, "_sdk", types.SimpleNamespace(capture_event=sent.append))
+    monkeypatch.setattr(selfupdate, "BOOT_HEAD", RELEASE)
+    now = types.SimpleNamespace(time=lambda: start, monotonic=time.monotonic)
+    monkeypatch.setattr(reports, "time", now)
+    yield types.SimpleNamespace(sent=sent, at=lambda hours: setattr(now, "time", lambda: start + hours * 3600))
+    store.set_setting(reports._TALLY, None)
+
+
+def _call(ms, path="/local/sessions", status=200):
+    from bridge import reports
+    reports.bridge_call("GET", path, status, ms / 1000)
+
+
+def test_slow_spots_go_as_one_report_every_six_hours(tally):
+    """One report per slow spot used up the month's 5,000 in three days (2026-12-24 to 27: 5,032
+    of 5,039), and Sentry dropped every crash after that. The tally waits in the store, so a
+    restart neither loses it nor sends it early."""
+    _call(700)
+    _call(400)                                          # under the limit
+    tally.at(5.9)
+    _call(1900, status=500)
+    _call(800, "/local/butler?session=7f3a9c01")
+    assert tally.sent == []
+    tally.at(6.1)
+    _call(600, "/local/live")                           # the first after six hours sends what came before it
+    [ev] = tally.sent
+    assert ev["message"] == "slow spots: bridge" and ev["fingerprint"] == ["slow spots: bridge"]
+    assert ev["level"] == "warning"
+    assert ev["contexts"]["slow"] == {"hours": 6.1, "names": 2, "spots": [
+        'bridge call: GET /local/sessions @0123456: 2 times, worst 1900 ms, average 1300 ms {"status": 500}',
+        'bridge call: GET /local/butler @0123456: 1 time, worst 800 ms, average 800 ms {"status": 200}']}
+    tally.at(12)
+    _call(650)
+    assert len(tally.sent) == 1                         # and it starts the next six
+    tally.at(12.2)
+    _call(650)
+    assert _spots(tally.sent[1]) == ["GET /local/sessions @0123456", "GET /local/live @0123456"]
+
+
+def _spots(ev):
+    return [s.split(": ")[1] for s in ev["contexts"]["slow"]["spots"]]
+
+
+def test_each_line_names_the_build_it_was_slow_in(tally, monkeypatch):
+    """What a fix is judged by. An update sends nothing early: a day of them would send one each."""
+    from bridge import selfupdate
+    _call(700)
+    monkeypatch.setattr(selfupdate, "BOOT_HEAD", "f" * 40)
+    _call(900)
+    assert tally.sent == []
+    tally.at(7)
+    _call(900)
+    assert _spots(tally.sent[0]) == ["GET /local/sessions @fffffff", "GET /local/sessions @0123456"]
+
+
+def test_the_20_that_took_the_most_time_are_named(tally):
+    for i in range(30):
+        _call(600 + i, f"/local/route{chr(97 + i % 26)}{'x' * (i // 26)}")
+    tally.at(7)
+    _call(600)
+    slow = tally.sent[0]["contexts"]["slow"]
+    assert slow["names"] == 30 and len(slow["spots"]) == 20
+    assert "worst 629 ms" in slow["spots"][0] and "worst 610 ms" in slow["spots"][-1]
+
+
+def test_a_store_that_cannot_take_the_tally_sends_nothing_and_breaks_no_request(tally, monkeypatch, capsys):
+    from bridge import store
+    _call(700)
+    tally.at(7)
+
+    def full(*a):
+        raise sqlite3.OperationalError("database or disk is full")
+    monkeypatch.setattr(store, "set_setting", full)
+    _call(700)
+    _call(700)
+    assert tally.sent == []                             # or each slow call would send the same tally again
+    assert "disk is full" in capsys.readouterr().err
+    monkeypatch.undo()
 
 
 def test_a_long_poll_an_agents_tool_call_and_a_server_start_are_untimed(monkeypatch):
@@ -221,7 +337,6 @@ def test_a_long_poll_an_agents_tool_call_and_a_server_start_are_untimed(monkeypa
 
 
 def test_gh_rivendell_and_the_weather_service_are_waits_outside_the_bridge(monkeypatch):
-    import types
     import urllib.request
     from bridge import github, reports, rivendell, weather
 
@@ -278,41 +393,41 @@ def test_slow_spots_and_a_dead_receiver_never_slowing_a_request_or_a_turn(receiv
                  "GET /local/waits/7f3a9c01?outside=0.7", "GET /local/both/7f3a9c01?outside=0.4&sleep=0.6",
                  "GET /local/after/7f3a9c01?sleep=0.3", "turn"], receiver.dsn, claude_bin=cli)
     assert {c for c, _ in up["calls"][2:]} == {200} and up["turn_status"] == "done"
-    spots = _slow_spots(receiver)
-    calls = {_name(ev): ev for ev in spots if _name(ev).startswith("bridge call:") and "/local/sessions" not in _name(ev)}
-    # A busy machine can take these over the limit; a report of that fits what the caller waited, less the wait outside.
+    assert receiver.events == [] and up["sent_on"] == []      # counted: six hours' go as one report
+    spots = up["slow"]                                        # name: how many, the worst and the sum in ms, the worst one's detail
+    calls = {n: s for n, s in spots.items() if n.startswith("bridge call:") and "/local/sessions" not in n}
+    # A busy machine can take these over the limit; what is counted then fits what the caller waited, less the wait outside.
     for name, i, outside in [("fast", 4, 0), ("waits/:id", 8, 700), ("after/:id", 10, 0)]:
-        if ev := calls.pop(f"bridge call: GET /local/{name}", None):
-            assert 500 <= ev["contexts"]["slow"]["ms"] <= up["calls"][i][1] * 1000 - outside + 10, name
-    # one per slow name in ten minutes; streamed and long calls send nothing
+        if spot := calls.pop(f"bridge call: GET /local/{name}", None):
+            assert 500 <= spot[1] <= up["calls"][i][1] * 1000 - outside + 10, name
+    # streamed and long calls aren't counted
     assert sorted(calls) == ["bridge call: GET /local/both/:id", "bridge call: GET /local/slow/:id"]
-    assert [_name(ev) for ev in spots].count("bridge call: GET /local/slow/:id") == 1
-    ev = calls["bridge call: GET /local/slow/:id"]
-    assert ev["level"] == "warning" and ev["contexts"]["slow"]["status"] == 200
-    assert ev["contexts"]["slow"]["ms"] >= 600
-    assert ev["tags"]["side"] == "bridge" and ev["user"] == {"username": "mahzi"}
+    n, worst, total, detail = calls["bridge call: GET /local/slow/:id"]
+    assert n == 2 and worst >= 600 and total >= 1200 and detail == {"status": 200}
     # The 0.4 s outside left out of what the caller waited, however slow the machine made the rest.
-    assert 600 <= calls["bridge call: GET /local/both/:id"]["contexts"]["slow"]["ms"] <= up["calls"][9][1] * 1000 - 390
-    # Each bridge start sends its start-up, with four phases (a busy machine adds a bridge call).
-    [ev] = [e for e in spots if _name(e) == "start-up: bridge"]
-    phases = ev["contexts"]["slow"]["phases"]
+    assert 600 <= calls["bridge call: GET /local/both/:id"][1] <= up["calls"][9][1] * 1000 - 390
+    # Each bridge start counts its start-up, with four phases.
+    phases = spots["start-up: bridge"][3]["phases"]
     assert list(phases) == ["imports", "store", "servers listening", "first session list"]
     assert phases["imports"] <= phases["store"] <= phases["servers listening"] <= phases["first session list"]
-    # A turn slow to start sends turn start, naming what it waited on.
-    [ev] = [e for e in spots if _name(e) == "turn start"]
-    slow = ev["contexts"]["slow"]
-    assert slow["waited_on"] == "starting Claude" and slow["ms"] >= 2200
-    assert slow["session"] == up["session"] and slow["project"] == "p-crash"
-    assert slow["prompt"] == "fix the login page"
+    # A turn slow to start names what it waited on.
+    n, worst, _, detail = spots["turn start"]
+    assert n == 1 and worst >= 2200 and detail == {"waited_on": "starting Claude"}
+    # And once they are due they go, stamped and scrubbed as a crash is, by the SDK's own thread.
+    due = _start(["GET /local/slow/7f3a9c01?sleep=0.6", "GET /local/slow/9b2e4d07?sleep=0.6"], receiver.dsn, tally_every=0)
+    [ev] = receiver.events
+    assert _name(ev) == "slow spots: bridge" and ev["level"] == "warning" and ev["release"] == RELEASE
+    assert ev["tags"]["side"] == "bridge" and ev["user"] == {"username": "mahzi"}
+    assert ev["contexts"]["slow"]["spots"][0].startswith("bridge call: GET /local/slow/:id @0123456: 1 time, worst ")
     _no_leaks(receiver)
-    assert up["flushed_on"] == [] and up["sent_on"] == ["sentry-sdk.BackgroundWorker"]
+    assert due["flushed_on"] == [] and due["sent_on"] == ["sentry-sdk.BackgroundWorker"]
     for down in ("refusing", "hanging"):
         r = _Receiver(hang=down == "hanging")
         if down == "refusing":
             r.close()                       # nothing listens on that port now
         try:
             # The session list first, as up's did: it warms what a turn's start waits on (4.4 s cold, 2.2 warm).
-            out = _start(["GET /local/sessions", "dash", SLOW, "turn"], r.dsn, flush=False, claude_bin=cli)
+            out = _start(["GET /local/sessions", "dash", SLOW, "turn"], r.dsn, flush=False, claude_bin=cli, tally_every=0)
         finally:
             r.close()
         assert out["booted"] and out["codes"] == [500] and out["slowest"] < 10, down      # the hanging one holds on for 30 s
@@ -331,12 +446,12 @@ def test_a_start_never_reads_the_developers_own_claude_transcripts():
     assert not machine.PROJECTS_DIR.startswith(real)
 
 
-def test_a_turn_quick_to_start_sends_nothing(receiver, tmp_path):
-    """A busy machine can take 2 s to start even this one. A report of that must fit inside the whole
-    turn as the child timed it: a wrong limit or a wrong measurement doesn't."""
+def test_a_turn_quick_to_start_is_no_slow_spot(receiver, tmp_path):
+    """A busy machine can take 2 s to start even this one. What is counted then must fit inside the
+    whole turn as the child timed it: a wrong limit or a wrong measurement doesn't."""
     out = _start(["turn"], receiver.dsn, claude_bin=_cli(tmp_path, 0))
-    assert out["turn_status"] == "done"
-    for ev in receiver.events:
-        assert _name(ev) == "turn start"
+    assert out["turn_status"] == "done" and receiver.events == []
+    for name, spot in out["slow"].items():
+        assert name == "turn start"
         # 100 ms: the two times come from different clocks
-        assert 2000 <= ev["contexts"]["slow"]["ms"] <= out["turn_took"] * 1000 + 100
+        assert 2000 <= spot[1] <= out["turn_took"] * 1000 + 100

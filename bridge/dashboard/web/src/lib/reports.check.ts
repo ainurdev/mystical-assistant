@@ -62,10 +62,28 @@ for (const m of ["Failed to fetch dynamically imported module: http://x/assets/S
 }
 assert.ok(!isMissingChunk(new Error("Cannot read properties of undefined")));
 
-// the same crash twice in a minute: one report
-const twice = { exception: { values: [{ type: "TypeError", value: "x", stacktrace: { frames: [{ filename: "/assets/a.js", lineno: 1, colno: 9 }] } }] } };
-assert.ok(send(twice));
-assert.equal(send(twice), null);
+// the same crash goes once an hour, and 20 crashes a day; the slow spots' one report is no crash
+{
+  const crashAt = (lineno: number) =>
+    ({ exception: { values: [{ type: "TypeError", value: "x", stacktrace: { frames: [{ filename: "/assets/a.js", lineno, colno: 9 }] } }] } });
+  const { beforeSend } = options({ on: true, dsn: "http://k@127.0.0.1:1/1" }, "", "", ORIGIN);
+  const goes = (e: Partial<ErrorEvent>) => beforeSend!({ type: undefined, ...e } as ErrorEvent, {}) !== null;
+  const realNow = Date.now;
+  let now = 1_000_000_000;
+  Date.now = () => now;
+  try {
+    assert.ok(goes(crashAt(1)));
+    now += 59 * 60_000;
+    assert.ok(!goes(crashAt(1)));
+    now += 60_001;
+    assert.ok(goes(crashAt(1)));
+    for (let i = 0; i < 18; i++) assert.ok(goes(crashAt(100 + i)), `crash ${i}`);
+    assert.ok(!goes(crashAt(500)));
+    assert.ok(goes({ message: "slow spots: page", tags: { kind: "slow spot" } }));
+    now += 24 * 3_600_000;
+    assert.ok(goes(crashAt(500)));
+  } finally { Date.now = realNow; }
+}
 
 // what each report says about where it ran, and who
 assert.deepEqual(tagsFor("Mozilla/5.0 (Macintosh) MysticalMac/1.2", "macos"), { side: "page", os: "macos", app: "Mystical.app" });
@@ -75,13 +93,8 @@ assert.deepEqual(tagsFor("Mozilla/5.0 (Windows NT 10.0) Chrome/130", "wsl"), { s
 assert.deepEqual(opts.initialScope, { tags: { side: "page", os: "macos", app: "Mystical.app" }, user: { username: "maziyar" } });
 assert.equal(opts.defaultIntegrations, false);
 
-// a slow spot goes by its name: the synthetic stack SDK 11 puts on every message is dropped
-// (Sentry titled the issue from it, "Module.tE"); a crash keeps its stack
+// a crash keeps its stack
 const frames = [{ function: "Module.tE", filename: `${ORIGIN}/assets/index.js`, lineno: 9 }];
-const spot = send({ message: "frame", tags: { kind: "slow spot" },
-  exception: { values: [{ value: "frame", mechanism: { type: "generic", synthetic: true }, stacktrace: { frames } }] } })!;
-assert.equal(spot.exception, undefined);
-assert.equal(spot.message, "frame");
 const crashed = send({ exception: { values: [{ type: "TypeError", value: "x is undefined", stacktrace: { frames } }] } })!;
 assert.equal(crashed.exception?.values?.[0].stacktrace?.frames?.length, 1);
 

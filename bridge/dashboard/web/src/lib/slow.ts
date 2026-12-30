@@ -2,9 +2,9 @@
  * install, after Sentry, and sends what it finds; nothing under a limit leaves.
  *
  * - Input: the engine's event timing (WebKit and Chromium both have it). An
- *   input whose time to the next paint is over 100 ms is `input: <kind>`, named
- *   by its control's role and data-ctx-type, never its text. An engine without
- *   event timing (WebKitGTK may lack it) is timed here: input to the next frame.
+ *   input whose time to the next paint is over 100 ms is `input: <kind> on
+ *   <control>`, the control's role and data-ctx-type, never its text. An engine
+ *   without event timing (WebKitGTK may lack it) is timed here: input to the next frame.
  * - Frame: Chromium's long animation frames, over 150 ms, with the scripts it
  *   names. WebKit has none, and a frame loop that never stops would keep the
  *   page from resting, so there frames are watched for one second after each
@@ -14,16 +14,19 @@
  * - Start-up: `start-up: page`, once a load, from the startup: marks
  *   lib/reports.ts's markStartup leaves (main.tsx and App.tsx).
  *
- * The rules (inputSpot, frameSpot, startupSpot) are pure, for lib/slow.check.ts;
- * the caps are lib/reports.ts's, on everything sent. */
+ * countSpot counts them, and sends one report of the count every six hours: one
+ * report each used up the month's in three days (bridge/reports.py's docstring).
+ *
+ * The rules (inputSpot, frameSpot, startupSpot) are pure, for lib/slow.check.ts. */
 
+import type { Event as Report } from "@sentry/browser";
 import { controlOf } from "./reports.ts";
 
 export const INPUT_LIMIT = 100;
 export const FRAME_LIMIT = 150;
 const WATCH_MS = 1000;     // WebKit: frames watched this long after an input
 
-export interface Spot { name: string; surface: "input" | "frame" | "start-up"; ms: number; context: Record<string, unknown> }
+export interface Spot { name: string; ms: number; detail?: Record<string, unknown> }
 
 // What counts as an input: a click or a key. Hovers and scrolls are reported too, and left out.
 const INPUTS = new Set(["click", "dblclick", "contextmenu", "pointerdown", "pointerup", "mousedown", "mouseup",
@@ -32,7 +35,7 @@ const INPUTS = new Set(["click", "dblclick", "contextmenu", "pointerdown", "poin
 /** An event-timing entry, or an input this page timed itself, as a slow spot or null. */
 export function inputSpot(e: { name: string; duration: number; target?: unknown }): Spot | null {
   if (!INPUTS.has(e.name) || !(e.duration > INPUT_LIMIT)) return null;
-  return { name: `input: ${e.name}`, surface: "input", ms: Math.round(e.duration), context: { control: controlOf(e.target), limit_ms: INPUT_LIMIT } };
+  return { name: `input: ${e.name} on ${controlOf(e.target)}`, ms: Math.round(e.duration) };
 }
 
 interface Script { invoker?: string; sourceURL?: string; sourceFunctionName?: string; duration: number }
@@ -43,7 +46,7 @@ export function frameSpot(e: { duration: number; scripts?: readonly Script[] }, 
   // one line each: Sentry cuts a context's objects off three levels down
   const scripts = [...(e.scripts ?? [])].sort((a, b) => b.duration - a.duration).slice(0, 5)
     .map((s) => `${s.invoker ?? "?"} ${s.sourceFunctionName || "(anonymous)"} @ ${s.sourceURL || "?"} (${Math.round(s.duration)} ms)`);
-  return { name: "frame", surface: "frame", ms: Math.round(e.duration), context: { scripts, ...(after ? { after } : {}), limit_ms: FRAME_LIMIT } };
+  return { name: after ? `frame after ${after}` : "frame", ms: Math.round(e.duration), detail: scripts.length ? { scripts } : undefined };
 }
 
 export const MARKS = ["script loaded", "shell painted", "sidebar rows painted", "first turn painted"] as const;
@@ -56,7 +59,39 @@ export function startupSpot(marks: Record<string, number>, intro: boolean): Spot
   const shell = marks["shell painted"];
   const at: Record<string, number> = {};
   for (const m of MARKS) at[m] = Math.round(m === "sidebar rows painted" || m === "first turn painted" ? Math.max(marks[m], shell) : marks[m]);
-  return { name: "start-up: page", surface: "start-up", ms: Math.max(...Object.values(at)), context: { marks: at, intro } };
+  return { name: "start-up: page", ms: Math.max(...Object.values(at)), detail: { marks: at, intro } };
+}
+
+/** The count since the last report: by name and build, how many, the worst and the sum in ms, and the worst one's detail. */
+interface Tally { since: number; spots: Record<string, [n: number, worst: number, total: number, detail?: Spot["detail"]]> }
+const TALLY = "hud-slow-spots";
+const TALLY_EVERY = 6 * 3_600_000;
+const TALLY_TOP = 20;      // the names in one report, by the time they took in all
+
+/** Count one, in the storage every window and the next load share (bridge/reports.py's _slow is
+ *  the bridge's). The first once the count is six hours old sends what came before it. */
+export function countSpot(s: Spot, build: string, send: (report: Report) => void): void {
+  try {
+    const now = Date.now();
+    const was = JSON.parse(localStorage.getItem(TALLY) ?? "null") as Tally | null;
+    const due = was && now - was.since >= TALLY_EVERY ? was : null;
+    const tally: Tally = was && !due ? was : { since: now, spots: {} };
+    const name = `${s.name} @${build.slice(0, 7)}`;
+    const [n, worst, total, detail] = tally.spots[name] ?? [0, -1, 0];
+    tally.spots[name] = [n + 1, Math.max(worst, s.ms), total + s.ms, s.ms > worst ? s.detail : detail];
+    localStorage.setItem(TALLY, JSON.stringify(tally));   // before the send: one that can't be saved isn't sent again and again
+    if (due) send(tallyReport(due, now));
+  } catch { /* no storage, no count: an error thrown here would go as a crash */ }
+}
+
+function tallyReport({ since, spots }: Tally, now: number): Report {
+  const names = Object.entries(spots).sort((a, b) => b[1][2] - a[1][2]);
+  return {
+    message: "slow spots: page", fingerprint: ["slow spots: page"], level: "warning", tags: { kind: "slow spot" },
+    contexts: { slow: { hours: Math.round((now - since) / 360_000) / 10, names: names.length,
+      spots: names.slice(0, TALLY_TOP).map(([name, [n, worst, total, detail]]) =>
+        `${name}: ${n} time${n > 1 ? "s" : ""}, worst ${worst} ms, average ${Math.round(total / n)} ms${detail ? " " + JSON.stringify(detail).slice(0, 150) : ""}`) } },
+  };
 }
 
 interface LongFrame extends PerformanceEntry { scripts: Script[] }
@@ -131,6 +166,6 @@ export function watchSlowSpots(send: (s: Spot) => void): void {
       else if (e.name.startsWith("startup:")) marks[e.name.slice(8)] = e.startTime;
     }
     const s = sent ? null : startupSpot(marks, intro);
-    if (s) { sent = true; send(hidden ? { ...s, context: { ...s.context, hidden } } : s); }
+    if (s) { sent = true; send(hidden ? { ...s, detail: { ...s.detail, hidden } } : s); }
   }, { buffered: true });
 }
