@@ -5,6 +5,7 @@ import { Button, Card, Spinner } from "./ui";
 import type { AnswerSelection, Question } from "../lib/api";
 import { frameOf, optionKey, parsePreview, previewTexts, sharedShot, staged } from "../lib/qpreview";
 import { clearDraft, readDraft, saveDraft } from "../lib/questionDraft";
+import { recordedAnswer } from "../lib/recordedanswer";
 import { QuestionShort } from "./QuestionShort";
 import { ImageLightbox } from "./ImageLightbox";
 import { ToolImage } from "./RunStream";
@@ -176,7 +177,7 @@ export function QuestionCard({
       <Card className="chatcard space-y-3 border border-[var(--tg-button)]/30">
         {questions.map((q, qi) => {
           // Headers can repeat (one "Task" question per repo), so pair by position first.
-          const given = answered?.[qi]?.header === q.header ? answered[qi] : answered?.find((x) => x.header === q.header);
+          const given = recordedAnswer(answered, qi, q.header);
           const chosen = given?.labels ?? [];
           return (
             <div key={qi} className="space-y-1.5">
