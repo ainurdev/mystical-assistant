@@ -2398,6 +2398,7 @@ def _announce_end(job) -> None:
     chat = None if job.tg_live else job.chat_id     # None: the bell only (_notify)
     from bridge import butler, goals  # local import: runner<->* cycle
     if butler.quiet_end(job):
+        butler.ping_late(job, chat)     # unless its Butler is too busy to tell you
         waits.target_ended(job)
         return
     from bridge import channel                      # lazy: channel reaches this module

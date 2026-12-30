@@ -33,6 +33,12 @@ hears, once. Told at once instead (URGENT, even while it works): the checks fail
 you wrote to it, its turn was stopped. Never held (LOUD): a turn with a question, a report, a finding,
 an error or a message of yours in it. An open card is a turn that still runs, so it is told as ever. The board and the Updates list show all of it either way.
 
+A busy Butler. A finish is its next turn, so it waits behind the one it is in, and a grill or an
+open question held one for 19 minutes (2026-12-27) while the task's own ping stayed quiet for the
+Butler's sake (quiet_end). So a finish still queued after LATE_S pings you as any chat's end does
+(ping_late). It goes to you and never into the Butler's turn, which a steer would interrupt. Not at
+once: most of those waits are shorter, and you would hear each finish twice.
+
 Cards. A child's question or permission card stays the child's (its job's pending list): the
 board shows it with the child's title and a link to its chat, and your tap answers the child
 directly through the job, so no model sits between your answer and the child. The Butler may
@@ -79,6 +85,7 @@ from bridge.butler_quiet import FOLLOW_SENT_BY, QUIET, follow_ids, strip
 DENIED = ("Edit", "Write", "MultiEdit", "NotebookEdit", "CronCreate", "CronDelete", "CronList")
 SENT_BY = "mystical:butler"                 # a task's first prompt, and what the Butler tells a child
 DEBOUNCE_S = 5.0         # tasks that stop together make one check-in; 20 s made every one of them late (2026-12-27)
+LATE_S = 60.0            # a finish its busy Butler still hasn't heard after this long pings you itself (ping_late)
 NODE_LOOK_S = 30.0       # a task waiting for checks on another machine is looked at again this often
 NODE_QUIET_S = 120.0     # that machine silent for this long: its wait counts as lost
 STALL_S = 20 * 60
@@ -459,6 +466,7 @@ _pending: dict = {}      # butler id -> {task id: why}
 _timers: dict = {}
 _looking: set = set()    # tasks _look_again has a timer for
 _wrote: set = set()      # child sessions whose running turn is yours and already told
+_notices: dict = {}      # task id -> the queue item that last told its Butler of it
 _asks: dict = {}         # child session id -> what it asks, for the follow-up prompt
 _plans: dict = {}        # (node, remote sid) -> (at, plan)
 _finished: dict = {}     # task id -> (state, updated, at, its board row)
@@ -2069,6 +2077,38 @@ def quiet_end(job) -> bool:
     return bool(owner and is_butler(owner) and not owner.get("archived") and t["state"] == "running")
 
 
+def ping_late(job, chat_id: "int | None") -> None:
+    """quiet_end kept a task's finish quiet because its Butler tells you. Look again in LATE_S: if that
+    notice still waits behind the Butler's turn, you get the task's own ping after all.
+    shortcut: the timer dies with a restart, and that finish is then the Butler's alone to tell."""
+    try:
+        sid = job.store_session_id
+        t = task_of(sid)
+        if not t:
+            return              # the Butler's own check-in
+        turn = (store.last_turn(sid) or {}).get("id")
+
+        def look():
+            try:
+                from bridge import channel, queue_manager, runner
+                now = task(t["id"])
+                if not now or now["session"] != sid or (store.last_turn(sid) or {}).get("id") != turn \
+                        or channel.quiet_ping(sid):
+                    return      # at work again: that turn's end tells
+                if not any(i["id"] == _notices.get(t["id"]) and i["status"] == "queued"
+                           for i in queue_manager.snapshot(t["butler"])["items"]):
+                    return      # the Butler has it
+                if view_task(now, git=False, plan=False)["live"] == "stopped":     # not settled, nor waiting
+                    runner.notify_turn_done(chat_id, sid, False, body=last_words(job))
+            except Exception as e:  # noqa: BLE001 — a timer thread: said, never raised
+                print(f"[butler] late ping: {e!r}", file=sys.stderr)
+        tm = threading.Timer(LATE_S, look)
+        tm.daemon = True
+        tm.start()
+    except Exception as e:  # noqa: BLE001 — nothing raises into a turn's end
+        print(f"[butler] ping_late: {e!r}", file=sys.stderr)
+
+
 def follow_prompt(rows: list, overlap: str = "") -> str:
     from bridge import team
     listed = []
@@ -2139,11 +2179,12 @@ def _fire(butler_id: str) -> None:
             text = follow_prompt(rows, butler_overlap.text(b, {r["id"] for r in rows}))
         names = ", ".join(f"#{r['seq']}" for r in rows)
         label = ", ".join(f"#{r['seq']} “{r['title']}” " + {"needs": "needs you"}.get(r["live"], r["live"] or r["state"]) for r in rows)
-        queue_manager.enqueue(butler_id, text=text, label=label, prompt=text, images=[], model=None, effort=None,
-                              permission_mode=None, width=None, sel=[], surface="carry-on", chat_id=b["chat_id"],
-                              project=b.get("cwd") or b.get("project") or "", sent_by=FOLLOW_SENT_BY,
-                              sent_why=f"task{'s' if len(rows) > 1 else ''} {names} moved, and this Butler follows them")
+        qid = queue_manager.enqueue(butler_id, text=text, label=label, prompt=text, images=[], model=None, effort=None,
+                                    permission_mode=None, width=None, sel=[], surface="carry-on", chat_id=b["chat_id"],
+                                    project=b.get("cwd") or b.get("project") or "", sent_by=FOLLOW_SENT_BY,
+                                    sent_why=f"task{'s' if len(rows) > 1 else ''} {names} moved, and this Butler follows them")
         for r in rows:
+            _notices[r["id"]] = qid
             _set(r["id"], told=r["_heard"])
             if not r["busy"]:       # one at work still owes it how that turn ends
                 check_waits.told(r["session"])

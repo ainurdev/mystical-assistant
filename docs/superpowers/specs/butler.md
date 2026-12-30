@@ -115,7 +115,10 @@ take it out of a check-in's own turns where it stands on the first or last line,
 and the journal keeps it. The web clients leave a successful check-in out whole
 only if no visible finding, card or user message would be lost; a kind of event
 they don't know counts as visible. A child's ordinary completion can skip its duplicate ping while its
-Butler follows it. Errors, cards and report events retain their notification path.
+Butler follows it. If that Butler is in a turn or has a question open, and the follow-up still waits in
+its queue after a minute (`LATE_S`), the task's own ping goes out after all (`ping_late`): bell and
+Telegram, by your notification settings. The Butler's turn and its card are left alone, and it still
+checks the result when it gets there. Errors, cards and report events retain their notification path.
 
 Updates reads public text, results and presentation cards across all attempts,
 including cleared tasks, through `GET butler/updates`. The shortcut for reports
