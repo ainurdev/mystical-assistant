@@ -33,11 +33,10 @@ import mimetypes
 import os
 import re
 import shutil
-import subprocess
 import threading
 import time
 
-from bridge import config, experimental
+from bridge import config, experimental, git
 
 MODES = ("attachment", "inline")
 SHOWN = ("chat", "gallery")
@@ -105,17 +104,23 @@ def set_shown(value: str) -> str:
 
 def root_of(cwd: "str | None") -> "str | None":
     """The project's main checkout, for a folder or any worktree of it. A folder that
-    isn't in a repo is its own root."""
+    isn't in a repo is its own root. What `git rev-parse --git-common-dir` says, read from
+    git's files: a work list, a plan and each task of a board ask at every poll."""
     if not cwd or not os.path.isdir(cwd):
         return None
+    here = os.path.realpath(cwd)
+    g = git._dot_git(here)
     try:
-        p = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                           capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return os.path.realpath(cwd)
-    if p.returncode != 0 or not p.stdout.strip():
-        return os.path.realpath(cwd)
-    return os.path.dirname(os.path.realpath(p.stdout.strip()))
+        if os.path.isfile(g):                # a worktree's or a submodule's: it names the git folder
+            with open(g, encoding="utf-8") as f:
+                g = os.path.join(os.path.dirname(g), f.read().partition("gitdir:")[2].strip())
+            common = os.path.join(g, "commondir")
+            if os.path.exists(common):       # a worktree's: the main checkout's is this one
+                with open(common, encoding="utf-8") as f:
+                    g = os.path.join(g, f.read().strip())
+    except (OSError, UnicodeDecodeError):
+        return here
+    return os.path.dirname(os.path.realpath(g)) if os.path.isdir(g) else here
 
 
 def _images_dir(root: str) -> str:

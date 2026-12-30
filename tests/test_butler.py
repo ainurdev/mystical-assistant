@@ -789,3 +789,18 @@ def test_a_nodes_old_tasks_are_mirrored_with_their_age(arda, monkeypatch):
     assert arda.sid + "-t" not in {r["id"] for r in got["sessions"]}
     (row,) = [r for r in got["old_tasks"] if r["id"] == arda.sid + "-t"]
     assert row["butler_of"]["butler"] == arda.sid and row["butler_of"]["seq"] == 7 and row["mirror"]["node"] == "arda"
+
+
+def test_a_read_of_the_board_asks_git_little(b, monkeypatch):
+    """Every open page reads the board every 4 s. Five git runs a task, the repo's own facts among them each
+    time, were 22 programs a read for four tasks and 0.7 s on a busy machine (Sentry: GET /local/butler)."""
+    import subprocess
+    butler.add(b.s, [{"title": t, "brief": "x", "flow": "fix"} for t in ("One", "Two", "Three")])
+    butler.view(b.s)                     # from here on each branch is known
+    ran, run = [], subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: (ran.append(tuple(cmd)), run(cmd, *a, **k))[1])
+    rows = [r for r in butler.view(b.s)["tasks"] if r["session"]]
+    assert len(rows) > 1 and all(r["branch"] and r["base"] and r["own_checkout"] for r in rows)
+    shop = [c for c in ran if c[2] == b.world.shop]
+    assert len(shop) == len(set(shop)), "what the repo says is asked once"
+    assert len(ran) - len(shop) <= 2 * len(rows), "and a task's checkout: its commit, and how far it is"

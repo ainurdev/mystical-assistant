@@ -40,3 +40,14 @@ def per_build(fn):
             seen[key] = fn(*args)
         return seen[key]
     return look
+
+
+def shared(fn):
+    """`fn` for the threads of a pool, which don't inherit the build that starts them. Threads that
+    ask the same thing at the same moment each look."""
+    seen = _seen.get()
+
+    def run(*args):
+        _seen.set(seen)       # the thread's own, and it ends with its pool
+        return fn(*args)
+    return run

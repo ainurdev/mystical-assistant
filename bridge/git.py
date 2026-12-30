@@ -1143,6 +1143,7 @@ def outgoing(cwd: str, limit: int = 20) -> list[dict]:
     return _commits(cwd, "HEAD", limit, "--not", "--remotes")
 
 
+@once.per_build
 def base_ref(cwd: str, base: str) -> str:
     """The ref a branch is compared with: origin's copy of `base` when there is
     one (what a PR lands on), else the local branch; "" when neither exists."""
@@ -1378,6 +1379,7 @@ def current_branch_cached(cwd: str) -> str:
     return b
 
 
+@once.per_build
 def default_branch(cwd: str) -> str:
     """The repo's default branch — what PRs/merges target. Prefers the remote's
     HEAD (origin/HEAD), then a local main/master, then the current branch. Many

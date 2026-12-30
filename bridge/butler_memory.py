@@ -108,8 +108,10 @@ def ledger(c, bid):
         m = dict(m)
         turn, _, seq = str(m["source"] or "").partition(":")
         if seq.isdigit():
+            # By its chat: events have no index on the turn, and without the chat this read them all.
             r = c.execute("SELECT type kind,payload body,json_extract(payload,'$.said_at') said_at FROM events "
-                          "WHERE turn_id=? AND seq=?", (turn, int(seq))).fetchone()
+                          "WHERE session_id=(SELECT session_id FROM turns WHERE id=?) AND seq=? AND turn_id=?",
+                          (turn, int(seq), turn)).fetchone()
         else:
             r = c.execute("SELECT 'prompt' kind,prompt body,sent_by sender,said_at FROM turns WHERE id=?", (turn,)).fetchone()
         if r:

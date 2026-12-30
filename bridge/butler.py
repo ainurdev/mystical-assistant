@@ -1744,6 +1744,7 @@ def _runs_away(t: dict) -> bool:
     return bool(t.get("session")) and node_run.remote_of(store.get_session(t["session"])) is not None
 
 
+@once.build()
 def view(butler: dict) -> dict:
     """The board: every task with its progress, its cards and where its work is."""
     from bridge import butler_continuity, butler_designs, butler_followups, butler_locks, butler_updates, runner

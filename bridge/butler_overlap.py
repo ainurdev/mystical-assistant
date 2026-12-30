@@ -41,7 +41,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
-from bridge import browser, butler, flowbranch, git, git_inspect, store
+from bridge import browser, butler, flowbranch, git, git_inspect, once, store
 
 FRESH, DONE_FRESH = 10.0, 120.0
 DONE_MAX, DONE_AGE = 8, 14 * 86400      # finished tasks still compared: their branch may not be merged yet
@@ -381,7 +381,7 @@ def of_board(b: dict, via=None, seen: "dict | None" = None, quick: bool = False)
         return changes(x["chat"], x["root"], seen.get(x["root"]), FRESH if x["state"] == "running" else DONE_FRESH), None, ""
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for x, (got, stale, why) in zip(sides, pool.map(look, sides)):
+        for x, (got, stale, why) in zip(sides, pool.map(once.shared(look), sides)):
             x.update(got=got, stale=stale, why=why or (got or {}).get("error") or "")
     known = [x for x in sides if x["got"] and not x["got"].get("error")]
     for x in sides:

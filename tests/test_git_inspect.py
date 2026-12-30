@@ -274,3 +274,21 @@ def test_split_reads_additions_and_deletions_and_rejects_unsafe_paths(world):
     assert request(w.s, **params)[0] == 422
     for path in ("../file", ".git/config"):
         assert request(w.s, pane="1", path=path)[0] == 400
+
+
+def test_a_board_does_not_ask_git_the_same_thing_for_every_checkout(world, monkeypatch):
+    """22 checkouts took 124 programs a read (Sentry: GET /local/git/tasks): each asked for the repo's default
+    branch, and the overlap check asked again what the list had just been told."""
+    w = world
+    git(w.shop, "branch", "-M", "main")
+    for n in range(1, 7):
+        tree = Path(w.base) / f"t{n}"
+        git(w.shop, "worktree", "add", "-qb", f"feat/{n}", str(tree))
+        task(w, n, tree)
+    ran, run = [], subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: (ran.append(tuple(cmd)), run(cmd, *a, **k))[1])
+    got = request(w.s, "tasks")[1]
+    assert len(got["tasks"]) == 6 and "error" not in got["overlap"]
+    most = max(ran, key=ran.count)
+    assert ran.count(most) <= 4, most         # one per thread of the pool, when they all start with it
+    assert all(ran.count(c) == 1 for c in ran if c[2] != w.shop)

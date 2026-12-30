@@ -131,6 +131,26 @@ def test_the_agent_is_told_the_real_path_and_the_text_stays(repo, tmp_path):
     assert chat_images.root_of(str(r)) == os.path.realpath(r)
 
 
+def test_the_root_is_what_git_says_and_no_git_is_started(repo, tmp_path, monkeypatch):
+    """A work list, a plan and a board's every task ask for it at each poll."""
+    def git(cwd, *a):
+        return subprocess.run(["git", "-C", str(cwd), "-c", "protocol.file.allow=always", *a], check=True, capture_output=True, text=True).stdout.strip()
+    (repo / "in" / "side").mkdir(parents=True)
+    git(repo, "worktree", "add", "-q", "-b", "tree", str(tmp_path / "tree"))
+    git(tmp_path, "clone", "-q", "--bare", str(repo), "bare.git")
+    git(tmp_path / "bare.git", "worktree", "add", "-q", "-b", "of-bare", str(tmp_path / "of-bare"))
+    git(tmp_path, "clone", "-q", str(repo), "outer")
+    git(tmp_path / "outer", "submodule", "--quiet", "add", str(repo), "sub")
+    os.symlink(repo / "in", tmp_path / "link")
+    folders = [repo, repo / "in" / "side", tmp_path / "tree", tmp_path / "of-bare", tmp_path / "outer" / "sub", tmp_path / "link"]
+    said = [os.path.dirname(os.path.realpath(git(f, "rev-parse", "--path-format=absolute", "--git-common-dir"))) for f in folders]
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("a program was started"))
+    assert [chat_images.root_of(str(f)) for f in folders] == said
+    assert chat_images.root_of(str(plain)) == os.path.realpath(plain) and chat_images.root_of(str(tmp_path / "gone")) is None
+
+
 def test_an_image_quoted_as_code_isnt_one():
     assert chat_images.embeds("see `![a](x.png)` and ```\n![b](y.png)\n``` and ![c](z.png)") == ["z.png"]
     from bridge import storage

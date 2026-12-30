@@ -381,6 +381,28 @@ def test_words_that_are_not_provably_yours_owe_nothing_and_settle_nothing(b, tex
     assert _call(b, "health")["owner_followups"] == 1
 
 
+def test_a_board_poll_reads_no_chats_whole_history(b, monkeypatch):
+    """A fact from an answered card names a turn and an event. Looked up by those two alone, SQLite read
+    every event of every chat, once per fact: four facts in a 900 MB store took 1.5 to 4.7 s (Sentry:
+    GET /local/butler)."""
+    turn = _say(b.s["id"], "Which one?", events=[
+        {"type": "question_answered", "sent_by": "dashboard", "answers": [{"labels": ["Paris"]}]}])
+    _raw(b, "card", f"{turn}:{_last_seq(b.s['id'])}", "commitment", "Paris")
+    asked, real = [], store._connect
+
+    def connect():
+        c = real()
+        c.set_trace_callback(asked.append)
+        return c
+    with monkeypatch.context() as m:
+        m.setattr(store, "_connect", connect)
+        assert butler.view(b.s)["followups"]["yours"] == 1
+    reads = [q for q in asked if q.startswith(("SELECT", "WITH")) and "events" in q]
+    with closing(store._connect()) as c:
+        plans = {q: [r["detail"] for r in c.execute("EXPLAIN QUERY PLAN " + q)] for q in reads}
+    assert plans and not [q for q, plan in plans.items() if {"SCAN e", "SCAN events"} & {" ".join(p.split()[:2]) for p in plan}]
+
+
 def test_a_report_closes_no_handoff_and_a_report_you_pasted_does(b):
     _, source = _task(b, "Ship")
     h = _handoff(b, source)["follow_up"]

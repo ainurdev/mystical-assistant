@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from urllib.parse import urlencode
 
-from bridge import browser, butler, git, project_config, prstatus, store
+from bridge import browser, butler, git, once, project_config, prstatus, store
 
 _TASKS = "/local/git/tasks"
 _INSPECT = "/local/git/inspect"
@@ -103,6 +103,7 @@ def _forward(remote, path, params, via):
     return {**result, "node": name}, 200
 
 
+@once.build()
 def _board(s, q, via):
     # seqs are a display filter only. Include hidden siblings when deciding
     # whether counts are shared, but never scan a whole shelf of folded work.
@@ -140,7 +141,7 @@ def _board(s, q, via):
     by_tree = defaultdict(list)
     out = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for key, state in zip(groups, pool.map(read, groups)):
+        for key, state in zip(groups, pool.map(once.shared(read), groups)):
             if not state:
                 continue
             for child in groups[key]:

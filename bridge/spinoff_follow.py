@@ -173,7 +173,7 @@ def facts(sid: str, wait: bool = True, live: "dict | None" = None) -> "dict | No
     out["line"] = _tail(lines[-1].strip(), LINE) if lines else ""
     if cwd and os.path.isdir(cwd):
         try:
-            branch = git.current_branch(cwd)
+            branch = git.current_branch_cached(cwd)
             main = git.main_checkout(cwd) or cwd
             base = git.default_branch(main)
             head = _git(cwd, "rev-parse", "HEAD")
