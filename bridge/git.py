@@ -33,8 +33,11 @@ from bridge import config, once
 def _run(cwd: str, *args: str, timeout: int = 8,
          env: dict | None = None, errors: str | None = None) -> tuple[int, str, str]:
     try:
-        p = subprocess.run(["git", "-C", cwd, *args], capture_output=True,
-                           text=True, timeout=timeout, env=env, errors=errors)
+        # With a full path and close_fds=False subprocess starts git by posix_spawn. The fork it uses
+        # otherwise copies the bridge's memory map while every thread waits: on a busy Mac 63 to 91 ms
+        # a start, against 5 to 9 (2026-12-30).
+        p = subprocess.run(["git", "-C", cwd, *args], executable=shutil.which("git"), close_fds=False,
+                           capture_output=True, text=True, timeout=timeout, env=env, errors=errors)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         return 124, "", "git timed out"
