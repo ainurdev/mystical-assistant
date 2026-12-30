@@ -66,6 +66,7 @@ const SAYS: Record<Cause, Says> = {
   limit: { title: "Usage limit reached", tone: "care", text: () => "The login it ran on reached its usage limit.", here: "Send a message after the limit resets.", self: true },
   credits: { title: "Needs credits", tone: "bad", text: () => "The login it ran on needs extra usage credits. Waiting doesn't change that.", there: (at) => `Add credits, or choose another login on ${at}.`, here: AGAIN },
   overloaded: { title: "The AI service failed", tone: "bad", text: () => "The service was too busy or had an error of its own. Your work didn't cause it.", here: "Wait a moment, then send a message to go on.", self: true },
+  connection: { title: "The connection was lost", tone: "care", text: (at) => `Claude couldn't be reached from ${at}, or the connection dropped partway.`, here: "Once the network there is back, send a message to go on.", self: true },
   context: { title: "The chat is too long", tone: "bad", text: () => "It no longer fits in what the model can read at once.", here: "Go on in a new chat, and say there what matters from this one." },
   outdated: { title: "Claude Code is too old", tone: "bad", text: (at) => `The version on ${at} doesn't know this model.`, there: (at) => `Update Claude Code on ${at}, or choose another model.`, here: AGAIN },
   empty: { title: "Ended without an answer", tone: "bad", text: () => "The agent was working, then gave an empty answer.", here: LOOK, self: true },

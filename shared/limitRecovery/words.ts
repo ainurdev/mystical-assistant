@@ -30,7 +30,9 @@ export function rowOf(r: Reading, t: At): { title: string; line: string; tone: T
     case "waiting": return s.offers.length
       ? { title: "Usage limit: the desktop asks what to do", line: `Without an answer it tries again ${tries(r, s.at, t)}.`, tone: "care", asks: true }
       : { title: "Paused at a usage limit", line: `The desktop tries again by itself ${tries(r, s.at, t)}.`, tone: "care", asks: false };
-    case "retrying": return { title: "Claude's servers failed", line: `Not a usage limit. The desktop tries again by itself ${tries(r, s.at, t)}.`, tone: "care", asks: false };
+    case "retrying": return s.after === "offline"
+      ? { title: "The desktop has no network", line: "Not a usage limit. It goes on by itself once the network is back.", tone: "care", asks: false }
+      : { title: s.after === "connection" ? "The desktop lost its connection to Claude" : "Claude's servers failed", line: `Not a usage limit. The desktop tries again by itself ${tries(r, s.at, t)}.`, tone: "care", asks: false };
     case "credits": return { title: "Stopped: this login needs credits", line: "No reset brings it back.", tone: "bad", asks: true };
     case "stopped": return { title: "Stopped at a usage limit", line: "The desktop isn't waiting for the reset.", tone: "bad", asks: false };
     case "unseen": return { title: "Stopped at a usage limit", line: "This phone may not see whether the desktop goes on by itself.", tone: "care", asks: false };
@@ -56,7 +58,7 @@ export function byItself(r: Reading, t: At): string[] {
       r.folder ? `It works in ${r.folder}. If that folder is gone by then, ${d} goes on in the project's main checkout without asking.` : `${d} didn't say which folder this chat works in.`,
       "This phone sends nothing, now or later.",
     ];
-    case "retrying": return [`${d} tries again ${tries(r, s.at, t)}, up to 6 times. No login changes.`];
+    case "retrying": return [s.after === "offline" ? `${d} goes on once its network is back. No login changes.` : `${d} tries again ${tries(r, s.at, t)}, up to 6 times. No login changes.`];
     case "credits": return [`Nothing at a reset. ${cap(loginName(s.slot))} needs credits for this, and waiting doesn't change that.`, OTHERS];
     case "stopped": return [s.never === "paired" ? `Nothing at the reset. A paired device made this chat, or the one it was copied from, and ${d} never goes on after a limit in such a chat. Its own note there says otherwise. Who sent the last prompt makes no difference.`
       : s.never === "agent" ? `Nothing at the reset. ${d} waits for a reset only with Claude. ${r.agent && r.agent !== "claude" ? `This chat runs on ${agentName(r.agent)}.` : "This turn ran on another agent."}`

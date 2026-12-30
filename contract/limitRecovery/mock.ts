@@ -16,6 +16,8 @@ import type { MockWorld } from "../mock/world.ts";
 
 export interface MockStop {
   kind?: "limit" | "server" | "credits";
+  /** With "server": it was the desktop's connection. "offline": it has no network now either. */
+  lost?: "connection" | "offline";
   slot?: number;
   /** Seconds, by the desktop's clock. */
   at: number; since: number;
@@ -80,7 +82,7 @@ export class MockLimits {
         const s = this.of(id);
         if (!s || s.waits === false || status[id]) continue;
         status[id] = s.kind === "credits" ? { state: "credits", kind: null, source: "bridge", label: "needs extra-usage credits", slot: s.slot ?? null, at: s.since, buy: true }
-          : { state: "parked", kind: s.kind ?? "limit", source: "bridge", label: s.kind === "server" ? "API error — retrying in 9 min" : "usage limit — resuming ~Fri 00:00", at: s.at, since: s.since, slot: s.slot ?? null, offer: s.offer?.length ? s.offer : null, why: s.why ?? null };
+          : { state: "parked", kind: s.kind ?? "limit", source: "bridge", label: s.lost === "offline" ? "no network — goes on when it's back" : s.kind === "server" ? "API error — retrying in 9 min" : "usage limit — resuming ~Fri 00:00", at: s.at, since: s.since, slot: s.slot ?? null, offer: s.offer?.length ? s.offer : null, why: s.why ?? null, offline: s.lost === "offline" };
       }
       return { ...got, body: { ...b, status } };
     }
@@ -92,7 +94,8 @@ export class MockLimits {
     if (!id) return got;
     const b = got.body as { session: object; turns: { id: string }[] }, s = this.of(id);
     const turns = !s ? b.turns : b.turns.map((t, i) => (i < b.turns.length - 1 ? t : { ...t, status: "error", runtime: s.agent ? `acp:${s.agent}` : s.slot && s.slot > 1 ? `claude:${s.slot}` : null,
-      outcome: s.kind === "server" ? { code: "overloaded", label: "API OVERLOADED", detail: "Anthropic returned a 5xx. Re-sending usually works." }
+      outcome: s.lost ? { code: "connection", label: "CONNECTION LOST", detail: "This machine couldn't reach Claude, or the connection dropped partway. Mystical tries again once the network is back; re-send if it hasn't." }
+        : s.kind === "server" ? { code: "overloaded", label: "API OVERLOADED", detail: "Anthropic returned a 5xx. Re-sending usually works." }
         : s.agent ? { code: "crashed", label: "CRASHED", detail: `⛽ ${s.agent} is out of usage on this account: it hit a usage limit.` }
           : { code: s.kind === "credits" ? "credits" : "limit", label: "USAGE LIMIT", detail: "The account hit its limit. A parked session resumes itself at the reset." } }));
     return { ...got, body: { ...b, session: { ...b.session, fallback_policy: this.policies.get(id) ?? null }, turns } };

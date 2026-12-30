@@ -23,15 +23,15 @@ export interface LimitTurn extends Pick<Turn, "prompt" | "status"> {
 /** The stored row of a ChatPage. It is of this moment; a list row can be some seconds old. */
 export type PageRow = Chat & { cwd?: string | null; fallback_policy?: string | null };
 /** A chat's entry in GET running, when it waits. */
-interface ParkedWire { state: string; kind?: string | null; at?: unknown; since?: unknown; slot?: unknown; offer?: unknown; why?: unknown; buy?: unknown }
+interface ParkedWire { state: string; kind?: string | null; at?: unknown; since?: unknown; slot?: unknown; offer?: unknown; why?: unknown; buy?: unknown; offline?: unknown }
 
 /** A Claude login by its number. 1 is the machine's own. Whose it is, no route tells that a phone may ask. */
 export interface Offer { slot: number; label: string }
 export type LimitState =
   /** `at` and `since` as the desktop's clock says, in seconds. `at` is when it tries next, which needn't be the reset. */
   | { k: "waiting"; at: number | null; since: number | null; slot: number; offers: Offer[]; why: string | null }
-  /** Not a usage limit: Anthropic's servers failed, and the desktop tries again by itself. */
-  | { k: "retrying"; at: number | null }
+  /** Not a usage limit: Anthropic's servers failed, or the desktop lost its connection to them, and it tries again by itself. "offline": it has no network, so its time to try means nothing. */
+  | { k: "retrying"; at: number | null; after: "servers" | "connection" | "offline" }
   /** Needs credits somebody has to buy. No reset brings it back. */
   | { k: "credits"; slot: number }
   /** A limit ended the turn, and the desktop isn't waiting. `never`: it doesn't for such a chat. */
@@ -118,7 +118,7 @@ function offersIn(x: unknown): Offer[] {
 }
 function stateOf(st: ParkedWire | undefined, last: LimitTurn | null, row: PageRow): LimitState {
   if (st?.state === "parked") {
-    return st.kind === "server" ? { k: "retrying", at: num(st.at) }
+    return st.kind === "server" ? { k: "retrying", at: num(st.at), after: st.offline === true ? "offline" : last?.outcome?.code === "connection" ? "connection" : "servers" }
       : { k: "waiting", at: num(st.at), since: num(st.since), slot: slotIn(st.slot), offers: offersIn(st.offer), why: words(st.why, 200) };
   }
   if (st?.state === "credits") return { k: "credits", slot: slotIn(st.slot) };

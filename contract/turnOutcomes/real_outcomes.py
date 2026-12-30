@@ -1,7 +1,7 @@
 """How a real desktop's store tells a phone that a turn ended.
 
-    python3 -B contract/turnOutcomes/real_outcomes.py <a checkout of 89bc66d1>            compare
-    python3 -B contract/turnOutcomes/real_outcomes.py <a checkout of 89bc66d1> --write    record
+    python3 -B contract/turnOutcomes/real_outcomes.py <a checkout>            compare
+    python3 -B contract/turnOutcomes/real_outcomes.py <a checkout> --write    record
 
 It writes invented turns to a store in a temp folder with an empty HOME, reads them back with
 store.transcript, the read behind GET sessions/<id>, and keeps rows and events in answers.json.
@@ -18,7 +18,7 @@ import tempfile
 here = os.path.dirname(os.path.abspath(__file__))
 args = [a for a in sys.argv[1:] if a != "--write"]
 if not args:
-    sys.exit("name a checkout of 89bc66d1")
+    sys.exit("name a checkout")
 tmp = tempfile.TemporaryDirectory(prefix="mystical-ended-")
 home = os.path.realpath(tmp.name)
 for k in [k for k in os.environ if k not in ("LANG", "LC_ALL")]:
@@ -76,6 +76,7 @@ CASES = {
     "failed": ("error", 4, "claude:1", [result("")]),
     "stopped": ("done", 4, "claude:1", [TEXT, STOP]),
     "well": ("done", 4, "claude:1", [TEXT, result("Done.", False)]),
+    "connection": ("error", 4, "claude:1", [TEXT, result("API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)")]),
 }
 sid = store.create_session(555, home, origin="dashboard")["id"]
 for i, (status, elapsed, runtime, events) in enumerate(CASES.values()):
@@ -90,7 +91,7 @@ out = []
 for name, t in zip(CASES, page["turns"]):
     out.append({"name": name, "body": {"turn": {k: t[k] for k in KEEP if k in t}, "events": [{**e, "at": 0} for e in page["events"] if e["turn_id"] == t["id"]]}})
 # A name and a body alone: seen on the desktop, not asked of a route (contract/parity/check.py `recorded`).
-said = json.dumps({"about": "Written by contract/turnOutcomes/real_outcomes.py from the bridge's own store at 89bc66d1. Do not edit.", "answers": out}, ensure_ascii=False, indent=1) + "\n"
+said = json.dumps({"about": "Written by contract/turnOutcomes/real_outcomes.py from the bridge's own store. Do not edit.", "answers": out}, ensure_ascii=False, indent=1) + "\n"
 path = os.path.join(here, "answers.json")
 if "--write" in sys.argv:
     with open(path, "w", encoding="utf-8") as f:

@@ -6,7 +6,7 @@
 | `mobile/src/turnOutcomes/` | `TurnEnd`, one row under a turn. It has no button | yes |
 | `contract/turnOutcomes/` | A real store's rows with invented content, the mock, checks, two patches | **never** |
 
-Read from the desktop at `89bc66d1`. No package and no new route.
+Read from the desktop at `89bc66d1`, and `connection` from the change that added it. No package and no new route.
 
 ## What a desktop sends
 
@@ -18,7 +18,7 @@ Read from the desktop at `89bc66d1`. No package and no new route.
 
 | Cause | When |
 | --- | --- |
-| The 16 codes | The desktop said so, or an event or the error's form did (`basis`) |
+| The 17 codes | The desktop said so, or an event or the error's form did (`basis`) |
 | `newer` | A code this app has no words for |
 | `mixed` | Status "done" together with a reason for failing |
 | `unsaid` | Failed, and nothing here tells why. Also a malformed `outcome` |
@@ -154,10 +154,10 @@ for (const e of withoutFailures(row, events, { cut: true })) …
 ```sh
 node --test contract/turnOutcomes/turnOutcomes.check.ts       # and session.check.ts and siblings.check.ts, once patched
 tsc -p contract/turnOutcomes/tsconfig.json
-python3 -B contract/turnOutcomes/real_outcomes.py <a checkout of 89bc66d1>      # compares; --write records
+python3 -B contract/turnOutcomes/real_outcomes.py <a checkout>      # compares; --write records
 ```
 
-`real_outcomes.py` puts 22 invented turns through a real store in a temporary folder. Every process and connection raises.
+`real_outcomes.py` puts 23 invented turns through a real store in a temporary folder. Every process and connection raises.
 
 ## On an emulator, for #62
 

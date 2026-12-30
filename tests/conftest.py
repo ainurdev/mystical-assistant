@@ -166,6 +166,11 @@ machine.SESSIONS_DIR = tempfile.mkdtemp()
 from bridge import transcript_jsonl  # noqa: E402
 machine.PROJECTS_DIR = transcript_jsonl.PROJECTS_DIR = tempfile.mkdtemp()
 
+# limits._fire looks up Claude's API before it resumes a chat (limits.online). An address needs no
+# resolver: the suite asks no real one, and passes with no network.
+from bridge import limits  # noqa: E402
+limits.API_HOST = "127.0.0.1"
+
 # Same story for ~/.claude.json: toolsets merges other projects' local-scope MCP
 # servers straight from it, and the path is frozen at import with no env knob.
 # Point it at a file that doesn't exist so the suite never reads the real one.

@@ -7,10 +7,15 @@ locally, but wrong for both API-side deaths, so it defers the session here:
     window resets can only fail again, so the wait is the reset time read
     from the OAuth usage endpoint (bridge/usage.py).
   - Transient server error (500/529/"Server error mid-response", and the
-    server-side 429 that isn't a usage limit): a retry can plausibly work,
+    server-side 429 that isn't a usage limit) or a lost connection (no DNS, a
+    dropped one, a laptop gone to sleep): a retry can plausibly work,
     so the first one is immediate and each repeat waits longer
     (SERVER_BACKOFF: 1m → 30m) instead of hammering the API and stuffing
     the session transcript with dead turns.
+
+With no network at all nothing is resumed, whichever it waits for: the turn
+would die the same way and spend a try. _fire looks for the API's name first
+(online()), and again every OFFLINE_LOOK until it is found.
 
 A third API death is not a wait at all: a 429 whose body says
 credits_required (rate_limit_event's errorCode, or the CLI's "usage credits
@@ -31,6 +36,7 @@ the length of SERVER_BACKOFF for a server error.
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -43,6 +49,9 @@ MAX_TRIES = 12          # consecutive limit-deferred resumes per session before 
 
 # Waits before the 1st…6th retry of a server-error turn; running out = give up.
 SERVER_BACKOFF = (0.0, 60.0, 300.0, 600.0, 900.0, 1800.0)
+
+API_HOST = "api.anthropic.com"
+OFFLINE_LOOK = 60.0     # no network: look again this often
 
 NUDGE = (
     "⏮ Your previous turn was cut off because the Claude usage limit was "
@@ -96,6 +105,20 @@ _SERVER_RE = re.compile(
     r"|\boverloaded\b"
     r"|temporarily limiting requests",
     re.IGNORECASE)
+
+
+# Turn-death texts that mean "the way to the API was lost": the CLI's own (2.1.340), all after
+# "API Error: ". Not matched: a certificate or a proxy sign-in ("Unable to connect to API: …"),
+# which someone has to fix.
+_CONNECTION_RE = re.compile(
+    r"api error:\s*(?:can't reach the api server|no internet route|no response from api|request timed out"
+    r"|connection (?:error|refused|dropped|lost|closed)|unable to connect to api(?!:)"
+    r"|the response stopped arriving|your computer went to sleep)",
+    re.IGNORECASE)
+
+
+def is_connection_error(text: "str | None") -> bool:
+    return bool(_CONNECTION_RE.search(text or ""))
 
 
 _CREDITS = re.compile(r"usage credits required|requires? usage credits|out of extra usage|out of credits", re.I)
@@ -193,6 +216,7 @@ _pending: dict = {}       # session_id -> {chat_id, cwd, model, effort, tries, s
 _last_tries: dict = {}    # session_id -> tries carried across a fire (episode memory)
 _timer: "threading.Timer | None" = None
 _fire_at: "float | None" = None
+_offline = False          # the last look found no network
 
 
 def _path() -> str:
@@ -233,15 +257,16 @@ def note_ok(session_id: str) -> None:
 
 
 def parked() -> dict:
-    """{session_id: {kind, at, since, slot, offer, why}} for every session waiting on
+    """{session_id: {kind, at, since, slot, offer, why, offline}} for every session waiting on
     a reset or a backoff step. Read-only view for the status map — a parked
     session is alive and coming back, which is neither 'working' nor 'idle' —
     and for the chat's paused card: when it resumes, since when, on which login,
-    and the other logins the ladder offered (None once answered, or never asked)."""
+    the other logins the ladder offered (None once answered, or never asked), and
+    whether all of them wait for the network now."""
     with _lock:
         return {sid: {"kind": e.get("kind", "limit"), "at": e.get("at", 0.0),
                       "since": e.get("since"), "slot": e.get("slot"),
-                      "offer": e.get("offer"), "why": e.get("why")}
+                      "offer": e.get("offer"), "why": e.get("why"), "offline": _offline}
                 for sid, e in _pending.items()}
 
 
@@ -298,7 +323,7 @@ def defer(session_id: str, chat_id: int, cwd: "str | None",
 def defer_server(session_id: str, chat_id: int, cwd: "str | None",
                  model: "str | None" = None, effort: "str | None" = None,
                  slot: "int | None" = None):
-    """Park a session killed by a transient API error for its next backoff step.
+    """Park a session killed by a transient API error or a lost connection for its next backoff step.
     Returns (fire_at, attempt) — attempt 1 fires immediately — or None once the
     ladder is exhausted (caller reports a plain error)."""
     now = time.time()
@@ -364,6 +389,21 @@ def _unpark(session_id: str, before: "float | None" = None) -> bool:
     return had
 
 
+def online() -> bool:
+    """Whether this machine finds the API's name. 47 of the 56 turns one laptop lost to its
+    connection (2026-10-20 to 12-17) died of exactly that.
+    shortcut: HTTPS_PROXY is read off the bridge's own environment; where only Claude's settings
+    name the proxy and nothing here resolves the API, parked chats would wait for good. Read
+    the settings' env too if one ever does."""
+    if os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy"):
+        return True                        # the proxy looks it up
+    try:
+        socket.getaddrinfo(API_HOST, 443)
+        return True
+    except OSError:
+        return False
+
+
 def _fire(run=None, notify=None) -> None:
     """Resume the deferred sessions this tick is for, re-arming for any left.
 
@@ -371,12 +411,19 @@ def _fire(run=None, notify=None) -> None:
     _arm_locked) — but a backoff step is that session's own wait, so a session
     still inside it stays parked and keeps the timer. run/notify are injectable
     for tests."""
-    global _timer, _fire_at
+    global _timer, _fire_at, _offline
     if state.shutting_down:
         # The run would be refused and read as "the user moved on", dropping the
         # park. Left pending (and on disk), boot() re-arms it after the restart.
         return
+    _offline = bool(_pending) and not online()      # outside the lock: a lookup can take seconds
     now = time.time()
+    if _offline:
+        with _lock:
+            _timer = _fire_at = None
+            if _pending:
+                _arm_locked(now + OFFLINE_LOOK)
+        return
     with _lock:
         _timer = None
         _fire_at = None

@@ -166,14 +166,19 @@ def test_a_parked_session_says_when_it_resumes():
     saved = limits.parked
     offer = [{"slot": 2, "label": "Account 2 (85% left)"}]
     why = "No account in Auto-switch has room, and Account 2 (85% left) is kept out of it."
-    limits.parked = lambda: {"p1": {"kind": "limit", "at": 2000.0, "since": 1000.0,
-                                    "slot": 1, "offer": offer, "why": why}}
+    parked = {"kind": "limit", "at": 2000.0, "since": 1000.0, "slot": 1, "offer": offer, "why": why, "offline": False}
+    limits.parked = lambda: {"p1": parked, "p2": {**parked, "kind": "server"},
+                             "p3": {**parked, "kind": "server", "offline": True}}
     try:
-        st = runner._build_status(bridge_running=[], awaiting=[], jobs=[],
-                                  external=[], native_snap={})["p1"]
+        got = runner._build_status(bridge_running=[], awaiting=[], jobs=[],
+                                   external=[], native_snap={})
+        st = got["p1"]
         assert (st["state"], st["kind"], st["at"], st["since"], st["slot"]) == (
             "parked", "limit", 2000.0, 1000.0, 1)
         assert (st["offer"], st["why"]) == (offer, why)
         assert st["label"].startswith("usage limit — resuming ~")
+        assert got["p2"]["label"] == "API error — retrying now"
+        # With no network its time comes and goes: a retry waits for the network.
+        assert got["p3"]["label"] == "no network — goes on when it's back" and got["p3"]["offline"]
     finally:
         limits.parked = saved

@@ -2,13 +2,13 @@
 
 The client is [`shared/limitRecovery/`](../../shared/limitRecovery/client.ts), the row and page are `mobile/src/limitRecovery/`. This folder has the mock and the checks. **No release build may import `contract/`.**
 
-Matched to `89bc66d19f20123f6aa4c453c54c87c7da88aed9`: `real_answers.py` runs that desktop's own gate and handlers in a temporary folder with invented data and writes `answers.json`. The mock and the client are held to that file.
+Matched to `89bc66d19f20123f6aa4c453c54c87c7da88aed9`, and `offline` to the change that added it: `real_answers.py` runs that desktop's own gate and handlers in a temporary folder with invented data and writes `answers.json`. The mock and the client are held to that file.
 
 ```sh
 node --experimental-strip-types --test contract/limitRecovery/limitRecovery.check.ts
 node --import ./shared/themes/extless.mjs --test mobile/src/shell/limits.check.ts
 tsc -p contract/limitRecovery/tsconfig.json
-python3 -B contract/limitRecovery/real_answers.py <checkout of 89bc66d1>   # compares; --write records again
+python3 -B contract/limitRecovery/real_answers.py <a checkout>   # compares; --write records again
 ```
 
 ## What can be done from the phone

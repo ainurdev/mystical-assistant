@@ -18,7 +18,7 @@ import type { RunEvent, Turn } from "../node/index.ts";
 
 /** The desktop's own codes. */
 export const CODES = ["delivered", "interrupted", "timeout", "restarted", "agent_login", "auth", "limit", "credits", "overloaded",
-  "context", "outdated", "stopped", "empty", "silent", "crashed", "failed"] as const;
+  "connection", "context", "outdated", "stopped", "empty", "silent", "crashed", "failed"] as const;
 export type Code = (typeof CODES)[number];
 /**
  * newer: the desktop gave a reason this app has no words for. mixed: its row says that the turn finished and that
@@ -77,6 +77,7 @@ const FORMS: readonly [Code, RegExp][] = [
   ["credits", /usage credits required|requires? usage credits|out of extra usage|out of credits/i],
   ["limit", /usage limit reached|you've (?:hit|reached) your (?:usage|session|weekly|opus|sonnet|fable[\w .]*?|org's monthly usage) limit/i],
   ["overloaded", /api error:\s*(?:5\d\d|server error)|internal server error|\boverloaded\b|temporarily limiting requests/i],
+  ["connection", /api error:\s*(?:can't reach the api server|no internet route|no response from api|request timed out|connection (?:error|refused|dropped|lost|closed)|unable to connect to api(?!:)|the response stopped arriving|your computer went to sleep)/i],
   ["outdated", /does not support this model/],
   ["context", /prompt is too long|input length and .{0,40}exceed context limit|context (?:window|length) exceeded/i],
 ];

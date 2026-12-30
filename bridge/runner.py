@@ -2145,9 +2145,11 @@ def _build_status(bridge_running: list, awaiting: list, jobs: list,
     for sid, p in limits.parked().items():
         status.setdefault(sid, {
             "state": "parked", "kind": p["kind"], "source": "bridge",
-            "label": (f"usage limit — resuming ~{limits.when_str(p['at'])}" if p["kind"] == "limit"
+            "label": ("no network — goes on when it's back" if p["offline"]
+                      else f"usage limit — resuming ~{limits.when_str(p['at'])}" if p["kind"] == "limit"
                       else f"API error — retrying {limits.wait_str(p['at'])}"),
-            "at": p["at"], "since": p["since"], "slot": p["slot"], "offer": p["offer"], "why": p["why"]})
+            "at": p["at"], "since": p["since"], "slot": p["slot"], "offer": p["offer"], "why": p["why"],
+            "offline": p["offline"]})
     # A turn that signed off with a question — the ASK card in the transcript —
     # is finished, not blocked: the work landed and nothing is parked. But the
     # next move is yours, and reported as idle it looks like nobody is waiting.
@@ -2604,8 +2606,9 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
                                                    thread=tgtopics.thread_for(job.chat_id, sid)))
             job.told = True
         return True
-    if limits.is_server_error(job.result or job.error_msg):
-        # Anthropic's side blew up: retry, but spaced out along the ladder.
+    lost = limits.is_connection_error(job.result or job.error_msg)
+    if lost or limits.is_server_error(job.result or job.error_msg):
+        # Anthropic's side blew up, or the way there did: retry, but spaced out along the ladder.
         sess = store.get_session(sid)
         if not _resumable(job, sess):
             return False                          # died before init — nothing to resume
@@ -2615,10 +2618,10 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
             return False                          # ladder exhausted — stay stopped
         when, attempt = d
         _notify(job.chat_id,
-                f"⚠️ Claude API error — retrying {_session_label(sid)} "
+                f"⚠️ {'Lost the connection to Claude' if lost else 'Claude API error'} — retrying {_session_label(sid)} "
                 f"{limits.wait_str(when)} "
                 f"(attempt {attempt}/{len(limits.SERVER_BACKOFF)}).", kind="retrying", sid=sid,
-                body=f"API error. Retrying {limits.wait_str(when)} "
+                body=f"{'Connection lost' if lost else 'API error'}. Retrying {limits.wait_str(when)} "
                      f"(attempt {attempt}/{len(limits.SERVER_BACKOFF)}).", always=job.tg_live)
         job.told = True
         return True

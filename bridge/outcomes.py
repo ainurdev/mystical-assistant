@@ -83,6 +83,10 @@ _SAYS = {
                 "so it isn't parked: run it on another login, or add credits."),
     "overloaded": ("API OVERLOADED",
                    "Anthropic returned a 5xx. Re-sending usually works."),
+    "connection": ("CONNECTION LOST",
+                   "This machine couldn't reach Claude, or the connection dropped "
+                   "partway. Mystical tries again once the network is back; re-send "
+                   "if it hasn't."),
     "context": ("OUT OF CONTEXT",
                 "The conversation outgrew the window. Start a fresh session, or "
                 "let autocompact take it."),
@@ -117,7 +121,7 @@ def _error_shaped(result: "str | None") -> str:
     if not r or len(r) > 300:
         return ""
     hit = (r.startswith(_ERROR_HEAD) or limits.is_limit_error(r)
-           or limits.is_server_error(r) or limits.is_context_error(r)
+           or limits.is_server_error(r) or limits.is_connection_error(r) or limits.is_context_error(r)
            or limits.is_auth_error(r))
     return r if hit else ""
 
@@ -169,6 +173,8 @@ def outcome(turn: dict, signals: dict) -> "dict | None":
             code = "limit"
         elif limits.is_server_error(msg):
             code = "overloaded"
+        elif limits.is_connection_error(msg):
+            code = "connection"
         elif limits.is_outdated_error(msg):
             # Before context: it can ride a failed compaction ("Prompt is too
             # long · …"), and compacting is the call the API refused.

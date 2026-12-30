@@ -1,7 +1,7 @@
 """What the bridge's own handlers answer a phone about a chat at a usage limit.
 
-    python3 -B contract/limitRecovery/real_answers.py <a checkout of 89bc66d1>            compare
-    python3 -B contract/limitRecovery/real_answers.py <a checkout of 89bc66d1> --write    record
+    python3 -B contract/limitRecovery/real_answers.py <a checkout>            compare
+    python3 -B contract/limitRecovery/real_answers.py <a checkout> --write    record
 
 It runs the real node port's gate and the real dashboard routes in one temp folder with an empty HOME,
 invented logins and invented chats, and keeps the answers in answers.json; limitRecovery.check.ts holds
@@ -87,6 +87,7 @@ machine.live_session_ids = lambda: []
 native_activity.snapshot = lambda: {}
 titler.kick = lambda *a, **k: None
 limits._arm_locked = lambda at: None                      # no timer
+limits.online = lambda: True                              # at a reset the network is there
 started, ran = [], []
 
 

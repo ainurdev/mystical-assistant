@@ -48,7 +48,9 @@ def test_a_failure_that_rode_the_result_string_is_not_delivered():
             ("API Error: Server is temporarily limiting requests "
              "(not your usage limit) \u00b7 Rate limited", "overloaded"),
             ("Failed to authenticate. API Error: 401 Invalid credentials", "auth"),
-            ("API Error: Connection lost mid-response.", "crashed")):
+            ("API Error: Connection lost mid-response.", "connection"),
+            ("API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", "connection"),
+            ("API Error: Unable to connect to API: SSL certificate has expired", "crashed")):
         o = outcomes.outcome(_turn(), _sig(has_text=True, has_result=True,
                                            result_text=text))
         assert o["code"] == code, text

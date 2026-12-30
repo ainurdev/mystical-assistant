@@ -114,6 +114,30 @@ def test_server_context_outdated_and_auth_errors_match_real_shapes():
         "API Error: 400 Prompt is too long",
         None,
     ])
+    _check(limits.is_connection_error, [
+        # verbatim, from turns of 2026-10 to 12
+        "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+        "API Error: Connection dropped (ECONNRESET). A VPN, firewall, or security software can cause this. "
+        "Check those or switch networks, then try again.",
+        "API Error: No response from API (waited 3m, then 10m on the retry). If a proxy or gateway on your network "
+        "holds responses until they complete, raise API_TIMEOUT_MS or CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS to wait longer.",
+        "API Error: Your computer went to sleep mid-response. The response above may be incomplete.",
+        "API Error: The response stopped arriving. The response above may be incomplete.",
+        "API Error: Connection lost while your computer was asleep",
+        # the rest of what the CLI can say (2.1.340)
+        "API Error: No internet route — check your connection or VPN (ENETUNREACH)",
+        "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+        "API Error: Unable to connect to API. Check your internet connection",
+        "API Error: Connection error.",
+        "API Error: Request timed out. Check your internet connection and proxy settings",
+    ], [
+        # Someone has to fix these: a retry meets the same certificate.
+        "API Error: Unable to connect to API: SSL certificate has expired",
+        "API Error: 529 Overloaded",
+        "I fixed the connection error in the login page.",
+        "claude exited 143",
+        None,
+    ])
     _check(limits.is_context_error, [
         "Prompt is too long",
         "API Error: 400 {\"type\":\"error\",\"error\":{\"message\":\"prompt is too long\"}}",
@@ -214,6 +238,41 @@ def test_fire_resumes_only_due_entries_and_rearms():
         assert abs(limits._fire_at - limits._pending["s-late"]["at"]) < 1
     finally:
         config.ALLOWED_CHAT_IDS = saved
+        restore()
+        _reset_limits()
+
+
+def test_with_no_network_every_park_waits_for_it_and_no_try_is_spent(monkeypatch):
+    """2026-10-22: with the network down, four chats each died six times in under an hour, five
+    resumes in a row, and then sat stopped until someone came back an hour later."""
+    import socket
+    _reset_limits()
+    monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", {CHAT})
+    restore = _usage(percent=42)
+    lookups = []
+
+    def down(host, *a, **k):
+        lookups.append(host)
+        raise socket.gaierror(8, "nodename nor servname provided, or not known")
+    try:
+        limits.defer_server("s-off", CHAT, None)
+        limits.defer("s-limit", CHAT, None, reset_at=time.time() + 9000)   # its resume would die the same way
+        run = _Rec()
+        with monkeypatch.context() as m:
+            m.setattr(socket, "getaddrinfo", down)
+            for _ in range(30):                                            # half an hour of looking
+                limits._fire(run=run, notify=_Rec())
+                assert 50 < limits._fire_at - time.time() <= 61
+            assert run.calls == [] and lookups == [limits.API_HOST] * 30
+            assert limits._pending["s-off"]["tries"] == 1 and limits._pending["s-limit"]["tries"] == 1
+            assert limits.parked()["s-off"]["offline"]
+            m.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")               # the proxy looks the name up, not this machine
+            assert limits.online()
+        limits._fire(run=run, notify=_Rec())                               # it is back
+        assert "s-off" in [kw["session_id"] for _a, kw in run.calls]
+        assert limits.defer_server("s-off", CHAT, None)[1] == 2            # dies again: only that one was spent
+        assert not limits.parked()["s-off"]["offline"]
+    finally:
         restore()
         _reset_limits()
 
@@ -430,6 +489,12 @@ def test_runner_backs_off_a_server_error_turn_never_reaching_the_ladder(monkeypa
     assert notes[0][1] == "retrying"        # bell only: the bridge retries by itself
     assert runner._resume_fails.get(s["id"]) is None   # crash cap untouched
     assert calls == []
+    # A lost connection too: five resumes at once only meet the same dead network.
+    s3, job3 = _job("net", result="API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)")
+    assert runner._maybe_auto_resume(job3, "/tmp/net", "opus", None) is True
+    assert deferred[1] == ((s3["id"], CHAT, "/tmp/net", "opus", None), {"slot": None})
+    assert "Lost the connection" in notes[1][0] and "API error" not in notes[1][0] and notes[1][1] == "retrying"
+    assert runner._resume_fails.get(s3["id"]) is None
     _s2, job2 = _job("srv2", error_msg="API Error: 529 Overloaded")
     monkeypatch.setattr(limits, "defer_server", lambda *a, **kw: None)
     assert runner._maybe_auto_resume(job2, "/tmp/srv2", None, None) is False

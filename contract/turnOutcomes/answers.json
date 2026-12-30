@@ -1,5 +1,5 @@
 {
- "about": "Written by contract/turnOutcomes/real_outcomes.py from the bridge's own store at 89bc66d1. Do not edit.",
+ "about": "Written by contract/turnOutcomes/real_outcomes.py from the bridge's own store. Do not edit.",
  "answers": [
   {
    "name": "delivered",
@@ -687,6 +687,42 @@
       "is_error": false,
       "seq": 34,
       "turn_id": "00000000000000000000000000000016",
+      "at": 0
+     }
+    ]
+   }
+  },
+  {
+   "name": "connection",
+   "body": {
+    "turn": {
+     "id": "00000000000000000000000000000017",
+     "seq": 22,
+     "status": "error",
+     "elapsed": 4,
+     "runtime": "claude:1",
+     "outcome": {
+      "code": "connection",
+      "label": "CONNECTION LOST",
+      "detail": "This machine couldn't reach Claude, or the connection dropped partway. Mystical tries again once the network is back; re-send if it hasn't."
+     }
+    },
+    "events": [
+     {
+      "type": "text",
+      "text": "I read the basket first.",
+      "seq": 35,
+      "turn_id": "00000000000000000000000000000017",
+      "at": 0
+     },
+     {
+      "type": "result",
+      "result": "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+      "cost": 0,
+      "elapsed": 4,
+      "is_error": true,
+      "seq": 36,
+      "turn_id": "00000000000000000000000000000017",
       "at": 0
      }
     ]

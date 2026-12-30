@@ -325,3 +325,17 @@ test("L16 a newer limit between the last read and the arrival: said beforehand, 
   assert.equal((await d.c.apply(stay, YES)).state, "stale", "one before the last read stops it");
   assert.equal(d.posts(), 1);
 });
+
+test("L17 a lost connection isn't called the servers' failure, and without a network no time to try is named", async () => {
+  const d = demo(), words = async (lost?: "connection" | "offline") => {
+    d.stop({ kind: "server", offer: null, lost });
+    const r = val(await d.c.read(C)), row = l.rowOf(r, d.t)!;
+    return { title: row.title, rest: [row.line, ...l.byItself(r, d.t)].join(" ") };
+  };
+  const servers = await words(), lost = await words("connection"), offline = await words("offline");
+  assert.match(servers.title, /servers failed/);
+  assert.match(lost.title, /lost its connection/);
+  for (const x of [servers, lost]) assert.match(x.rest, /tries again by itself .*up to 6 times/);
+  assert.match(offline.title, /no network/);
+  assert.doesNotMatch(offline.rest, /\d/);
+});
