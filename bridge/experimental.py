@@ -19,7 +19,7 @@ import json
 import os
 import threading
 
-from bridge import config
+from bridge import config, once
 
 HELPERS = ("off", "ask", "auto")
 DEFAULTS = {"helpers": "ask", "max_agents": 5, "max_hops": 20, "per_account": 3}
@@ -33,6 +33,7 @@ def _path() -> str:
     return os.path.join(os.path.dirname(config.BRIDGE_DB), "experimental.json")
 
 
+@once.per_build
 def _read() -> dict:
     global _cache
     try:

@@ -2,7 +2,7 @@
 
 import os
 
-from bridge import config, roots, state
+from bridge import config, once, roots, state
 from bridge.telegram import send
 
 # Chat-only projects live here, under BASE_PATH: hidden, so the scan below and
@@ -60,6 +60,7 @@ def list_projects(max_depth: int = 3) -> list[str]:
     return out
 
 
+@once.per_build
 def project_exists(rel_path: str) -> bool:
     """True if a project rel still resolves to a real directory under BASE_PATH
     (a session may point at a since-deleted worktree checkout). A live Claude Code
@@ -96,7 +97,7 @@ def gone(rel_path: str) -> bool:
         return not os.path.isdir(os.path.expanduser(r))
     # An in-base rel, or an absolute label outside your home (a dead /tmp/x):
     # project_exists reads both forms.
-    return within_base(os.path.realpath(os.path.join(config.BASE_PATH, r.lstrip("/")))) and not project_exists(r)
+    return not project_exists(r) and within_base(os.path.realpath(os.path.join(config.BASE_PATH, r.lstrip("/"))))
 
 
 def _under_base(path: str) -> bool:

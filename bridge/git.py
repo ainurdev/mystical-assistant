@@ -27,7 +27,7 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-from bridge import config
+from bridge import config, once
 
 
 def _run(cwd: str, *args: str, timeout: int = 8,
@@ -1264,6 +1264,18 @@ def current_branch(cwd: str) -> str:
     return out.strip() if rc == 0 else ""
 
 
+@once.per_build
+def _dot_git(d: str) -> str:
+    """The `.git` of the checkout the absolute path `d` sits in, at any depth: a
+    folder, or a linked worktree's file. "" in no repo."""
+    g = os.path.join(d, ".git")
+    if os.path.exists(g):
+        return g
+    up = os.path.dirname(d)
+    return "" if up == d else _dot_git(up)
+
+
+@once.per_build
 def worktree_name(cwd: str) -> str:
     """The directory name of the linked worktree `cwd` sits in, "" when it is the
     repo's main checkout (or no repo at all). A branch alone doesn't say where a
@@ -1272,16 +1284,8 @@ def worktree_name(cwd: str) -> str:
     A linked worktree's `.git` is a *file* pointing at the main repo's admin dir,
     which makes the whole test one stat: no `git worktree list` subprocess per
     session per poll, and no cache to keep warm."""
-    d = os.path.abspath(cwd) if cwd else ""
-    while d:
-        g = os.path.join(d, ".git")
-        if os.path.exists(g):
-            return os.path.basename(d) if os.path.isfile(g) else ""
-        parent = os.path.dirname(d)
-        if parent == d:
-            return ""
-        d = parent
-    return ""
+    g = _dot_git(os.path.abspath(cwd)) if cwd else ""
+    return os.path.basename(os.path.dirname(g)) if g and os.path.isfile(g) else ""
 
 
 def main_checkout(cwd: str) -> str:
@@ -1331,34 +1335,37 @@ def is_ancestor(cwd: str, older: str, newer: str) -> bool:
 
 
 _branch_cache: dict[str, tuple[str, float, "tuple | None"]] = {}
-_BRANCH_TTL = 3.0      # a cwd that is no checkout's root: ask git again after this
+_BRANCH_TTL = 3.0      # a HEAD we can't stamp: ask git again after this
 _BRANCH_HOLD = 60.0    # an unmoved HEAD: refs can still rename a detached one
 
 
 def _head_stamp(cwd: str) -> "tuple | None":
-    """(inode, mtime) of the HEAD of the checkout rooted at cwd: .git/HEAD, or the
+    """(inode, mtime) of the HEAD of the checkout cwd sits in: .git/HEAD, or the
     one in the gitdir a linked worktree's .git file names. Git replaces HEAD on
     every checkout, switch and detached commit, so a new stamp is a new answer.
-    None when cwd is no checkout's root."""
-    dot = os.path.join(cwd, ".git")
+    () in no repo, until one appears. None when it can't be read."""
+    dot = _dot_git(os.path.abspath(cwd))
+    if not dot:
+        return ()
     try:
         if os.path.isfile(dot):
             with open(dot, encoding="utf-8") as f:
                 line = f.readline().strip()
             if not line.startswith("gitdir:"):
                 return None
-            dot = os.path.join(cwd, line[len("gitdir:"):].strip())   # an absolute gitdir wins the join
+            dot = os.path.join(os.path.dirname(dot), line[len("gitdir:"):].strip())   # an absolute gitdir wins the join
         st = os.stat(os.path.join(dot, "HEAD"))
     except (OSError, UnicodeDecodeError):
         return None
     return st.st_ino, st.st_mtime_ns
 
 
+@once.per_build
 def current_branch_cached(cwd: str) -> str:
     """current_branch, asked again once the checkout's HEAD changes, or after
     _BRANCH_HOLD at the latest. /local/sessions asks it for every session on every
     5 s poll: a 3 s TTL alone spawned ~35 gits per poll, 0.3 s of a 0.34 s list
-    (Sentry MYSTICAL-9). A cwd that is no checkout's root keeps the TTL."""
+    (Sentry MYSTICAL-9)."""
     if not cwd:
         return ""
     now, stamp = time.monotonic(), _head_stamp(cwd)

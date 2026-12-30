@@ -228,6 +228,33 @@ def test_a_checkout_asks_git_again_only_once_its_head_moves(repo, monkeypatch):
     git._branch_cache.clear()
 
 
+def test_a_folder_in_no_repository_or_inside_one_is_not_asked_about_on_every_poll(repo, monkeypatch):
+    """Only a checkout's own root was remembered past the 3 s TTL, and a poll comes every 5 s:
+    15 chats in folders without a repository cost 15 gits a list, half its time (Sentry
+    MYSTICAL-9). A folder inside a checkout follows that checkout's HEAD; one in no
+    repository shows its branch as soon as it has one."""
+    monkeypatch.setattr(git, "_BRANCH_TTL", 0.0)           # every ask is past the TTL
+    runs = []
+    real = git._run
+    monkeypatch.setattr(git, "_run", lambda cwd, *a, **k: (runs.append(cwd), real(cwd, *a, **k))[1])
+    git._branch_cache.clear()
+    sub = os.path.join(repo["proj"], "web", "src")
+    os.makedirs(sub)
+    assert git.current_branch_cached(repo["outsider"]) == ""
+    assert git.current_branch_cached(sub) == "master"
+    runs.clear()
+    assert git.current_branch_cached(repo["outsider"]) == ""
+    assert git.current_branch_cached(sub) == "master"
+    assert runs == []
+
+    _git(repo["proj"], "checkout", "-q", "-b", "feat/z")
+    assert git.current_branch_cached(sub) == "feat/z"
+    _git(repo["outsider"], "init", "-q", "-b", "main")
+    _git(repo["outsider"], "-c", "user.email=t@t.t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")
+    assert git.current_branch_cached(repo["outsider"]) == "main"
+    git._branch_cache.clear()
+
+
 def test_relocate_clears_the_detour_and_the_brief_falls_back_when_the_worktree_is_gone(repo):
     """A removed worktree must not blank the label — the checkout answers, and
     work_cwd goes out as None so nothing marks a branch it can't see."""

@@ -48,7 +48,7 @@ import sys
 import threading
 import uuid
 
-from bridge import accounts, acp_agents, config, outputstyles, project_config, providers, store
+from bridge import accounts, acp_agents, config, once, outputstyles, project_config, providers, store
 
 CLAUDE = "claude"
 NAME_MAX = 32
@@ -62,6 +62,7 @@ _lock = threading.RLock()
 _cache: "tuple[tuple, list]" = ((), [])   # ((path, mtime_ns), rows)
 
 
+@once.per_build
 def _load() -> list:
     global _cache
     try:

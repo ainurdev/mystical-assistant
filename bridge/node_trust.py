@@ -97,7 +97,7 @@ try:
 except ImportError:  # not on Windows; the bridge runs in WSL there
     fcntl = None  # type: ignore[assignment]
 
-from bridge import config
+from bridge import config, once
 
 LEVELS = ("run", "work", "admin")
 ROUTES = ("lan", "tailscale", "cloudflare")  # how a connection really came in
@@ -365,6 +365,7 @@ def telegram_off() -> bool:
         return False
 
 
+@once.per_build
 def node_id() -> str:
     return read()["id"]
 

@@ -39,7 +39,7 @@ from bridge import (acp_agents, acp_setup, agents, attribution, browser, config,
                     device_ask, device_setup, device_share, device_side, device_view,
                     devserver, fmt, git,
                     github, graphmap, httpgz, integrations, logostyle,
-                    meter, models, native, notices, outputstyles, preview_detect, profiles, project_config,
+                    meter, models, native, notices, once, outputstyles, preview_detect, profiles, project_config,
                     projectmarks,
                     prstatus,
                     pubsub, queue_manager, relevance, report, reports, rivendell,
@@ -457,6 +457,7 @@ def _butler_brief(m: dict) -> dict:
             **({"butler_said": m["said"]} if m.get("said") else {})}
 
 
+@once.build()
 def _sessions_payload(chat, project) -> dict:
     """The /local/sessions answer for one chat (and project, or all when None)."""
     native.refresh(chat)           # surface VSCode sessions started since last poll

@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from bridge import (accounts, agent_caps, agents, browser, butler_activity, butler_quiet, channel, config, devserver, experimental, gitlevel,
                     git, github, goals, multi_api,
-                    httpgz, integrations, models, native, outputstyles, profiles, project_config,
+                    httpgz, integrations, models, native, once, outputstyles, profiles, project_config,
                     projectmarks, relevance, reports, runner, state, store, transcript_jsonl,
                     transcript_page, usage, workspaces)
 
@@ -234,11 +234,7 @@ def _mirror_brief(s: dict) -> dict:
 
 def _butler_of(sid: str) -> "dict | None":
     from bridge import butler
-    t = butler.task_of(sid)
-    if not t:
-        return None
-    b = store.get_session(t["butler"]) or {}
-    return {"butler": t["butler"], "title": b.get("title") or "Butler", "task": t["id"], "seq": t["seq"]}
+    return butler.children().get(sid)
 
 
 def _mirror_butler_of(s: dict) -> "dict | None":
@@ -868,6 +864,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(agents.agent_activity(s, qs.get("agent", [""])[0], cursor,
                                           qs.get("workflow", [""])[0] or None))
 
+    @once.build()
     def _api_sessions_list(self, chat_id: int, qs):
         native.refresh(chat_id)            # surface VSCode sessions started since last poll
         project = (qs.get("project", [""])[0] or "").strip()

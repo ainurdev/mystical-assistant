@@ -60,7 +60,7 @@ import os
 import re
 import threading
 
-from bridge import config, projectmarks
+from bridge import config, once, projectmarks
 
 _lock = threading.RLock()
 _PATH = os.path.join(os.path.dirname(config.BRIDGE_DB), "workspaces.json")
@@ -154,6 +154,7 @@ def group_key(row: dict) -> str:
     return project
 
 
+@once.per_build
 def project_folder(key: str, cwd: "str | None" = None) -> "str | None":
     """The real folder a group lives in, for matching rules: BASE_PATH joined
     with an in-base rel ("/name"), the expanded label of a project outside it

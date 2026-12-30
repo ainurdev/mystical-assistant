@@ -76,7 +76,7 @@ import uuid
 import weakref
 from contextlib import closing
 
-from bridge import askcmd, cardbind, cmdexplain, config, store
+from bridge import askcmd, cardbind, cmdexplain, config, once, store
 from bridge.butler_quiet import FOLLOW_SENT_BY, QUIET, follow_ids, strip
 
 # Claude's session cron (CronCreate and its list and delete) is off too: it lives in the process of one turn, and
@@ -711,6 +711,20 @@ def task_of(session: "str | None") -> "dict | None":
     except Exception:  # noqa: BLE001 — an old DB without the table: no task
         return None
     return _row(r) if r else None
+
+
+@once.per_build
+def children() -> dict:
+    """{a task's chat: its Butler, that Butler's title, the task and its number}: what each
+    row of a list says of it, in one read."""
+    try:
+        with closing(store._connect()) as c:  # noqa: SLF001
+            rows = c.execute("SELECT t.session, t.butler, s.title, t.id, t.seq FROM butler_tasks t "
+                             "LEFT JOIN sessions s ON s.id=t.butler WHERE t.session IS NOT NULL").fetchall()
+    except Exception:  # noqa: BLE001 — an old DB without the table: no task
+        return {}
+    return {r["session"]: {"butler": r["butler"], "title": r["title"] or "Butler", "task": r["id"], "seq": r["seq"]}
+            for r in rows}
 
 
 def _task_before(session: str) -> "dict | None":
