@@ -268,6 +268,10 @@ def _shutdown():
 def main():
     reports.STARTED = _STARTED
     reports.phase("imports")
+    # A thread back from a disk or database call waits this long for a busy one to give up the
+    # GIL, each time: at Python's 5 ms a page opening beside one busy thread took 4.8 s, now 2.1 s
+    # (2026-12-30; most of Sentry's slow calls came several at once).
+    sys.setswitchinterval(0.0005)
     # Before anything reads config: the SYSTEM tab's saved settings go on top of
     # what .env said, so the checks below and every server started here see them.
     envsettings.apply()
