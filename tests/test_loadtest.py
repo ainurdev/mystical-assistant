@@ -43,6 +43,23 @@ def _burner(out):
     return re.search(r"^burners: (\d+)$", out, re.M)[1]
 
 
+def _hung(tmp_path, limit):
+    """The script while its run hangs, that run's PID and the limit it has. A busy machine can take all
+    of a short limit to start pytest: then once more, with a minute."""
+    pid = tmp_path / "pid"
+    for limit in (limit, 60):
+        pid.unlink(missing_ok=True)
+        p = _start(tmp_path, "import os, pathlib, time\n"
+                             "def test_hangs():\n"
+                             "    pathlib.Path(__file__).with_name('pid').write_text(f'{os.getpid()}.')\n"
+                             "    time.sleep(600)\n", "-n", "2", "--limit", str(limit))
+        while p.poll() is None:
+            if pid.exists() and pid.read_text().endswith("."):
+                return p, pid.read_text().rstrip("."), limit
+            time.sleep(0.02)
+    raise AssertionError(f"the first run never started: {p.communicate()[0]}")
+
+
 def test_green_runs_exit_zero_and_leave_no_burner_and_no_output(tmp_path):
     p = _start(tmp_path, "def test_ok(): pass\n", "-n", "2")
     out, _ = p.communicate(timeout=180)
@@ -103,24 +120,16 @@ def test_stopped_midway_it_leaves_nothing_running(tmp_path, sig):
 
 
 def test_the_time_limit_ends_a_hung_run_and_says_what_finished(tmp_path):
-    p = _start(tmp_path, "import time\ndef test_hangs(): time.sleep(60)\n", "-n", "2", "--limit", "3")
+    p, _, limit = _hung(tmp_path, 3)
     out, _ = p.communicate(timeout=180)
     assert p.returncode == 2, out
-    assert "0/0 red" in out and "stopped after 0 of 2 runs: 3 s limit" in out
+    assert "0/0 red" in out and f"stopped after 0 of 2 runs: {limit} s limit" in out
     assert _gone(_burner(out))
     assert "KeyboardInterrupt" in _kept(out)   # pytest's own word on where it was
 
 
 def test_a_hung_run_ends_at_the_limit_even_when_the_script_was_killed(tmp_path):
-    p = _start(tmp_path, "import os, pathlib, time\n"
-                         "def test_hangs():\n"
-                         "    pathlib.Path(__file__).with_name('pid').write_text(f'{os.getpid()}.')\n"
-                         "    time.sleep(600)\n", "--limit", "10")
-    pid = tmp_path / "pid"
-    deadline = time.time() + 90
-    while not (pid.exists() and pid.read_text().endswith(".")):
-        assert time.time() < deadline, "the first run never started"
-        time.sleep(0.02)
+    p, run, _ = _hung(tmp_path, 10)
     p.kill()
     p.communicate(timeout=180)
-    assert _gone(pid.read_text().rstrip("."))
+    assert _gone(run)
