@@ -1398,6 +1398,12 @@ def fresh_start(cwd: str) -> str:
     return d if ours else "HEAD"
 
 
+def only_behind(cwd: str) -> bool:
+    """No branch is out here (what `git checkout origin/main` leaves), and the default branch holds the commit: there
+    is no work to go on from, and current_branch would name any old branch that ended on that commit."""
+    return _run(cwd, "symbolic-ref", "-q", "HEAD")[0] != 0 and is_ancestor(cwd, "HEAD", fresh_start(cwd))
+
+
 def branches(cwd: str) -> list[str]:
     """Local branch names, current first."""
     if not is_repo(cwd):
@@ -1411,6 +1417,21 @@ def branches(cwd: str) -> list[str]:
     return names
 
 
+def fork_point(cwd: str, *refs: str) -> str:
+    """The commit where this checkout's branch left `refs`, the copies of one branch (local and origin's); "" when
+    neither is here. Both are asked at once: one nobody pulled would pass the work merged since as this branch's own."""
+    have = [r for r in refs if _run(cwd, "rev-parse", "-q", "--verify", f"{r}^{{commit}}")[0] == 0]
+    return _run(cwd, "merge-base", "HEAD", *have)[1].strip() if have else ""
+
+
+def before_commits(cwd: str, since: int) -> str:
+    """The commit (short) this checkout's branch stood on before the first commit made on it since the time `since`;
+    "" with none made. What it fast-forwarded to before that isn't its work. "@{0}" is the branch's own reflog.
+    shortcut: a merge taken in after that first commit comes along; read commit by commit if one fills a review."""
+    made = _run(cwd, "reflog", "show", f"--since={since}", "--grep-reflog=^commit", "--format=%H", "@{0}")[1].split()
+    return _run(cwd, "rev-parse", "-q", "--verify", "--short", f"{made[-1]}^")[1].strip() if made else ""
+
+
 def base_branch(cwd: str, recorded: str = "") -> tuple[str, str]:
     """(name, merge-base sha) of the branch this checkout's branch was cut from (GLOSSARY:
     Base branch); the sha is "" when there is no merge-base. In order: `recorded`, the base
@@ -1421,11 +1442,7 @@ def base_branch(cwd: str, recorded: str = "") -> tuple[str, str]:
     writes it), so it falls through too. The default branch alone is a poor guess: in apex
     it put the review 1,896 commits away from a 1-commit release branch."""
     def fork(name: str) -> str:
-        for ref in (name, f"origin/{name}"):
-            rc, out, _ = _run(cwd, "merge-base", "HEAD", ref)
-            if rc == 0 and out.strip():
-                return out.strip()
-        return ""
+        return fork_point(cwd, name, f"origin/{name}")
     cur = _run(cwd, "symbolic-ref", "-q", "--short", "HEAD")[1].strip()
     made = ""
     if cur:

@@ -403,22 +403,16 @@ def counts(cwd: str, base: str = "") -> "dict | None":
         return None
     head = head.strip()
     given = base
-    cands = [base, f"origin/{base}"] if base else []
-    base = ""
-    rc, _, _ = git._run(cwd, "rev-parse", "--verify", "-q", "@{upstream}")
-    if not cands and rc == 0:
-        cands = ["@{upstream}"]
-    if not cands:
-        # What this branch added to the local default (master may be far ahead of
-        # origin). On the default itself that is HEAD: then what origin lacks.
+    if given:
+        base = git.fork_point(cwd, given, f"origin/{given}")
+    elif git._run(cwd, "rev-parse", "--verify", "-q", "@{upstream}")[0] == 0:
+        base = git.fork_point(cwd, "@{upstream}")
+    else:
+        # What this branch added to the default (the local one may be far ahead of
+        # origin's). On the default itself that is HEAD: then what origin lacks.
         d = git.default_branch(cwd)
         on_d = git._run(cwd, "rev-parse", "--abbrev-ref", "HEAD")[1].strip() == d
-        cands = [f"origin/{d}", d] if on_d else [d, f"origin/{d}"]
-    for c in cands:
-        rc, out, _ = git._run(cwd, "merge-base", "HEAD", c)
-        if rc == 0 and out.strip():
-            base = out.strip()
-            break
+        base = git.fork_point(cwd, f"origin/{d}", *([] if on_d else [d]))
     if given and not base:  # a wrong or deleted Base branch must not read as "nothing to review"
         raise RuntimeError(f"base branch {given} is not here or on origin")
     base = base or head     # shortcut: no base found reviews only uncommitted work

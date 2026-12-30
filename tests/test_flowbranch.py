@@ -112,6 +112,30 @@ def test_a_task_of_its_own_starts_from_the_default_branch(repo):
     assert _git(co, "rev-parse", "HEAD") == repo.rev("master")
 
 
+def test_a_folder_with_no_branch_out_starts_a_build_from_the_default_branch(repo):
+    """Rivendell, 2026-12-30: the folder stood on an 11-day-old `git checkout origin/main`, and a build began there."""
+    repo.write("new.txt"); _git(repo.main, "add", "-A"); _git(repo.main, "commit", "-qm", "new")
+    _git(repo.main, "checkout", "-q", "--detach", repo.start)
+    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "x")
+    assert _git(co, "rev-parse", "HEAD") == repo.rev("master")
+
+    # At a commit the default branch lacks, that is the work to go on from.
+    repo.write("try.txt"); _git(repo.main, "add", "-A"); _git(repo.main, "commit", "-qm", "try")
+    _, co = flowbranch.ensure_feature_branch({"cwd": repo.main}, "y")
+    assert _git(co, "rev-parse", "HEAD") == repo.rev("HEAD") != repo.rev("master")
+
+
+def test_a_build_starts_from_its_own_checkout_not_the_repos_main_one(repo):
+    """Rivendell, 2026-12-29: the chat's worktree had main out, just updated; the build began at the main
+    checkout's commit, ten behind."""
+    _git(repo.main, "switch", "-qc", "fix/theirs")
+    wt = os.path.join(os.path.dirname(repo.main), "on-master")
+    _git(repo.main, "worktree", "add", "-q", wt, "master")
+    repo.write("new.txt", wt); _git(wt, "add", "-A"); _git(wt, "commit", "-qm", "new")
+    _, co = flowbranch.ensure_feature_branch({"cwd": wt}, "x")
+    assert _git(co, "rev-parse", "HEAD") == repo.rev("master") != repo.start
+
+
 def test_a_repo_with_no_commits_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "BASE_PATH", str(tmp_path / "base"))
     main = tmp_path / "fresh"
