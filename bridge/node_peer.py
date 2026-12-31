@@ -282,7 +282,9 @@ class _Handler(BaseHTTPRequestHandler):
                 _streams.discard(stream)
 
     def _forward(self, method: str, local_path: str, body: bytes, peer: dict):
-        conn = http.client.HTTPConnection("127.0.0.1", config.DASH_PORT, timeout=120)
+        # A recording is written out in about its own length at worst (bridge/dictation.py).
+        slow = local_path.startswith("/local/dictation/transcribe")
+        conn = http.client.HTTPConnection("127.0.0.1", config.DASH_PORT, timeout=2000 if slow else 120)
         headers = {
             "Host": f"127.0.0.1:{config.DASH_PORT}",
             "X-Mystical-Via-Node": peer["id"],

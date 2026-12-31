@@ -952,8 +952,9 @@ class Handler(BaseHTTPRequestHandler):
     def _dictation(self, path, body):
         """Voice input (bridge/dictation.py). GET is `body` False; the recording to write out is
         read here. Through the node port: one of the owner's own devices at admin may read the
-        limits and record on this machine's key, and nothing else, whatever its level."""
-        from bridge import dictation as d
+        limits and record on this machine's key, and nothing else, whatever its level. A recording
+        made here goes to the machine its chat runs on (bridge/dictation_node.py)."""
+        from bridge import dictation as d, dictation_node
         verb, via = path[len("/local/dictation"):].strip("/"), _via(self)
         if via and not (_owner_admin(via) and (body is False and not verb or verb in ("start", "finish", "transcribe"))):
             self.close_connection = True                # its body may still be unread
@@ -962,20 +963,33 @@ class Handler(BaseHTTPRequestHandler):
             if body is False:
                 if verb == "account":
                     return self._json({"account": d.account()})
+                if verb == "nodes":
+                    return self._json({"nodes": dictation_node.others()})
                 return self._json(d.state(private=not via)) if not verb else self._json({"error": "not found"}, 404)
             if verb == "transcribe":
                 n = int(self.headers.get("Content-Length") or 0)
                 if not 0 < n <= (d.CEILING_S + 1) * d.BYTES_PER_S:
                     self.close_connection = True
                     raise d.DictationError("too_long", "That recording is empty or too long.", 413)
-                rid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
-                return self._json({**d.transcribe(rid, self.rfile.read(n)), "usage": d.usage()})
+                q = parse_qs(urlparse(self.path).query)
+                rid, clean = (q.get("id") or [""])[0], q.get("clean") == ["1"]
+                pcm = self.rfile.read(n)
+                if not via:
+                    return self._json(dictation_node.transcribe(rid, pcm, clean))
+                try:
+                    how = d.how(json.loads((q.get("as") or ["{}"])[0]))
+                except ValueError:
+                    raise d.DictationError("bad", "Expected an object", 400) from None
+                return self._json({**d.transcribe(rid, pcm, clean, how), "usage": d.usage()})
             if not isinstance(body, dict):
                 raise d.DictationError("bad", "Expected an object", 400)
             if verb == "start":
-                return self._json(d.start())
+                clean, edit = body.get("clean") is True, body.get("edit") is True
+                if not via:
+                    return self._json(dictation_node.start(body.get("session"), clean, edit))
+                return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True, edit=edit))
             if verb == "finish":
-                return self._json({"usage": d.finish(body.get("id"), body.get("seconds"))})
+                return self._json({"usage": (d if via else dictation_node).finish(body.get("id"), body.get("seconds"))})
             if verb == "test":
                 return self._json(d.test())
             if verb == "key":
@@ -1294,7 +1308,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/savers":
             from bridge import savers
             return self._json({"savers": savers.state()})
-        if path in ("/local/dictation", "/local/dictation/account"):
+        if path in ("/local/dictation", "/local/dictation/account", "/local/dictation/nodes"):
             return self._dictation(path, False)
         if path == "/local/integrations":
             return self._json({"plugins": integrations.state()})

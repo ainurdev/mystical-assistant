@@ -6,7 +6,8 @@ endpoint and the subscription read. For the tests and for driving the dashboard 
 Written from their docs (read 2026-12-31), so it proves our half against what those pages say, not
 against the service. The words it "hears" are its arguments: each comes as growing partials, then
 committed. `fail` (POST /fail {"token": .., "ws": .., "batch": ..}) makes one endpoint refuse,
-and "says" in it changes the words.
+and "says" in it changes the words. Asked to edit (transcript_edit), it answers what `edits` has for a text
+and else the text itself; "edit" in `fail` makes that go wrong: refuse, error, none, or a text to give back.
 """
 
 import base64
@@ -36,12 +37,17 @@ REFUSALS = {       # REST answers in their documented shape, echoing the key as 
 class Fake(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port=0, says=("Hello there.",)):
+    def __init__(self, port=0, says=("Hello there.",), good=GOOD):
         super().__init__(("127.0.0.1", port), _H)
-        self.says, self.fail = list(says), {}
+        self.says, self.fail, self.language = list(says), {}, "en"
         self.tokens, self.asked, self.batches, self.sockets = {}, [], [], []
+        self.edits = {}
+        self.good = good           # the one key it takes: another machine's has its own
         self.pace = 0.35           # seconds of audio per partial word
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
+
+    def edit(self, text):
+        return self.edits.get(text, text) if self.fail.get("edit") is None else self.fail["edit"]
 
     def run(self):
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -74,7 +80,7 @@ class _H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return True
-        if not f and self.headers.get("xi-api-key") != GOOD:
+        if not f and self.headers.get("xi-api-key") != self.server.good:
             f = "bad_key"
         if f:
             self._out(*REFUSALS[f])
@@ -86,6 +92,7 @@ class _H(BaseHTTPRequestHandler):
         if u.path == "/fail":
             s.fail = json.loads(body)
             s.says = s.fail.pop("says", s.says)
+            s.edits = s.fail.pop("edits", s.edits)
             return self._out(200, {})
         s.asked.append((u.path, parse_qs(u.query), dict(self.headers)))
         if u.path == "/v1/single-use-token/realtime_scribe":
@@ -99,7 +106,15 @@ class _H(BaseHTTPRequestHandler):
             time.sleep(float(s.fail.get("batch_wait") or 0))
             if self._refused("batch"):
                 return None
-            return self._out(200, {"language_code": "en", "text": " ".join(s.says), "words": []})
+            out, how = {"language_code": s.language, "text": " ".join(s.says), "words": []}, s.fail.get("edit")
+            if b'name="transcript_edit"' in body:
+                if how == "refuse":
+                    return self._out(422, {"detail": "transcript_edit"})
+                if how == "error":
+                    out["edited_transcript"] = {"kind": "error", "error_type": "edit_failed", "message": "no"}
+                elif how != "none":
+                    out["edited_transcript"] = {"kind": "transcript", "text": out["text"], "edited_text": s.edit(out["text"])}
+            return self._out(200, out)
         return self._out(404, {})
 
     def do_GET(self):
@@ -123,9 +138,18 @@ class _H(BaseHTTPRequestHandler):
         sock = {"query": q, "seconds": 0.0, "started": time.time()}
         s.sockets.append(sock)
 
+        turn = threading.Lock()              # a late edit is said from its own thread
+
         def say(kind, **kw):
-            self.wfile.write(wsutil.encode_frame(json.dumps({"message_type": kind, **kw}).encode(), wsutil.OP_TEXT))
-            self.wfile.flush()
+            with turn:
+                self.wfile.write(wsutil.encode_frame(json.dumps({"message_type": kind, **kw}).encode(), wsutil.OP_TEXT))
+                self.wfile.flush()
+
+        def late(text):
+            try:
+                say("edited_transcript", text=text, edited_text=s.edit(text))
+            except (OSError, ValueError):
+                pass                         # hung up meanwhile
 
         def close():
             self.wfile.write(wsutil.encode_frame(b"\x03\xe8", wsutil.OP_CLOSE))
@@ -134,6 +158,19 @@ class _H(BaseHTTPRequestHandler):
             if limit is None or s.fail.get("ws"):
                 say(s.fail.get("ws") or "auth_error", error="no")
                 return close()
+            edit = q.get("transcript_edit")
+            if edit and s.fail.get("edit") == "refuse":
+                say("invalid_request", error="transcript_edit")
+                return close()
+
+            def settle(text):
+                say("committed_transcript", text=text)
+                if edit and text and s.fail.get("edit") not in ("none", "error"):
+                    wait = float(s.fail.get("edit_wait") or 0)
+                    if wait:                 # what comes after doesn't wait for it, as on the service
+                        threading.Timer(wait, late, [text]).start()
+                    else:
+                        late(text)
             say("session_started", session_id="x", config={})
             words, shown, seg = [w.split() for w in s.says], 0, 0
             while (f := wsutil.decode_frame(self.rfile)) is not None:
@@ -154,7 +191,7 @@ class _H(BaseHTTPRequestHandler):
                     shown += 1
                     n = shown - sum(len(w) + 2 for w in words[:seg])
                     if n > len(words[seg]) + 1:                      # a breath, then it is settled
-                        say("committed_transcript", text=" ".join(words[seg]))
+                        settle(" ".join(words[seg]))
                         seg += 1
                     elif 0 < n <= len(words[seg]):
                         say("partial_transcript", text=" ".join(words[seg][:n]).lower().rstrip("."))
@@ -162,7 +199,7 @@ class _H(BaseHTTPRequestHandler):
                     n = shown - sum(len(w) + 2 for w in words[:seg])
                     said = " ".join(words[seg][:n]) if seg < len(words) and n > 0 else ""
                     if not s.fail.get("mute_commit"):
-                        say("committed_transcript", text=said)
+                        settle(said)
                     seg += 1 if said else 0
         except (OSError, ValueError):
             return None

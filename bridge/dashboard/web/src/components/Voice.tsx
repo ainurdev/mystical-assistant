@@ -21,10 +21,13 @@ export function useDictation() {
 let once = false;
 
 /** One microphone for `to`. It lives as long as the component, and lets go with it. */
-export function useMic(to: MicTarget, stopsAway = false): Mic {
+export function useMic(to: MicTarget, { stopsAway = false, clean = false, edit = false, session = null as string | null } = {}): Mic {
   const mic = useMemo(() => new Mic(to, browserDeps), []);   // eslint-disable-line react-hooks/exhaustive-deps
   mic.to = to;
   mic.stopsAway = stopsAway;
+  mic.clean = clean;
+  mic.edit = edit;
+  mic.session = session;
   mic.state = useDictation() ?? null;
   useEffect(() => {
     if (!once) { once = true; void watchPermission(); void sweep(); }
@@ -159,9 +162,10 @@ export function VoiceStrip({ mic, sending, onStopSending, card = false }: {
   const { rec, note, hold } = mic, stage = mic.stage();
   const on = stage === "on" && hold.at !== "pressed";
   const left = rec?.left ?? null;
-  const near = mic.state && !card ? ([["today", "today"], ["month", "this month"]] as const).find(([k]) => mic.state!.usage[k].warn) : undefined;
-  const spent = near && mic.state!.usage[near[0]];
-  const spoken = sending ? "Sending. Press Escape to stop it." : on ? (hold.at === "locked" ? "Recording. Enter on Finish ends it, Escape cancels." : "Recording") : stage === "after" ? "Writing out your words"
+  const usage = rec?.usage ?? mic.state?.usage;     // of the machine whose key it is
+  const near = usage && !card ? ([["today", "today"], ["month", "this month"]] as const).find(([k]) => usage[k].warn) : undefined;
+  const spent = near && usage?.[near[0]];
+  const spoken = sending ? "Sending. Press Escape to stop it." : on ? (hold.at === "locked" ? "Recording. Enter on Finish ends it, Escape cancels." : "Recording") : stage === "after" ? (rec?.phase === "cleaning" ? "Cleaning up your words" : "Writing out your words")
     : stage === "stuck" ? rec?.message ?? "" : note?.text ?? "";
   let body = null;
   if (sending) {
@@ -179,13 +183,15 @@ export function VoiceStrip({ mic, sending, onStopSending, card = false }: {
         : hold.at === "holding" && hold.by === "key" ? <span className="vc-say">Let go to finish<i>·</i><kbd>↑</kbd> keep recording<i>·</i><kbd>Esc</kbd> cancel</span>
         : <span className="vc-say vc-slide">Let go to finish<i>·</i>↑ keep recording<i>·</i>← cancel</span>}
       {spent && <span className="vc-near">{Math.floor(spent.seconds / 60)} of {Math.round((spent.cap_seconds ?? 0) / 60)} min used {near![1]}</span>}
+      {rec?.where ? <span className="vc-key">on {rec.where}'s key</span> : rec?.note ? <span className="vc-key">{rec.note}</span> : null}
       {hold.at === "locked" && <button type="button" className="vc-act" onClick={mic.cancel}>Cancel <kbd>Esc</kbd></button>}
     </>);
   } else if (stage === "after") {
     body = (<>
       <span className="vc-dot wait" aria-hidden />
-      <span className="vc-say">{mic.away ? "Writing out the recording from the other chat. Its words go in that chat's draft." : rec?.phase === "writing" ? `Writing out ${clock(rec.seconds)} of speech…` : "Getting the last words…"}</span>
-      <button type="button" className="vc-act" onClick={mic.cancel}>Cancel</button>
+      <span className="vc-say">{mic.away ? "Writing out the recording from the other chat. Its words go in that chat's draft." : rec?.phase === "cleaning" ? "Cleaning up what you said…" : rec?.phase === "writing" ? `Writing out ${rec.cleanUp ? "and cleaning up " : ""}${clock(rec.seconds)} of speech…` : "Getting the last words…"}</span>
+      {rec?.phase === "cleaning" ? <button type="button" className="vc-act" onClick={mic.skip}>Keep it as I said it</button>
+        : <button type="button" className="vc-act" onClick={mic.cancel}>Cancel</button>}
     </>);
   } else if (stage === "stuck") {
     body = (<>
@@ -196,6 +202,7 @@ export function VoiceStrip({ mic, sending, onStopSending, card = false }: {
   } else if (note) {
     body = (<>
       <span className={`vc-say ${note.tone}`}>{note.text}</span>
+      {note.act && <button type="button" className="vc-act" onClick={() => { const { run } = note.act!; mic.say(""); run(); }}>{note.act.label}</button>}
       {note.settings && <button type="button" className="vc-act" onClick={() => { mic.say(""); openSettings("voice"); }}>Open voice settings</button>}
       <button type="button" className="vc-x" onClick={() => mic.say("")} aria-label="Dismiss"><X size={12} aria-hidden /></button>
     </>);

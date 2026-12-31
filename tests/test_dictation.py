@@ -171,6 +171,104 @@ def test_a_live_start_asks_for_what_the_settings_say(fake):
     assert "multilang_mode=true" in url and "language_code" not in url
 
 
+# --- hesitation sounds ------------------------------------------------------------------
+
+def test_fillers_are_left_out_by_default_only_where_asked(fake):
+    fake.says = ["Please implement for, uh, Telegram.", "Er, done."]
+    d.save({"live": False})
+    assert d.settings()["leave_out_fillers"] is True
+
+    def said(**kw):
+        return d.transcribe(d.start(**kw)["id"], pcm(2), **kw)["text"]
+    assert said(clean=True) == "Please implement for Telegram. Done."
+    assert b'name="no_verbatim"\r\n\r\ntrue\r\n' in fake.batches[-1]
+    assert said() == "Please implement for, uh, Telegram. Er, done."     # a permission's, or an older page's
+    d.save({"leave_out_fillers": False})
+    assert said(clean=True) == "Please implement for, uh, Telegram. Er, done."
+    assert b"no_verbatim" not in fake.batches[-1] and b"no_verbatim" not in fake.batches[-2]
+
+
+def test_fillers_alone_leave_nothing_and_another_language_keeps_its_words(fake):
+    fake.says = ["Um, uh.", "Hmm."]
+    d.save({"live": False})
+    assert d.transcribe(d.start(True)["id"], pcm(1), True)["text"] == ""
+    fake.says, fake.language = ["Er kommt, uh, um vier."], "deu"
+    assert d.transcribe(d.start(True)["id"], pcm(1), True)["text"] == "Er kommt, um vier."
+
+
+def test_live_tells_the_client_and_never_asks_v3_live_for_what_it_may_lack(fake):
+    got = d.start(True)
+    assert got["leave_out"] == "auto" and "no_verbatim" not in got["url"]
+    d.save({"language": "nl"})
+    assert d.start(True)["leave_out"] == "nl"
+    assert "leave_out" not in d.start()
+    d.save({"leave_out_fillers": False})
+    assert "leave_out" not in d.start(True)
+
+
+# --- clean-up after recording -------------------------------------------------------------
+
+SAID, EDITED = "So, uh, fix the the login page, um, I mean the sign-in page.", "Fix the sign-in page."
+
+
+def test_clean_up_is_off_until_asked_and_priced(fake):
+    d.save({"live": False})
+    assert d.settings()["clean_up"] is False and "clean_up" not in d.start(True, edit=True)
+    d.transcribe(d.start(True, edit=True)["id"], pcm(1), True)
+    assert b"transcript_edit" not in fake.batches[-1]
+    d.save({"clean_up": True})
+    assert d.state()["rate"] == pytest.approx(0.20 + 0.066)
+    before = d.usage()["month"]["cost"]
+    d.transcribe(d.start(True, edit=True)["id"], pcm(300), True)
+    assert d.usage()["month"]["cost"] - before == pytest.approx(300 / 3600 * 0.266, abs=2e-4)
+    # nobody asked for an edit (a card's): none is bought
+    got = d.transcribe(d.start(True)["id"], pcm(1), True)
+    assert "edited" not in got and b"transcript_edit" not in fake.batches[-1]
+    assert len(d.INSTRUCTION) < 2000
+
+
+def test_batch_answers_with_both_texts(fake):
+    d.save({"live": False, "clean_up": True})
+    fake.says, fake.edits = [SAID], {SAID: EDITED}
+    got = d.transcribe(d.start(True, edit=True)["id"], pcm(2), True)
+    assert got["text"] == "So, fix the the login page, I mean the sign-in page." and got["edited"] == EDITED
+    assert d.INSTRUCTION.encode() in fake.batches[-1]
+
+
+@pytest.mark.parametrize("how", ["error", "none", "refuse", "", "I'm sorry, but I can't help with that at all."])
+def test_an_edit_that_goes_wrong_leaves_the_original(fake, how):
+    d.save({"live": False, "clean_up": True})
+    fake.says, fake.fail = [SAID], {"edit": how}
+    got = d.transcribe(d.start(True, edit=True)["id"], pcm(2), True)
+    assert got["text"].startswith("So, fix the") and got["edited"] is None
+    assert d.usage()["today"]["seconds"] == 2               # a refusal costs nothing, the second try counts
+
+
+def test_only_sounds_need_no_edit(fake):
+    d.save({"live": False, "clean_up": True})
+    fake.says = ["Um, uh."]
+    got = d.transcribe(d.start(True, edit=True)["id"], pcm(2), True)
+    assert got["text"] == "" and "edited" not in got
+
+
+def test_live_asks_for_the_edit_in_its_address_only_where_asked(fake):
+    d.save({"clean_up": True})
+    got = d.start(True, edit=True)
+    q = d.urllib.parse.parse_qs(got["url"].split("?")[1])
+    assert got["clean_up"] is True and q["transcript_edit"] == [d.INSTRUCTION]
+    assert "transcript_edit" not in d.start()["url"]
+    d.test()
+    assert "transcript_edit" not in fake.sockets[-1]["query"]
+
+
+def test_a_ledger_from_before_gets_the_column(fake):
+    with d.closing(store._connect()) as c:
+        c.execute("ALTER TABLE dictation DROP COLUMN clean_up")
+    store.init()
+    d.start()
+    assert d.usage()["today"]["held"] == 300
+
+
 # --- the caps ---------------------------------------------------------------------------
 
 def test_two_tabs_at_once_cant_pass_a_cap(fake):

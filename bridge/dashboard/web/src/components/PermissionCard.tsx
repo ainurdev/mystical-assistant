@@ -101,7 +101,7 @@ export function PermissionCard({
         </Button>
       </div>
       {toolName !== "ExitPlanMode" && (
-        <PermissionVoice id={JSON.stringify([of, toolName, summary, detail, target, command])} off={!!sending}
+        <PermissionVoice session={of?.session ?? null} id={JSON.stringify([of, toolName, summary, detail, target, command])} off={!!sending}
           act={(w) => void (w === "allow" ? answer("allow", onAllow) : answer("deny", onDeny))} />
       )}
     </Card>

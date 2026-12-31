@@ -3194,6 +3194,7 @@ export const RunStream = memo(function RunStream({
             <QuestionCard
               questions={event.questions}
               requestId={event.request_id}
+              session={sessionId ?? null}
               onSubmit={(answers) => onRespond?.(event.request_id, { answers })}
             />
           </div>

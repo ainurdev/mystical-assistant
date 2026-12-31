@@ -387,7 +387,8 @@ CREATE TABLE IF NOT EXISTS dictation (
   keyterms INTEGER NOT NULL DEFAULT 0,
   granted  REAL NOT NULL,
   held     REAL NOT NULL,
-  used     REAL NOT NULL DEFAULT 0
+  used     REAL NOT NULL DEFAULT 0,
+  clean_up INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_dictation_day ON dictation(day);
 
@@ -606,6 +607,8 @@ def init() -> None:
         # (bridge/sender.py). NULL = a turn from before this, or nobody said: never guessed.
         if "said_at" not in cols:
             c.execute("ALTER TABLE turns ADD COLUMN said_at REAL")
+        if "clean_up" not in {r["name"] for r in c.execute("PRAGMA table_info(dictation)")}:
+            c.execute("ALTER TABLE dictation ADD COLUMN clean_up INTEGER NOT NULL DEFAULT 0")
         # (Old DBs may carry a dead last_auto_resume column from the retired
         # auto-resume cooldown — harmless, never read.)
         # Multi-agent chats (bridge/channel.py): a helper's link to its chat and

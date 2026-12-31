@@ -28,7 +28,7 @@ import type {
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead, MessagePin,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
-  RepoImages, RivendellInstance, RunningInfo, Saver, DictationAccount, DictationState, SessionBrief, SkillsInfo, SlashCommand, SpinCards, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
+  RepoImages, RivendellInstance, RunningInfo, Saver, DictationAccount, DictationNode, DictationState, SessionBrief, SkillsInfo, SlashCommand, SpinCards, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { InspectParams, Inspection, Receipt, TaskCheckouts } from "./gitinspect.ts";
@@ -229,6 +229,7 @@ export const settings = {
   savers: read<{ savers: Saver[] }>("/local/savers"),
   // SETTINGS ▸ Voice, and the microphone in the message box.
   dictation: read<DictationState>("/local/dictation"),
+  dictationNodes: read<{ nodes: DictationNode[] }>("/local/dictation/nodes"),
   dictationAccount: read<{ account: DictationAccount | null }>("/local/dictation/account"),
   council: read<CouncilSettings>("/local/council/settings"),
   movePlan: read<MovePlan>("/local/move/plan"),

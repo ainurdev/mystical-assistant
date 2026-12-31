@@ -224,9 +224,12 @@ export function QuestionCard({
   questions,
   requestId,
   onSubmit,
+  session = null,
 }: {
   questions: Question[];
   requestId: string;
+  /** The chat that asks. */
+  session?: string | null;
   /** Resolves when the answer has reached the bridge; `false` means it didn't. */
   onSubmit: (answers: AnswerSelection[]) => void | Promise<boolean | void>;
 }) {
@@ -423,7 +426,7 @@ export function QuestionCard({
         );
       })}
       <span ref={mark} data-ask-keys hidden />
-      {!questions.some(asksPermission) && <QuestionVoice id={JSON.stringify([requestId, voiceAt, questions])} onHeard={spoken} off={sending} />}
+      {!questions.some(asksPermission) && <QuestionVoice session={session} id={JSON.stringify([requestId, voiceAt, questions])} onHeard={spoken} off={sending} />}
       <Button className="w-full" disabled={!ready || sending} onClick={() => void submit()}>
         {sending ? (
           <span className="inline-flex items-center gap-1.5">

@@ -44,6 +44,10 @@ def test_the_round_trip(ask, fake):  # noqa: F811
     r = ask("POST", "/start", {})[1]
     code, out = ask("POST", f"/transcribe?id={r['id']}", pcm(2))
     assert code == 200 and out["text"] == "Hello there." and out["usage"]["today"]["seconds"] == 2
+    fake.says = ["Uh, allow."]
+    for clean, text in (("", "Uh, allow."), ("&clean=1", "Allow.")):
+        r = ask("POST", "/start", {"clean": bool(clean)})[1]
+        assert ask("POST", f"/transcribe?id={r['id']}{clean}", pcm(2))[1]["text"] == text
     assert ask("POST", "/test", {})[1]["ok"] is True
     fake.fail = {"token": "bad_key"}
     assert ask("POST", "/test", {})[0] == 409
@@ -70,6 +74,7 @@ def test_through_the_node_port(ask, monkeypatch, peer, may):
     if may:
         assert ask("POST", "/finish", {"id": got["id"], "seconds": 0}, **via)[0] == 200
     # the key and every setting stay with this machine, whoever asks
+    assert ask("GET", "/nodes", **via)[0] == 403
     for path, body in (("/key", {"key": "x" * 30}), ("/key", {"key": None}), ("/test", {}),
                        ("", {"set": {"auto_send": True}}),
                        ("", {"set": {"voice_permissions": True}, "confirm": ["voice_permissions"]})):

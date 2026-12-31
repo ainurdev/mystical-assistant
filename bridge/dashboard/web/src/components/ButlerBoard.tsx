@@ -620,7 +620,7 @@ function TaskCard({ t, c, session, onDone }: { t: ButlerTask; c: ButlerCard; ses
       {/* Gone at once: until the next board read an answered card looked like it still waited. */}
       {sent ? <p className="bb-sent" role="status"><Check size={13} aria-hidden />Answer sent to its session.</p>
       : c.kind === "question" && c.questions?.length ? (
-        <QuestionCard questions={c.questions} requestId={c.request_id} onSubmit={(answers) => send({ behavior: "allow", answers })} />
+        <QuestionCard questions={c.questions} session={t.session} requestId={c.request_id} onSubmit={(answers) => send({ behavior: "allow", answers })} />
       ) : (
         <PermissionCard toolName={c.tool_name || "a tool"} summary={c.summary} detail={detail} target={c.target} command={commandOf(c)} unclear={isUnclear(c)}
           of={{ session: t.session, job: c.job_id, request: c.request_id }} board={c}

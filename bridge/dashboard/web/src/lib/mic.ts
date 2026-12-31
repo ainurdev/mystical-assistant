@@ -17,7 +17,7 @@ export interface MicTarget {
   settled(text: string): void;
   ended(e: End): void;
 }
-export interface Note { text: string; tone: "info" | "err"; /** Offers Settings ▸ Voice. */ settings?: boolean }
+export interface Note { text: string; tone: "info" | "err"; /** Offers Settings ▸ Voice. */ settings?: boolean; /** One thing to do about it. */ act?: { label: string; run(): void } }
 /** What the place around the microphone has to know. */
 export type Stage = "off" | "on" | "after" | "stuck";
 
@@ -34,6 +34,12 @@ export class Mic {
   to: MicTarget;
   /** Stop when the window loses the focus, instead of recording on (the cards). */
   stopsAway = false;
+  /** Its words may be tidied (lib/voicerec). Off where what was really said decides. */
+  clean = false;
+  /** ... and may be edited after recording, if that is on. */
+  edit = false;
+  /** The chat it is made in: that chat's machine decides whose key (bridge/dictation_node.py). */
+  session: string | null = null;
   private deps: Deps;
   private timer = 0;
   private noteTimer = 0;
@@ -53,7 +59,7 @@ export class Mic {
   /** on: being held or locked. after: its last words are coming. stuck: a recording waits for Try again. */
   stage = (): Stage => {
     const p = this.rec?.phase;
-    return p === "stuck" ? "stuck" : p === "settling" || p === "writing" ? "after" : this.hold.at === "idle" ? "off" : "on";
+    return p === "stuck" ? "stuck" : p === "settling" || p === "writing" || p === "cleaning" ? "after" : this.hold.at === "idle" ? "off" : "on";
   };
   /** The recording belongs to another chat by now. */
   get away() { return this.sink !== null; }
@@ -64,6 +70,16 @@ export class Mic {
     if (text && tone === "info" && !settings) this.noteTimer = window.setTimeout(() => { this.note = null; this.changed(); }, 6000);
     this.changed();
   }
+
+  /** Said with something to do about it, and there till it is done, dismissed or overtaken. */
+  offer(text: string, label: string, run: () => void) {
+    this.say(text);
+    window.clearTimeout(this.noteTimer);
+    this.note = { text, tone: "info", act: { label, run } };
+    this.changed();
+  }
+  /** What was offered is about words that are gone. */
+  unoffer() { if (this.note?.act) this.say(""); }
 
   do(e: HoldEvent) {
     const from = this.hold;
@@ -93,7 +109,8 @@ export class Mic {
     }
     const why = this.to.refuses?.();
     if (why) { this.say(why); return false; }
-    if (this.state && !this.state.key_set) { this.say("Voice input needs your own ElevenLabs API key.", "info", true); return false; }
+    // With other machines paired the bridge says it: the chat's own may have a key.
+    if (this.state && !this.state.key_set && !this.state.nodes) { this.say("Voice input needs your own ElevenLabs API key.", "info", true); return false; }
     if (!navigator.mediaDevices?.getUserMedia) { this.say("This window can't use a microphone.", "err"); return false; }
     if (!micAllowed()) { void this.ask(); return false; }
     return true;
@@ -128,7 +145,7 @@ export class Mic {
       settled: (t) => { if (this.sink) this.late = this.late ? `${this.late} ${t}` : t; else this.to.settled(t); },
       changed: () => { if (this.rec === rec) this.changed(); },
       ended: (e) => { if (this.rec === rec) this.ended(e); },
-    });
+    }, { clean: this.clean, edit: this.edit, session: this.session });
     this.rec = rec;
     void rec.arm();
   }
@@ -142,7 +159,8 @@ export class Mic {
     if (this.sink) {
       const sink = this.sink;
       this.sink = null;
-      if (this.late) sink(this.late);
+      const words = e.cleaned?.[0] ?? this.late;       // only a batch one is still written out from afar
+      if (words) sink(words);
       this.changed();
       return;
     }
@@ -150,7 +168,11 @@ export class Mic {
     if (e.message) this.say(e.text ? e.message : e.message.replace(/ (The words so far are kept|Its words are in the box)\.$/, ""), e.why === "limit" || e.why === "interrupted" ? "info" : "err", ["limit", "no_key", "bad_key", "no_permission", "off"].includes(e.code ?? "") || e.why === "limit");
     // A refusal stays on show till you've read it.
     if (e.message) window.clearTimeout(this.noteTimer);
-    if (e.why === "finished" && !e.text) this.say("Nothing was heard.");
+    if (e.why === "finished" && !e.text) this.say("No words were heard.");
+    if (e.uncleaned === "failed" && e.text && !e.message) {
+      this.say(e.cleaned?.some(Boolean) ? "Part of it couldn't be cleaned up, so those words are as you said them." : "The clean-up didn't work this time, so the words are as you said them.");
+      window.clearTimeout(this.noteTimer);
+    }
     this.to.ended(e);
     this.changed();
   }
@@ -168,6 +190,8 @@ export class Mic {
   finish = () => { if (this.stage() === "on") this.do({ t: "finish" }); };
   cancel = () => { if (this.hold.at !== "idle") this.do({ t: "cancel" }); else if (this.rec) { this.rec.cancel(); this.say("Recording thrown away."); } };
   retry = () => this.rec?.retry();
+  /** Take the words as they were said instead of waiting for the edited ones. */
+  skip = () => this.rec?.skip();
 
   /** The box is about to show something else. Listening stops; what is on show stays in the text it
    *  is in, and words still to come go to `sink`. False when nothing was going on. */

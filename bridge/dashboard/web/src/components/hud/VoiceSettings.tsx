@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Gauge, KeyRound, Mic, ShieldAlert } from "lucide-react";
-import { api, type DictationSettings, type DictationSpent, type DictationState } from "../../api";
+import { Gauge, KeyRound, Mic, Network, ShieldAlert } from "lucide-react";
+import { api, type DictationNode, type DictationSettings, type DictationSpent, type DictationState } from "../../api";
 import { queryClient, settings } from "../../lib/queries";
 import { chord } from "../../lib/chord";
 import { capsOf, isMac } from "../../lib/shortcuts";
@@ -37,7 +37,7 @@ export function VoiceSettings() {
     try { put(await api.setDictation(set, confirm)); return true; }
     catch (e) { setError((e as Error).message); return false; }
   };
-  const flip = (k: "enabled" | "live" | "auto_send") => <Switch on={d.settings[k]} onClick={() => void save({ [k]: !d.settings[k] })} label={LABEL[k]} />;
+  const flip = (k: "enabled" | "live" | "leave_out_fillers" | "clean_up" | "auto_send") => <Switch on={d.settings[k]} onClick={() => void save({ [k]: !d.settings[k] })} label={LABEL[k]} />;
   const risky = (k: "voice_questions" | "voice_permissions") => (
     <Switch on={d.settings[k]} label={LABEL[k]} onClick={() => {
       if (d.settings[k]) { void save({ [k]: false }); return; }
@@ -49,6 +49,7 @@ export function VoiceSettings() {
     <div className="vs">
       {error && <div className="ma-set-err" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
       <KeySection d={d} />
+      {d.nodes && <OtherKeys />}
 
       <Section title="RECORDING" icon={Mic} top desc="Hold the microphone in the message box, talk, let go. Drag up to keep it recording, left to cancel.">
         <div style={CARD}>
@@ -60,13 +61,17 @@ export function VoiceSettings() {
               {d.languages.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
           </Row>
+          <Row label="LEAVE OUT FILLER WORDS" desc="Sounds like “uh”, “um” and “hmm” stay out of the message box. Words with a meaning, like “so” or “you know”, always stay."
+            info={<>With live transcription on, Mystical takes the sounds out itself. With it off, ElevenLabs does it too and also drops false starts. “Um” and “er” are real words in other languages, so they go from English only. A voice that gives permission is always matched on every word it said.</>}>{flip("leave_out_fillers")}</Row>
+          <Row label="CLEAN UP AFTER RECORDING" desc={`When you finish, ElevenLabs edits what you said: false starts and repeated words go, punctuation and slips are fixed. It rewrites words and is experimental there, and costs ${usd(d.prices.clean_up)} an hour more. You can go back to your original words.`}
+            info={<>Only for the message box. Names, code, commands and numbers should stay exactly as you said them, but it is an AI edit, so read it before you send. If it fails, your own words stay and nothing is sent by itself. ElevenLabs counts at least ten seconds for each stretch it edits, so many short ones cost more than the estimate.</>}>{flip("clean_up")}</Row>
           <TalkKeys keys={s.push_to_talk} save={save} />
           <Words d={d} save={save} />
           <p className="ma-set-note">What you say goes to ElevenLabs to be written out, on your account and under its terms. Mystical keeps no sound and no text of it, only how long you spoke. The words stay in your draft.</p>
         </div>
       </Section>
 
-      <Section title="LIMITS" icon={Gauge} top desc="Checked on this computer before each recording starts, for both ways of transcribing together. A recording that never reported its end counts in full.">
+      <Section title="LIMITS" icon={Gauge} top desc="For this computer's key, checked before each recording on it starts, for both ways of transcribing together. A recording that never reported its end counts in full.">
         <div style={CARD}>
           <Meter label="TODAY" u={d.usage.today} first />
           <Meter label="THIS MONTH" u={d.usage.month} />
@@ -93,7 +98,7 @@ export function VoiceSettings() {
 }
 
 const LABEL = {
-  enabled: "Voice input", live: "Live transcription", auto_send: "Auto-send",
+  enabled: "Voice input", live: "Live transcription", leave_out_fillers: "Leave out filler words", clean_up: "Clean up after recording", auto_send: "Auto-send",
   voice_questions: "Use voice to answer questions", voice_permissions: "Use voice to give permission",
 };
 const Warn = ({ children }: { children: ReactNode }) => <div className="vs-warn"><ShieldAlert size={14} strokeWidth={1.8} aria-hidden /><span>{children}</span></div>;
@@ -121,7 +126,7 @@ function KeySection({ d }: { d: DictationState }) {
   const remove = () => void askConfirm("Remove the ElevenLabs key? Voice input stops until you add one. The key itself keeps working in ElevenLabs until you delete it there.", { ok: "Remove", danger: true })
     .then((yes) => { if (yes) void run("remove", async () => { put(await api.setDictationKey(null)); return "Removed."; }); });
   return (
-    <Section title="ELEVENLABS KEY" icon={KeyRound} desc="Voice input runs on your own ElevenLabs account. The key stays on this computer and never reaches a browser.">
+    <Section title="ELEVENLABS KEY" icon={KeyRound} desc="This computer's own key, on your own ElevenLabs account. It never leaves this computer and never reaches a browser.">
       <div style={CARD}>
         <Row first label="API KEY" desc={d.key_set ? undefined : "None yet, so the microphone can't record."}>
           {d.key_set && <>
@@ -149,6 +154,26 @@ function KeySection({ d }: { d: DictationState }) {
             <li>Set a credit quota on it. That is the limit that holds even if the key leaks.</li>
           </ol>
         </div>
+      </div>
+    </Section>
+  );
+}
+
+const KEY_OF: Record<DictationNode["key"], string> = {
+  own: "its own key", off: "its own key, but voice input is off there", none: "no key, so chats there use this computer's",
+  no_access: "this computer's key: it doesn't give this one full access", old: "this computer's key, until Mystical is updated there",
+  away: "doesn't answer now, so chats there use this computer's key",
+};
+/** What a chat on each paired machine records with. Their keys are set on them, never from here. */
+function OtherKeys() {
+  const q = useQuery({ ...settings.dictationNodes(), retry: false });
+  const nodes = q.data?.nodes;
+  return (
+    <Section title="YOUR OTHER MACHINES" icon={Network} top desc="A chat that runs on another machine uses that machine's key and limits, and this computer's key when it has none. How you record, and what a voice may do, is always set here.">
+      <div style={CARD}>
+        {!nodes ? <div className="ma-set-note" role="status">{q.error ? q.error.message : "asking them…"}</div>
+          : nodes.map((n, i) => <Row key={n.id} first={!i} label={n.name}><span className="vs-num">{KEY_OF[n.key]}</span></Row>)}
+        <p className="ma-set-note">To set a key on one of them, open Mystical on that machine and go to Settings ▸ Voice there. A key never travels between machines.</p>
       </div>
     </Section>
   );

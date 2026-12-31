@@ -59,7 +59,8 @@ export type MarkdownInputHandle = {
   /** The text as it is now, ahead of the value the next render brings. */
   text(): string;
   /** Spoken words (lib/cmdictation): they come in at the end of the text and settle there. */
-  voice: { begin(): void; partial(text: string): void; settle(text: string): void; end(): void; cancel(): void };
+  voice: { begin(): void; partial(text: string): void; settle(text: string): void; end(): void; cancel(): void;
+    clean(edited: (string | null)[]): "changed" | "same" | "yours"; original(): boolean };
 };
 
 const mdHighlight = HighlightStyle.define([
@@ -241,6 +242,8 @@ type Props = {
 export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function MarkdownInput(props, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  /** What onChange reported and no render has brought back yet. */
+  const said = useRef<string[]>([]);
   // The handlers close over the composer's state, which changes every render;
   // the editor is built once, so it reads them through this ref.
   const cb = useRef(props);
@@ -344,7 +347,7 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
           cmdDeco,
           ghostDeco,
           images.current.of([]),
-          spoken.dictation,
+          spoken.dictation, spoken.swaps,
           mdTheme,
           EditorView.updateListener.of((u) => {
             for (const tr of u.transactions) for (const e of tr.effects) {
@@ -358,7 +361,7 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
             // TrackDel: the embed deleted out from under an open popover closes it.
             if (u.docChanged && popRef.current !== null) setPop(u.changes.mapPos(popRef.current, 1, MapMode.TrackDel));
             const head = u.state.selection.main.head;
-            if (u.docChanged) cb.current.onChange(u.state.doc.toString(), head);
+            if (u.docChanged) { const now = u.state.doc.toString(); said.current.push(now); cb.current.onChange(now, head); }
             else if (u.selectionSet) cb.current.onCaret(head);
           }),
         ],
@@ -389,7 +392,12 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
     const view = viewRef.current;
     if (!view) return;
     const cur = view.state.doc.toString();
-    if (cur === props.value) return;
+    // A text this box reported itself, coming back while it already holds a newer one: words by
+    // voice can come faster than a render, and putting the old text back tore them up.
+    const echo = said.current.lastIndexOf(props.value);
+    if (echo >= 0) said.current.splice(0, echo + 1);
+    if (cur === props.value || (echo >= 0 && said.current.length)) return;
+    said.current = [];
     // Only what changed: an image beside a spliced mention keeps its drawn widget.
     view.dispatch({
       changes: minimalChange(cur, props.value),
@@ -448,6 +456,8 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
       settle: (t) => { if (viewRef.current) spoken.settle(viewRef.current, t); },
       end: () => viewRef.current?.dispatch(spoken.end()),
       cancel: () => { if (viewRef.current) spoken.cancel(viewRef.current); },
+      clean: (t) => (viewRef.current ? spoken.clean(viewRef.current, t) : "same"),
+      original: () => !!viewRef.current && spoken.original(viewRef.current),
     },
     setSelectionRange: (from, to) => {
       const view = viewRef.current;

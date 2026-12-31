@@ -5,12 +5,12 @@ import assert from "node:assert";
 import { test } from "node:test";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
-import { begin, cancel, dictation, end, partial, settle } from "./cmdictation.ts";
+import { begin, cancel, clean, dictation, end, original, partial, settle, swaps } from "./cmdictation.ts";
 import { behind, spaced } from "./spokenspace.ts";
 
 function box(doc: string, caret = doc.length) {
   const v = {
-    state: EditorState.create({ doc, selection: { anchor: caret }, extensions: [history(), dictation] }),
+    state: EditorState.create({ doc, selection: { anchor: caret }, extensions: [history(), dictation, swaps] }),
     dispatch(...s: TransactionSpec[]) { v.state = v.state.update(...s).state; },
     get text() { return v.state.doc.toString(); },
     get head() { return v.state.selection.main.head; },
@@ -145,6 +145,39 @@ test("over: what is on show stays, and later words have nowhere to go", () => {
   b.dispatch(end());
   assert.equal(b.text, "half a");
   assert.equal(partial(b.state, "ghost"), null);
+});
+test("cleaned up: only this recording's words change, in one step, and they come back", () => {
+  const b = box("Typed, uh.");
+  b.settle("So fix fix it."); b.settle(""); b.settle("Then then test.");
+  assert.equal(clean(b, ["Fix it.", "Then test."]), "changed");
+  assert.equal(b.text, "Typed, uh. Fix it. Then test.");
+  assert.equal(b.head, b.text.length);
+  b.type(b.text.length, " More.");
+  assert.ok(original(b));
+  assert.equal(b.text, "Typed, uh. So fix fix it. Then then test. More.");
+  assert.ok(!original(b), "once");
+  const u = box("Typed.");
+  u.settle("So fix fix it.");
+  clean(u, ["Fix it."]);
+  u.undo();
+  assert.equal(u.text, "Typed. So fix fix it.");
+});
+test("cleaned up: a stretch you edited stays yours, and one whose edit failed stays as said", () => {
+  const b = box("");
+  b.settle("One one."); b.settle("Two two."); b.settle("Three three.");
+  b.type(0, "THE ONE", 7);
+  assert.equal(clean(b, ["One.", "Two.", null]), "changed");
+  assert.equal(b.text, "THE ONE. Two. Three three.");
+  b.type(9, "2", 12);
+  assert.ok(!original(b));
+  const c = box("");
+  c.say("meet at tree"); c.type(8, "three", 12); c.settle("Meet at tree today.");
+  assert.equal(clean(c, ["Meet at the tree today."]), "yours");
+  assert.equal(c.text, "meet at three today.");
+  const d = box("");
+  d.settle("Fine.");
+  assert.equal(clean(d, ["Fine."]), "same");
+  assert.equal(d.state.field(dictation), null);
 });
 test("spaces", () => {
   assert.equal(spaced("hi", "", ""), "hi");
