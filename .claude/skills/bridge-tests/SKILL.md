@@ -32,10 +32,18 @@ When you add to or clear one of these lists, change `.githooks/pre-push`'s `dese
 2. Fix it with the sleep still in: the test passes. Take the sleep out.
 3. Confirm under load with `loadtest.py` beside this file (usage: `--help`): every run green.
 
+A port a test took, closed and then used is a common cause: a parallel test can be given it in
+between. Keep the socket: bound and never listening for "nothing answers here" (the `dead` fixture
+in `tests/test_node_access.py`), or `tests/held_dash.py` for a second bridge's dashboard.
+
 ## A push remembers what passed
 
 `.githooks/pre-push` keeps the trees that passed in `<git dir>/mystical-prepush` for a day, so a
 reworded commit pushes at once. Delete that folder to run its checks again.
+
+When the backend tests fail it keeps pytest's full output in `<git dir>/mystical-prepush-failed`
+(the last five) and prints the path. Read that before you run a flaky test again: it may not fail
+a second time.
 
 ## The phone app's checks
 

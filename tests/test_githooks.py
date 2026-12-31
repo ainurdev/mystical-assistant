@@ -125,6 +125,30 @@ def test_a_push_runs_the_checks_once_for_the_same_files(tmp_path):
     assert len(push()[1]) == 1
 
 
+def test_a_push_the_tests_refuse_keeps_their_log_and_only_the_last_few(tmp_path):
+    repo, web, git, _ = _repo(tmp_path)
+    (repo / "bridge" / "miniapp" / "web" / "node_modules").mkdir()
+    py = tmp_path / "bin" / "python3"
+    py.write_text('#!/bin/sh\ncase "$*" in *pytest*) ;; *) exit 0;; esac\n'
+                  'for log; do case "$log" in *pytest.log) break;; esac; done\n'
+                  'printf "E  why\\nERROR tests/test_x.py::test_y\\n1 error in 1s\\n" > "$log"; exit 1\n')
+    py.chmod(py.stat().st_mode | stat.S_IEXEC)
+    git("init", "-q", "--bare", str(tmp_path / "origin.git"))
+    git("remote", "add", "origin", str(tmp_path / "origin.git"))
+    kept = repo / ".git" / "mystical-prepush-failed"
+    kept.mkdir()
+    for i in range(6):
+        (kept / f"old-{i}.log").write_text("old")
+        os.utime(kept / f"old-{i}.log", (i, i))
+    r = git("push", "origin", "HEAD:x", CLAUDECODE="1", HOME=str(tmp_path))
+    assert r.returncode and r.stderr.count("ERROR tests/test_x.py::test_y") == 1 and "1 error in 1s" in r.stderr
+    path = r.stderr.split("full log: ")[1].split(")")[0]
+    with open(path) as f:
+        assert "E  why" in f.read()
+    assert {p.name for p in kept.iterdir()} == {os.path.basename(path), *(f"old-{i}.log" for i in range(2, 6))}
+    assert not list((tmp_path / ".cache").glob("mystical-prepush.*"))
+
+
 def test_the_push_waits_for_its_butlers_slot_and_never_on_itself():
     asked, says = [], []
 

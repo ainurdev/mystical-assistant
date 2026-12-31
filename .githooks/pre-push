@@ -14,6 +14,7 @@
 hooks=$(cd "$(dirname "$0")" && pwd)
 root=$(git rev-parse --show-toplevel)
 passed=$(cd "$(git rev-parse --git-common-dir)" && pwd)/mystical-prepush   # trees that passed, for every worktree
+failed=$passed-failed                                      # the logs of the last few that didn't
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)   # a worktree borrows the main checkout's node_modules
 # git hands every hook GIT_DIR, GIT_INDEX_FILE and friends, and the tests and npm below inherit
 # them: on 2026-12-17 every `git init`/`git config`/`git branch` a test ran in its own temp repo
@@ -78,8 +79,17 @@ for sha in $shas; do
   if ! (cd "$tmp" && python3 "$hooks/../bin/suite-slot" sh -c 'log=$1; shift; exec python3 -m pytest "$@" >"$log" 2>&1' \
       pre-push "$tmp/pytest.log" tests/ -q -p no:cacheprovider $workers $deselect); then
     grep -E "^(FAILED|ERROR)" "$tmp/pytest.log" >&2
-    tail -n 3 "$tmp/pytest.log" >&2
-    echo "pre-push: the backend tests fail (full log: run $HOME/.cache/mystical-test-venv/bin/python3 -m pytest tests/ -q); fix them and push again" >&2
+    # pytest's last lines, without what grep just printed: one ERROR shown twice read as two.
+    tail -n 3 "$tmp/pytest.log" | grep -vE "^(FAILED|ERROR)" >&2
+    # A test that fails once in many runs says why only here. The last five are kept.
+    log=$failed/$(date +%Y%m%d-%H%M%S)-$(git rev-parse --short "$sha").log
+    if mkdir -p "$failed" && mv "$tmp/pytest.log" "$log"; then
+      # shellcheck disable=SC2012  # the names are the ones made above
+      ls -t "$failed" | tail -n +6 | while read -r old; do rm -f "$failed/$old"; done
+    else
+      log="could not be kept"
+    fi
+    echo "pre-push: the backend tests fail (full log: $log); fix them and push again" >&2
     exit 1
   fi
   rm -rf "$tmp"
