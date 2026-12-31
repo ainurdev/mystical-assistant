@@ -66,12 +66,20 @@ go together at no double cost: leaving out fillers is free, and the original nee
 it is what stays when an edit fails. Prices have a floor the estimate leaves out: ElevenLabs counts
 ten seconds at least for each edited stretch.
 
+**A sound file whose length is told first** (`need`; Telegram's voice messages, bridge/tgvoice.py) is
+always batch, and is let in only if all of it fits every cap: that much is held, not the most a
+recording may take. The file goes to ElevenLabs as it came (OGG with Opus is on its list of formats,
+read 2026-12-31), so nothing here needs ffmpeg. Its length is read from the OGG pages before it is
+sent, since the one told is the sender's word; what counts in the end is the length ElevenLabs says
+it wrote out, where it says one.
+
 Nothing spoken is kept: no audio and no text in the DB or on disk, only seconds.
 Stdlib only.
 """
 
 import base64
 import json
+import math
 import os
 import re
 import socket
@@ -113,6 +121,7 @@ DEFAULTS = {
     # Under the free plan's 2.5 hours a month.
     "monthly_minutes": 120, "daily_minutes": 30, "max_seconds": 300,
     "leave_out_fillers": True, "clean_up": False,
+    "telegram": True,               # a voice message to the bot is a prompt (bridge/tgvoice.py)
     "auto_send": False, "voice_questions": False, "voice_permissions": False,
     # In the dashboard's own notation (lib/shortcuts.ts); null is no key. The page knows what else is
     # taken (lib/holdgesture.ts talkConflict); here only its shape is checked.
@@ -200,7 +209,7 @@ def secrets() -> list:
 
 def _clean(name: str, v):
     """One setting as it is stored, or ValueError in words for the user."""
-    if name in ("enabled", "live", "leave_out_fillers", "clean_up", "auto_send", *CONFIRM):
+    if name in ("enabled", "live", "leave_out_fillers", "clean_up", "telegram", "auto_send", *CONFIRM):
         if type(v) is not bool:
             raise ValueError(f"{name} is on or off")
         return v
@@ -332,9 +341,23 @@ def _capped(why: str, s: dict) -> DictationError:
                           "Raise the limit in Settings ▸ Voice.", 429, limit=why)
 
 
+def _long(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def _too_much(need: float, room: float, why: str) -> DictationError:
+    """Refused whole: half a message written out is no message."""
+    if why in ("daily", "monthly"):
+        when = "today's" if why == "daily" else "this month's"
+        return DictationError("limit", f"This recording is {_long(need)} long, and only {_long(room)} of {when} voice input is left. "
+                              "Raise the limit in Settings ▸ Voice.", 429, limit=why, left=int(room))
+    return DictationError("too_long", f"This recording is {_long(need)} long, and one recording can be {_long(room)} at most.", 413)
+
+
 def _hold(mode: str, keyterms: bool, s: dict, rid: str = "", most: float = CEILING_S,
-          clean_up: bool = False) -> "tuple[str, int, str]":
-    """Let one recording in: its id, how many seconds it may take, which limit set that."""
+          clean_up: bool = False, need: float = 0) -> "tuple[str, int, str]":
+    """Let one recording in: its id, how many seconds it may take, which limit set that. One that
+    says how long it is (`need`) fits whole or is refused."""
     rid, day = rid or uuid.uuid4().hex, _day()
     with closing(store._connect()) as c:                     # noqa: SLF001 - its table is in store's schema
         c.execute("BEGIN IMMEDIATE")
@@ -342,6 +365,10 @@ def _hold(mode: str, keyterms: bool, s: dict, rid: str = "", most: float = CEILI
             room, why = _room(_sums(c, day), s)
             if room < MIN_S:
                 raise _capped(why, s)
+            if need > room:
+                raise _too_much(need, room, why)
+            if need:                        # whole seconds are what is told: one more for the rest
+                room = min(room, math.ceil(need) + 1)
             if room > most:
                 room, why = most, "recording"
             c.execute("INSERT INTO dictation(id, started, day, mode, keyterms, clean_up, granted, held, used)"
@@ -423,7 +450,8 @@ def state(private: bool = True) -> dict:
     s, k = settings(), _key()
     from bridge import node_trust
     # `lends`: it can record for another machine (dictation_node); `nodes`: a chat may run on one, whose key counts.
-    out = {"lends": True, "nodes": bool(private and node_trust.remotes()), "settings": s, "defaults": DEFAULTS, "key_set": bool(k), "usage": usage(s),
+    # `files`: it also takes a sound file with its length told first.
+    out = {"lends": True, "files": True, "nodes": bool(private and node_trust.remotes()), "settings": s, "defaults": DEFAULTS, "key_set": bool(k), "usage": usage(s),
            "languages": [{"id": i, "label": n} for i, n in LANGUAGES.items()],
            "prices": PRICES, "rate": rate("live" if s["live"] else "batch", bool(s["vocabulary"]), s["clean_up"]),
            "ceiling_seconds": CEILING_S,
@@ -562,18 +590,21 @@ def _socket_url(token: str, s: dict, edit: bool = False) -> str:
 
 
 def start(clean: bool = False, how: "dict | None" = None, rid: str = "", lent: bool = False,
-          edit: bool = False) -> dict:
+          edit: bool = False, need: float = 0) -> dict:
     """Let a recording in. Live: with the address its audio goes to. Batch: record up to
     max_seconds, then transcribe(). `clean`: its words may be tidied by the settings; live
     then says so with `leave_out`, the language the client's own copy of the rules needs. `edit`: cleaned up afterwards too, if that is on;
     the answer's `clean_up` says it is. For another machine (`lent`): recorded its way
-    (`how`), under the id it picked, so that it can end one whose answer got lost."""
-    s, key = _ready(how)
+    (`how`), under the id it picked, so that it can end one whose answer got lost. `need`: a sound file of that many
+    seconds, always batch."""
+    if need and (type(need) not in (int, float) or not 0 < need < 1e6):
+        raise DictationError("bad", "Give the seconds recorded", 400)
+    s, key = _ready({**(how or {}), "live": False} if need else how)
     if rid and (not re.fullmatch(r"[0-9a-f]{32}", str(rid)) or _row(rid)):
         raise DictationError("bad", "That isn't an id for a recording", 400)
     mode, edit = "live" if s["live"] else "batch", edit and s["clean_up"]
-    rid, seconds, why = _hold(mode, bool(s["vocabulary"]), s, rid, LENT_S if lent and mode == "batch" else CEILING_S,
-                              clean_up=edit)
+    rid, seconds, why = _hold(mode, bool(s["vocabulary"]), s, rid,
+                              LENT_S if lent and mode == "batch" and not need else CEILING_S, clean_up=edit, need=need)
     out = {"id": rid, "mode": mode, "max_seconds": seconds, "bound_by": why, "sample_rate": RATE,
            **({"clean_up": True} if edit else {})}
     if mode == "live":
@@ -591,10 +622,28 @@ def seconds_of(n_bytes: int) -> float:
     return n_bytes / BYTES_PER_S
 
 
-def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None) -> dict:
+def ogg_seconds(data: bytes) -> "float | None":
+    """How long an OGG file with Opus plays, from its pages (RFC 3533, RFC 7845): the last page's
+    position less what is skipped at the start. None when it isn't one, or is broken."""
+    at, serial, skip, end = 0, None, 0, None
+    while data[at:at + 4] == b"OggS" and len(data) > at + 26:
+        table = data[at + 27:at + 27 + data[at + 26]]
+        body, page = at + 27 + len(table), data[at + 14:at + 18]
+        if serial is None:
+            if data[body:body + 8] != b"OpusHead" or len(data) < body + 12:
+                return None
+            serial, skip = page, int.from_bytes(data[body + 10:body + 12], "little")
+        pos = int.from_bytes(data[at + 6:at + 14], "little", signed=True)
+        if page == serial and pos >= 0:         # -1: no packet ends on this page
+            end = max(end or 0, pos)
+        at = body + sum(table)
+    return max(0, end - skip) / 48000 if end and at == len(data) else None
+
+
+def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None, encoded: bool = False) -> dict:
     """Write out a finished recording (PCM16 mono at RATE). Held to the length it was let in for,
     by counting its bytes. After a failure the same recording may be sent again. `clean` and `how` as in start(); one let in to be cleaned up has `edited`
-    too, None when that failed."""
+    too, None when that failed. `encoded`: a sound file as it is, let in with `need`."""
     s, key = _ready(how)
     clean = clean and s["leave_out_fillers"]
     r = _row(rid)
@@ -602,8 +651,12 @@ def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None) 
         raise DictationError("gone", "No such recording", 404)
     if r["held"] <= 0:
         raise DictationError("done", "That recording was already written out.")
-    n = seconds_of(len(pcm))
-    if n < 0.1 or len(pcm) % 2:                 # ElevenLabs takes nothing shorter
+    if encoded:     # one with no length to read counts as the length it was let in for
+        n = ogg_seconds(pcm)
+        n = max(1.0, r["granted"] - 1) if n is None else n
+    else:
+        n = seconds_of(len(pcm))
+    if n < 0.1 or not pcm or not encoded and len(pcm) % 2:                 # ElevenLabs takes nothing shorter
         raise DictationError("bad", "That recording is empty", 400)
     if n > r["granted"] + 1:                    # a last chunk may run over
         raise DictationError("too_long", "That recording is longer than it was allowed to be.", 413)
@@ -624,15 +677,18 @@ def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None) 
         edit = bool(r["clean_up"])
         try:
             try:
-                got = _call("POST", "/v1/speech-to-text", key, *_form(pcm, s, clean, edit), timeout=60 + n * (1 + edit))
+                got = _call("POST", "/v1/speech-to-text", key, *_form(pcm, s, clean, edit, encoded), timeout=60 + n * (1 + edit))
             except DictationError as e:
                 if not edit or e.code != "refused":
                     raise
                 # Refused, so not billed; it may be the edit it won't do. The words matter more.
-                got = _call("POST", "/v1/speech-to-text", key, *_form(pcm, s, clean), timeout=60 + n)
+                got = _call("POST", "/v1/speech-to-text", key, *_form(pcm, s, clean, encoded=encoded), timeout=60 + n)
         except _Lost:
             add = n                             # it may have been billed
             raise DictationError("lost", "The connection to ElevenLabs broke before the text came back.", 502) from None
+        real = got.get("audio_duration_secs") if encoded else None
+        if type(real) in (int, float) and 0 < real < 1e6:
+            n = float(real)
         add, held, done = n, 0.0, True
         text = got.get("text")
         text = text.strip() if isinstance(text, str) else ""
@@ -656,8 +712,8 @@ def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None) 
             _settle(rid, add, held)
 
 
-def _form(pcm: bytes, s: dict, clean: bool = False, edit: bool = False) -> "tuple[bytes, str]":
-    fields = [("model_id", BATCH_MODEL), ("file_format", "pcm_s16le_16"), ("tag_audio_events", "false")]
+def _form(pcm: bytes, s: dict, clean: bool = False, edit: bool = False, encoded: bool = False) -> "tuple[bytes, str]":
+    fields = [("model_id", BATCH_MODEL), ("file_format", "other" if encoded else "pcm_s16le_16"), ("tag_audio_events", "false")]
     if s["language"] not in ("auto", "mixed"):  # this model finds and mixes languages by itself
         fields.append(("language_code", s["language"]))
     if clean:
@@ -665,9 +721,11 @@ def _form(pcm: bytes, s: dict, clean: bool = False, edit: bool = False) -> "tupl
     if edit:
         fields.append(("transcript_edit", INSTRUCTION))
     fields += [("keyterms", w) for w in s["vocabulary"]]
+    kind, mime = ((".ogg", "audio/ogg") if pcm[:4] == b"OggS" else ("", "application/octet-stream")) if encoded \
+        else (".pcm", "application/octet-stream")
     b = uuid.uuid4().hex
     head = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields)
-    head += f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="recording.pcm"\r\nContent-Type: application/octet-stream\r\n\r\n'
+    head += f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="recording{kind}"\r\nContent-Type: {mime}\r\n\r\n'
     return head.encode() + pcm + f"\r\n--{b}--\r\n".encode(), f"multipart/form-data; boundary={b}"
 
 

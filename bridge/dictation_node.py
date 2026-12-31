@@ -32,7 +32,8 @@ in between, or a page that reports late (lib/micdeps.ts sweep), still finds it.
 One hop: a device that records through the node port gets this machine's key and nothing further
 (the phone app, on the desktop it is paired with), and it names no node.
 
-For Telegram: `whose(session_id)` is the decision alone, `start`/`transcribe` the whole way.
+A sound file with its length told first (`need`, Telegram's voice messages in bridge/tgvoice.py) goes the
+same way. A machine from before that says so (no `files` in its state) and counts as too old.
 """
 
 import json
@@ -89,7 +90,9 @@ def _refused(name: str, got: dict) -> d.DictationError:
     code, there = str(got.get("code") or "refused"), f"in Settings ▸ Voice on {name}"
     if code == "limit":
         when = {"daily": " for today", "monthly": " for this month"}.get(str(got.get("limit")), "")
-        words = f"{name}'s voice input limit{when} is used up. Raise it {there}."
+        left = got.get("left")
+        words = (f"{name} has only {d._long(left)} of voice input left{when}, less than this recording. Raise the limit {there}."   # noqa: SLF001
+                 if type(left) is int else f"{name}'s voice input limit{when} is used up. Raise it {there}.")
     elif code == "off":
         words = f"Voice input is off on {name}, where this chat runs. Turn it on {there}."
     elif code in d.WORDS:
@@ -101,8 +104,8 @@ def _refused(name: str, got: dict) -> d.DictationError:
     return d.DictationError(code, words[:300], {"limit": 429, "gone": 404}.get(code, 409), where=name)
 
 
-def whose(session_id) -> Place:
-    """The machine whose key a recording for this chat runs on. Raises when that machine has a key
+def whose(session_id, file: bool = False) -> Place:
+    """The machine whose key a recording for this chat runs on (`file`: a sound file). Raises when that machine has a key
     and says no."""
     node = node_of(session_id)
     r = node_trust.remote(node) if node else None
@@ -115,7 +118,7 @@ def whose(session_id) -> Place:
     status, got = _ask(node, "GET", timeout=5)
     if status == 403:
         return Place()
-    if status == 404 or status == 200 and not got.get("lends"):
+    if status == 404 or status == 200 and not got.get("files" if file else "lends"):
         return Place(note=_old(name))
     if status != 200:
         return Place(note=_away(name))
@@ -131,15 +134,16 @@ def _how() -> dict:
     return {k: s[k] for k in d.HOW}
 
 
-def start(session_id=None, clean: bool = False, edit: bool = False) -> dict:
+def start(session_id=None, clean: bool = False, edit: bool = False, need: float = 0) -> dict:
     """Let a recording for this chat in: dictation.start(), on the key that whose() picks. With
     `where` ({id, name}) and that machine's `usage` when it isn't this one's, or a `note`."""
     if not d.settings()["enabled"]:
         return d.start(clean)                               # refuses, in its own words
-    at = whose(session_id)
+    at = whose(session_id, bool(need))
     if at.node:
         rid = uuid.uuid4().hex
-        status, got = _ask(at.node, "POST", "start", {"clean": clean, "edit": edit, "as": _how(), "id": rid})
+        status, got = _ask(at.node, "POST", "start", {"clean": clean, "edit": edit, "as": _how(), "id": rid,
+                                                       **({"seconds": need} if need else {})})
         if status == 200 and got.get("id") == rid:
             out = {k: got[k] for k in ("mode", "max_seconds", "bound_by", "sample_rate", "url", "leave_out", "clean_up") if k in got}
             return {**out, "id": f"{at.node}.{rid}", "where": {"id": at.node, "name": at.name}, "usage": at.usage}
@@ -152,7 +156,7 @@ def start(session_id=None, clean: bool = False, edit: bool = False) -> dict:
         else:
             raise _refused(at.name, got)
     try:
-        out = d.start(clean, edit=edit)
+        out = d.start(clean, edit=edit, need=need)
     except d.DictationError as e:
         node = node_of(session_id)
         if e.code != "no_key" or not node_trust.remote(node):
@@ -185,13 +189,16 @@ def finish(rid, seconds) -> dict:
     raise _refused(_name(node), got)
 
 
-def transcribe(rid, pcm: bytes, clean: bool = False) -> dict:
+def transcribe(rid, pcm: bytes, clean: bool = False, encoded: bool = False) -> dict:
     """dictation.transcribe() on the machine that let it in, with the `usage` there."""
     node, theirs = _split(rid)
     if not node:
-        return {**d.transcribe(rid, pcm, clean), "usage": d.usage()}
-    q = {"id": theirs, "as": json.dumps(_how(), separators=(",", ":")), **({"clean": "1"} if clean else {})}
-    status, got = _ask(node, "POST", "transcribe", pcm, urllib.parse.urlencode(q), timeout=120 + d.seconds_of(len(pcm)))
+        return {**d.transcribe(rid, pcm, clean, encoded=encoded), "usage": d.usage()}
+    q = {"id": theirs, "as": json.dumps(_how(), separators=(",", ":")), **({"clean": "1"} if clean else {}),
+         **({"file": "1"} if encoded else {})}
+    # Longer than the machine itself waits for ElevenLabs, or its answer would come to nobody.
+    wait = 2 * (d.ogg_seconds(pcm) or d.CEILING_S) if encoded else d.seconds_of(len(pcm))
+    status, got = _ask(node, "POST", "transcribe", pcm, urllib.parse.urlencode(q), timeout=120 + wait)
     if status == 200 and isinstance(got.get("text"), str):
         return got
     if status in (0, 502) and got.get("code") not in d.WORDS and got.get("code") != "lost":

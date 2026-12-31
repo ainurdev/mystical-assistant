@@ -392,6 +392,15 @@ CREATE TABLE IF NOT EXISTS dictation (
 );
 CREATE INDEX IF NOT EXISTS ix_dictation_day ON dictation(day);
 
+-- Voice messages the bot took (bridge/tgvoice.py), so that one Telegram gives twice runs once.
+CREATE TABLE IF NOT EXISTS tg_voice (
+  chat INTEGER NOT NULL,
+  msg  INTEGER NOT NULL,
+  at   REAL NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (chat, msg)
+);
+
 """
 
 

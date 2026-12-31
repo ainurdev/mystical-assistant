@@ -239,6 +239,17 @@ def tap(chat_id: int, token: str, choice: str) -> "tuple[str | bool | None, dict
     return _answer(token, pick=pick)
 
 
+def peek(chat_id: int, message_id: int) -> "tuple[str | None, str | None]":
+    """What a reply to this message would answer: its ask's kind and session. "gone" when that no
+    longer waits, None when it isn't one of these pings."""
+    with _lock:
+        token = _msgs.get((chat_id, message_id))
+        a = _asks.get(token) if token else None
+    if token is None:
+        return None, None
+    return (a["kind"], a["sid"]) if a and _waiting(a) else ("gone", None)
+
+
 def reply(chat_id: int, message_id: int, text: str) -> "tuple[str | bool | None, dict | None]":
     """A text reply to a ping: a free answer. None when it isn't one of these
     pings (the reply is an ordinary prompt); False once its ask no longer waits."""

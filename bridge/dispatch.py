@@ -5,7 +5,8 @@ import sys
 import threading
 
 from bridge import (accounts, config, graphmap, integrations, ladder, limits, notices, profiles,
-                    report, state, store, tgask, tgboard, tgfiles, tglive, tgtopics, usage)
+                    report, state, store, tgask, tgboard, tgfiles, tglive, tgtopics,
+                    tgvoice, usage)
 from bridge.browser import browser_view, list_dirs, open_browser, rel, within_base
 from bridge.devserver import handle_logs, handle_server, server_status
 from bridge.telegram import answer_cb, edit, edit_markup, panel_kb, send
@@ -31,7 +32,8 @@ HELP = (
     "/machine — which of your machines answers here · hand it to another\n"
     "/help — this message\n\n"
     "Send a file or photo too (20 MB max): its caption is the prompt, or it goes "
-    "with your next message.")
+    "with your next message. A voice message is written out and runs as your prompt "
+    "(it needs an ElevenLabs key: dashboard ▸ Settings ▸ Voice).")
 
 
 _EXPERIMENTAL_HELP = ("/butler — the project's Butler · /butler new · /butler updates [search]\n"
@@ -387,6 +389,9 @@ def on_message(msg: dict):
     # A reply to "Note for …" is that recommendation's note (bridge/butler_recs.py), whatever it starts with.
     if _recs_note(chat_id, (msg.get("from") or {}).get("id"), msg.get("reply_to_message") or {}, text, thread):
         return
+    if isinstance(msg.get("voice"), dict) and sent:
+        tgvoice.on_voice(msg, sent, thread)
+        return
     if sent:
         # A file is never a command: its caption is the prompt, or it waits.
         _on_file(chat_id, sent, (msg.get("caption") or "").strip(), thread=thread,
@@ -636,14 +641,26 @@ def _run_prompt(chat_id: int, text: str, files: list[str] | None = None, *,
     """Plain text -> prompt to Claude, run live (bridge/tglive.py), with any
     files sent before it: in a topic, its session; else the active project's.
     A run in another project/session is unaffected; a busy session keeps the
-    files waiting for the next try."""
-    if thread:
-        session = (store.session_by_thread(chat_id, thread)
-                   or tgtopics.adopt(chat_id, thread, "", state.project_key(chat_id)))
-    else:
-        key = state.project_key(chat_id)
-        session = store.ensure_session(chat_id, key, profile_id=profiles.project_default(key))
+    files waiting for the next try. Behind a voice message that is still being
+    written out for the same session, it waits its turn (bridge/tgvoice.py)."""
+    session = _session_for(chat_id, thread)
     files = (files or []) + tgfiles.take(chat_id)
+    if not tgvoice.after(session["id"], lambda: _start(chat_id, store.get_session(session["id"]) or session, text,
+                                                       files, thread=thread, msg_id=msg_id)):
+        _start(chat_id, session, text, files, thread=thread, msg_id=msg_id)
+
+
+def _session_for(chat_id: int, thread: "int | None") -> dict:
+    """The session a prompt sent here goes to."""
+    if thread:
+        return (store.session_by_thread(chat_id, thread)
+                or tgtopics.adopt(chat_id, thread, "", state.project_key(chat_id)))
+    key = state.project_key(chat_id)
+    return store.ensure_session(chat_id, key, profile_id=profiles.project_default(key))
+
+
+def _start(chat_id: int, session: dict, text: str, files: "list[str]", *,
+           thread: "int | None", msg_id: "int | None") -> None:
     # With threads, the answer goes to the session's topic, wherever the prompt was typed.
     tglive.start(chat_id, session, text, files, msg_id=msg_id,
                  thread=thread or tgtopics.thread_for(chat_id, session["id"]))
@@ -658,22 +675,34 @@ def _on_file(chat_id: int, sent: dict, caption: str, *, thread: "int | None" = N
         send(chat_id, why, thread=thread)
         return
 
-    def work():
-        try:
-            path = tgfiles.save(sent)
-        except ValueError as e:
-            send(chat_id, str(e), thread=thread)
-            return
-        if caption:
-            _run_prompt(chat_id, caption, [path], thread=thread, msg_id=msg_id)
-        else:
-            # shortcut: held files wait per chat, not per topic; key them by thread if two topics' files ever mix.
-            n = tgfiles.hold(chat_id, path)
-            send(chat_id, f"📎 Got {os.path.basename(path)}. "
-                          + ("It goes" if n == 1 else f"These {n} files go")
-                          + " with your next message.", thread=thread)
+    threading.Thread(target=lambda: _take_file(chat_id, sent, caption, thread=thread, msg_id=msg_id),
+                     daemon=True).start()
 
-    threading.Thread(target=work, daemon=True).start()
+
+def _take_file(chat_id: int, sent: dict, caption: str, *, thread: "int | None", msg_id: "int | None",
+               session: "dict | None" = None, files: "list[str] | None" = None) -> None:
+    """The download, and what follows. `session`: the caption runs there now, with the `files` that
+    already waited (a voice message at the head of its line, bridge/tgvoice.py)."""
+    try:
+        path = tgfiles.save(sent)
+    except ValueError as e:
+        send(chat_id, str(e), thread=thread)
+        path = None
+    got = [*(files or []), *([path] if path else [])]
+    if caption and path:
+        if session:
+            _start(chat_id, session, caption, got, thread=thread, msg_id=msg_id)
+        else:
+            _run_prompt(chat_id, caption, got, thread=thread, msg_id=msg_id)
+        return
+    # shortcut: held files wait per chat, not per topic; key them by thread if two topics' files ever mix.
+    n = 0
+    for p in got:
+        n = tgfiles.hold(chat_id, p)
+    if path:
+        send(chat_id, f"📎 Got {os.path.basename(path)}. "
+                      + ("It goes" if n == 1 else f"These {n} files go")
+                      + " with your next message.", thread=thread)
 
 
 # --- fallback ladder: the usage-limit approval card + /accounts, /policy ------
@@ -978,6 +1007,10 @@ def handle_callback(cb: dict):
 
     elif data.startswith("ta:"):
         threading.Thread(target=_ask_callback,
+                         args=(cb, chat_id, msg_id, data), daemon=True).start()
+
+    elif data.startswith("tv:"):
+        threading.Thread(target=tgvoice.on_tap,
                          args=(cb, chat_id, msg_id, data), daemon=True).start()
 
     elif data.startswith("br:"):

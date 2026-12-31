@@ -314,6 +314,7 @@ const INDEX: { tab: Tab; sec: string; terms: string }[] = [
   { tab: "integrations", sec: "AVAILABLE", terms: "install integration plugin add rivendell claude design" },
   { tab: "voice", sec: "ELEVENLABS KEY", terms: "voice elevenlabs api key microphone speech to text transcription scribe quota" },
   { tab: "voice", sec: "RECORDING", terms: "voice input dictation microphone mic live transcription filler words uh um clean up edit rewrite language push to talk hold keys words vocabulary privacy" },
+  { tab: "voice", sec: "TELEGRAM", terms: "telegram bot voice message voice note prompt teammates" },
   { tab: "voice", sec: "YOUR OTHER MACHINES", terms: "voice key node machine whose elevenlabs paired computer" },
   { tab: "voice", sec: "LIMITS", terms: "voice usage minutes cap limit month day recording cost price" },
   { tab: "voice", sec: "WHAT A VOICE MAY DO", terms: "auto send voice answer questions give permission allow deny" },

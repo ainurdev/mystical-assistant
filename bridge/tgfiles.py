@@ -18,6 +18,9 @@ Size is decided before downloading, from the size the update carries. Telegram
 serves a bot 20 MB at most (getFile), and UPLOAD_MAX_MB, the Mini App's per-file
 cap, applies here too. Both refusals say what to do instead.
 
+A voice message is a prompt of its own (bridge/tgvoice.py) and comes here only when it can't be
+written out; read() then has nothing on disk to leave behind.
+
 ponytail: held files live in memory, so a restart forgets which chat they were
 waiting for. The files stay in the upload dir and age out with the rest
 (runner._prune_uploads). An album sends each photo as its own update, with the
@@ -25,10 +28,12 @@ caption on one of them; the run starts with what has arrived by then, and any
 later photo waits for the next message.
 """
 
+import io
 import os
 import re
 import threading
 import time
+from http.client import HTTPException
 from urllib.request import Request, urlopen
 
 from bridge import config
@@ -91,6 +96,28 @@ def _safe(name: str) -> str:
 def save(info: dict) -> str:
     """Download the file into a folder of its own under UPLOAD_DIR. Raises
     ValueError carrying a line for the chat when it can't."""
+    url = _url(info)
+    d = os.path.join(config.UPLOAD_DIR, f"tg-{int(time.time() * 1000)}")
+    os.makedirs(d, exist_ok=True)
+    dest = os.path.join(d, _safe(info["name"]))
+    try:
+        with open(dest, "wb") as f:
+            _copy(info, url, f)
+    except ValueError:
+        _discard(dest)
+        raise
+    return dest
+
+
+def read(info: dict) -> bytes:
+    """The file's bytes, never on disk. Raises as save()."""
+    f = io.BytesIO()
+    _copy(info, _url(info), f)
+    return f.getvalue()
+
+
+def _url(info: dict) -> str:
+    """Where Telegram serves it. The bot's token is in it: never for a message or a log."""
     why = too_big(info)
     if why:
         raise ValueError(why)
@@ -98,13 +125,13 @@ def save(info: dict) -> str:
     remote = meta.get("file_path")
     if not remote:
         raise ValueError(f"📎 Telegram wouldn't hand over {info['name']}. Try sending it again.")
-    d = os.path.join(config.UPLOAD_DIR, f"tg-{int(time.time() * 1000)}")
-    os.makedirs(d, exist_ok=True)
-    dest = os.path.join(d, _safe(info["name"]))
-    url = config.API.replace("/bot", "/file/bot", 1) + "/" + remote
+    return config.API.replace("/bot", "/file/bot", 1) + "/" + remote
+
+
+def _copy(info: dict, url: str, f) -> None:
     got = 0
     try:
-        with urlopen(Request(url), timeout=120) as r, open(dest, "wb") as f:
+        with urlopen(Request(url), timeout=120) as r:
             while True:
                 chunk = r.read(1 << 16)
                 if not chunk:
@@ -113,13 +140,8 @@ def save(info: dict) -> str:
                 if got > _cap():                 # the update undersold its size
                     raise ValueError(too_big(dict(info, size=got)) or "📎 Too big.")
                 f.write(chunk)
-    except ValueError:
-        _discard(dest)
-        raise
-    except OSError as e:
-        _discard(dest)
+    except (OSError, HTTPException) as e:
         raise ValueError(f"📎 Couldn't download {info['name']}: {e}") from None
-    return dest
 
 
 def _discard(path: str) -> None:
