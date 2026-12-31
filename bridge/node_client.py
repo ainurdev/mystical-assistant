@@ -31,8 +31,17 @@ import time
 from bridge import node_trust
 
 TIMEOUT = 15
-_online: "dict[str, tuple[float, bool]]" = {}
+# "Does it answer?" (online): a machine that is off or away doesn't take the connection, so
+# that part is given little. One that took it is there, and its answer may be slow: through an
+# ssh tunnel over a relay a call is three or four round trips of 0.3 s and up, 1 to 8 s measured.
+REACH_S = 2
+ANSWER_S = 10
+# How long after its last answer a node still counts as online while its answers come too late.
+QUIET_S = 60
+# When we last knew, whether it's online, and when it last answered (0: not since it was offline).
+_online: "dict[str, tuple[float, bool, float]]" = {}
 _told: "dict[str, float]" = {}      # when each last said its name and level (learn)
+_asking: "set[str]" = set()         # those ready() is asking now
 _online_lock = threading.Lock()
 # Nodes that answered but don't let this device in, as (why, what they said): "unpaired"
 # (removed there) or "network" (not over the one this machine uses). What Settings ▸ Nodes
@@ -45,30 +54,38 @@ class NodeError(Exception):
     its certificate isn't the one we paired with."""
 
     unsent = False      # never connected, so nothing of the request left here
+    slow = False        # it took the connection, and the time ran out before its answer
 
     def __init__(self, msg: str, status: int = 0):
         super().__init__(msg)
         self.status = status
 
 
+class _Slow(OSError):
+    """The other side took the connection, and its TLS didn't come in time."""
+
+
 def _dial(
-    host: str, port: int, timeout: float, transport: "str | None", route: "str | None" = None
+    host: str, port: int, timeout: float, transport: "str | None", route: "str | None" = None,
+    reach: "float | None" = None,
 ) -> socket.socket:
     """A TLS socket to a node, over the one network this pairing uses: a direct address
     is connected to, a Cloudflare one goes through its tunnel (`route`: the secret part
     of its address, without which it fails), and neither stands in for the other. The
-    TLS is the node's own either way. Raises OSError."""
+    TLS is the node's own either way. `reach`: less time than `timeout` for a direct
+    address to take the connection. Raises OSError."""
     if transport == "cloudflare":
         from bridge import node_cloudflare_client
 
         raw = node_cloudflare_client.dial(host, route or "", timeout)
     else:
-        raw = socket.create_connection((host, port), timeout=timeout)
+        raw = socket.create_connection((host, port), timeout=reach or timeout)
+        raw.settimeout(timeout)
     try:
         return node_trust.client_context().wrap_socket(raw, server_hostname=host)
     except (OSError, ValueError) as e:
         raw.close()
-        raise OSError(str(e)) from e
+        raise (_Slow if isinstance(e, TimeoutError) else OSError)(str(e)) from e
 
 
 def _connect(
@@ -77,16 +94,17 @@ def _connect(
     timeout: float,
     transport: "str | None" = None,
     route: "str | None" = None,
+    reach: "float | None" = None,
 ) -> "tuple[http.client.HTTPSConnection, str]":
     conn = http.client.HTTPSConnection(
         host, int(port), timeout=timeout, context=node_trust.client_context()
     )
     conn.auto_open = 0  # closed is closed: never a plain connection to that name
     try:
-        conn.sock = _dial(host, int(port), timeout, transport, route)
+        conn.sock = _dial(host, int(port), timeout, transport, route, reach)
     except OSError as e:
         err = NodeError(f"can't reach {_where(host, port, transport)}: {e}")
-        err.unsent = True
+        err.unsent, err.slow = True, isinstance(e, _Slow)
         raise err from e
     der = conn.sock.getpeercert(binary_form=True) or b""
     return conn, node_trust.fingerprint_der(der)
@@ -110,7 +128,9 @@ def _exchange(
         data = resp.read()
         return resp.status, data, resp.getheader("Content-Type") or ""
     except (OSError, http.client.HTTPException) as e:
-        raise NodeError(f"the node stopped answering: {e}") from e
+        err = NodeError(f"the node stopped answering: {e}")
+        err.slow = isinstance(e, TimeoutError)
+        raise err from e
     finally:
         conn.close()
 
@@ -222,11 +242,12 @@ def call(
     timeout: float = TIMEOUT,
     query: str = "",
     at: "dict | None" = None,
+    reach: "float | None" = None,
 ) -> "tuple[int, bytes, str]":
     """One signed request to a paired node. `path` is the node's own path
     (/node/...). Returns (status, body, content type). It goes to the node's saved
     address and nowhere else; `at` ({host, port, ...}) tries another one, with the same
-    pinned certificate, and leaves what's known about the node alone."""
+    pinned certificate, and leaves what's known about the node alone. `reach`: _dial's."""
     r = node_trust.remote(node)
     if not r:
         raise NodeError("no such node", 404)
@@ -234,10 +255,10 @@ def call(
     raw = json.dumps(body).encode() if isinstance(body, dict) else (body or b"")
     full = path + (("?" + query) if query else "")
     try:
-        conn, fp = _connect(_host(r), int(r["port"]), timeout, r.get("transport"), r.get("cf_route"))
-    except NodeError:
+        conn, fp = _connect(_host(r), int(r["port"]), timeout, r.get("transport"), r.get("cf_route"), reach)
+    except NodeError as e:
         if not at:
-            _mark(node, False)
+            _mark(node, False, e.slow)
         raise
     if not hmac.compare_digest(fp, str(r.get("fingerprint") or "")):
         conn.close()
@@ -305,8 +326,9 @@ def call_json(
     timeout: float = TIMEOUT,
     query: str = "",
     at: "dict | None" = None,
+    reach: "float | None" = None,
 ) -> dict:
-    status, data, _ = call(node, method, path, body, timeout, query, at)
+    status, data, _ = call(node, method, path, body, timeout, query, at, reach)
     try:
         out = json.loads(data) if data else {}
     except ValueError:
@@ -331,12 +353,13 @@ def api(
     body: "dict | None" = None,
     timeout: float = TIMEOUT,
     query: str = "",
+    reach: "float | None" = None,
 ) -> dict:
     """The node's own dashboard API: `local_path` is /local/..., as on this machine."""
     if not local_path.startswith("/local/"):
         raise ValueError("a /local/ path")
     return call_json(
-        node, method, "/node/api/" + local_path[len("/local/") :], body, timeout, query
+        node, method, "/node/api/" + local_path[len("/local/") :], body, timeout, query, reach=reach
     )
 
 
@@ -358,7 +381,7 @@ def open_stream(node: str, path: str, query: str = "", timeout: float = TIMEOUT)
     try:
         sock = _dial(host, port, timeout, r.get("transport"), r.get("cf_route"))
     except OSError as e:
-        _mark(node, False)
+        _mark(node, False, isinstance(e, _Slow))
         raise NodeError(f"can't reach {_where(host, port, r.get('transport'))}: {e}") from e
     try:
         fp = node_trust.fingerprint_der(sock.getpeercert(binary_form=True) or b"")
@@ -393,7 +416,7 @@ def open_stream(node: str, path: str, query: str = "", timeout: float = TIMEOUT)
         raise
     except (OSError, ValueError) as e:
         sock.close()
-        _mark(node, False)
+        _mark(node, False, isinstance(e, TimeoutError))
         raise NodeError(f"the node stopped answering: {e}") from e
     _mark(node, True)
     return sock
@@ -421,14 +444,24 @@ def _read_head(sock) -> "tuple[int, dict]":
     return status, head
 
 
-def _mark(node: str, ok: bool) -> None:
+def _mark(node: str, ok: bool, slow: bool = False) -> bool:
+    """Keep whether it's online, and say so. `slow`: it took the connection and its answer came
+    too late, which one busy moment on the line does: online still, for QUIET_S after its last
+    answer."""
+    now = time.time()
     with _online_lock:
-        _online[node] = (time.time(), ok)
+        heard = now if ok else _online.get(node, (0.0, False, 0.0))[2] if slow else 0.0
+        up = now - heard < QUIET_S
+        _online[node] = (now, up, heard if up else 0.0)
+    return up
 
 
 def online(node: str, max_age: float = 20, told: bool = False) -> bool:
-    """Whether the node answered lately; asks it when we don't know (2 s, and 6 through
-    Cloudflare, which takes two more round trips).
+    """Whether the node answered lately; asks it when we don't know (REACH_S to
+    take the connection, then ANSWER_S for its TLS and again for its answer). One late answer
+    isn't offline (_mark), except to a caller with max_age=0, which asks whether it answers
+    right now. A page that can't wait asks ready() instead,
+    or gives its wait an end (node_mirror.catch_up).
 
     `told`: also ask one that answered other calls all along but hasn't said its name and
     level in that time. The machine row's own reads keep a node "answering", so without this
@@ -440,13 +473,15 @@ def online(node: str, max_age: float = 20, told: bool = False) -> bool:
         return seen[1]
     at = node_trust.remote(node) or {}
     try:
-        far = at.get("transport") == "cloudflare"
-        info = call_json(node, "GET", "/node/info", timeout=6 if far else 2)
-    except (NodeError, OSError, socket.timeout):
+        info = call_json(node, "GET", "/node/info", timeout=ANSWER_S, reach=REACH_S)
+    except (NodeError, OSError) as e:
         # Remembered as down: call() marks any answer but a 401 as up (a refused
         # source's 403, a 5xx), which would read "online" on the next look.
-        _mark(node, False)
-        return False
+        slow = getattr(e, "slow", False)
+        if slow:
+            with _online_lock:
+                _told[node] = time.time()   # asked: the next look for its name waits max_age too
+        return _mark(node, False, slow) and max_age > 0
     # The level that node gives us now: it's changed there (Settings ▸ Nodes on the
     # node), never here, and the MACHINE menu offers only the nodes that say admin.
     # Its network for this device and its addresses come along, for a move between them
@@ -458,6 +493,29 @@ def online(node: str, max_age: float = 20, told: bool = False) -> bool:
     if at.get("before"):
         node_trust.remote_answered(node, at)
     return True
+
+
+def ready(node: str, max_age: float = 20) -> bool:
+    """Whether to ask the node something for a page that reads again every few seconds (the
+    sidebar's tree): it answered within QUIET_S, and its last answer came in time. Never waits
+    itself: when what we know is old, online() asks again on a thread, for the next read."""
+    with _online_lock:
+        when, up, heard = _online.get(node, (0.0, False, 0.0))
+        age = time.time() - when
+        ask = age >= max_age and node not in _asking
+        if ask:
+            _asking.add(node)
+
+    def look():
+        try:
+            online(node, max_age)
+        finally:
+            with _online_lock:
+                _asking.discard(node)
+
+    if ask:
+        threading.Thread(target=look, daemon=True, name="node-look").start()
+    return up and heard == when and age < QUIET_S
 
 
 def learn(node: str, info: dict) -> None:

@@ -56,7 +56,7 @@ from urllib.parse import unquote, urlsplit
 
 from bridge import channel, node_client, node_sync, node_trust, store
 
-LOAD_S = 3          # how long list_agents waits for a machine's load
+LOAD_S = 6          # how long list_agents waits for a machine's load
 STATS_TTL = 15.0
 _stats: dict = {}   # node -> (at, dict | None)
 

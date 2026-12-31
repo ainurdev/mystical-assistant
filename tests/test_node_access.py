@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 import uuid
 
@@ -711,3 +712,171 @@ def test_an_address_has_to_be_on_the_network_picked_for_it():
         else:
             with pytest.raises(ValueError):
                 node_api._transport(host, said)
+
+
+# ── a slow line: an ssh tunnel over a relay takes the connection at once and answers late ────
+
+
+class _Line:
+    """A local port in front of the node's: takes a connection at once, and brings each part
+    of the node's answer `late` seconds after it came. `late` None: brings nothing at all."""
+
+    def __init__(self, to: int):
+        self.to, self.late = to, 0.0
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.sock.settimeout(0.05)      # so close() ends the wait in accept, and the port with it
+        threading.Thread(target=self._take, daemon=True).start()
+
+    def _take(self):
+        while True:
+            try:
+                near = self.sock.accept()[0]
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            far = socket.create_connection(("127.0.0.1", self.to))
+            threading.Thread(target=self._carry, args=(near, far, False), daemon=True).start()
+            threading.Thread(target=self._carry, args=(far, near, True), daemon=True).start()
+
+    def _carry(self, a, b, back):
+        try:
+            while part := a.recv(65536):
+                while back and self.late is None:
+                    time.sleep(0.05)
+                if back:
+                    time.sleep(self.late)
+                b.sendall(part)
+        except OSError:
+            pass
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+@pytest.fixture
+def line(gondor):
+    _join(gondor, "lan", level="work")
+    it = _Line(gondor.ports["lan"])
+    node_trust.update_remote(gondor.id, host="127.0.0.1", port=it.port)
+    node_client.forget(gondor.id)
+    yield it
+    it.late = 0.0
+    it.sock.close()
+
+
+def test_a_node_on_a_slow_line_is_online(gondor, line):
+    line.late = 2.5     # measured through a relay: 1 to 7 s for the handshake alone
+    assert node_client.online(gondor.id)
+
+
+def test_one_answer_that_comes_too_late_leaves_a_node_online_until_it_stays_quiet(gondor, line, monkeypatch):
+    now = [time.time()]
+    monkeypatch.setattr(node_client.time, "time", lambda: now[0])
+    monkeypatch.setattr(node_client, "ANSWER_S", 0.3, raising=False)
+    assert node_client.online(gondor.id)
+    line.late = None
+    # Another call's handshake runs out, and then the look itself.
+    with pytest.raises(node_client.NodeError):
+        node_client.call(gondor.id, "GET", "/node/info", timeout=0.3)
+    assert node_client.online(gondor.id)
+    now[0] += 25
+    assert node_client.online(gondor.id)
+    # Asked whether it answers right now, it says no, and nobody else is told it's offline.
+    assert node_client.online(gondor.id, max_age=0) is False
+    assert node_client.online(gondor.id)
+    # The nodes list looks once, not on every poll.
+    now[0] += 25
+    looks = []
+    real = node_client.call_json
+    monkeypatch.setattr(node_client, "call_json", lambda *a, **k: looks.append(1) or real(*a, **k))
+    assert [node_api.overview(None)["remotes"][0]["online"] for _ in range(3)] == [True] * 3 and len(looks) == 1
+    line.late = 0.0
+    assert node_client.online(gondor.id, max_age=0)
+    line.late = None
+    now[0] += node_client.QUIET_S + 1
+    assert node_client.online(gondor.id) is False, "quiet this long is offline"
+
+
+def test_a_late_answer_keeps_the_nodes_projects_in_the_sidebar(gondor, line):
+    line.late = None
+    threading.Timer(6.3, setattr, (line, "late", 0.0)).start()      # 7.4 s measured
+    assert node_api.projects()["nodes"][gondor.id]["online"]
+
+
+def test_a_node_that_cant_be_reached_is_offline_at_once(gondor, line):
+    assert node_client.online(gondor.id)
+    line.sock.close()
+    time.sleep(0.1)
+    with pytest.raises(node_client.NodeError):
+        node_client.call(gondor.id, "GET", "/node/info")
+    assert node_client.online(gondor.id) is False
+
+
+def _settled(busy):
+    end = time.time() + 60
+    while busy and time.time() < end:
+        time.sleep(0.02)
+    assert not busy
+
+
+def test_the_sidebars_tree_never_waits_on_a_silent_node(gondor, line, monkeypatch):
+    from bridge import agent_tree
+
+    nid, asked = gondor.id, []
+    looking = node_client._asking  # noqa: SLF001
+    monkeypatch.setattr(node_client, "ANSWER_S", 60)    # a look at a silent node outlasts the test
+    monkeypatch.setattr(node_client, "api", lambda *a, **k: asked.append(1) or {"trees": {}})
+
+    def read():
+        """How often the tree asked the node."""
+        asked.clear()
+        agent_tree._node_trees(nid, [("here", "there")])  # noqa: SLF001
+        return len(asked)
+
+    # Not asked yet: this read goes without it, and the next one has it.
+    line.late = None
+    assert read() == 0 and nid in looking, "back while the look still waits"
+    line.late = 0.0
+    _settled(looking)
+    assert read() == 1
+    # Its last answer was late, or good but long ago: not asked while someone waits.
+    node_client._mark(nid, False, slow=True)  # noqa: SLF001
+    assert node_client.online(nid) and read() == 0
+    line.late = None
+    long_ago = time.time() - 3600
+    monkeypatch.setitem(node_client._online, nid, (long_ago, True, long_ago))  # noqa: SLF001
+    assert read() == 0 and nid in looking
+    line.late = 0.0
+    _settled(looking)
+
+
+def test_opening_a_nodes_chat_waits_for_a_slow_node_and_not_for_a_silent_one(gondor, line, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from bridge import node_mirror
+    from bridge.dashboard import server
+
+    s = store.create_session(CHAT, "@gondor/x", origin=f"mirror:{gondor.id}")
+    synced, looks = [], []
+    busy, real = node_mirror._catching, node_client.online  # noqa: SLF001
+    monkeypatch.setattr(node_client, "ANSWER_S", 60)    # a look at a silent node outlasts the test
+    monkeypatch.setattr(node_client, "online", lambda n: looks.append(1) or real(n))
+    monkeypatch.setattr(node_mirror, "sync", lambda s: synced.append(1))
+    monkeypatch.setattr(server, "_via", lambda h: None)
+
+    line.late = 0.5
+    node_mirror.catch_up(s, wait=60)
+    assert synced == [1], "what the node added is on the page"
+    line.late = None
+    node_client.forget(gondor.id)
+    for _ in range(2):      # the second page finds the first one's look, and starts none
+        server.Handler._get_api(MagicMock(), f"/local/sessions/{s['id']}", {})  # noqa: SLF001
+        assert s["id"] in busy, "back while the look still waits"
+    assert len(looks) == 2 and synced == [1]
+    line.late = 0.0
+    _settled(busy)
+    assert synced == [1, 1], "and it still came in, for the next read"

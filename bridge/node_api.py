@@ -160,7 +160,7 @@ def projects() -> dict:
 
     def one(r):
         try:
-            out = node_client.api(r["id"], "GET", "/local/projects", timeout=6)
+            out = node_client.api(r["id"], "GET", "/local/projects", reach=6)
         except node_client.NodeError as e:
             return r["id"], {
                 "name": r.get("name"),
@@ -424,7 +424,7 @@ def _try(node: str, at: dict) -> str:
 
         node_cloudflare_client.forget(at["host"], at["cf_route"])  # asked for: tried now
     try:
-        info = node_client.call_json(node, "GET", "/node/info", timeout=15 if at.get("cf_route") else 5, at=at)
+        info = node_client.call_json(node, "GET", "/node/info", reach=5, at=at)
         if info.get("id") != node:
             raise node_client.NodeError("another machine answers there", 495)
     except node_client.NodeError as e:
