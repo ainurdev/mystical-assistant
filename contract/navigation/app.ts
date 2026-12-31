@@ -82,7 +82,7 @@ export function createAppHarness(world: MockWorld, o: { dev?: boolean; file?: { 
     Alert: { alert: (title: string, text: string, buttons: Asked["buttons"], options: Asked["options"]) => { asked.push({ title, text, buttons, options }); } },
     Linking: { getInitialURL: () => { did.initial++; return new Promise<string | null>((ok) => { start = ok; }); }, addEventListener: (_: string, f: (e: { url: string }) => void) => { ears.push(f); return off; }, openURL: () => { throw new Error("the app opened an address"); } },
     AppState: { currentState: "active", addEventListener: (kind: string, f: (s: string) => void) => { const e = { kind, f }; watch.push(e); return { remove: () => { watch.splice(watch.indexOf(e), 1); } }; } },
-    AccessibilityInfo: { sendAccessibilityEvent() {}, announceForAccessibility: (s: string) => { said.push(s); }, isReduceMotionEnabled: async () => true, addEventListener: () => off },
+    AccessibilityInfo: { sendAccessibilityEvent() {}, announceForAccessibility: (s: string) => { said.push(s); }, isReduceMotionEnabled: async () => true, isScreenReaderEnabled: async () => false, addEventListener: () => off },
   });
   const SafeArea = x.modules["react-native-safe-area-context"] as object, shapes = Object.fromEntries(["Path", "Rect", "Circle", "Line", "Ellipse", "Polygon", "Polyline", "G", "Defs", "LinearGradient", "Stop"].map((n) => [n, part(`Svg${n}`)]));
   Object.assign(x.modules, {

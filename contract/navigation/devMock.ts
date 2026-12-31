@@ -1,7 +1,7 @@
 /**
  * TESTS ONLY. The app on the development build's own mock (mobile/src/dev/mock.tsx), loaded whole as index.ts does, so
  * samples that can't stand together fail here and not first on an emulator. Only what a phone has is pretended on top of
- * app.ts: its storage, its pickers and its clipboard. It ends on the open sidebar, at Recent.
+ * app.ts: its storage, its pickers, its clipboard and its microphone. It ends on the open sidebar, at Recent.
  */
 import type { TestContext } from "node:test";
 import type { Parts } from "../../mobile/src/parts.ts";
@@ -13,7 +13,7 @@ export async function openDevMock(t: TestContext) {
   Object.assign(x.reactNative, { LogBox: { ignoreAllLogs() {} } });
   Object.assign(x.modules, {
     "@react-native-async-storage/async-storage": { __esModule: true, default: { getItem: async (k: string) => kept.get(k) ?? null, setItem: async (k: string, v: string) => { kept.set(k, v); }, removeItem: async (k: string) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] } },
-    "../../modules/picture-paste/index.ts": { pictureClipboard: null }, "../data/picker": { picker: {} },
+    "../../modules/picture-paste/index.ts": { pictureClipboard: null }, "../data/picker": { picker: {} }, "../../modules/voice-mic/src/index.ts": { phoneMic: undefined },
   });
   const { mock } = x.use<{ mock: Parts }>("../../mobile/src/dev/mock.tsx");
   await x.show(x.React.createElement(x.use<{ createApp(p: Parts): unknown }>("../../mobile/src/shell/App.tsx").createApp(mock)));

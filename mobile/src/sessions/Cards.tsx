@@ -7,10 +7,12 @@ import { Keyboard, ScrollView, TextInput, View, type NativeScrollEvent, type Nat
 import { asksForSecret, denyComputer, guidanceOf, refuseText } from "../../../shared/cardDetails/index.ts";
 import { helperCard, placeName, placeNote, UNKNOWN_PLACE, type HelperCard, type Place } from "../../../shared/node/index.ts";
 import { asking, firstReview, NOTHING, type Asked, type CardView, type ChatSession, type Snapshot } from "../../../shared/sessions/index.ts";
+import { asksPermission, behind, questionAnswer } from "../../../shared/dictation/index.ts";
 import { fade, mix } from "../../../shared/themes";
 import { DetailsBody, DetailsFoot, Special, useCardDetails, useWords, type Words } from "../cardDetails";
 import { SendRunNote } from "../deviceRuns";
 import { Button, IconButton, LaneDot, Tap, Txt, useLook } from "../sidebar";
+import { PermissionVoice, QuestionVoice } from "../voice";
 import { askFirst } from "./askFirst";
 import { choiceWidth, cramped, fitsHead, low } from "./cardRoom";
 import { TAP } from "./glyph";
@@ -144,6 +146,11 @@ function Permission({ room, view, session, now, desktop, count, folded, words, t
   // With large text, a notice and a queue, little of the card is in view: a yes waits until all of it was.
   const unseen = never || seen ? null : "Scroll through what is asked before you allow it.";
   const scopes = never || once ? [] : view.ref.card.scopes ?? [], shut = dead || !!d.noAllow || !!unseen;
+  // A voice may do what its button would now, and says why when that is nothing. Not for helpers or anything else no Allow is offered for.
+  const mayBy = (which: "allow" | "deny"): { ok: true } | { ok: false; why: string } => {
+    const why = dead ? "This card can’t be answered now." : which === "deny" ? (d.noDeny ? "Look at your words for the Deny first." : null) : d.noAllow ?? unseen;
+    return why ? { ok: false, why } : { ok: true };
+  };
   return (
     <Shell room={room} kind="Approval" view={view} count={count} folded={folded} tall={tall} typing={typing} title={helpers ? "Start helpers?" : d.title} onSeen={onSeen} foot={
       wait ? <Button label={wait} disabled grow onPress={() => {}} /> : (
@@ -159,6 +166,8 @@ function Permission({ room, view, session, now, desktop, count, folded, words, t
               {scopes.includes("chat") && <Button label="Allow in this chat" grow disabled={shut} onPress={() => void session.answerPermission(view.key, "allow", "chat")} />}
             </View>
           )}
+          {!never && view.ref.card.tool_name !== "ExitPlanMode" && <PermissionVoice asks={`${view.ref.jobId}/${view.ref.card.request_id}`} id={JSON.stringify([view.key, view.ref.card])} nodeId={now.nodeId} chatId={view.ref.chatId} off={now.busy ? "An answer is on its way." : undefined} may={mayBy}
+            act={(which) => void session.answerPermission(view.key, which, undefined, which === "deny" ? d.say : undefined)} />}
         </View>
       )}>
       <Txt size={16} w="700" color={c.txb} lead={1.35}>{helpers ? "Start helpers?" : d.title}</Txt>
@@ -183,6 +192,15 @@ function Questions({ room, view, session, now, desktop, count, folded, kept, tal
   useEffect(() => { keep?.(picks); }, [keep, picks]);
   const set = (i: number, p: Partial<Pick>) => setPicks((all) => all.map((x, k) => (k === i ? { ...x, ...p } : x)));
   const full = questions.length > 0 && picks.every((p) => p.labels.length || p.notes.trim()) && !picks.some((p) => p.notes.trim() && refuseText(p.notes));
+  // One that gives a permission stays a tap, and so does all else on its card.
+  const spoken = !questions.some(asksPermission);
+  const hear = (i: number) => (text: string): string => {
+    const q = questions[i]!, a = questionAnswer(text, q);
+    if ("unclear" in a) return a.unclear;
+    if ("text" in a) { setPicks((all) => all.map((x, k) => (k === i ? { ...x, notes: behind(x.notes, a.text) } : x))); return "It is in your own words. Read it, then send."; }
+    setPicks((all) => all.map((x, k) => (k === i ? { ...x, labels: q.multiSelect ? [...new Set([...x.labels, ...a.pick])] : a.pick } : x)));
+    return `Picked ${a.pick.join(", ")}. Press the button to answer.`;
+  };
   const send = () => void session.answerQuestion(view.key, questions.map((q, i) => ({ header: q.header, labels: picks[i]?.labels ?? [], ...(picks[i]?.notes.trim() ? { notes: picks[i].notes.trim() } : {}) })));
   return (
     <Shell loose room={room} onFold={onField && (() => { Keyboard.dismiss(); onField(false); })} kind={tall ? "Question" : "Question waiting"} view={view} count={count} folded={folded} tall={tall} typing={typing} title={tall ? questions[0]?.question ?? "Question" : `Question waiting: ${questions[0]?.question ?? ""}`} ask={head ? questions[0]!.question : undefined} foot={
@@ -214,6 +232,7 @@ function Questions({ room, view, session, now, desktop, count, folded, kept, tal
               accessibilityLabel={`Your own words for: ${q.question}`}
               style={[{ minHeight: TAP, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15, color: c.txb, borderWidth: 1, borderColor: c.line2, borderRadius: theme.radius.s, backgroundColor: c.panel2 }, face("400")]} />}
             {!!wrong && <Txt size={13} lead={1.4} color={c.err} accessibilityLiveRegion="polite">{wrong}</Txt>}
+            {spoken && !key && <QuestionVoice asks={`${view.ref.jobId}/${view.ref.card.request_id}/${i}`} id={JSON.stringify([view.key, i, questions])} nodeId={now.nodeId} chatId={view.ref.chatId} off={wait ? "An answer is on its way." : undefined} onHeard={hear(i)} />}
           </View>
         );
       })}

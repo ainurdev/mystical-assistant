@@ -53,6 +53,10 @@ class NodeLinkModule : Module() {
       }
     }
 
+    AsyncFunction("upload") Coroutine { id: String, path: String, data: ByteArray ->
+      off { upload(id, path, data).let { mapOf("status" to it.status, "body" to String(it.body)) } }
+    }
+
     // A terminal's stream (src/terminals.ts). These four return at once: the network has threads
     // of its own. "onTerminal" says only that there is something to take.
     Events("onTerminal")

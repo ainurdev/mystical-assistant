@@ -33,6 +33,8 @@ No trust is installed for the rest of the app, no cleartext is allowed and App T
 
 `link.bytes({ nodeId, path, maxBytes })` is a GET whose answer isn't JSON, for `/node/api/attachment?path=…`. It is `request` in everything else: the saved address, the pin, the signature, the path rules and the desktop's own say in what this phone may read. A 200 comes as base64 with its content type, any other status as JSON. The desktop says the length first, so an answer longer than `maxBytes` becomes `{status: 413, body: null}` without being read, and that connection ends. Nothing is kept on the phone.
 
+`link.upload({ nodeId, path, bytes })` is a POST whose body is a recording's sound, for `/node/api/dictation/transcribe?…`. It is `request` in everything else, and waits longer for a longer recording, because the desktop answers with the words.
+
 The type is `eae93e66`'s. In an app built before this method, `link.bytes` is missing and the client says files can't be shown yet.
 
 ## Terminals
