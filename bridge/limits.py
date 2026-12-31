@@ -448,14 +448,12 @@ def _fire(run=None, notify=None) -> None:
         from bridge import telegram
         notify = telegram.send
     for sid, e in entries.items():
-        sess = store.get_session(sid)
-        # Put away while it waited: it stays put, as with a timed wait (bridge/timed_waits.py).
-        if (sess or {}).get("archived") or not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
+        if not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
             continue
         _last_tries[sid] = e.get("tries", 1)
         server = e.get("kind") == "server"
         # The login it was parked on, unless the chat was moved to another meanwhile.
-        slot, _ = profiles.resume_login(sess, e.get("slot"))
+        slot, _ = profiles.resume_login(store.get_session(sid), e.get("slot"))
         try:
             # Asked here too: a turn of yours that only waits for its build would give way to this one.
             job = None if state.is_running(sid) else run(

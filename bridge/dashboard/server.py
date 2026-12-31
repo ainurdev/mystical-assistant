@@ -2114,7 +2114,9 @@ class Handler(BaseHTTPRequestHandler):
             s = store.get_session(sid)
             if not s or s["chat_id"] != chat:
                 return self._json({"error": "not found"}, 404)
+            from bridge import limits
             store.archive(sid)
+            limits.cancel(sid)          # or it goes on by itself, unseen, once its limit resets
             return self._json({"ok": True})
         if path.startswith("/local/sessions/") and path.endswith("/archive-unused"):
             # A path of its own, not a flag on archive: a bridge from before it answers 404 and
@@ -2710,6 +2712,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(
                     {"error": f"lifecycle must be one of {store.LIFECYCLES}"}, 400)
             store.set_lifecycle(sid, lc)
+            if lc:
+                from bridge import limits
+                limits.cancel(sid)      # as archive does
             return self._json({"ok": True, "lifecycle": lc})
         if path.startswith("/local/sessions/") and path.endswith("/retitle"):
             sid = path[len("/local/sessions/"):-len("/retitle")]
