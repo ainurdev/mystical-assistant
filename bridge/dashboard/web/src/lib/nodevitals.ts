@@ -54,12 +54,17 @@ export function reading(state: NodeState, v: Vitals | undefined, failed: boolean
 }
 
 /** The machine with the most room, when there are two to compare and one is ahead. One with only
- *  its CPU or its memory measured is left out: the other may be full. */
+ *  its CPU or its memory measured is never it: the other may be full. When such a one looks as
+ *  free, nobody is named, because the table would seem to say otherwise. */
 export function roomiest(all: { name: string; got: Reading }[]): { name: string; free: number } | null {
-  const by = all.flatMap(({ name, got }) => (got.kind === "vitals" && cpu(got.v) != null && memory(got.v) != null ? [{ name, free: 100 - got.busy }] : [])).sort((a, b) => b.free - a.free);
-  return by.length > 1 && by[0].free > by[1].free ? by[0] : null;
+  const by = all.flatMap(({ name, got }) => (got.kind === "vitals" ? [{ name, free: 100 - got.busy, whole: cpu(got.v) != null && memory(got.v) != null }] : []))
+    .sort((a, b) => b.free - a.free);
+  const [best, next] = by;
+  return next && best.whole && best.free > next.free && by.filter((m) => m.whole).length > 1 ? { name: best.name, free: best.free } : null;
 }
 
 const short = (n: number) => String(Math.round(n * 10) / 10);
 export const amount = (gb: number): string => (gb >= 1000 ? `${short(gb / 1024)} TB` : `${short(gb)} GB`);
+/** "14.1 / 18 GB", both in the total's unit. */
+export const memText = (v: Vitals): string => `${short(v.mem_total >= 1000 ? v.mem_used / 1024 : v.mem_used)} / ${amount(v.mem_total)}`;
 export const tempText = (t: number | null | undefined): string => (t === undefined ? "Not sent" : t === null ? "No sensor" : `${t} °C`);

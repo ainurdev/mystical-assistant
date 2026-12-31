@@ -94,7 +94,7 @@ export function NodeScopeRow({ scope, selfName, nodes, onPick }: {
       {machines.map((m) => button(m.id, m.name, m))}
       {open && (open.id === ALL || shown) && createPortal(
         <div ref={card} id={CARD} role="tooltip" className="nodecard" data-wide={open.id === ALL || undefined}
-          style={{ left: open.left, top: open.top }}
+          style={{ left: open.left, top: open.top, maxHeight: `calc(100vh - ${open.top + 8}px)` }}
           onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={(e) => { if (e.pointerType === "mouse") soon(null); }}>
           {shown ? <MachineCard m={shown} /> : <AllCard machines={machines} />}
         </div>, document.body)}
