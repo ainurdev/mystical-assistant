@@ -222,3 +222,4 @@ def test_a_weeks_numbers_read_that_weeks_turns_and_no_others(monkeypatch):
         for q in reads:
             how = [r["detail"] for r in c.execute("EXPLAIN QUERY PLAN " + q)]
             assert any("t USING INDEX ix_turns_started" in h or "t USING INDEX ix_turns_status" in h for h in how), (how, q)
+            assert not any("SCAN t" in h for h in how), (how, q)
