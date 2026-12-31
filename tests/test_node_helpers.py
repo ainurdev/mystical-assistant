@@ -301,6 +301,10 @@ def test_a_machine_that_takes_anothers_name_or_id_never_gets_its_work(paired, mo
     assert "More than one" in said and "buildbox (aaaaaaaa)" in said and "buildbox (bbbbbbbb)" in said
     assert node_helpers.find("buildbox (bbbbbbbb)")["id"] == box["id"]
     assert [m["name"] for m in node_helpers.machines()] == ["buildbox (aaaaaaaa)", "buildbox (bbbbbbbb)"]
+    assert "This machine" not in said
+    paired.append({"id": "c" * 32, "name": "buildbox (bbbbbbbb)"})      # one that takes the other's label
+    assert node_helpers.find("buildbox (bbbbbbbb)") is None
+    paired.pop()
     lab["name"] = box["id"]
     assert node_helpers.find(box["id"])["id"] == box["id"], "an exact id wins over a name"
 
@@ -310,6 +314,7 @@ def test_a_machine_named_like_this_one_is_told_apart(paired, monkeypatch):
     monkeypatch.setattr(node_trust, "read", lambda: {"id": "f" * 32, "name": "Homelab", "remotes": paired})
     assert node_helpers.find("homelab") is None
     assert node_helpers.find("homelab (aaaaaaaa)")["id"] == lab["id"]
+    assert "This machine is called that too" in node_helpers.not_found("homelab")
 
 
 def test_the_card_tells_two_machines_of_one_name_apart(paired, tmp_path):

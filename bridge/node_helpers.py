@@ -143,7 +143,8 @@ def not_found(wanted: str) -> str:
     w = (wanted or "").strip().lower()
     same = [label for i, label in called.items() if label.lower() == f"{w} ({i[:8].lower()})"]
     if same:
-        return f'More than one machine is called "{wanted}". Say which, as written here: {", ".join(same)}.'
+        here = " This machine is called that too: name none to stay on it." if str(node_trust.read().get("name") or "").lower() == w else ""
+        return f'More than one machine is called "{wanted}". Say which, as written here: {", ".join(same)}.{here}'
     return f'No paired machine is called "{wanted}". Paired: {", ".join(called.values())}.'
 
 

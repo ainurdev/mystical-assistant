@@ -354,8 +354,8 @@ def _state_path() -> str:
 def _load() -> dict:
     """The last sync of each (node, project), without the ones whose worktree may be another's.
 
-    Before _tag was in its name, a worktree was told by the node's name alone, so syncs from two
-    nodes of one name (or two clones on one) replaced each other's. Names change, so none says
+    Before a hash of whose it is was in its name, a worktree was told by the node's name alone, so
+    syncs from two nodes of one name (or two clones on one) replaced each other's. Names change, so none says
     today who had which then: any newer sync of that time of the same repo here may have taken it
     over. Its record goes and the folder stays: a lost record leaves a folder, a wrong one loses
     work. Records made since say "own", and are in no doubt and put none in doubt."""
@@ -388,8 +388,12 @@ def _key(node: str, project: str) -> str:
     return f"{node}\n{project}"
 
 
-def _tag(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()[:8]
+def _put(key: str, make) -> None:
+    """Set one record to `make(what it was)`, None to drop it, while no other sync's end is lost."""
+    with _lock:
+        d = _load()
+        rec = make(d.pop(key, None) or {})
+        _save({**d, key: rec} if rec else d)
 
 
 _jobs: "dict[str, dict]" = {}
@@ -404,15 +408,16 @@ def _node_slug(node: str) -> str:
 
 def _worktree_at(node: str, project: str, here: str, there_branch: str, old: dict) -> "tuple[str, str]":
     """(branch, path) of the sync worktree for this project on this node. What is at the path goes,
-    so it is told by the node's id and the project there: nodes can share a name, and one node can
-    have two clones of a repo. The name in front is for reading; a node renames itself, so the one
-    made under an older name is looked for first."""
+    so it is told by the node's id, the project and the branch there: nodes can share a name, one node
+    can have two clones of a repo, and feat/x and feat-x read the same in a path. The name in front
+    is for reading; a node renames itself, so the one made under an older name is looked for first."""
     from bridge import git
 
     if (old.get("action") == "worktree" and old.get("repo") == here and old.get("there_branch") == there_branch
             and old.get("branch") and old.get("path")):
         return old["branch"], old["path"]
-    tag, b = _tag(_key(node, project)), git.slug(there_branch or "detached")
+    tag = hashlib.sha256(f"{_key(node, project)}\n{there_branch}".encode()).hexdigest()[:8]
+    b = git.slug(there_branch or "detached")
     made = _git(here, "for-each-ref", "--format=%(refname:short)", f"refs/heads/sync/*-{tag}/{b}", timeout=10)[1].split()
     name = made[0] if made else f"sync/{_node_slug(node)}-{tag}/{b}"
     return name, git.worktree_path_for(here, name)
@@ -469,12 +474,13 @@ def start(node: str, project: str, session: str, action: str) -> dict:
     def go():
         try:
             rec = _run(node, project, session, action, lambda s: _jobs[k].update(step=s))
-            d = _load()
-            old = d.get(k) or {}
-            if action == "match" and old.get("action") == "match" and old.get("undo") and old.get("path") == rec["path"]:
-                rec["undo"] = old["undo"]  # a re-sync keeps where you were before the first
-            d[k] = rec
-            _save(d)
+
+            def now(old):
+                if action == "match" and old.get("action") == "match" and old.get("undo") and old.get("path") == rec["path"]:
+                    rec["undo"] = old["undo"]  # a re-sync keeps where you were before the first
+                return rec
+
+            _put(k, now)
             _jobs[k] = {"running": False, "done": True, "action": action, "at": time.time()}
         except (SyncError, Exception) as e:  # noqa: BLE001 - the card says why
             msg = str(e) if isinstance(e, SyncError) else f"{type(e).__name__}: {e}"
@@ -756,8 +762,7 @@ def undo(node: str, project: str) -> dict:
         ids = _ok(repo, "stash", "list", "--format=%H").split()
         if u["stash"] in ids:
             _git(repo, "stash", "drop", "-q", f"stash@{{{ids.index(u['stash'])}}}")
-    d.pop(k, None)
-    _save(d)
+    _put(k, lambda _: None)
     return {"ok": True}
 
 
@@ -776,6 +781,5 @@ def remove(node: str, project: str) -> dict:
         git.worktree_remove(rec["repo"], rec["path"], force=True)
     if rec.get("branch"):
         _git(rec["repo"], "branch", "-q", "-D", rec["branch"])
-    d.pop(k, None)
-    _save(d)
+    _put(k, lambda _: None)
     return {"ok": True}

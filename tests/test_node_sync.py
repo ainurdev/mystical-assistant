@@ -323,6 +323,23 @@ def test_a_branch_switched_there_leaves_the_earlier_ones_worktree(machines):
     git(app, "checkout", "-q", "-b", "next")
     two = _synced(NODE)
     assert two["path"] != one["path"] and os.path.exists(os.path.join(one["path"], "mine.txt"))
+    git(app, "checkout", "-q", "-b", "feat/x")
+    slash = _synced(NODE)
+    git(app, "checkout", "-q", "-b", "feat-x")
+    assert _synced(NODE)["path"] != slash["path"], "two names that read the same in a path"
+
+
+def test_syncs_that_end_together_each_keep_their_record(machines, monkeypatch):
+    import threading
+    import time
+    real = node_sync._save
+    monkeypatch.setattr(node_sync, "_save", lambda d: (time.sleep(0.05), real(d)))
+    ts = [threading.Thread(target=node_sync._put, args=(f"k{i}", lambda old, i=i: {"action": "match", "at": i + 1})) for i in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(node_sync._load()) == ["k0", "k1", "k2", "k3"]
+    node_sync._put("k1", lambda old: None)
+    assert sorted(node_sync._load()) == ["k0", "k2", "k3"]
 
 
 def test_two_clones_there_of_one_repo_here_get_a_worktree_each(machines, monkeypatch):
@@ -383,7 +400,7 @@ def test_an_old_worktree_a_same_named_node_may_have_replaced_is_left_alone(machi
         m.setattr(node_sync, "_worktree_at", lambda *a: ("sync/homelab/main", path))
         one = _old(_synced("a" * 32))
     if since.get("action") == "match":
-        since = {**since, "path": one["repo"]}
+        since = {**since, "path": one["repo"], "repo": None}      # a match has no repo of its own
     newer = {**one, **since, "at": one["at"] + 9}
     node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): newer})
     write(__import__("pathlib").Path(path) / "theirs.txt", "x\n")
