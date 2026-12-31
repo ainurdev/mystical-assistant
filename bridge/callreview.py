@@ -278,7 +278,10 @@ def _cut_stay(mine: list, known: dict) -> str:
 
 def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset: float, cut: list, device) -> "tuple | None":
     """(what, what to do, worth investigating) by the first signature that fits, or None."""
-    if any(e["room"] == call["room"] and abs(e["at"] - onset) <= NEAR_S for e in others):
+    # Your drops that count: where it began, and where the Wi-Fi was cut or, with no such cut, each one.
+    drops = [e["at"] for e in mine if e["kind"] in ("tcp", "resume")]
+    drops = [onset, *([min(e["at"] for e in cut if e["kind"] == "tcp")] if cut else drops)]
+    if any(e["room"] == call["room"] and abs(e["at"] - at) <= NEAR_S for e in others for at in drops):
         return ("trouble on the server's side: someone else in the room dropped in the same minute.",
                 "Nothing on your side. If it repeats, look at the call server.", False)
     first = hops[0] if hops else ("", "")
@@ -397,7 +400,7 @@ def _look(cfg: dict, state: dict, now: float) -> None:
             continue
         if call["end"] - call["start"] >= MIN_CALL_S:
             # What you left within the hour before: a slow route can be left over from it.
-            earlier = [c for c in calls if c["start"] < call["start"] and call["start"] - BEFORE_S <= c["end"] <= call["start"]]
+            earlier = [c for c in calls if call["start"] - BEFORE_S <= c["end"] <= call["start"]]
             call["before"] = [pid for c in earlier for pid in c["pids"]]
             back = min(c["start"] for c in [call, *earlier])
             mine = [e for e in ask(me, back) if e["who"] == me]
