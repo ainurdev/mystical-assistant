@@ -103,7 +103,7 @@ test("a teammate's chat, a lost access and a late answer show nothing", async ()
 });
 
 test("the tab explains before its button, holds the shield, and both ways to it carry no address", () => {
-  const read = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8"), app = read("./App.tsx"), tab = read("./Browser.tsx"), panel = read("../browserView/SharedBrowser.tsx");
+  const read = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8"), app = read("./App.tsx"), tab = read("./BrowserTab.tsx"), panel = read("../browserView/SharedBrowser.tsx");
   assert.match(tab, /shield=\{shield\}/);
   assert.ok(panel.indexOf("!is.problem && about") < panel.indexOf("Look at the tabs") && panel.includes("<Say>{PRIVATE}</Say>"));
   assert.match(app, /onBrowser=\{\(\) => nav\.openDetail\(BROWSER_TAB\.key\)\}/);

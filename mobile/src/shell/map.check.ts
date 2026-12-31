@@ -83,7 +83,7 @@ test("one project key on two desktops stays two maps, and a lost access or anoth
   // The tab itself goes with the refusal, and so does all it read.
   const contact = { problem: { kind: "wrong_machine", message: "" }, desktop: null } as unknown as Parameters<typeof workplace>[1];
   assert.equal(workplace("Studio", contact, null, null).ok, false);
-  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8"), work = readFileSync(new URL("./Work.tsx", import.meta.url), "utf8");
+  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8"), work = readFileSync(new URL("./WorkTabs.tsx", import.meta.url), "utf8");
   assert.match(app, /createMapClient\(link, desktops\.projects\(id\)\)/);
   assert.match(app, /works\.delete\(x\); maps\.delete\(x\);/);
   assert.match(work, /MapTab[\s\S]{0,300}if \(!place\.ok \|\| !machine \|\| !project\) return <Closed>/);

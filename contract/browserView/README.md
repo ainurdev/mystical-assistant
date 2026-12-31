@@ -60,7 +60,7 @@ const target: BrowserTarget = {
   where the browser is, and iPhone won't show a second full screen beside #88's.
 - **From #89:** its rows (`browser_mode`, past browser calls) stay history. One may get a link that opens this sheet for the same chat. It hands over no
   address, and opening asks nothing: the scope and the button come first.
-- In the app both lead to the Browser tab and not to the sheet (`mobile/src/shell/Browser.tsx`): on Android a dialog is a window of its own, and whether the shield covers it is unproven. #88's card has `onBrowser` for it, so its other cards keep their steps.
+- In the app both lead to the Browser tab and not to the sheet (`mobile/src/shell/BrowserTab.tsx`): on Android a dialog is a window of its own, and whether the shield covers it is unproven. #88's card has `onBrowser` for it, so its other cards keep their steps.
 - When this was made, neither entry point was wired. #89's `contract/eventRows/wiring.patch` isn't applied; only its folders stood beside this one in the checks.
 - **#85, #64:** no picture is fetched, so neither the picture limits nor `NodeLink.bytes` is used. With the `op` above, both would be.
 - `shield` is #62's `src/shell/shield.ts`, passed as it is. It holds from the moment the screen opens until it closes, so before anything is seen. Without it, Android's

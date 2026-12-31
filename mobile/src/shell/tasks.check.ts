@@ -120,7 +120,7 @@ test("the shop's mock checkout holds the branch, and a chat no board links shows
 });
 
 test("the app joins them so: one book, its own tab, and every way out ends the visit", () => {
-  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8"), tab = readFileSync(new URL("./Rivendell.tsx", import.meta.url), "utf8");
+  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8"), tab = readFileSync(new URL("./RivendellPanels.tsx", import.meta.url), "utf8");
   for (const x of [/state === "background"\) rivendell\.tasks\.book\.suspend\(\)/, /last\.detail === TASKS_TAB && !last\.sheets\.length && AppState\.currentState === "active"/, /on=\{nav\.state\.detail === TASKS_TAB && !nav\.state\.sheets\.length\}/,
     /nodeId === at\.ref\.machine && tasksHere\(nodeId, at\.ref\.id\) && rivendell\.tasks\.state\(nodeId\) === "open"\) nav\.openChat\(\{ machine: nodeId, id: chatId \}\)/]) assert.match(app, x);
   assert.match(tab, /still: \(\) => here\(\) && tasks\.state\(nodeId\) === "open", held: \(\) => controls\.blocked\(nodeId, id\)/);

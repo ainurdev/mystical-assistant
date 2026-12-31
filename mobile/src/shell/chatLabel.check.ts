@@ -114,7 +114,7 @@ test("a chat renamed at the desktop during a review stops it, also when its safe
 
 test("each tab takes its name from here", () => {
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
-  for (const f of ["./Browser.tsx", "./Panels.tsx", "./Boards.tsx"]) { assert.match(src(f), /openName\(/, f); assert.doesNotMatch(src(f), /now\??\.(chat\??\.)?title|ref\.title/, f); }
+  for (const f of ["./BrowserTab.tsx", "./Panels.tsx", "./Boards.tsx"]) { assert.match(src(f), /openName\(/, f); assert.doesNotMatch(src(f), /now\??\.(chat\??\.)?title|ref\.title/, f); }
   assert.match(src("./Boards.tsx"), /makerLabel\(/);
   assert.match(src("./Chat.tsx"), /<ProjectDocs [^>]*\{\.\.\.openName\(open\.now, null, at\)\}/); assert.match(src("./ChatTools.tsx"), /<ChatAsideHost [^>]*chat=\{openLabel\(/);
   for (const f of ["ProjectDocs", "Reader"]) assert.doesNotMatch(src(`../projectDocs/${f}.tsx`), /source\.chat\b/, f);

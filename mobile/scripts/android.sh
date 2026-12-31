@@ -8,11 +8,30 @@
 #  - this script has an adb server of its own (5138), which looks for no emulators and joins no
 #    phones over Wi-Fi. Every command also names the emulator, because a phone on USB could
 #    still show up in the list.
+#
+# It runs on Linux and on a Mac, whose own bash is 3.2 and which has no setsid. The device has this
+# computer's own kind of CPU: the emulator can't run any other at a usable speed, or at all.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+die() { echo "android.sh: $*" >&2; exit 1; }
 
-export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
-export JAVA_HOME=${MYSTICAL_JDK:-/usr/lib/jvm/java-17-openjdk}
+cpu=$(uname -m) sdk=$HOME/Android/Sdk jdk=/usr/lib/jvm/java-17-openjdk
+if [ "$(uname -s)" = Darwin ]; then
+  # Under Rosetta uname says x86_64 on Apple silicon too.
+  [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ] || cpu=arm64
+  sdk=$HOME/Library/Android/sdk
+  # Without -F java_home names another JDK when 17 isn't in its list, and Homebrew's isn't until somebody links it there.
+  brew=/usr/local; [ $cpu != arm64 ] || brew=/opt/homebrew
+  jdk=$(/usr/libexec/java_home -F -v 17 2>/dev/null) || jdk=${HOMEBREW_PREFIX:-$brew}/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+fi
+case $cpu in
+x86_64 | amd64) abi=x86_64 arch=x86_64 ;;
+arm64 | aarch64) abi=arm64-v8a arch=arm64 ;;
+*) die "there is no Android system image for this CPU ($cpu)" ;;
+esac
+
+export ANDROID_HOME=${ANDROID_HOME:-$sdk}
+export JAVA_HOME=${MYSTICAL_JDK:-$jdk}
 export EXPO_NO_TELEMETRY=1
 unset ANDROID_SDK_ROOT ANDROID_SERIAL
 state=$(cd .. && pwd)/.mystical/android
@@ -21,12 +40,16 @@ app=com.ainurdev.mystical
 port=5640
 serial=emulator-$port
 metro_port=8097
-image=system-images/android-36/google_apis_playstore/x86_64
+image=system-images/android-36/google_apis_playstore/$abi
 adb() {
   ANDROID_ADB_SERVER_PORT=5138 ADB_MDNS_AUTO_CONNECT=0 ADB_LOCAL_TRANSPORT_MAX_PORT=5553 \
     "$ANDROID_HOME/platform-tools/adb" "$@"
 }
-die() { echo "android.sh: $*" >&2; exit 1; }
+# In a session of its own, so that what ends this script's process group doesn't end the emulator.
+detached() {
+  if command -v setsid >/dev/null; then exec setsid nohup "$@"; fi
+  exec perl -MPOSIX -e 'POSIX::setsid(); $SIG{HUP} = "IGNORE"; exec @ARGV or die "$ARGV[0]: $!\n"' "$@"
+}
 running() { [ "$(adb -s $serial get-state 2>/dev/null)" = device ]; }
 
 case ${1:-} in
@@ -45,13 +68,14 @@ avd.ini.encoding=UTF-8
 path=$state/avd/$avd.avd
 target=android-36
 EOF
-  [ -f "$state/avd/$avd.avd/config.ini" ] || cat >"$state/avd/$avd.avd/config.ini" <<EOF
+  # A device for another CPU never started here, so there is nothing in it to keep.
+  grep -qs "^abi.type *= *$abi" "$state/avd/$avd.avd/config.ini" || cat >"$state/avd/$avd.avd/config.ini" <<EOF
 AvdId=$avd
 PlayStore.enabled=true
-abi.type=x86_64
+abi.type=$abi
 avd.ini.encoding=UTF-8
 disk.dataPartition.size=6G
-hw.cpu.arch=x86_64
+hw.cpu.arch=$arch
 hw.cpu.ncore=4
 hw.keyboard=yes
 hw.lcd.density=420
@@ -63,9 +87,10 @@ tag.id=google_apis_playstore
 EOF
   adb start-server
   # It runs out of the usual 1024 open files within minutes, and then every new connection from the device fails as "network unreachable".
-  ulimit -n "$(ulimit -Hn)"
+  # A Mac may say "unlimited" and then refuse it: 10240 is the most it takes for one process.
+  ulimit -n "$(ulimit -Hn)" 2>/dev/null || ulimit -n 10240
   ANDROID_ADB_SERVER_PORT=5138 ANDROID_AVD_HOME=$state/avd ANDROID_EMULATOR_HOME=$state \
-    setsid nohup "$ANDROID_HOME/emulator/emulator" -avd $avd -port $port -no-window -no-audio -no-boot-anim \
+    detached "$ANDROID_HOME/emulator/emulator" -avd $avd -port $port -no-window -no-audio -no-boot-anim \
     -no-snapshot -no-metrics -gpu swiftshader_indirect >"$state/emulator.log" 2>&1 </dev/null &
   for _ in $(seq 180); do
     if [ "$(adb -s $serial shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
@@ -90,10 +115,11 @@ build)  # build [debug|release|mock]. mock: a debug build with the sample deskto
       --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
   fi
   cd android
+  case $variant in debug) task=assembleDebug ;; release) task=assembleRelease ;; esac
   # sdkDownload=false: Gradle must not add packages to the SDK by itself.
   # MYSTICAL_GRADLE: an installed Gradle in place of the wrapper, which writes beside the one it finds.
-  "${MYSTICAL_GRADLE:-./gradlew}" "app:assemble${variant^}" --no-daemon --console=plain -Pandroid.builder.sdkDownload=false \
-    -PreactNativeArchitectures="${MYSTICAL_ABI:-x86_64}" -PreactNativeDevServerPort=$metro_port
+  "${MYSTICAL_GRADLE:-./gradlew}" "app:$task" --no-daemon --console=plain -Pandroid.builder.sdkDownload=false \
+    -PreactNativeArchitectures="${MYSTICAL_ABI:-$abi}" -PreactNativeDevServerPort=$metro_port
   mkdir -p "$state/apk"
   cp "app/build/outputs/apk/$variant/app-$variant.apk" "$state/apk/app-$what.apk"
   echo "built $state/apk/app-$what.apk" ;;
