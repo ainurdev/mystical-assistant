@@ -284,6 +284,37 @@ def test_a_long_run_of_forwarded_ones_is_handed_over_whole(bot, tmp_path):
     assert [f.rsplit("-", 1)[-1] for f in files if f.endswith(".png")] == [p.name for p in pics[1:]]    # files keep their cap
 
 
+def test_a_turn_never_gets_more_files_than_a_paired_machine_takes(monkeypatch, tmp_path):
+    """The other machine refuses the whole turn past its cap (dashboard/server.py), so the words go in the prompt."""
+    monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(telegram, "send", lambda *a, **k: None)
+    monkeypatch.setattr(tglive.chat_images, "mode", lambda: "files")
+    got = []
+    monkeypatch.setattr(runner, "start_streaming_job", lambda chat, prompt, paths, **k: got.append((prompt, paths)))
+    s = store.create_session(CHAT, "/tgvoice-many")
+    tgfiles.take(CHAT)
+    for i in range(config.UPLOAD_MAX_COUNT):
+        (tmp_path / f"{i}.png").write_text("x")
+        tgfiles.hold(CHAT, str(tmp_path / f"{i}.png"))
+    for i in range(3):
+        tgfiles.hold(CHAT, tgfiles.save_text(f"voice-{i}.txt", f"words {i}"))
+    for _ in range(2):                  # nothing starts, so all of it waits, and is there the second time
+        assert tglive.start(CHAT, s, "/sum these", tgfiles.take(CHAT)) is False
+    for prompt, paths in got:
+        assert prompt == "/sum these\n\nwords 0\n\nwords 1\n\nwords 2"
+        assert len(paths) == config.UPLOAD_MAX_COUNT and all(p.endswith(".png") for p in paths)
+    assert len(got) == 2 and len(tgfiles.take(CHAT)) == config.UPLOAD_MAX_COUNT + 3
+
+
+def test_a_forwarded_ones_caption_waits_when_its_sound_cant_be_had(bot, monkeypatch):
+    d.set_key(None)
+    monkeypatch.setattr(tgfiles, "save", lambda info: (_ for _ in ()).throw(ValueError("Couldn't download it.")))
+    bot.voice(caption="from Sam", **FORWARDED)
+    bot.done()
+    [words] = tgfiles.take(CHAT)
+    assert "from Sam" in open(words, encoding="utf-8").read() and "caption goes with your next message" in bot.said[-1]
+
+
 def test_a_forwarded_one_answers_nothing_and_waits_for_no_turn(bot, fake, monkeypatch):  # noqa: F811
     d.save({"voice_questions": True}, confirm=["voice_questions"])
     monkeypatch.setattr(tgask, "peek", lambda *a: ("question", "s1"))

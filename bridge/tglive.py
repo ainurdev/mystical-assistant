@@ -99,6 +99,9 @@ def start(chat_id: int, session: dict, prompt: str, files: "list[str] | None" = 
         return False
     # In inline mode, photos go in the text like pasted images (bridge/chat_images.py).
     files, prompt = chat_images.adopt_files(files, prompt, session.get("cwd"))
+    from bridge import tgfiles  # local import: tgfiles pulls telegram state
+    typed = prompt
+    files, prompt, words = tgfiles.fit(files or [], prompt)
     job_id = uuid.uuid4().hex
     paths = runner.adopt_uploads(job_id, files)
     # The bot's args are Claude's flags: an agent runs on its own profile's settings.
@@ -109,13 +112,12 @@ def start(chat_id: int, session: dict, prompt: str, files: "list[str] | None" = 
                                      permission_mode=None if eff["permission_mode"] else mode,
                                      extra_args=rest, sent_by="telegram")
     if job is None:
-        for p in paths:      # kept for the next try, as the old path kept them
-            from bridge import tgfiles  # local import: tgfiles pulls telegram state
+        for p in paths + words:      # kept for the next try, as the old path kept them
             tgfiles.hold(chat_id, p)
         telegram.send(chat_id, BUSY, thread=thread)
         return False
     from bridge import butler  # local import: butler reaches runner
-    butler.user_spoke(session["id"], prompt or "(files)")
+    butler.user_spoke(session["id"], typed or "(files)")
     job.tg_live = True
     notices.emit("started", session["id"], body="from Telegram")
     threading.Thread(target=_watch, args=(job, chat_id, msg_id, thread),

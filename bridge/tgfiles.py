@@ -122,6 +122,21 @@ def save_text(name: str, text: str) -> str:
     return dest
 
 
+def fit(files: "list[str]", prompt: str) -> "tuple[list[str], str, list[str]]":
+    """A paired machine refuses a turn with more than UPLOAD_MAX_COUNT files, and forwarded voice
+    messages can bring any number: past it their words go under the prompt instead.
+    Returns (the files left, the prompt, the ones whose words went in)."""
+    words = [p for p in files if _WORDS.fullmatch(os.path.basename(p))] if len(files) > config.UPLOAD_MAX_COUNT else []
+    said = []
+    for p in words:
+        try:
+            with open(p, encoding="utf-8") as f:
+                said.append(f.read())
+        except OSError:
+            pass                        # aged out while it waited, like any file (runner.adopt_uploads)
+    return [p for p in files if p not in words], "\n\n".join(t for t in (prompt, *said) if t), words
+
+
 def read(info: dict) -> bytes:
     """The file's bytes, never on disk. Raises as save()."""
     f = io.BytesIO()

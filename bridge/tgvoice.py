@@ -251,7 +251,8 @@ def _work(v: dict) -> None:
                 p for p in ("A voice message somebody else recorded, forwarded and written out:", text,
                             v["caption"] and f"Its caption: {v['caption']}") if p))
             _wait(v, path)
-            _show(v, shown, f"🎙 Forwarded, so nothing was started. It says:\n{text}{note}\n\nThe text goes with your next message.")
+            _show(v, shown, f"🎙 Forwarded, so nothing was started. It says:\n{text}{note}\n\nThe text goes with your next message, "
+                            f"if you send it within {tgfiles.HOLD_SECS // 60} minutes.")
             return
         _show(v, shown, f"🎙 Heard:\n{text}{note}")
         session = store.get_session(v["session"]["id"])
@@ -277,7 +278,9 @@ def _keep_forwarded(v: dict) -> None:
     try:
         path = tgfiles.save(v["sent"])
     except ValueError as e:
-        telegram.send(v["chat"], str(e), thread=v["thread"])
+        if v["caption"]:
+            _wait(v, _caption_file(v["msg"], v["caption"]))
+        telegram.send(v["chat"], str(e) + (" Its caption goes with your next message." if v["caption"] else ""), thread=v["thread"])
         return
     n = _wait(v, path)
     if v["caption"]:
