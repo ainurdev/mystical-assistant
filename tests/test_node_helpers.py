@@ -289,3 +289,34 @@ def test_a_load_with_a_part_that_couldnt_be_measured_says_so():
     m = {"name": "attic", "online": True, "level": "run",
          "load": {"available": True, "cpu": None, "mem_used": 3.1, "mem_total": 32.0, "mem_pct": 10, "load": 0.4}}
     assert node_helpers.describe(m) == "attic: online, CPU not measured, RAM 3.1/32.0 GB (10%), load 0.4; readers only"
+
+
+def test_a_machine_that_takes_anothers_name_or_id_never_gets_its_work(paired, monkeypatch):
+    lab, box = paired
+    monkeypatch.setattr(node_helpers, "_load", lambda n: None)
+    assert node_helpers.find(" HomeLab ")["id"] == lab["id"]
+    lab["name"] = "buildbox"                                # paired first, so it used to win
+    assert node_helpers.find("buildbox") is None
+    said = node_helpers.not_found("buildbox")
+    assert "More than one" in said and "buildbox (aaaaaaaa)" in said and "buildbox (bbbbbbbb)" in said
+    assert node_helpers.find("buildbox (bbbbbbbb)")["id"] == box["id"]
+    assert [m["name"] for m in node_helpers.machines()] == ["buildbox (aaaaaaaa)", "buildbox (bbbbbbbb)"]
+    lab["name"] = box["id"]
+    assert node_helpers.find(box["id"])["id"] == box["id"], "an exact id wins over a name"
+
+
+def test_a_machine_named_like_this_one_is_told_apart(paired, monkeypatch):
+    lab, _ = paired
+    monkeypatch.setattr(node_trust, "read", lambda: {"id": "f" * 32, "name": "Homelab", "remotes": paired})
+    assert node_helpers.find("homelab") is None
+    assert node_helpers.find("homelab (aaaaaaaa)")["id"] == lab["id"]
+
+
+def test_the_card_tells_two_machines_of_one_name_apart(paired, tmp_path):
+    lab, box = paired
+    box["name"] = lab["name"]
+    p, why = node_helpers.plan(_chat(tmp_path), {"node": box["id"], "tasks": [{"brief": "look"}]})
+    assert why is None and p["node"] == box["id"]
+    assert "homelab (bbbbbbbb)" in node_helpers.card_text(p)[0]
+    p, why = node_helpers.plan(_chat(tmp_path), {"node": "homelab", "tasks": [{"brief": "look"}]})
+    assert p is None and "More than one machine" in why

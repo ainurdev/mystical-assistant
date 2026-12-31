@@ -383,6 +383,20 @@ def _node_slug(node: str) -> str:
     return git.slug(r.get("name") or node[:8]).lower()
 
 
+def _worktree_at(node: str, here: str, there_branch: str, old: dict) -> "tuple[str, str]":
+    """(branch, path) of this node's sync worktree. The last sync's own while it still fits: a node
+    names itself, and a rename must not leave that one behind with nothing to remove it. A new one
+    has the node's id in it, because two nodes can share a name, and what is at the path goes."""
+    from bridge import git
+
+    if (old.get("action") == "worktree" and old.get("repo") == here and old.get("there_branch") == there_branch
+            and old.get("branch") and old.get("path")
+            and sum(r.get("path") == old["path"] for r in _load().values()) == 1):
+        return old["branch"], old["path"]
+    name = f"sync/{_node_slug(node)}-{git.slug(node[:8])}/{git.slug(there_branch or 'detached')}"
+    return name, git.worktree_path_for(here, name)
+
+
 def _local_match(st: dict, there_project: str) -> "str | None":
     """This machine's copy of the project there, as a path, the sidebar's way (node_mirror):
     the same GitHub remote, else the same path when neither has a remote."""
@@ -463,8 +477,8 @@ def _have(repo: str) -> "list[str]":
 
 
 def _fetch_bundle(node: str, project: str, session: str, snap: str, repo: str, step) -> None:
-    """The commits `repo` lacks up to `snap`, from the node, onto refs/mystical/from/<node>."""
-    from bridge import node_client
+    """The commits `repo` lacks up to `snap`, from the node, onto refs/mystical/from/<node id>."""
+    from bridge import git, node_client
 
     q = f"project={_q(project)}&snap={snap}&have={','.join(_have(repo))}" + (f"&session={_q(session)}" if session else "")
     info = node_client.api(node, "GET", "/local/sync/bundle", query=q, timeout=900)
@@ -483,7 +497,7 @@ def _fetch_bundle(node: str, project: str, session: str, snap: str, repo: str, s
                     raise SyncError("The other machine stopped sending. Sync again.")
                 f.write(data)
                 got += len(data)
-        _ok(repo, "fetch", "-q", path, f"+{SNAP_REF}:refs/mystical/from/{_node_slug(node)}", timeout=900)
+        _ok(repo, "fetch", "-q", path, f"+{SNAP_REF}:refs/mystical/from/{git.slug(node)}", timeout=900)
     finally:
         try:
             os.unlink(path)
@@ -586,8 +600,7 @@ def _run(node: str, project: str, session: str, action: str, step) -> dict:
         step("Copying the work over…")
         _fetch_bundle(node, project, session, snap, here, step)
     if action == "worktree":
-        name = f"sync/{_node_slug(node)}/{git.slug(branch or 'detached')}"
-        path = git.worktree_path_for(here, name)
+        name, path = _worktree_at(node, here, branch, old)
         if os.path.isdir(path):
             step("Replacing the last sync's worktree…")
             git.worktree_remove(here, path, force=True)
@@ -703,7 +716,7 @@ def undo(node: str, project: str) -> dict:
     mv = u.get("moved") or {}
     if mv.get("branch") and mv.get("was"):
         # A branch the sync moved forward goes back where it was (its commits stay reachable
-        # from refs/mystical/from/<node>).
+        # from refs/mystical/from/<node id>).
         if mv["branch"] == u.get("branch"):
             _ok(repo, "checkout", "-q", "-B", mv["branch"], mv["was"])
         else:

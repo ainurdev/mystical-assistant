@@ -241,3 +241,54 @@ def test_a_branch_behind_moves_forward_and_undo_moves_it_back(machines):
     _same_state(mine, git(app, "rev-parse", "HEAD").strip())
     node_sync.undo(NODE, "/app")
     assert git(mine, "rev-parse", "main").strip() == was and git(mine, "status", "--porcelain") == ""
+
+
+def _synced(node, action="worktree"):
+    rec = node_sync._run(node, "/app", "", action, lambda s: None)
+    node_sync._save({**node_sync._load(), node_sync._key(node, "/app"): rec})
+    return rec
+
+
+def _named(monkeypatch, names):
+    from bridge import node_trust
+    monkeypatch.setattr(node_trust, "remote", lambda n: {"id": n, "name": names[n]})
+
+
+def test_two_nodes_of_one_name_keep_a_worktree_each(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    names = {"a" * 32: "homelab", "b" * 32: "homelab"}
+    _named(monkeypatch, names)
+    one = _synced("a" * 32)
+    write(__import__("pathlib").Path(one["path"]) / "mine.txt", "x\n")
+    two = _synced("b" * 32)
+    assert one["path"] != two["path"] and one["branch"] != two["branch"]
+    assert os.path.exists(os.path.join(one["path"], "mine.txt"))
+
+
+def test_a_renamed_nodes_next_sync_uses_the_same_worktree_and_remove_finds_it(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    mine = here / "app"
+    git(here, "clone", "-q", str(app), str(mine))
+    names = {"a" * 32: "homelab"}
+    _named(monkeypatch, names)
+    one = _synced("a" * 32)
+    names["a" * 32] = "attic"
+    two = _synced("a" * 32)
+    assert (two["path"], two["branch"]) == (one["path"], one["branch"])
+    node_sync.remove("a" * 32, "/app")
+    assert not os.path.exists(one["path"]) and "sync/" not in git(mine, "branch", "--list")
+
+
+def test_a_worktree_two_nodes_already_share_is_left_to_the_other(machines, monkeypatch):
+    # What a sync before the id was in the path left: one path in both records.
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    _named(monkeypatch, {"a" * 32: "homelab", "b" * 32: "homelab"})
+    one = _synced("a" * 32)
+    node_sync._save({node_sync._key(n * 32, "/app"): one for n in "ab"})
+    two = _synced("b" * 32)
+    assert two["path"] != one["path"] and os.path.isdir(one["path"])
