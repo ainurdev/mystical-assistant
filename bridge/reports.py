@@ -23,9 +23,12 @@ warning event every _TALLY_EVERY, not as traces: SDK 3's spans stream on their
 own pipeline, which before_send never sees, so they would skip the scrubber and
 the caps. One event per slow spot used up the month's reports in three days
 (5,032 of the 5,039 of 2026-12-24 to 27), and Sentry drops everything after
-that, crashes first of all. So a crash has caps of its own, and both the count
-and the caps are kept in the store: a restart sends nothing early, and a bridge
-that crashes at every start doesn't send each one.
+that, crashes first of all. So crashes have a cap of their own, and each goes
+once a day: one that comes back every minute leaves room for the others. Both
+counts are kept in a file beside the database, so a restart sends nothing early
+and a bridge that crashes at every start says so once. Not in the database: that
+can be what crashed, and one that is locked held up every request that had a
+crash to report. A report the network didn't take is counted back (_unsent).
 
 A bridge call's time is the bridge's own. A read of GitHub through gh, of
 Rivendell, of the weather service or of a login's meter through the CLI is as
@@ -57,20 +60,19 @@ TEAM_HOST = "api.rivendell.ainurhq.cloud"
 VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vendor")
 
 _SEND_TIMEOUT = 5          # seconds, per send, on the SDK's own thread
-_SAME_EVERY = 3600         # the same crash at most once an hour
-_DAY_CAP = 20              # crashes a day from this side
+_DAY = 86400               # seconds in which the same crash goes once
+_DAY_CAP = 20              # different crashes a day from this side
 _CALL_LIMIT = 0.5          # a dashboard request, seconds
 _TURN_LIMIT = 2.0          # a turn's start to the CLI's first line, seconds
 _TALLY_EVERY = 6 * 3600    # seconds of slow spots in one report
 _TALLY_TOP = 20            # the names in one, by the time they took in all
-_TALLY, _SENT = "slow_spots", "crashes_sent"   # the store settings the two are kept in
 _CAP = 1000                # every string, a message included
 _PROMPT_CAP = 120          # a prompt keeps its first line, this long at most
 
 _sdk = None                # sentry_sdk, once the gate said yes
 _team: "dict | None" = None
 _lock = threading.Lock()
-_sent: "list | None" = None      # [when, crash key] of the last day's, once read from the store
+_due: dict = {}            # the slow spots on their way, for _unsent
 STARTED: "float | None" = None   # time.monotonic() at the main script's first line
 _phases: dict = {}         # start-up phase -> seconds since STARTED
 
@@ -158,6 +160,17 @@ def boot() -> bool:
         from sentry_sdk.integrations.threading import ThreadingIntegration
         from sentry_sdk.transport import HttpTransport
         from bridge import selfupdate
+
+        class Transport(HttpTransport):
+            TIMEOUT = _SEND_TIMEOUT
+
+            def _send_envelope(self, envelope):
+                try:
+                    super()._send_envelope(envelope)
+                except Exception:      # no network: an answer that refuses the report raises nothing
+                    _unsent(envelope.get_event())
+                    raise
+
         sentry_sdk.init(
             dsn=DSN,
             release=selfupdate.BOOT_HEAD or None,
@@ -170,7 +183,7 @@ def boot() -> bool:
             send_client_reports=False,
             before_send=_before_send,
             before_breadcrumb=lambda crumb, hint: None,
-            transport=type("_Transport", (HttpTransport,), {"TIMEOUT": _SEND_TIMEOUT}),
+            transport=Transport,
             shutdown_timeout=2,
         )
     except Exception as e:  # noqa: BLE001 - reporting must never stop the bridge from starting
@@ -250,23 +263,68 @@ def _turn_context(job) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# The counts, kept over a restart
+# ---------------------------------------------------------------------------
+
+def _path() -> str:
+    return os.path.join(os.path.dirname(config.BRIDGE_DB), "reports.json")
+
+
+def _kept() -> dict:
+    """`tally`: the slow spots since the last report. `crashes`: [when, _key] of the last day's."""
+    try:
+        with open(_path(), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _keep(kept: dict) -> None:
+    tmp = _path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(kept, f)
+    os.replace(tmp, _path())
+
+
+def _unsent(event: dict) -> None:
+    """The network wasn't there (a laptop waking up), so what this report says is still to be said."""
+    with _lock:
+        kept = _kept()
+        if (event.get("tags") or {}).get("kind") == "slow spot":
+            tally = kept.get("tally") or {"spots": {}}
+            for name, spot in _due["spots"].items():
+                _add(tally["spots"], name, *spot)
+            kept["tally"] = {**tally, "since": _due["since"]}
+        else:
+            kept["crashes"] = [s for s in kept.get("crashes") or [] if s[1] != _key(event)]
+        _keep(kept)
+
+
+# ---------------------------------------------------------------------------
 # Slow spots
 # ---------------------------------------------------------------------------
+
+def _add(spots: dict, name: str, n: int, worst: int, total: int, detail: dict) -> None:
+    n0, worst0, total0, detail0 = spots.get(name) or (0, -1, 0, {})
+    spots[name] = [n0 + n, max(worst0, worst), total0 + total, detail if worst > worst0 else detail0]
+
 
 def _slow(name: str, secs: float, **detail) -> None:
     """Count one, by name and build: how many, the worst and the sum in ms, the worst one's
     detail. The first once the count is old enough sends what came before it."""
-    from bridge import selfupdate, store
+    global _due
+    from bridge import selfupdate
     name, ms, now, due = f"{name} @{selfupdate.BOOT_HEAD[:7]}", round(secs * 1000), time.time(), None
     try:
         with _lock:
-            tally = store.parse_json(store.get_setting(_TALLY))
-            if tally and now - tally["since"] >= _TALLY_EVERY:
-                due, tally = tally, {}
+            kept = _kept()
+            tally = kept.get("tally")
+            if tally and abs(now - tally["since"]) >= _TALLY_EVERY:      # abs: or a clock set back holds it up
+                due, tally = tally, None
+                _due = due
             tally = tally or {"since": now, "spots": {}}
-            n, worst, total, was = tally["spots"].get(name) or (0, -1, 0, {})
-            tally["spots"][name] = [n + 1, max(worst, ms), total + ms, detail if ms > worst else was]
-            store.set_setting(_TALLY, json.dumps(tally))      # before the send: one that can't be saved isn't sent again and again
+            _add(tally["spots"], name, 1, ms, ms, detail)
+            _keep({**kept, "tally": tally})      # before the send: one that can't be saved isn't sent again and again
         if due:
             _send_tally(due, now)
     except Exception as e:  # noqa: BLE001 - counting never breaks the request or the turn it counts
@@ -364,42 +422,40 @@ def _scrub(v, held: list, key: str = ""):
     return v
 
 
+_VARIES = re.compile(r"(?=\S*\d)\S{4,}")   # a request's id, a path, a time; a status or an exit code is shorter
+
+
 def _key(event: dict) -> str:
-    """What makes two crashes the same: the exception's type and where it was
-    raised, else the message."""
+    """What makes two crashes the same: the exception's type and the last line of the
+    bridge's own it came through (the standard library raises for many callers from one
+    line), else the message without what is new in it each time."""
     if vals := (event.get("exception") or {}).get("values"):
-        top = ((vals[-1].get("stacktrace") or {}).get("frames") or [{}])[-1]
+        frames = (vals[-1].get("stacktrace") or {}).get("frames") or [{}]
+        top = next((f for f in reversed(frames) if f.get("in_app")), frames[-1])
         return f"{vals[-1].get('type')}@{top.get('abs_path') or top.get('filename')}:{top.get('lineno')}"
-    return str((event.get("logentry") or {}).get("message") or event.get("message"))
+    return _VARIES.sub("#", str((event.get("logentry") or {}).get("message") or event.get("message")))
 
 
 def _allowed(key: str) -> bool:
-    """Whether a crash is under the caps. The store may be what crashed: then
-    this process's own count holds."""
-    global _sent
-    from bridge import store
+    """Whether a crash is under the caps, and counted. One that can't be counted (a full
+    disk) isn't sent: a bridge that crashes on that would send it at every start."""
     now = time.time()
     with _lock:
-        try:
-            if _sent is None:
-                _sent = json.loads(store.get_setting(_SENT) or "[]")
-        except Exception:  # noqa: BLE001
-            _sent = []
-        _sent = [s for s in _sent if now - s[0] < 86400]
-        if len(_sent) >= _DAY_CAP or any(k == key and now - t < _SAME_EVERY for t, k in _sent):
+        kept = _kept()
+        sent = [s for s in kept.get("crashes") or [] if abs(now - s[0]) < _DAY]
+        if len(sent) >= _DAY_CAP or any(k == key for _, k in sent):
             return False
-        _sent.append([now, key])
         try:
-            store.set_setting(_SENT, json.dumps(_sent))
-        except Exception:  # noqa: BLE001
-            pass
+            _keep({**kept, "crashes": [*sent, [now, key]]})
+        except OSError:
+            return False
         return True
 
 
 def _before_send(event: dict, hint) -> "dict | None":
+    event = _scrub(event, _secrets())      # first: _key is read off what leaves, here and in _unsent
     if (event.get("tags") or {}).get("kind") != "slow spot" and not _allowed(_key(event)):
         return None
-    event = _scrub(event, _secrets())
     event["tags"] = {**(event.get("tags") or {}), "side": "bridge", "os": _os()}
     event["user"] = {"username": _team.get("name") or ""}
     return event

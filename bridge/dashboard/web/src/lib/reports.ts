@@ -15,8 +15,8 @@ import type { Breadcrumb, BreadcrumbHint, BrowserOptions, ErrorEvent, EventHint 
  * every default integration is off and only the ones below are named.
  * Breadcrumbs are navigations (the hash route), bridge calls (path only) and
  * clicks (the control's role and data-ctx-type, never its text); anything else
- * is dropped. The same crash goes once an hour, 20 a day; slow spots
- * (lib/slow.ts) go as one warning every six hours, outside those caps.
+ * is dropped. The same crash goes once a day, 20 different ones a day; slow
+ * spots (lib/slow.ts) go as one warning every six hours, outside those caps.
  *
  * The scrubber is bridge/reports.py's rules again, on every report before it
  * leaves: the token this page holds, known token shapes, every URL's query,
@@ -26,8 +26,8 @@ import type { Breadcrumb, BreadcrumbHint, BrowserOptions, ErrorEvent, EventHint 
  * Kept free of runtime imports so lib/reports.check.ts can run it under node. */
 
 const FILTERED = "[Filtered]";
-const SAME_EVERY = 3_600_000; // the same crash at most once an hour
-const DAY_CAP = 20;        // crashes a day from the page
+const DAY = 86_400_000;    // in which the same crash goes once
+const DAY_CAP = 20;        // different crashes a day from the page
 const CAP = 1000;          // every string, a message included
 const PROMPT_CAP = 120;    // a prompt keeps its first line, this long at most
 const SHAPES: [RegExp, string][] = [
@@ -38,6 +38,7 @@ const SHAPES: [RegExp, string][] = [
 ];
 const QUERY = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]*)\?[^\s#"'<>]*/gi;
 const LOCAL_QUERY = /(\/local\/[^\s?#"'<>]*)\?[^\s#"'<>]*/g;   // a bridge call's query can carry search or prompt text
+const VARIES = /(?=\S*\d)\S{4,}/g;   // what is new in a message each time: an id, a path, a time
 const TOKEN_PARAM = /([?&]token=)[^&#\s"'<>]*/gi;   // any other relative URL keeps its query, but never its token
 
 function text(s: string, key: string, held: string[]): string {
@@ -142,17 +143,16 @@ export interface ReportsStatus { on: boolean; dsn?: string; user?: string; os?: 
 /** The options @sentry/browser starts with; integrations are added by startReports. */
 export function options(s: ReportsStatus, token: string, ua: string, origin: string): BrowserOptions {
   const held = token.length >= 8 ? [token] : [];
-  const last = new Map<string, number>();
-  const sent: number[] = [];
-  const fresh = (e: ErrorEvent) => {   // the same crash: its type, message and where it was thrown
+  const sent = new Map<string, number>();   // the last day's crashes, and when each went
+  const fresh = (e: ErrorEvent) => {   // the same crash: its type, its words and where it was thrown
     const x = e.exception?.values?.at(-1);
     const top = x?.stacktrace?.frames?.at(-1);
-    const key = x ? `${x.type}: ${x.value}@${top?.filename}:${top?.lineno}:${top?.colno}` : String(e.message);
+    const words = String(x ? x.value : e.message).replace(VARIES, "#");
+    const key = x ? `${x.type}: ${words}@${top?.filename}:${top?.lineno}:${top?.colno}` : words;
     const now = Date.now();
-    while (sent.length && now - sent[0] >= 86_400_000) sent.shift();
-    if (sent.length >= DAY_CAP || now - (last.get(key) ?? -SAME_EVERY) < SAME_EVERY) return false;
-    last.set(key, now);
-    sent.push(now);
+    for (const [k, at] of sent) if (now - at >= DAY) sent.delete(k);
+    if (sent.size >= DAY_CAP || sent.has(key)) return false;
+    sent.set(key, now);
     return true;
   };
   return {
@@ -163,7 +163,10 @@ export function options(s: ReportsStatus, token: string, ua: string, origin: str
     // the release is the commit the page was built from: Sentry's Vite plugin writes it into the bundle
     initialScope: { tags: tagsFor(ua, s.os ?? ""), user: { username: s.user ?? "" } },
     beforeBreadcrumb: (crumb, hint) => keepBreadcrumb(crumb, hint, origin),
-    beforeSend: (event, hint) => event.tags?.kind === "slow spot" || fresh(event) ? scrubReport(event, hint, held) : null,
+    beforeSend: (event, hint) => {
+      const out = scrubReport(event, hint, held);   // first: what it drops takes no place in the day's 20
+      return out && (out.tags?.kind === "slow spot" || fresh(out)) ? out : null;
+    },
   };
 }
 
@@ -182,6 +185,7 @@ export async function startReports(settle: (sink: ((err: unknown) => void) | nul
     const token = new URLSearchParams(location.search).get("token") ?? "";
     Sentry.init({
       ...options(s, token, navigator.userAgent, location.origin),
+      transport: Sentry.makeBrowserOfflineTransport(),   // a report made with no network waits for it
       integrations: [
         Sentry.globalHandlersIntegration(),
         Sentry.breadcrumbsIntegration({ dom: true, fetch: true, history: true, xhr: false, sentry: false }),

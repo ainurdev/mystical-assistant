@@ -17,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from bridge import config
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEAM = {"name": "mahzi", "api_url": "https://api.rivendell.ainurhq.cloud", "token": "riv-PLANTED-token-123456"}
 RELEASE = "0123456789abcdef0123456789abcdef01234567"
@@ -175,37 +177,35 @@ def test_no_more_than_20_crashes_a_day(receiver):
     assert len(receiver.events) == 20
 
 
-@pytest.mark.parametrize("broken_store", [False, True])
-def test_a_crash_at_every_start_is_sent_once_an_hour(monkeypatch, broken_store):
-    """launchd starts a crashed bridge again after 5 s: counted in memory alone, one night of
-    that is a month of reports. With a store that can't answer, one process still sends one."""
+def test_a_crash_goes_once_a_day_and_leaves_room_for_the_others(monkeypatch, tmp_path):
+    """launchd starts a crashed bridge again after 5 s: counted in memory, or in the database that
+    crashed it, one night of that is a month of reports. And sent every hour, one crash that kept
+    coming back took all 20 of the day: every other one was dropped (2026-12-31)."""
     from bridge import reports, store
-    store.init()
-    store.set_setting(reports._SENT, None)
+
+    def broken(*a):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+    monkeypatch.setattr(store, "_connect", broken)
+    monkeypatch.setattr(config, "BRIDGE_DB", str(tmp_path / "bridge.db"))
     monkeypatch.setattr(reports, "_team", {"name": "mahzi"})
-    monkeypatch.setattr(reports, "_sent", None)
-    if broken_store:
-        def broken(*a):
-            raise sqlite3.DatabaseError("database disk image is malformed")
-        monkeypatch.setattr(store, "get_setting", broken)
-        monkeypatch.setattr(store, "set_setting", broken)
     clock = types.SimpleNamespace(time=lambda: 1_000_000.0)
     monkeypatch.setattr(reports, "time", clock)
 
     def crash(value="port in use"):
         return reports._before_send({"message": value}, None) is not None
 
-    sent = [crash()]
-    for _ in range(3):
-        if not broken_store:
-            monkeypatch.setattr(reports, "_sent", None)     # a new process
-        sent.append(crash())
-    assert sent == [True, False, False, False]
-    assert crash("another crash")
-    clock.time = lambda: 1_003_601.0
-    assert crash()                                          # still broken an hour later: said again
-    monkeypatch.undo()
-    store.set_setting(reports._SENT, None)
+    sent = []
+    for hour in range(72):                                   # nothing is kept in memory: each is a new start
+        clock.time = lambda: 1_000_000.0 + hour * 3600
+        sent += [hour] if crash() else []
+    assert sent == [0, 24, 48]
+    refused = "claude exited 1\nAPI Error: 400 {request_id: req_011CXaaaa%d}"
+    assert crash(refused % 1) and not crash(refused % 2)     # the same words under another id
+    assert crash("claude exited 137") and crash("claude exited 143")
+    tmp_path.chmod(0o500)
+    assert not crash("the disk is full")                     # one that can't be counted would go at every start
+    tmp_path.chmod(0o700)
+    assert crash("the disk is full")
 
 
 def _python310():
@@ -233,18 +233,16 @@ def _name(ev):
 
 
 @pytest.fixture
-def tally(monkeypatch):
+def tally(monkeypatch, tmp_path):
     """The slow spots of a bridge in this process: `sent` holds its reports, `at(hours)` sets the clock."""
-    from bridge import reports, selfupdate, store
-    store.init()
-    store.set_setting(reports._TALLY, None)
+    from bridge import reports, selfupdate
+    monkeypatch.setattr(config, "BRIDGE_DB", str(tmp_path / "bridge.db"))
     sent, start = [], time.time()
     monkeypatch.setattr(reports, "_sdk", types.SimpleNamespace(capture_event=sent.append))
     monkeypatch.setattr(selfupdate, "BOOT_HEAD", RELEASE)
     now = types.SimpleNamespace(time=lambda: start, monotonic=time.monotonic)
     monkeypatch.setattr(reports, "time", now)
-    yield types.SimpleNamespace(sent=sent, at=lambda hours: setattr(now, "time", lambda: start + hours * 3600))
-    store.set_setting(reports._TALLY, None)
+    return types.SimpleNamespace(sent=sent, at=lambda hours: setattr(now, "time", lambda: start + hours * 3600))
 
 
 def _call(ms, path="/local/sessions", status=200):
@@ -254,7 +252,7 @@ def _call(ms, path="/local/sessions", status=200):
 
 def test_slow_spots_go_as_one_report_every_six_hours(tally):
     """One report per slow spot used up the month's 5,000 in three days (2026-12-24 to 27: 5,032
-    of 5,039), and Sentry dropped every crash after that. The tally waits in the store, so a
+    of 5,039), and Sentry dropped every crash after that. The tally waits in a file, so a
     restart neither loses it nor sends it early."""
     _call(700)
     _call(400)                                          # under the limit
@@ -304,19 +302,15 @@ def test_the_20_that_took_the_most_time_are_named(tally):
     assert "worst 629 ms" in slow["spots"][0] and "worst 610 ms" in slow["spots"][-1]
 
 
-def test_a_store_that_cannot_take_the_tally_sends_nothing_and_breaks_no_request(tally, monkeypatch, capsys):
-    from bridge import store
+def test_a_full_disk_sends_no_tally_and_breaks_no_request(tally, monkeypatch, tmp_path, capsys):
     _call(700)
     tally.at(7)
-
-    def full(*a):
-        raise sqlite3.OperationalError("database or disk is full")
-    monkeypatch.setattr(store, "set_setting", full)
+    tmp_path.chmod(0o500)
     _call(700)
     _call(700)
     assert tally.sent == []                             # or each slow call would send the same tally again
-    assert "disk is full" in capsys.readouterr().err
-    monkeypatch.undo()
+    assert "a slow spot wasn't counted" in capsys.readouterr().err
+    tmp_path.chmod(0o700)
 
 
 def test_a_long_poll_an_agents_tool_call_and_a_server_start_are_untimed(monkeypatch):

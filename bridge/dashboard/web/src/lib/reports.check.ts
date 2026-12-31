@@ -62,10 +62,11 @@ for (const m of ["Failed to fetch dynamically imported module: http://x/assets/S
 }
 assert.ok(!isMissingChunk(new Error("Cannot read properties of undefined")));
 
-// the same crash goes once an hour, and 20 crashes a day; the slow spots' one report is no crash
+// the same crash goes once a day, so one that keeps coming back leaves room for the others: 20 a
+// day. What is never sent takes no place in them, and the slow spots' one report is no crash.
 {
-  const crashAt = (lineno: number) =>
-    ({ exception: { values: [{ type: "TypeError", value: "x", stacktrace: { frames: [{ filename: "/assets/a.js", lineno, colno: 9 }] } }] } });
+  const crashAt = (lineno: number, value = "x") =>
+    ({ exception: { values: [{ type: "TypeError", value, stacktrace: { frames: [{ filename: "/assets/a.js", lineno, colno: 9 }] } }] } });
   const { beforeSend } = options({ on: true, dsn: "http://k@127.0.0.1:1/1" }, "", "", ORIGIN);
   const goes = (e: Partial<ErrorEvent>) => beforeSend!({ type: undefined, ...e } as ErrorEvent, {}) !== null;
   const realNow = Date.now;
@@ -73,13 +74,14 @@ assert.ok(!isMissingChunk(new Error("Cannot read properties of undefined")));
   Date.now = () => now;
   try {
     assert.ok(goes(crashAt(1)));
-    now += 59 * 60_000;
-    assert.ok(!goes(crashAt(1)));
-    now += 60_001;
-    assert.ok(goes(crashAt(1)));
+    for (let hour = 1; hour < 24; hour++) { now += 3_600_000; assert.ok(!goes(crashAt(1)), `hour ${hour}`); }
+    for (let i = 0; i < 20; i++) assert.ok(!goes(crashAt(200 + i, "ResizeObserver loop limit exceeded")));
+    assert.ok(goes(crashAt(2, "no session 7f3a9c01")) && !goes(crashAt(2, "no session 9b2e4d07")));
     for (let i = 0; i < 18; i++) assert.ok(goes(crashAt(100 + i)), `crash ${i}`);
     assert.ok(!goes(crashAt(500)));
     assert.ok(goes({ message: "slow spots: page", tags: { kind: "slow spot" } }));
+    now += 3_600_000;
+    assert.ok(goes(crashAt(1)));                  // a day after its first
     now += 24 * 3_600_000;
     assert.ok(goes(crashAt(500)));
   } finally { Date.now = realNow; }
