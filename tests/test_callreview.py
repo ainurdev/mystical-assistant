@@ -898,6 +898,29 @@ def test_a_network_that_never_let_udp_through_cut_nothing(world):
     assert "was cut once" in later(world, t, (1, "pair", "udp", VPN), (52, "to_backup"), pid="PA_4")
 
 
+@pytest.mark.parametrize("tried", ["tls", "fall_back"])
+def test_a_first_try_that_never_came_up_was_not_cut(world, tried):
+    """No UDP here: the first stay fails, and the browser comes back as a new one that starts on the relay."""
+    known(world)
+    world.join(FAR, pid="PA_2")
+    getattr(world, tried)(FAR + 12, pid="PA_2")
+    world.resume(FAR + 12, pid="PA_2")
+    world.leave(FAR + 18, 0, pid="PA_2")
+    assert on_backup(world, FAR + 20, pid="PA_3") is None
+
+
+@pytest.mark.parametrize("up,blamed", [(True, True), (False, False)])
+def test_someone_elses_try_that_never_came_up_is_no_drop(world, up, blamed):
+    known(world)
+    world.join(FAR + 20, who=HER, pid="PA_9")
+    if up:
+        world.active(FAR + 21, "udp", who=HER, pid="PA_9")
+    world.tls(FAR + 32, who=HER, pid="PA_9")
+    world.leave(FAR + 40, 0, who=HER, pid="PA_9")
+    text = later(world, FAR, (1, "pair", "udp", VPN), (52, "to_backup"))
+    assert ("server's side" in text) == blamed and ("was cut once" in text) != blamed
+
+
 def test_a_call_already_up_that_comes_up_again_on_the_backup_route_was_cut(world):
     known(world)
     assert "was cut once" in later(world, FAR, (1, "active", "udp"), (52, "to_backup"), (55, "active", "turn"))
@@ -970,6 +993,7 @@ def test_someone_else_moving_to_the_backup_route_dropped_too_unless_they_joined_
     known(world)
     world.tls(FAR + 30 + after, who=HER, pid="PA_9")
     world.join(FAR + 30, who=HER, pid="PA_9")
+    world.active(FAR + 31, "udp" if after else "turn", who=HER, pid="PA_9")
     text = later(world, FAR, (1, "pair", "udp", WIFI), (52, "to_backup"))
     assert ("server's side" in text) == blamed and ("was cut once" in text) != blamed
 

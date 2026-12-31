@@ -300,6 +300,10 @@ def _once_up(events: list) -> list:
     for e in events:
         if e["kind"] == "active" or e.get("first"):       # a stay is up from its first such line, whatever it says later
             up.setdefault(e["pid"], e["at"] if e.get("first") else 0)
+    # With the backup route about, a stay that joined and was never said to be up is a try that failed.
+    about = {e["who"] for e in events if e["kind"] == "tls" or e.get("proto") == "relay"}
+    was_up = {e["pid"] for e in events if e["kind"] in ("active", "pair")}
+    up.update({e["pid"]: math.inf for e in events if e["kind"] == "join" and e["who"] in about and e["pid"] not in was_up})
     return [e for e in events if e["at"] >= up.get(e["pid"], 0) or not (e["kind"] in ("tcp", "tls", "resume") or e.get("proto") == "relay")]
 
 
@@ -529,6 +533,8 @@ def _look(cfg: dict, state: dict, now: float) -> None:
             joined = {e["pid"]: e["at"] for e in seen if e["kind"] == "join"}
             rest = [e for q in ("setting ICE config", "resuming RTC session", "participant active") for e in ask(q, call["start"])
                     if e["who"] != me and not (e["kind"] in ("tcp", "tls") and e["at"] - joined.get(e["pid"], 0) < JOIN_S)]
+            # From this call only: whether an earlier stay came up can be out of reach.
+            rest += [e for e in seen if e["who"] != me and e["kind"] == "join" and e["at"] >= call["start"]]
             _learn(known, mine)
             got = _review(call, mine + rest, me, known)
             if got:

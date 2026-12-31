@@ -69,7 +69,7 @@ log no pair line, so the route before the move comes from that line's `existingP
 `participant active` when there is no such line. A call that starts on the relay
 logs `participant active` with `connectionType` `turn` and no pair. `ICT_TLS` within 5 seconds of joining is a route left
 over, not a cut, and so is any fallback or reconnect before `turn`, yours or
-someone else's: the call wasn't up yet. The relay's address is the call server's own: never learned, and never "VPN" or "direct".
+someone else's: the call wasn't up yet. A stay with neither line never came up, so its tries don't count either. The relay's address is the call server's own: never learned, and never "VPN" or "direct".
 
 VPN or direct is learned from the log. Comparing with this machine's own exit address doesn't work: the
 VPN leaves from another address for the call server than for the lookup services (tried 2026-12-31, over
