@@ -319,7 +319,7 @@ def _backup(mine: list) -> tuple:
                 on[pid] = e["at"]
                 if not e.get("first") and e["at"] - joined.get(pid, 0) >= JOIN_S:
                     moves.append(e)
-        elif e["kind"] in ("pair", "tcp") and pid in on:
+        elif e["kind"] in ("active", "pair", "tcp") and pid in on:
             spans.append((pid, on.pop(pid), e["at"]))
     return spans + [(pid, at, math.inf) for pid, at in on.items()], moves
 

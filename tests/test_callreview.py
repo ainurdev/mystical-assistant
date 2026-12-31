@@ -863,6 +863,15 @@ def test_a_relay_tried_while_joining_or_a_slow_joining_is_no_cut(world):
     assert later(world, FAR + 9000, (9, "active", "turn"), (10, "relay"), pid="PA_3") is None
 
 
+def test_a_left_over_choice_that_came_up_on_udp_is_not_on_the_backup_route(world):
+    """The server still says relay as you join, but UDP works again: another network, or the VPN switched."""
+    known(world)
+    text = later(world, FAR, (0, "tls"), (1, "active", "udp"), (500, "to_backup", ("udp", VPN)))
+    assert "was cut once" in text
+    text = later(world, FAR + 9000, (0, "tls"), (1, "active", "udp"), (500, "late", 5), pid="PA_3")
+    assert "No known cause" in text and "Route: UDP. I can't tell" in text
+
+
 def test_the_same_choice_again_on_the_backup_route_is_no_second_cut(world):
     known(world)
     assert "was cut once" in later(world, FAR, (1, "pair", "udp", VPN), (52, "to_backup"), (300, "tls"))
