@@ -75,6 +75,19 @@ def bot_args() -> "tuple[str | None, list[str]]":
     return mode, rest
 
 
+AGENT = "This session runs on another agent — continue it in the Mini App or the dashboard."
+BUSY = "⏳ Still working on this session. Wait for it, or press Stop."
+
+
+def blocked(session: dict) -> str:
+    """Why start() would refuse a prompt here now, or "": for one that costs something to read
+    (bridge/tgvoice.py). A turn that only waits on background work gives way, so it isn't busy."""
+    if profiles.effective(session)["agent"] != profiles.CLAUDE and not experimental.enabled():
+        return AGENT
+    job = runner._latest_jobs().get(session["id"])   # noqa: SLF001
+    return BUSY if state.is_running(session["id"]) and not (job and job.bg_waiting()) else ""
+
+
 def start(chat_id: int, session: dict, prompt: str, files: "list[str] | None" = None, *,
           msg_id: "int | None" = None, thread: "int | None" = None) -> bool:
     """Run the prompt in `session`, watched live. False (and says so) when the
@@ -82,8 +95,7 @@ def start(chat_id: int, session: dict, prompt: str, files: "list[str] | None" = 
     eff = profiles.effective(session)
     claude = eff["agent"] == profiles.CLAUDE
     if not claude and not experimental.enabled():
-        telegram.send(chat_id, "This session runs on another agent — continue it in the "
-                               "Mini App or the dashboard.", thread=thread)
+        telegram.send(chat_id, AGENT, thread=thread)
         return False
     # In inline mode, photos go in the text like pasted images (bridge/chat_images.py).
     files, prompt = chat_images.adopt_files(files, prompt, session.get("cwd"))
@@ -100,8 +112,7 @@ def start(chat_id: int, session: dict, prompt: str, files: "list[str] | None" = 
         for p in paths:      # kept for the next try, as the old path kept them
             from bridge import tgfiles  # local import: tgfiles pulls telegram state
             tgfiles.hold(chat_id, p)
-        telegram.send(chat_id, "⏳ Still working on this session. Wait for it, or press Stop.",
-                      thread=thread)
+        telegram.send(chat_id, BUSY, thread=thread)
         return False
     from bridge import butler  # local import: butler reaches runner
     butler.user_spoke(session["id"], prompt or "(files)")
