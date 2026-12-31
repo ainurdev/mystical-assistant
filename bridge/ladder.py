@@ -149,7 +149,8 @@ def escalate(session: dict, chat_id: int, *, dead_slot: "int | None" = None,
     if policy == "wait":
         return None
     sure = waiting is not None
-    needs = out_of or next((m for m in config.MODELS_LOW_TO_HIGH if sure and m in (model or "")), None)
+    runs_on = model or (waiting or {}).get("default_model") or ""
+    needs = out_of or next((m for m in config.MODELS_LOW_TO_HIGH if sure and m in runs_on), None)
     available = rungs(session, dead_slot=dead_slot, auto_switch=policy == "auto", model=needs, sure=sure)
     if policy == "auto" and not available and out_of in config.MODELS_LOW_TO_HIGH[1:]:
         # Every login in Auto-switch is out of that model: the next model down, on

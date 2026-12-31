@@ -481,15 +481,17 @@ def test_runner_parks_a_limit_killed_turn_then_consults_the_ladder(monkeypatch):
     monkeypatch.setattr(config, "AUTO_RESUME", True)
     assert runner._maybe_auto_resume(job, "/tmp/lim", "opus", None) is True
     assert deferred == [((s["id"], CHAT, "/tmp/lim", "opus", None),
-                         {"slot": None, "reset_at": None, "out_of": None})]
+                         {"slot": None, "reset_at": None, "out_of": None, "default_model": None})]
     assert len(calls) == 1, "ladder was never consulted"
     assert calls[0][0]["id"] == s["id"] and calls[0][1] == CHAT and calls[0][2]["model"] == "opus"
     assert len(notes) == 1 and "usage limit" in notes[0]
     assert runner._resume_fails.get(s["id"]) is None   # cap untouched
     # No result event (CLI died printing to stderr): error_msg carries the text.
+    # No model picked: the park has the one the CLI took, or a later look can't tell which login has room for it.
     _s2, job2 = _job("lim2", error_msg="Claude AI usage limit reached|1751234567")
+    runner._handle_event(job2, {"type": "system", "subtype": "init", "model": "claude-fable-5-2"})
     assert runner._maybe_auto_resume(job2, "/tmp/lim2", None, None) is True
-    assert len(deferred) == 2
+    assert len(deferred) == 2 and deferred[1][1]["default_model"] == "claude-fable-5-2"
     # A taken rung: the ladder announced the handover — saying 'paused until reset' too is a lie.
     _s3, job3 = _job("lad2", result="You've hit your usage limit · resets 3pm")
     _ladder_stub(monkeypatch, taken={"kind": "account", "slot": 2, "label": "Account 2"})

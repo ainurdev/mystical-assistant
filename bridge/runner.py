@@ -1239,6 +1239,7 @@ class Job:
         self.gateway_token: "str | None" = None   # this run's reach into bridge/gateway.py
         self.runtime: str | None = None   # 'claude:<slot>' or 'acp:<agent>'; None = the default Claude login
         self.model: str | None = None     # what the child runs on; a live switch moves it
+        self.default_model: str | None = None     # with no pick: the one the CLI said it took
         # Our set_model / set_permission_mode requests the CLI hasn't answered
         # yet: request_id -> (subtype, value). See control_answered.
         self._controls: dict[str, tuple[str, str]] = {}
@@ -2593,7 +2594,8 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         if not _resumable(job, sess):
             return False                          # died before init — nothing to resume
         d = limits.defer(sid, job.chat_id, cwd, model, effort,
-                         slot=job.account_slot, reset_at=_refused_reset(job), out_of=out_of)
+                         slot=job.account_slot, reset_at=_refused_reset(job), out_of=out_of,
+                         default_model=job.default_model)
         if d is None:
             return False                          # kept failing past resets — stay stopped
         when, first = d
@@ -3385,6 +3387,8 @@ def _handle_event(job: Job, d: dict):
     if job.resume_state == "waiting":
         _note_resume(job, d)
     job.talking()
+    if t == "system" and d.get("subtype") == "init" and not job.model:
+        job.default_model = d.get("model")
     sid = d.get("session_id")
     if sid and sid != job.session_id:
         job.session_id = sid

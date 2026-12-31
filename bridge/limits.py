@@ -296,10 +296,12 @@ def _tries_locked(session_id: str) -> int:
 
 def _park_locked(session_id: str, chat_id: int, cwd, model, effort,
                  tries: int, at: float, kind: str,
-                 slot: "int | None" = None, out_of: "str | None" = None) -> None:
+                 slot: "int | None" = None, out_of: "str | None" = None,
+                 default_model: "str | None" = None) -> None:
     _pending[session_id] = {"chat_id": chat_id, "cwd": cwd, "model": model,
                             "effort": effort, "tries": tries, "since": time.time(),
-                            "at": at, "kind": kind, "slot": slot, "out_of": out_of}
+                            "at": at, "kind": kind, "slot": slot, "out_of": out_of,
+                            "default_model": default_model}
     _save_locked()
     _arm_locked(at)
 
@@ -307,12 +309,12 @@ def _park_locked(session_id: str, chat_id: int, cwd, model, effort,
 def defer(session_id: str, chat_id: int, cwd: "str | None",
           model: "str | None" = None, effort: "str | None" = None,
           slot: "int | None" = None, reset_at: "float | None" = None,
-          out_of: "str | None" = None):
+          out_of: "str | None" = None, default_model: "str | None" = None):
     """Park a limit-killed session for resume at reset. Returns (fire_at, first)
     — first is True on the episode's first defer (callers notify only then) —
     or None when the session exhausted MAX_TRIES (caller reports a plain error).
     reset_at is the reset Claude Code reported with the refusal (epoch s); the
-    meter is read only without one. out_of: the ladder's, for a later look."""
+    meter is read only without one. out_of, default_model: the ladder's, for a later look."""
     now = time.time()
     with _lock:
         tries = _tries_locked(session_id)
@@ -321,7 +323,7 @@ def defer(session_id: str, chat_id: int, cwd: "str | None",
         reset = reset_at if reset_at and reset_at > now else _reset_epoch(now, slot)
         target = (reset + RESET_BUFFER) if reset else (now + RETRY_UNKNOWN)
         _park_locked(session_id, chat_id, cwd, model, effort, tries, target,
-                     "limit", slot, out_of)
+                     "limit", slot, out_of, default_model)
     return target, tries == 1
 
 

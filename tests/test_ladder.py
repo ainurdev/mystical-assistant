@@ -289,7 +289,7 @@ def test_a_chat_that_waits_goes_to_a_login_that_has_room_again(monkeypatch):
     parks = {}
     for policy in ("auto", "ask", "wait"):
         s = _session(policy)
-        limits.defer(s["id"], CHAT, None, model="claude-fable-5", slot=1, reset_at=time.time() + 84 * 3600)
+        limits.defer(s["id"], CHAT, None, slot=1, reset_at=time.time() + 84 * 3600, default_model="claude-fable-5-2")
         parks[policy] = s["id"]
 
     def look():
