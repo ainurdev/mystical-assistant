@@ -42,6 +42,7 @@ class Fake(ThreadingHTTPServer):
         self.says, self.fail, self.language = list(says), {}, "en"
         self.tokens, self.asked, self.batches, self.sockets = {}, [], [], []
         self.edits = {}
+        self.length = None         # audio_duration_secs, where it says one
         self.good = good           # the one key it takes: another machine's has its own
         self.pace = 0.35           # seconds of audio per partial word
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
@@ -107,6 +108,8 @@ class _H(BaseHTTPRequestHandler):
             if self._refused("batch"):
                 return None
             out, how = {"language_code": s.language, "text": " ".join(s.says), "words": []}, s.fail.get("edit")
+            if s.length is not None:
+                out["audio_duration_secs"] = s.length
             if b'name="transcript_edit"' in body:
                 if how == "refuse":
                     return self._out(422, {"detail": "transcript_edit"})

@@ -980,14 +980,15 @@ class Handler(BaseHTTPRequestHandler):
                     how = d.how(json.loads((q.get("as") or ["{}"])[0]))
                 except ValueError:
                     raise d.DictationError("bad", "Expected an object", 400) from None
-                return self._json({**d.transcribe(rid, pcm, clean, how), "usage": d.usage()})
+                return self._json({**d.transcribe(rid, pcm, clean, how, q.get("file") == ["1"]), "usage": d.usage()})
             if not isinstance(body, dict):
                 raise d.DictationError("bad", "Expected an object", 400)
             if verb == "start":
                 clean, edit = body.get("clean") is True, body.get("edit") is True
                 if not via:
                     return self._json(dictation_node.start(body.get("session"), clean, edit))
-                return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True, edit=edit))
+                return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True, edit=edit,
+                                          need=body.get("seconds") or 0))
             if verb == "finish":
                 return self._json({"usage": (d if via else dictation_node).finish(body.get("id"), body.get("seconds"))})
             if verb == "test":
