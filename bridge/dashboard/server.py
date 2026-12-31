@@ -1388,7 +1388,8 @@ class Handler(BaseHTTPRequestHandler):
             if not _via(self) and (s.get("origin") or "").startswith("mirror:"):
                 # Another machine's chat: what it added there since the last look first.
                 from bridge import node_client, node_mirror
-                if node_client.online(node_mirror.mirror_of(s)):
+                there = node_mirror.mirror_of(s)
+                if node_client.online(there) and not node_client.late(there):
                     node_mirror.sync(s)
             if not _via(self):
                 from bridge import butler_activity
