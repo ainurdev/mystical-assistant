@@ -6,6 +6,7 @@
 import assert from "node:assert";
 import { test } from "node:test";
 import { permissionAnswer } from "./answers.ts";
+import { Mic as Button } from "./mic.ts";
 import { RATE, Recorder, TAIL_MS, downsampler, leftOpen, mayAutoSend, micWords, type Deps, type End, type StartAnswer } from "./recorder.ts";
 
 const tick = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
@@ -47,7 +48,7 @@ function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: o
     after(ms, fn) { const k = w.n++; w.timers.set(k, [ms, fn]); return () => { w.timers.delete(k); }; },
   };
   const rec = new Recorder(deps, { partial: (t) => w.partial.push(t), settled: (t) => w.settled.push(t), ended: (e) => w.ends.push(e), changed() {} }, { clean: !!over.clean, edit: !!over.edit, session: "s1" });
-  return { w, rec };
+  return { w, rec, deps };
 }
 /** Let go, and the last syllable's moment with it. */
 const letGo = (r: { rec: Recorder; w: { pass(ms: number): void } }) => { r.rec.finish(); r.w.pass(TAIL_MS); };
@@ -342,6 +343,62 @@ test("longer than it may be before the bridge answered: nothing is cut, its hold
     await tick();
     assert.deepEqual([w.whole, w.ids, w.batches, w.ends[0]!.text], [[undefined, 25, 25], ["r2"], [25], "Whole thing."], mode);
   }
+});
+
+test("another chat opens while one let in live for too little waits: it stays, and its words go to the chat it was made in", async () => {
+  const { w, deps } = rig({ edit: true }), box = { settled: [] as string[], ends: 0 }, late: string[] = [];
+  const mic = new Button({ began() {}, partial() {}, settled: (t) => box.settled.push(t), ended() { box.ends++; } }, deps, { lacks: () => null, allowed: () => true, ask: async () => {}, refused() {}, asking: "" });
+  mic.edit = true;
+  w.let = async () => { w.let = no("Only 0:20 is left.", "limit"); return { id: "r1", mode: "live", max_seconds: 20, bound_by: "daily", url: "ws://x" }; };
+  mic.do({ t: "press", by: "pointer", x: 0, y: 0 });
+  await tick();
+  w.hear(sound(25), 0.2);
+  mic.do({ t: "held" });
+  await tick();
+  assert.equal(mic.stage(), "stuck");
+  assert.ok(mic.leave((t) => late.push(t)));
+  assert.equal(mic.stage(), "stuck", "leaving throws nothing away");
+  w.let = whole("r2", 26);
+  mic.retry();
+  await tick();
+  assert.deepEqual([late, box, mic.stage()], [["Whole thing."], { settled: [], ends: 0 }, "off"]);
+});
+
+test("an answer to the start that got lost may hold the time: that goes first, and its note stays for later", async () => {
+  const { w, rec } = rig({ edit: true });
+  await rec.arm();
+  w.hear(sound(3), 0.2);
+  w.let = async () => { throw Object.assign(new Error("Studio can't be reached."), { data: { code: "away", maybe: "lost1" } }); };
+  void rec.begin();
+  await tick();
+  w.let = async () => { assert.deepEqual(w.finished, [["lost1", 0]], "before it asks again"); return whole("r2")(); };
+  rec.retry();
+  await tick();
+  assert.deepEqual([w.ends[0]!.text, w.finished.map(([id]) => id)], ["Whole thing.", ["lost1", "r2"]]);
+});
+
+test("at the very edge of what it was let in for, not a piece more is heard and all of it is written out", async () => {
+  const { w, rec } = rig({ edit: true });
+  await rec.arm();
+  w.hear(sound(20.95), 0.2);
+  w.let = async () => { w.let = whole("r2", 20); return { id: "r1", mode: "batch", max_seconds: 20, bound_by: "daily" }; };
+  void rec.begin();
+  await tick();
+  w.hear(sound(0.1), 0.2);
+  assert.deepEqual([w.whole, w.ids, w.batches, w.ends[0]!.text], [[undefined, 20], ["r2"], [20.95], "Whole thing."]);
+});
+
+test("refused as too long: Try again asks to be let in anew, so a raised limit counts", async () => {
+  const { w, rec } = await speaking({ mode: "batch", url: undefined, edit: true });
+  w.hear(sound(3), 0.2);
+  w.batch = async () => (w.ids.at(-1) === "r1" ? no("That recording is longer than it was allowed to be.", "too_long")() : { text: "Got it." });
+  letGo({ rec, w });
+  await tick();
+  assert.deepEqual([rec.phase, w.started], ["stuck", 1]);
+  w.let = whole("r2");
+  rec.retry();
+  await tick();
+  assert.deepEqual([w.ids, w.ends[0]!.text], [["r1", "r1", "r2"], "Got it."]);
 });
 
 test("a desktop from before this lets it in live all the same: it is said, freed, and the recording stays", async () => {

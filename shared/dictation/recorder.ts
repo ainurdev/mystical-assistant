@@ -174,7 +174,10 @@ export class Recorder {
   private chunks: Int16Array[] = [];
   private sent = 0;        // seconds
   private mic: Mic | null = null;
-  private id: string | null = null;
+  /** What the bridge knows it by, while it does. */
+  id: string | null = null;
+  /** One asked for whose answer got lost: it may hold its time all the same. */
+  private owed: string | null = null;
   private ws: SocketLike | null = null;
   private open = false;
   private begun = false;
@@ -224,13 +227,14 @@ export class Recorder {
       r = await this.deps.start(this.of);
     } catch (e) {
       const code = codeOf(e);
+      this.owes(e);
       if (this.over) return;
       if (this.keeps && this.seconds >= (SETTING.has(code ?? "") ? SHORT_S : LEAST_S)) this.stick(e);
       else this.fail(code === "limit" ? "limit" : "failed", (e as Error).message, code);
       return;
     }
     if (!this.letIn(r)) return;
-    if (this.keeps && (r.mode === "live" ? this.left! <= 0 : this.seconds >= r.max_seconds + 1)) {     // the bridge takes a second more than it granted
+    if (this.keeps && this.left! <= 0) {
       this.unfit = true;
       this.closing ??= "limit";
       this.deaf();
@@ -258,17 +262,22 @@ export class Recorder {
   /** Ask for a recording that is over, by its length. What an earlier start still holds goes first,
    *  or it would hold the very time this one needs. */
   private async letInWhole(): Promise<void> {
-    const old = this.id;
-    if (old) {
+    for (const old of [this.id, this.owed]) if (old) {
       try { await this.deps.finish(old, 0); } catch { throw new Error(WORDS.away); }
-      this.deps.note(old, null);
+      // The lost one may still be on its way there: its note stays, to be reported once more (sweep).
+      if (old === this.id) this.deps.note(old, null);
       if (this.over) return;
-      this.id = null;
     }
+    this.id = this.owed = null;
     this.unfit = false;
-    const r = await this.deps.start({ ...this.of, seconds: Math.max(1, Math.floor(this.seconds)) });
-    if (this.letIn(r) && r.mode === "live") { this.unfit = true; throw new Error(WORDS.older); }      // it doesn't know `seconds`
+    let r: StartAnswer;
+    // Whole seconds: the bridge takes one more than it granted, for the rest.
+    try { r = await this.deps.start({ ...this.of, seconds: Math.max(1, Math.floor(this.seconds)) }); }
+    catch (e) { this.owes(e); throw e; }
+    if (this.letIn(r) && r.mode === "live") { this.mode = "batch"; this.unfit = true; throw new Error(WORDS.older); }      // it doesn't know `seconds`
   }
+
+  private owes(e: unknown) { this.owed = (e as { data?: { maybe?: string } } | null)?.data?.maybe ?? null; }
 
   /** Seconds it may still listen; null before it was let in. */
   get left(): number | null {
@@ -472,6 +481,7 @@ export class Recorder {
     const pcm = join(this.chunks);
     if (pcm.length < RATE * LEAST_S) { this.end(this.closing!); return; }
     this.phase = "writing";
+    this.mode = "batch";       // also one first let in live: from here on its sound is all there is of it
     this.message = "";
     this.to.changed();
     this.abort = new AbortController();
@@ -485,8 +495,8 @@ export class Recorder {
       let r: Written;
       try { r = await written(); }
       catch (e) {
-        // Its words were made, and nobody has them any more.
-        if (this.over || !again || !this.keeps || !["done", "gone"].includes(codeOf(e) ?? "")) throw e;
+        // Its words were made and nobody has them any more, or a limit was too low when it was let in.
+        if (this.over || !again || !this.keeps || !["done", "gone", "too_long"].includes(codeOf(e) ?? "")) throw e;
         await this.letInWhole();
         if (this.over) return;
         r = await written();

@@ -67,7 +67,7 @@ export function VoiceSettings() {
             info={<>For the message box and for Telegram voice messages, where the bot shows the edited words it runs. Names, code, commands and numbers should stay exactly as you said them, but it is an AI edit, so read it before you send. If it fails, your own words stay and nothing is sent by itself. ElevenLabs counts at least ten seconds for each stretch it edits, so many short ones cost more than the estimate.</>}>{flip("clean_up")}</Row>
           <TalkKeys keys={s.push_to_talk} save={save} />
           <Words d={d} save={save} />
-          <p className="ma-set-note">What you say goes to ElevenLabs to be written out, on your account and under its terms. Mystical keeps no sound and no text of it, only how long you spoke. The words stay in your draft.</p>
+          <p className="ma-set-note">What you say goes to ElevenLabs to be written out, on your account and under its terms. Mystical saves no sound and no text of it, only how long you spoke. The words stay in your draft.</p>
         </div>
       </Section>
 

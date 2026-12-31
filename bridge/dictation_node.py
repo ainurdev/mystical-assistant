@@ -104,7 +104,8 @@ def _refused(name: str, got: dict) -> d.DictationError:
         words = f"{name}: {got.get('error')}"
     else:
         code, words = "refused", f"{name} refused the recording."
-    return d.DictationError(code, words[:300], {"limit": 429, "gone": 404}.get(code, 409), where=name)
+    return d.DictationError(code, words[:300], {"limit": 429, "gone": 404}.get(code, 409), where=name,
+                            **{k: got[k] for k, t in (("limit", str), ("left", int)) if type(got.get(k)) is t})
 
 
 def whose(session_id, here: str = "this computer", file: bool = False) -> Place:

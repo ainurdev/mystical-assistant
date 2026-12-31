@@ -2635,7 +2635,8 @@ export const api = {
   testDictation: () => req<{ ok: true; account: DictationAccount | null }>("/local/dictation/test", { method: "POST", body: {} }),
   /** `clean`: the words may be tidied as the settings say. Without it every word comes as it was said. */
   dictationStart: ({ clean, edit, session, seconds }: RecordingFor) =>
-    req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean, edit, session, seconds } }),
+    req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean, edit, session, seconds } })
+      .catch((e: Error & { status?: number }) => { throw e.status ? e : new Error("Couldn't reach Mystical on this computer."); }),
   dictationNodes: () => req<{ nodes: DictationNode[] }>("/local/dictation/nodes"),
   /** keepalive: also as the page goes away. */
   dictationFinish: async (id: string, seconds: number) => {

@@ -131,6 +131,21 @@ def test_the_page_goes_deaf_while_it_waits_and_asks_again(ask, fake):  # noqa: F
     assert ask("POST", "/finish", {"id": rid, "seconds": 0})[1]["usage"]["today"]["seconds"] == 2
 
 
+def test_a_recording_cut_off_on_its_way_in_is_not_written_out(ask, fake):  # noqa: F811
+    """Its words would be kept, and handed out for the whole one that is sent next."""
+    ask("POST", "", {"set": {"live": False}})
+    rid = ask("POST", "/start", {})[1]["id"]
+    with socket.create_connection(("127.0.0.1", ask.port), timeout=5) as s:
+        s.sendall(f"POST /local/dictation/transcribe?id={rid} HTTP/1.1\r\nHost: 127.0.0.1:{ask.port}\r\nX-Dash-Token: tok\r\n"
+                  f"Content-Length: {10 * d.BYTES_PER_S}\r\n\r\n".encode() + pcm(2))
+        s.shutdown(socket.SHUT_WR)
+        got = b""
+        while chunk := s.recv(65536):
+            got += chunk
+    assert b'"cut"' in got and not fake.batches
+    assert ask("POST", f"/transcribe?id={rid}", pcm(10))[1]["seconds"] == 10
+
+
 def test_a_recording_longer_than_what_is_left_is_refused_whole_until_the_limit_is_raised(ask, fake):  # noqa: F811
     ask("POST", "", {"set": {"daily_minutes": 1}})
     code, out = ask("POST", "/start", {"seconds": 75})

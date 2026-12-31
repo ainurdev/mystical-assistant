@@ -128,6 +128,14 @@ def test_a_node_that_says_no_is_named_and_no_other_key_is_spent(arda, fake, ther
     assert not fake.asked and d.usage()["today"]["held"] == 0
 
 
+def test_a_recording_longer_than_what_is_left_there_says_so_all_the_way(arda, fake):  # noqa: F811
+    """The phone words it itself (shared/dictation/keys.ts), from `limit` and `left`."""
+    _join(arda, "lan", manage=True)
+    arda.py("save({'daily_minutes': 1})")
+    e = refused(dn.start, chat(arda.id), need=75)
+    assert e.code == "limit" and "only 1:00" in str(e) and (e.extra["limit"], e.extra["left"]) == ("daily", 60)
+
+
 def test_out_of_credit_there_is_no_reason_to_spend_ours(arda, fake):  # noqa: F811
     _join(arda, "lan", manage=True)
     arda.el.fail = {"token": "no_credit"}

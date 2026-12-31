@@ -165,7 +165,11 @@ export function createVoiceDesk(o: VoiceDeskOptions): VoiceDesk {
     whenIdle(then) { idle = then; settle(); },
     async sweep() {
       await loaded;
+      // One that waits here for Try again isn't left: a phone that slept only stopped noting it, and
+      // its end would have the desktop forget words that are paid for.
+      const here = new Set([...going.keys()].map((m) => m.rec?.id));
       for (const { id, seconds } of leftOpen(open ?? {}, clock())) {
+        if (here.has(id)) continue;
         try { await line.finish(id, seconds); note(id, null); } catch { /* said again next time: one desktop away doesn't hold up the rest */ }
       }
       await saving;

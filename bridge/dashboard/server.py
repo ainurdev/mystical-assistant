@@ -975,6 +975,9 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(urlparse(self.path).query)
                 rid, clean = (q.get("id") or [""])[0], q.get("clean") == ["1"]
                 pcm = self.rfile.read(n)
+                if len(pcm) != n:       # half a recording isn't one, and its words would be handed out as the whole's
+                    self.close_connection = True
+                    raise d.DictationError("cut", "Only part of the recording arrived.", 400)
                 if not via or "." in rid:
                     return self._json(dictation_node.transcribe(rid, pcm, clean))
                 try:

@@ -30,8 +30,9 @@ const howOf = (s: DictationSettings) => Object.fromEntries(HOW.map((k) => [k, s[
 
 /** Refused in words for a person, with the code a client acts on (as the dashboard's requests throw it). */
 export class VoiceRefused extends Error {
-  readonly data: { code: string };
-  constructor(code: string, message: string) { super(message); this.data = { code }; }
+  /** `maybe`: a recording that may have been let in, unheard. */
+  readonly data: { code: string; maybe?: string };
+  constructor(code: string, message: string, maybe?: string) { super(message); this.data = { code, ...(maybe && { maybe }) }; }
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -98,8 +99,9 @@ export function createVoiceLine({ link, computers, note, newId = hex }: VoiceLin
     try { got = await link.request({ nodeId, method: "POST", path: "/node/api/dictation/start", body: { ...body, id } }); }
     catch (e) {
       // It may have been let in, and is held to its whole length till somebody ends it.
-      if (linkCode(e) !== "not_sent") note(`${nodeId}|${id}`, 0);
-      throw new VoiceRefused("away", `${name} can't be reached.`);
+      const maybe = linkCode(e) !== "not_sent" ? `${nodeId}|${id}` : undefined;
+      if (maybe) note(maybe, 0);
+      throw new VoiceRefused("away", `${name} can't be reached.`, maybe);
     }
     const b = isObject(got.body) ? got.body : {};
     if (got.status === 200 && typeof b.id === "string" && typeof b.max_seconds === "number" && (b.mode === "batch" || (b.mode === "live" && typeof b.url === "string"))) return b as unknown as StartAnswer;
