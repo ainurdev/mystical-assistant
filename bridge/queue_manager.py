@@ -820,8 +820,8 @@ class PreviewQueue:
                 "paused": b["paused"], "rev": b["rev"],
                 # A Butler's message a restart cut stays that on disk until it is settled (_stopped).
                 # `task` only where there is one: a Mystical from before it drops every row with a field it
-                # doesn't know (_load), and your own messages aren't to go with a Butler's.
-                "items": [{**{k: v for k, v in asdict(it).items() if k != "task" or v},
+                # doesn't know (_load), and your own messages aren't to go with a Butler's. `cause` the same.
+                "items": [{**{k: v for k, v in asdict(it).items() if k not in ("task", "cause") or v},
                            **({"status": "running", "job_id": cut[it.id]}
                               if it.task and it.status == "queued" and it.id in cut else {})}
                           for it in b["items"]],
@@ -890,6 +890,15 @@ _instance: "PreviewQueue | None" = None
 _instance_lock = threading.Lock()
 
 
+def _run_id(item: QueueItem) -> "str | None":
+    """The id its turn gets. Not the one it was given once a turn has that: a restart cut it, nobody carried it on,
+    and a second turn can't be written with the same id, which would hold up everything behind it. What leads the
+    id stays (channel._reach). A Butler's message and a held Retro start once, and were refused before this."""
+    from bridge import store
+    run = item.run_job_id
+    return run[:-32] + uuid.uuid4().hex if run and store.turn_session(run) else run
+
+
 def _default_run_fn(item: QueueItem):
     from bridge import ladder, runner
     try:
@@ -898,7 +907,7 @@ def _default_run_fn(item: QueueItem):
         slot, runtime = None, None     # the pick went away while queued
     job = runner.start_streaming_job(
         chat_id=item.chat_id, prompt=item.prompt, image_paths=list(item.images or []),
-        project=item.project, job_id=item.run_job_id, model=item.model,
+        project=item.project, job_id=_run_id(item), model=item.model,
         effort=item.effort, permission_mode=item.permission_mode,
         session_id=item.session_id, origin="preview-queue",
         account_slot=slot, runtime=runtime, flow=item.flow, flow_by=item.flow_by, bold=item.bold,
