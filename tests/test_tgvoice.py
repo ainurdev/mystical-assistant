@@ -2,6 +2,7 @@
 fake ElevenLabs on loopback. Only the turn itself is a stub: what would have run is in `bot.runs`."""
 import json
 import os
+import sys
 import threading
 import time
 import uuid
@@ -144,6 +145,203 @@ def bot(fake, monkeypatch, tmp_path, capfd):  # noqa: F811
 
 def kept(tmp_path):
     return [f for _, _, files in os.walk(tmp_path / "uploads") for f in files]
+
+
+FORWARDED = {"forward_origin": {"type": "user", "sender_user": {"id": 9}, "date": 1}, "forward_date": 1}
+
+
+def test_a_forwarded_one_waits_as_text_and_goes_with_the_next_message(bot, fake, tmp_path):  # noqa: F811
+    d.save({"clean_up": True})
+    fake.says = ["Delete the, the staging database."]
+    fake.edits = {"Delete the, the staging database.": "Delete it."}
+    p = tmp_path / "shot.png"
+    p.write_text("x")
+    tgfiles.hold(CHAT, str(p))
+    bot.voice(caption="do this", **FORWARDED)
+    bot.done()
+    assert bot.runs == [] and "Delete the, the staging database." in bot.said[-1] and "next message" in bot.said[-1]
+    [name] = kept(tmp_path)
+    assert name.endswith(".txt")                    # its words, not its sound
+    bot.text("summarize this")
+    bot.done()
+    [run] = bot.runs
+    assert run["prompt"] == "summarize this" and run["files"][0] == str(p) and len(run["files"]) == 2
+    got = open(run["files"][1], encoding="utf-8").read()
+    assert "Delete the, the staging database." in got and "do this" in got
+    bot.text("and again")
+    assert bot.runs[1]["files"] == []
+
+
+@pytest.mark.parametrize("by_voice", [False, True])
+def test_what_follows_a_forwarded_one_at_once_has_its_text(bot, monkeypatch, tmp_path, by_voice):
+    go, hear = threading.Event(), tgvoice._hear
+
+    def slow(v):
+        if v["forwarded"]:
+            go.wait(10)
+        return hear(v)
+    monkeypatch.setattr(tgvoice, "_hear", slow)
+    bot.voice(**FORWARDED)
+    bot.voice() if by_voice else bot.text("summarize this")
+    p = tmp_path / "later.png"
+    p.write_text("x")
+    tgfiles.hold(CHAT, str(p))          # sent after it: goes with the one after that
+    go.set()
+    bot.done()
+    [run] = bot.runs
+    assert [f.endswith(".txt") for f in run["files"]] == [True] and tgfiles.take(CHAT) == [str(p)]
+
+
+def _held_back(monkeypatch, which):
+    """_hear() waits for the event for the messages `which` picks."""
+    go, hear = threading.Event(), tgvoice._hear
+
+    def slow(v):
+        if which(v):
+            go.wait(10)
+        return hear(v)
+    monkeypatch.setattr(tgvoice, "_hear", slow)
+    return go
+
+
+def test_a_forwarded_ones_text_never_goes_to_another_topics_prompt(bot, monkeypatch):
+    b, a = {"message_thread_id": 78, "is_topic_message": True}, {"message_thread_id": 79, "is_topic_message": True}
+    go = _held_back(monkeypatch, lambda v: v["thread"] == 78)
+    bot.voice(**b)
+    bot.text("about topic B", **b)
+    bot.voice(**a, **FORWARDED)
+    for _ in range(1000):
+        if tgfiles._held.get(CHAT):
+            break
+        time.sleep(0.01)
+    go.set()
+    bot.done()
+    assert [r["files"] for r in bot.runs] == [[], []]
+    assert [p.endswith(".txt") for p in tgfiles.take(CHAT)] == [True]
+
+
+def test_a_forwarded_one_kept_as_sound_goes_with_what_was_typed_at_once(bot, monkeypatch):
+    go = _held_back(monkeypatch, lambda v: v["forwarded"])
+    d.set_key(None)
+    bot.voice(caption="from Sam", **FORWARDED)
+    bot.text("summarize this")
+    go.set()
+    bot.done()
+    [run] = bot.runs
+    [sound, words] = run["files"]
+    assert not sound.endswith(".txt") and "from Sam" in open(words, encoding="utf-8").read() and tgfiles.take(CHAT) == []
+
+
+def test_a_forwarded_one_without_words_keeps_its_caption(bot, fake):  # noqa: F811
+    fake.says = [""]
+    bot.voice(caption="from Sam", **FORWARDED)
+    bot.done()
+    [words] = tgfiles.take(CHAT)
+    assert bot.runs == [] and "from Sam" in open(words, encoding="utf-8").read()
+    assert "no words" in bot.said[-1] and "caption goes with your next message" in bot.said[-1]
+
+
+def test_forwarded_ones_that_end_together_are_all_kept(bot, tmp_path):
+    """Each chat's line writes down what it made, at the same moment as the others."""
+    errors = []
+
+    def one(i):
+        try:
+            for n in range(150):
+                p = tmp_path / f"{i}-{n}.txt"
+                p.write_text("x")
+                tgvoice._wait({"chat": CHAT, "session": {"id": f"s{i}"}}, str(p))
+                p.unlink()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    was = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        ts = [threading.Thread(target=one, args=(i,)) for i in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+    finally:
+        sys.setswitchinterval(was)
+        tgfiles.take(CHAT)
+    assert errors == []
+
+
+def test_a_long_run_of_forwarded_ones_is_handed_over_whole(bot, tmp_path):
+    """The cap on waiting files dropped the oldest, though each had been promised to the next message."""
+    pics = [tmp_path / f"{i}.png" for i in range(config.UPLOAD_MAX_COUNT + 1)]
+    for _ in range(config.UPLOAD_MAX_COUNT + 2):
+        bot.voice(**FORWARDED)
+    bot.done()
+    for p in pics:
+        p.write_text("x")
+        tgfiles.hold(CHAT, str(p))
+    for p in runner.adopt_uploads(uuid.uuid4().hex, tgfiles.take(CHAT)):
+        tgfiles.hold(CHAT, p)           # its turn couldn't start (tglive.start): all of it waits again
+    bot.text("summarize these")
+    bot.done()
+    files = bot.runs[-1]["files"]
+    assert sum(f.endswith(".txt") for f in files) == config.UPLOAD_MAX_COUNT + 2
+    assert [f.rsplit("-", 1)[-1] for f in files if f.endswith(".png")] == [p.name for p in pics[1:]]    # files keep their cap
+
+
+def test_a_turn_never_gets_more_files_than_a_paired_machine_takes(monkeypatch, tmp_path):
+    """The other machine refuses the whole turn past its cap (dashboard/server.py), so the words go in the prompt."""
+    monkeypatch.setattr(config, "UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setattr(telegram, "send", lambda *a, **k: None)
+    monkeypatch.setattr(tglive.chat_images, "mode", lambda: "files")
+    got = []
+    monkeypatch.setattr(runner, "start_streaming_job", lambda chat, prompt, paths, **k: got.append((prompt, paths)))
+    s = store.create_session(CHAT, "/tgvoice-many")
+    tgfiles.take(CHAT)
+    for i in range(config.UPLOAD_MAX_COUNT):
+        (tmp_path / f"{i}.png").write_text("x")
+        tgfiles.hold(CHAT, str(tmp_path / f"{i}.png"))
+    for i in range(3):
+        tgfiles.hold(CHAT, tgfiles.save_text(f"voice-{i}.txt", f"words {i}"))
+    odd = tgfiles.save_text("voice-3.txt", "")
+    with open(odd, "wb") as f:
+        f.write(b"caf\xe9")             # a document of yours with that name, in another encoding
+    tgfiles.hold(CHAT, odd)
+    for _ in range(2):                  # nothing starts, so all of it waits, and is there the second time
+        assert tglive.start(CHAT, s, "/sum these", tgfiles.take(CHAT)) is False
+    for prompt, paths in got:
+        assert prompt == "/sum these\n\nwords 0\n\nwords 1\n\nwords 2\n\ncaf\ufffd"
+        assert len(paths) == config.UPLOAD_MAX_COUNT and all(p.endswith(".png") for p in paths)
+    assert len(got) == 2 and len(tgfiles.take(CHAT)) == config.UPLOAD_MAX_COUNT + 4
+
+
+def test_a_forwarded_ones_caption_waits_when_its_sound_cant_be_had(bot, monkeypatch):
+    d.set_key(None)
+    monkeypatch.setattr(tgfiles, "save", lambda info: (_ for _ in ()).throw(ValueError("Couldn't download it.")))
+    bot.voice(caption="from Sam", **FORWARDED)
+    bot.done()
+    [words] = tgfiles.take(CHAT)
+    assert "from Sam" in open(words, encoding="utf-8").read() and "caption goes with your next message" in bot.said[-1]
+
+
+def test_a_forwarded_one_answers_nothing_and_waits_for_no_turn(bot, fake, monkeypatch):  # noqa: F811
+    d.save({"voice_questions": True}, confirm=["voice_questions"])
+    monkeypatch.setattr(tgask, "peek", lambda *a: ("question", "s1"))
+    monkeypatch.setattr(tgask, "reply", lambda *a: pytest.fail("somebody else's words answered"))
+    bot.busy = True
+    bot.voice(reply_to_message={"message_id": 50}, **FORWARDED)
+    bot.done()
+    assert bot.runs == [] and "Hello there." in bot.said[-1] and not tgvoice._answers
+
+
+def test_a_forwarded_one_that_cant_be_written_out_is_kept_as_sound(bot, fake, tmp_path):  # noqa: F811
+    d.set_key(None)
+    bot.voice(caption="do this", **FORWARDED)
+    bot.done()
+    assert bot.runs == [] and any("Not written out" in s for s in bot.said)
+    assert sorted(n.endswith(".txt") for n in kept(tmp_path)) == [False, True]      # the sound, and its caption
+    d.save({"telegram": False})
+    bot.voice(caption="do this", **FORWARDED)
+    for _ in range(300):
+        if len(kept(tmp_path)) == 4:
+            break
+        time.sleep(0.01)
+    assert bot.runs == [] and len(kept(tmp_path)) == 4
 
 
 # --- the way it goes ---------------------------------------------------------------------

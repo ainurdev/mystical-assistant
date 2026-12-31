@@ -46,6 +46,9 @@ _EXT = {"video/mp4": ".mp4", "video/quicktime": ".mov", "audio/mpeg": ".mp3",
         "audio/ogg": ".ogg", "audio/mp4": ".m4a", "image/jpeg": ".jpg", "image/png": ".png",
         "image/gif": ".gif"}
 
+_WORDS = re.compile(r"(\d+-)*voice-\d+(-caption)?\.txt")    # bridge/tgvoice.py's: known by name, which a turn that
+                                                             # couldn't start leaves a number in front of
+
 _held: "dict[int, list[tuple[float, str]]]" = {}
 _lock = threading.Lock()
 
@@ -109,6 +112,31 @@ def save(info: dict) -> str:
     return dest
 
 
+def save_text(name: str, text: str) -> str:
+    """Words that came as something else, as a file to hold."""
+    d = os.path.join(config.UPLOAD_DIR, f"tg-{int(time.time() * 1000)}")
+    os.makedirs(d, exist_ok=True)
+    dest = os.path.join(d, _safe(name))
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(text)
+    return dest
+
+
+def fit(files: "list[str]", prompt: str) -> "tuple[list[str], str, list[str]]":
+    """A paired machine refuses a turn with more than UPLOAD_MAX_COUNT files, and forwarded voice
+    messages can bring any number: past it their words go under the prompt instead.
+    Returns (the files left, the prompt, the ones whose words went in)."""
+    words = [p for p in files if _WORDS.fullmatch(os.path.basename(p))] if len(files) > config.UPLOAD_MAX_COUNT else []
+    said = []
+    for p in words:
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:      # a file you sent can have such a name
+                said.append(f.read())
+        except OSError:
+            pass                        # aged out while it waited, like any file (runner.adopt_uploads)
+    return [p for p in files if p not in words], "\n\n".join(t for t in (prompt, *said) if t), words
+
+
 def read(info: dict) -> bytes:
     """The file's bytes, never on disk. Raises as save()."""
     f = io.BytesIO()
@@ -154,18 +182,24 @@ def _discard(path: str) -> None:
 
 def hold(chat_id: int, path: str) -> int:
     """Keep a caption-less file for the chat's next message. Returns how many
-    are waiting now, capped at UPLOAD_MAX_COUNT (the oldest goes first)."""
+    are waiting now, capped at UPLOAD_MAX_COUNT (the oldest goes first). The words of
+    forwarded voice messages don't count: each was promised to the next message, and is small."""
     now = time.time()
     with _lock:
         waiting = [(t, p) for t, p in _held.get(chat_id, []) if now - t < HOLD_SECS]
         waiting.append((now, path))
-        _held[chat_id] = waiting[-config.UPLOAD_MAX_COUNT:]
+        counted = [w for w in waiting if not _WORDS.fullmatch(os.path.basename(w[1]))]
+        gone = set(counted[:-config.UPLOAD_MAX_COUNT])
+        _held[chat_id] = [w for w in waiting if w not in gone]
         return len(_held[chat_id])
 
 
-def take(chat_id: int) -> "list[str]":
-    """The files waiting for this chat's next message, now handed over."""
+def take(chat_id: int, only: "set[str] | None" = None) -> "list[str]":
+    """The files waiting for this chat's next message, now handed over. `only`: just these of them."""
     now = time.time()
     with _lock:
         waiting = _held.pop(chat_id, [])
+        if only is not None:
+            _held[chat_id] = [w for w in waiting if w[1] not in only]
+            waiting = [w for w in waiting if w[1] in only]
     return [p for t, p in waiting if now - t < HOLD_SECS and os.path.isfile(p)]

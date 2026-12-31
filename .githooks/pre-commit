@@ -16,8 +16,8 @@ if [ "$added" -gt "$removed" ]; then
   echo "pre-commit: write a new known-limit comment as shortcut: <the limit>, <when to upgrade> (CODING_STANDARDS.md)"
   exit 1
 fi
-# shared/dictation is part of the dashboard too.
-apps=$(git diff --cached --name-only | sed -nE -e 's#^bridge/(dashboard|miniapp)/web/.*#\1#p' -e 's#^shared/dictation/.*#dashboard#p' | sort -u)
+# shared/dictation is part of both.
+apps=$(git diff --cached --name-only | sed -nE -e 's#^bridge/(dashboard|miniapp)/web/.*#\1#p' -e 's#^shared/dictation/.*#dashboard\nminiapp#p' | sort -u)
 [ -n "$apps" ] || exit 0
 root=$(git rev-parse --show-toplevel)
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)   # a worktree borrows the main checkout's node_modules

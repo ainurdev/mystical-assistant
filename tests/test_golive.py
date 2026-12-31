@@ -96,9 +96,9 @@ def test_what_each_kind_of_change_needs(repo):
     assert p["bridge"]["dirty"] == 0
     _built(repo, "miniapp")                            # going live rebuilds it: caught up
     assert list(_parts(selfupdate.live())) == ["bridge"]
-    # What the dashboard shares with the phone app is built into the dashboard.
+    # What both share with the phone app is built into both.
     _commit(repo, "shared/dictation/mic.ts", "export const m = 1;\n", "voice")
-    assert sorted(_parts(selfupdate.live())) == ["bridge", "dashboard"]
+    assert sorted(_parts(selfupdate.live())) == ["bridge", "dashboard", "miniapp"]
 
 
 def test_an_edit_already_on_disk_at_launch_is_not_new_but_one_after_it_is(repo):

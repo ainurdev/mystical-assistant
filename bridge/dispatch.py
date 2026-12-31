@@ -32,8 +32,8 @@ HELP = (
     "/machine — which of your machines answers here · hand it to another\n"
     "/help — this message\n\n"
     "Send a file or photo too (20 MB max): its caption is the prompt, or it goes "
-    "with your next message. A voice message is written out and runs as your prompt "
-    "(it needs an ElevenLabs key: dashboard ▸ Settings ▸ Voice).")
+    "with your next message. A voice message is written out and runs as your prompt; a "
+    "forwarded one waits for your next message (it needs an ElevenLabs key: dashboard ▸ Settings ▸ Voice).")
 
 
 _EXPERIMENTAL_HELP = ("/butler — the project's Butler · /butler new · /butler updates [search]\n"
@@ -646,7 +646,7 @@ def _run_prompt(chat_id: int, text: str, files: list[str] | None = None, *,
     session = _session_for(chat_id, thread)
     files = (files or []) + tgfiles.take(chat_id)
     if not tgvoice.after(session["id"], lambda: _start(chat_id, store.get_session(session["id"]) or session, text,
-                                                       files, thread=thread, msg_id=msg_id)):
+                                                       files + tgvoice.forwarded(chat_id, session["id"]), thread=thread, msg_id=msg_id)):
         _start(chat_id, session, text, files, thread=thread, msg_id=msg_id)
 
 

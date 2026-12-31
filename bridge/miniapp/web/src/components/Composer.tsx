@@ -19,6 +19,7 @@ import { SwitchSheet } from "./SwitchSheet";
 import { Banner, Button } from "./ui";
 import { Textarea } from "./ui/textarea";
 import { UsageStrip } from "./UsageStrip";
+import { MicButton, VoiceStrip, useSpeaking } from "./Voice";
 import { ImageLightbox, MediaThumb, isFileUrl, type Shown } from "./ImageLightbox";
 import { ComposerImages, draftPics } from "./ComposerImages";
 import { agentModeRow } from "../lib/models";
@@ -166,12 +167,14 @@ export function Composer() {
   const {
     draft,
     setDraft,
+    clearSent,
     draftAttachments,
     addAttachments,
     openChat,
     stillOpen,
     readDraft,
     boxRef: taRef,
+    voice,
     imgErr,
     setImgErr,
     removeAttachment,
@@ -365,14 +368,16 @@ export function Composer() {
     setSteerErr(null);
     try {
       await api.channelSend(sessionId, helperName ?? "main", text);
-      setDraft("");
+      clearSent(text);
     } catch (e) {
       setSteerErr(e instanceof Error ? e.message : "That didn't reach it. Your words are still here.");
     } finally {
       setSteering(false);
     }
   }
-  const sendDisabled = blocked || draft.trim().length === 0;
+  // Words on their way into this draft: nothing leaves without them.
+  const speaking = useSpeaking();
+  const sendDisabled = blocked || !!speaking || draft.trim().length === 0;
 
   // --- images in the chat ---------------------------------------------------
   // SYSTEM ▸ Send images, set on the dashboard: an image is saved in the project at once
@@ -503,7 +508,7 @@ export function Composer() {
         // effort on another agent, whose ids aren't this phone's.
         effort: (!onAgent && effort) || undefined,
       });
-      setDraft("");
+      clearSent(text);
       draftAttachments.forEach((a) => removeAttachment(a.id));
       void qc.invalidateQueries({ queryKey: ["queues"] });
     } catch {
@@ -625,6 +630,8 @@ export function Composer() {
       )}
       {experimental && <ComposerImages draft={draft} setDraft={setDraft} scope={imgScope}
         onView={(srcs, i) => openPic(draftAttachments.length + i, srcs)} />}
+      <VoiceStrip />
+      <div className="vc-box">
       <Textarea
         ref={taRef}
         value={draft}
@@ -634,8 +641,10 @@ export function Composer() {
         onKeyDown={(e) => {
           if (e.key === "Escape" && atOpen) { e.preventDefault(); setAtDismissed(true); return; }
           if (e.key === "Escape" && slashOpen) { e.preventDefault(); setSlashDismissed(true); return; }
+          if (e.key === "Escape" && speaking) { e.preventDefault(); voice.cancel(); return; }
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
+            if (speaking) { voice.finish(); return; }
             if (atOpen && at && !isWholeName(atHits[0].name, at.q)) { takeMention(atHits[0].name); return; }
             // Enter completes the command unless it's already typed out — then
             // it sends, as `/compact` + Enter should.
@@ -649,6 +658,8 @@ export function Composer() {
         rows={1}
         className="max-h-[168px] resize-none overflow-y-auto"
       />
+      <MicButton off={!sessionId} />
+      </div>
       {(blocked || queued > 0) && (
         <div className="mt-1.5 px-1 text-[10px] tracking-wide text-[var(--muted-2)]">
           QUEUED PROMPTS SEND WHEN THE RUN ENDS
@@ -813,7 +824,7 @@ export function Composer() {
               <button
                 type="button"
                 onClick={() => void steerNow()}
-                disabled={steering || draft.trim().length === 0 || draftAttachments.length > 0}
+                disabled={steering || !!speaking || draft.trim().length === 0 || draftAttachments.length > 0}
                 title={steerMode === "soft" ? "Reaches it at its next step" : "Folds into the running turn"}
                 className="h-10 shrink-0 border border-border-bright px-3 text-[11px] tracking-[1.5px] text-[var(--brand-soft)] active:opacity-70 disabled:opacity-40"
               >
@@ -823,7 +834,7 @@ export function Composer() {
             <button
               type="button"
               onClick={() => void queue()}
-              disabled={draft.trim().length === 0}
+              disabled={!!speaking || draft.trim().length === 0}
               className="h-10 shrink-0 border border-border-bright px-3 text-[11px] tracking-[1.5px] text-[var(--brand-soft)] active:opacity-70 disabled:opacity-40"
             >
               ↥ QUEUE

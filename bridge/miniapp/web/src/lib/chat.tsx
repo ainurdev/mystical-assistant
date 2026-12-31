@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,6 +35,9 @@ import { spendingSlot } from "./accounts";
 import { useExperimental, withHelperFields } from "./multi";
 import { withName } from "../components/ImageLightbox";
 import { sameChat, type OpenChat } from "./pasted";
+import { Voice, Waiting, afterSend, type Put } from "./voice";
+import { phoneDeps } from "./voicedeps";
+import { onTelegramAway } from "./telegram";
 
 export interface Attachment {
   id: string;
@@ -213,6 +217,8 @@ export interface ChatContextValue {
   turns: Turn[];
   draft: string;
   setDraft: (v: string) => void;
+  /** After `sent` went out: empties the box of it, and only of it. */
+  clearSent: (sent: string) => void;
   draftAttachments: Attachment[];
   /** Only if `into` is still the open chat once they're read; false if not. */
   addAttachments: (files: File[], into: OpenChat) => Promise<boolean>;
@@ -222,6 +228,9 @@ export interface ChatContextValue {
   stillOpen: (chat: OpenChat) => boolean;
   /** The draft as it is now, for the same reason. */
   readDraft: () => string;
+  /** The microphone (lib/voice). Here and not in the Composer, which unmounts on another page
+   *  while words may still be on their way. */
+  voice: Voice;
   /** The message box, whichever Composer has it. */
   boxRef: RefObject<HTMLTextAreaElement | null>;
   /** Why an image didn't make it into the draft. */
@@ -325,6 +334,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  // Spoken words that aren't in a draft yet; `landed` goes up when some came.
+  const [waiting] = useState(() => new Waiting(() => localStorage));
+  const [landed, setLanded] = useState(0);
+  const putsRef = useRef<Put[]>([]);      // where they went since the last send, for clearSent
+  const [voice] = useState(() => new Voice({ ...phoneDeps, land: (session, text) => { waiting.add(session, text); setLanded((n) => n + 1); } }));
   const [imgErr, setImgErr] = useState<string | null>(null);
   const [draftAttachments, setDraftAttachments] = useState<Attachment[]>([]);
   const [sendError, setSendError] = useState<ApiError | null>(null);
@@ -823,13 +837,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  function clearDraft() {
-    setDraft("");
+  // Words can land in the box while a request is out: only what was sent goes.
+  const clearSent = (sent: string) => {
+    const puts = putsRef.current;
+    putsRef.current = [];
+    setDraft((d) => afterSend(d, sent, puts));
+  };
+  function clearDraft(sent: string) {
+    clearSent(sent);
     setDraftAttachments([]);
   }
 
   async function send() {
-    await runPrompt(draft.trim(), draftAttachments, clearDraft);
+    await runPrompt(draft.trim(), draftAttachments, () => clearDraft(draft));
   }
 
   // The held prompt's three exits. "Start new" routes it to a fresh session
@@ -848,7 +868,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         sessions.find((s) => s.id === sessionId)?.cwd ?? undefined);
       setSessions((prev) => [session, ...prev]);
       openSession(session.id);
-      await runPrompt(h.text, h.attachments, clearDraft,
+      await runPrompt(h.text, h.attachments, () => clearDraft(h.text),
                       { force: true, sessionId: session.id, agent: session.agent ?? "claude" });
     } catch {
       setSendError(new ApiError(0, "Failed to start a new session."));
@@ -861,7 +881,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const h = held;
     if (!h) return;
     setHeld(null);
-    await runPrompt(h.text, h.attachments, clearDraft, { force: true });
+    await runPrompt(h.text, h.attachments, () => clearDraft(h.text), { force: true });
   }
 
   // Compact the conversation to reclaim context. `/compact` is a Claude Code
@@ -961,6 +981,30 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     else openSession(id);
   }
 
+  useLayoutEffect(() => voice.moved(sessionId), [voice, sessionId]);
+  useEffect(() => {
+    const hidden = () => { if (document.hidden) voice.gone("app"); };
+    document.addEventListener("visibilitychange", hidden);
+    const undo = onTelegramAway(() => voice.gone("app"));
+    window.addEventListener("pagehide", voice.close);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      undo();
+      window.removeEventListener("pagehide", voice.close);
+    };
+  }, [voice]);
+  // Into the box once their chat is the open one, and not under a prompt that is going out or held
+  // back: they are the next message's.
+  const settled = !checking && !held && !heldBusy;
+  useEffect(() => {
+    const got = settled ? waiting.take(sessionId, draftRef.current) : null;
+    if (got === null) return;
+    putsRef.current.push({ before: draftRef.current, after: got });
+    draftRef.current = got;
+    setDraft(got);
+    requestAnimationFrame(() => { if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight; });
+  }, [waiting, landed, sessionId, settled]);
+
   const value: ChatContextValue = {
     turns,
     hasOlder: older.has,
@@ -973,11 +1017,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     project,
     draft,
     setDraft,
+    clearSent,
     draftAttachments,
     addAttachments,
     openChat,
     stillOpen: (chat) => sameChat(chat, openChat()),
     readDraft: () => draftRef.current,
+    voice,
     boxRef,
     imgErr,
     setImgErr,
