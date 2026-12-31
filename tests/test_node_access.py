@@ -843,7 +843,9 @@ def test_a_page_never_waits_on_a_silent_node(gondor, line, monkeypatch):
             time.sleep(0.02)
 
     # Not asked yet: this read goes without it, and the next one has it.
+    line.late = None
     assert read()[:2] == (0, 0)
+    line.late = 0.0
     settled()
     assert read()[:2] == (1, 1)
     # Its last answer was late: not asked again while someone waits.
