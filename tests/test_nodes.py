@@ -865,6 +865,11 @@ def test_a_machine_paired_both_ways_has_one_name(monkeypatch):
     node_trust._save(data)  # noqa: SLF001
     node_client.learn("homelab", {"name": "attic"})
     assert {p["id"]: p["name"] for p in node_trust.read()["peers"]} == {"homelab": "attic", "other": "Phone"}
+    data = node_trust._load()  # noqa: SLF001
+    data["peers"][0]["name"] = "Laptop"         # a rename that came before the two were kept alike
+    node_trust._save(data)  # noqa: SLF001
+    node_client.learn("homelab", {"name": "attic"})
+    assert node_trust.read()["peers"][0]["name"] == "attic"
 
 
 def test_a_rename_made_there_arrives_while_other_calls_keep_the_node_answering(monkeypatch):

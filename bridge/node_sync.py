@@ -352,12 +352,20 @@ def _state_path() -> str:
 
 
 def _load() -> dict:
+    """The last sync of each (node, project). Older syncs could give two of them one worktree
+    (_worktree_at): it holds what the newest brought, so only that record keeps it."""
     try:
         with open(_state_path()) as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(d, dict):
+        return {}
+    newest: dict = {}
+    for k, r in d.items():
+        if r.get("action") == "worktree" and (r["path"] not in newest or (r.get("at") or 0) > (d[newest[r["path"]]].get("at") or 0)):
+            newest[r["path"]] = k
+    return {k: r for k, r in d.items() if r.get("action") != "worktree" or newest[r["path"]] == k}
 
 
 def _save(d: dict) -> None:
@@ -383,17 +391,19 @@ def _node_slug(node: str) -> str:
     return git.slug(r.get("name") or node[:8]).lower()
 
 
-def _worktree_at(node: str, here: str, there_branch: str, old: dict) -> "tuple[str, str]":
-    """(branch, path) of this node's sync worktree. The last sync's own while it still fits: a node
-    names itself, and a rename must not leave that one behind with nothing to remove it. A new one
-    has the node's id in it, because two nodes can share a name, and what is at the path goes."""
+def _worktree_at(node: str, project: str, here: str, there_branch: str, old: dict) -> "tuple[str, str]":
+    """(branch, path) of the sync worktree for this project on this node. What is at the path goes,
+    so it is told by the node's id and the project there: nodes can share a name, and one node can
+    have two clones of a repo. The name in front is for reading; a node renames itself, so the one
+    made under an older name is looked for first."""
     from bridge import git
 
     if (old.get("action") == "worktree" and old.get("repo") == here and old.get("there_branch") == there_branch
-            and old.get("branch") and old.get("path")
-            and sum(r.get("path") == old["path"] for r in _load().values()) == 1):
+            and old.get("branch") and old.get("path")):
         return old["branch"], old["path"]
-    name = f"sync/{_node_slug(node)}-{git.slug(node[:8])}/{git.slug(there_branch or 'detached')}"
+    tag, b = hashlib.sha256(_key(node, project).encode()).hexdigest()[:8], git.slug(there_branch or "detached")
+    made = _git(here, "for-each-ref", "--format=%(refname:short)", f"refs/heads/sync/*-{tag}/{b}", timeout=10)[1].split()
+    name = made[0] if made else f"sync/{_node_slug(node)}-{tag}/{b}"
     return name, git.worktree_path_for(here, name)
 
 
@@ -600,7 +610,9 @@ def _run(node: str, project: str, session: str, action: str, step) -> dict:
         step("Copying the work over…")
         _fetch_bundle(node, project, session, snap, here, step)
     if action == "worktree":
-        name, path = _worktree_at(node, here, branch, old)
+        name, path = _worktree_at(node, project, here, branch, old)
+        if _busy(path):
+            raise SyncError("A turn is running in that worktree. Try again when it ends.")
         if os.path.isdir(path):
             step("Replacing the last sync's worktree…")
             git.worktree_remove(here, path, force=True)

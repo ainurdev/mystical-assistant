@@ -282,13 +282,56 @@ def test_a_renamed_nodes_next_sync_uses_the_same_worktree_and_remove_finds_it(ma
     assert not os.path.exists(one["path"]) and "sync/" not in git(mine, "branch", "--list")
 
 
-def test_a_worktree_two_nodes_already_share_is_left_to_the_other(machines, monkeypatch):
-    # What a sync before the id was in the path left: one path in both records.
+def test_a_worktree_two_records_share_belongs_to_the_newest(machines, monkeypatch):
+    # What syncs before the id was in the path left.
     there, here = machines
     app = _repo_there(there)
     git(here, "clone", "-q", str(app), str(here / "app"))
     _named(monkeypatch, {"a" * 32: "homelab", "b" * 32: "homelab"})
+    from bridge import git as bgit
+    with monkeypatch.context() as m:
+        m.setattr(node_sync, "_worktree_at", lambda *a: ("sync/homelab/main", bgit.worktree_path_for(str(here / "app"), "sync/homelab/main")))
+        one = _synced("a" * 32)
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): {**one, "at": one["at"] + 9}})
+    assert "synced" not in node_sync.plan("a" * 32, "/app"), "it holds the other's work now"
+    with pytest.raises(node_sync.SyncError):
+        node_sync.remove("a" * 32, "/app")
+    assert _synced("b" * 32)["path"] == one["path"]
+    assert _synced("a" * 32)["path"] != one["path"] and os.path.isdir(one["path"])
+
+
+def test_two_clones_there_of_one_repo_here_get_a_worktree_each(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    shutil.copytree(app, there / "app2")
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    monkeypatch.setattr(node_sync, "_local_match", lambda st, project: str(here / "app"))
+    one = _synced(NODE)
+    write(__import__("pathlib").Path(one["path"]) / "mine.txt", "x\n")
+    two = node_sync._run(NODE, "/app2", "", "worktree", lambda s: None)
+    assert two["path"] != one["path"] and os.path.exists(os.path.join(one["path"], "mine.txt"))
+
+
+def test_a_rename_after_a_match_still_finds_the_worktree(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    names = {"a" * 32: "homelab"}
+    _named(monkeypatch, names)
     one = _synced("a" * 32)
-    node_sync._save({node_sync._key(n * 32, "/app"): one for n in "ab"})
-    two = _synced("b" * 32)
-    assert two["path"] != one["path"] and os.path.isdir(one["path"])
+    _synced("a" * 32, "match")          # its record takes the worktree's place
+    names["a" * 32] = "attic"
+    assert _synced("a" * 32)["path"] == one["path"]
+
+
+def test_a_worktree_a_turn_runs_in_isnt_replaced(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    one = _synced(NODE)
+    mine = __import__("pathlib").Path(one["path"]) / "mine.txt"
+    write(mine, "x\n")
+    monkeypatch.setattr(node_sync, "_busy", lambda path: path == one["path"])
+    with pytest.raises(node_sync.SyncError, match="turn is running"):
+        _synced(NODE)
+    assert mine.exists()

@@ -339,6 +339,9 @@ def drifted(shown: dict, now: dict) -> "str | None":
     """Why an Allow doesn't cover `now`: it was given for what the card showed."""
     if all(shown[k] == now[k] for k in ("node", "path", "tasks")):
         return None
+    if shown["node"] != now["node"]:
+        return (f"The machine changed while the card was open: it showed {shown['name']}, and the call now means another "
+                f"one, {now['name']}. Nothing was started. Call spawn_on_node again so the user can approve that.")
     return (f"The folder on {shown['name']} changed while the card was open: it showed {shown['path']}, and the call now "
             f"means {now['path']}. Nothing was started. Call spawn_on_node again so the user can approve that.")
 

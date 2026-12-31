@@ -320,3 +320,10 @@ def test_the_card_tells_two_machines_of_one_name_apart(paired, tmp_path):
     assert "homelab (bbbbbbbb)" in node_helpers.card_text(p)[0]
     p, why = node_helpers.plan(_chat(tmp_path), {"node": "homelab", "tasks": [{"brief": "look"}]})
     assert p is None and "More than one machine" in why
+
+
+def test_a_name_that_came_to_mean_another_machine_says_so():
+    shown = {"node": LAB["id"], "name": "homelab", "path": "/srv/app", "tasks": []}
+    assert node_helpers.drifted(shown, dict(shown)) is None
+    said = node_helpers.drifted(shown, {**shown, "node": BOX["id"], "name": "homelab (bbbbbbbb)"})
+    assert "machine changed" in said and "homelab (bbbbbbbb)" in said
