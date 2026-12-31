@@ -1,7 +1,7 @@
 #!/bin/sh
 # A push runs both web apps' `npm run check` and the backend tests on what is being pushed, and
 # refuses if anything is red. Enable per clone: git config core.hooksPath .githooks
-# What's checked is each pushed commit's own tree, exported to a temp dir, so another session's
+# What's checked is each pushed commit's own tree, exported to a fresh folder in ~/.cache, so another session's
 # unstaged edits in a shared checkout can neither fail nor pass it. It takes ~5 minutes without
 # pytest-xdist (~2 with it) on a free machine, and waits while another full suite runs (bin/suite-slot):
 # an agent pushes in the background, or a Bash timeout ends it halfway.
@@ -54,7 +54,9 @@ for sha in $shas; do
     slot=1
     python3 -I "$hooks/tests_slot.py" acquire || :
   fi
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/mystical-prepush.XXXXXX") || exit 1
+  # Not in /tmp, and so not in TMPDIR either: from a checkout there the Codex sandbox tests fail
+  # ("no answer (AcpClosed)", 19 of them on 2026-12-31), whatever is being pushed.
+  mkdir -p "$HOME/.cache" && tmp=$(mktemp -d "$HOME/.cache/mystical-prepush.XXXXXX") || exit 1
   echo "pre-push: checking $(git log -1 --format='%h %s' "$sha") (a few minutes)" >&2
   git archive "$sha" | tar -x -C "$tmp" || exit 1
   for app in dashboard miniapp; do
