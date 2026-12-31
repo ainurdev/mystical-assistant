@@ -539,6 +539,18 @@ def _pass_on(chat: dict, msg: dict, deliver: bool) -> None:
         _set_state(m["id"], (store.parse_member(m.get("member")) or {}).get("state") or "running", cause=turn)
 
 
+def _yours_again(chat: dict, m: dict) -> None:
+    """Words no held turn is behind go to helper `m`: from here on it works for you, so its reports aren't a paired
+    device's any more. Not while it is at that device's work, or that or a report of it still waits: which of
+    the two a report is about can't be told then, and it stays held."""
+    from bridge import queue_manager, runner
+    had = store.parse_member(m.get("member")) or {}
+    if had.get("cause") and had.get("state") != "running" and runner.live_job(m["id"]) is None \
+            and not any(i["status"] in ("queued", "running") for i in queue_manager.snapshot(m["id"])["items"]) \
+            and not any(x["sender"] == m["title"] for x in store.channel_messages(chat["id"], limit=500, states=("queued", "held"))):
+        _set_state(m["id"], had.get("state") or "done", cause="")
+
+
 _unread: set = set()        # messages whose turn was refused, which deliver_message may only hear of after
 
 
@@ -594,6 +606,8 @@ def _deliver(chat: dict, msg: dict) -> bool:
         cause = _caused(chat, msg["sender"]) if t["id"] == chat["id"] \
             else ((msg.get("meta") or {}).get("causes") or {}).get(t["id"])
         held = {"cause": cause, "mid": msg["id"] if msg["recipient"] != "all" else None} if cause else {}
+        if not cause and msg["sender"] in (MAIN, USER) and t["id"] != chat["id"]:
+            _yours_again(chat, t)
         ok = _reach(chat, t, _frame(msg["sender"], msg["kind"], msg["body"]),
                     USER if msg["sender"] == USER else senders.AGENT_BY, **held) and ok
         if report and wakes.deaf(chat["id"], msg["at"]):
