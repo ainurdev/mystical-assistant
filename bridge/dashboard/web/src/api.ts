@@ -5,7 +5,8 @@ export interface ButlerUpdates {
 }
 
 import type { RowOp } from "./lib/queuerow";
-import type { RecordingFor, StartAnswer, Written } from "./lib/voicerec.ts";
+import type { DictationSettings, DictationState } from "../../../../shared/dictation/types.ts";
+import type { RecordingFor, StartAnswer, Written } from "../../../../shared/dictation/recorder.ts";
 import type { Origin, RecCards } from "./lib/recs.ts";
 import type { DataEv } from "./lib/dataview";
 import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
@@ -1637,26 +1638,8 @@ export interface AiFeature {
   enabled: boolean;
   parent?: string; // a sub-switch: the key it sits under, drawn and obeyed only while that one is on
 }
-/** Voice to text (bridge/dictation.py). The key itself never comes back, only that there is one. */
-export interface DictationSettings {
-  enabled: boolean; live: boolean; language: string; vocabulary: string[];
-  /** null is no limit. */
-  monthly_minutes: number | null; daily_minutes: number | null; max_seconds: number | null;
-  leave_out_fillers: boolean; clean_up: boolean;
-  auto_send: boolean; voice_questions: boolean; voice_permissions: boolean;
-  push_to_talk: string | null;
-}
-export interface DictationSpent { seconds: number; held: number; cap_seconds: number | null; cost: number; warn: boolean }
-export interface DictationState {
-  settings: DictationSettings; defaults: DictationSettings; key_set: boolean; key_hint?: string;
-  /** Other machines are paired: a chat on one may have a key where this machine has none. */
-  nodes?: boolean;
-  usage: { today: DictationSpent; month: DictationSpent; room_seconds: number; bound_by: string; blocked: "daily" | "monthly" | null };
-  languages: { id: string; label: string }[];
-  prices: { live: number; batch: number; keyterms: number; clean_up: number; as_of: string };
-  rate: number; ceiling_seconds: number;
-  vocabulary_max: { terms: number; term_chars: number; all_chars: number };
-}
+/** Voice to text (bridge/dictation.py): the phone app reads the same. */
+export type { DictationSettings, DictationSpent, DictationState } from "../../../../shared/dictation/types.ts";
 /** A paired machine, and what a chat on it records with (bridge/dictation_node.py others). */
 export interface DictationNode { id: string; name: string; key: "own" | "off" | "none" | "no_access" | "old" | "away" }
 export interface DictationAccount { used: number; limit: number; resets?: number | null; tier: string }

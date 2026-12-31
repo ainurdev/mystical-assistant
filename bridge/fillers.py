@@ -4,11 +4,11 @@ A backstop under ElevenLabs' own `no_verbatim`, which its docs name for batch Sc
 for Scribe v3 Live (bridge/dictation.py), and which they don't tie to a language.
 
 Dictated text only: a recording's own words before they join anything else. Never typed text, and
-never what is matched for a permission by voice (lib/voiceanswer.ts takes the words as they came).
+never what is matched for a permission by voice (shared/dictation/answers.ts takes the words as they came).
 
 Twice in the repo on purpose: a live recording's words go from ElevenLabs straight to the browser,
-so the page needs the rules too (bridge/dashboard/web/src/lib/fillers.ts), and a round trip here for
-each stretch would hold up what is on show. bridge/dashboard/web/src/lib/fillers.cases.json holds the cases both must
+so the page needs the rules too (shared/dictation/fillers.ts), and a round trip here for
+each stretch would hold up what is on show. shared/dictation/fillers.cases.json holds the cases both must
 pass, for any later copy (the phone app) as well. Change all three together.
 
 What it is careful with:

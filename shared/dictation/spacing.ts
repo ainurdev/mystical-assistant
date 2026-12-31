@@ -1,5 +1,5 @@
-/* Where a space belongs between spoken words and the text they land in. Apart from lib/cmdictation,
-   so App can use it without the editor. */
+/* Where a space belongs between spoken words and the text they land in. Apart from the
+   dashboard's lib/cmdictation, so its App and the phone can use it without the editor. */
 
 // Scripts written without spaces between words.
 const SOLID = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}　-〿＀-￯]/u;
@@ -7,7 +7,7 @@ const SOLID = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}　-〿＀-�
 /** `text` with the space it needs between what stands before and after it. */
 export function spaced(text: string, before: string, after: string): string {
   if (!text) return "";
-  const a = [...text][0], z = [...text].at(-1)!;
+  const a = [...text][0]!, z = [...text].at(-1)!;
   const lead = before && !/[\s([{"'“‘«¿¡/@#-]$/u.test(before) && !/^[.,;:!?…)\]}»”’%]/u.test(a) && !(SOLID.test(before) && SOLID.test(a));
   const trail = after && /^[\p{L}\p{N}([{"“‘«¿¡@#`*_]/u.test(after) && !(SOLID.test(z) && SOLID.test(after));
   return (lead ? " " : "") + text + (trail ? " " : "");

@@ -4,7 +4,7 @@
    live   the bridge answers with a socket address good for one use; the sound goes there as it
           comes and the words come back while you speak: a partial that is replaced as it grows,
           then settled for good after a second and a half of quiet.
-   batch  the sound stays in this page's memory until Stop, goes to the bridge once, and is let go
+   batch  the sound stays in this page's or app's memory until Stop, goes to the bridge once, and is let go
           when its words are back, when you cancel, or with the page. A failure keeps it for Try again.
 
    Cleaned up after recording (its own switch, `edit`): the words come as above, and once the
@@ -16,13 +16,13 @@
    The microphone opens before anything is asked of anyone (`arm`), and what it hears is kept until
    there is somewhere to send it, so the first words aren't lost to a slow connection.
 
-   `clean` lets hesitation sounds be left out: by the bridge in batch, and here (lib/fillers) in
+   `clean` lets hesitation sounds be left out: by the bridge in batch, and here (fillers.ts) in
    live, partials too, so a sound is never on show and a stretch keeps the same words when it
    settles. Without it nothing said is dropped: a voice that gives permission needs that.
 
-   Everything it touches comes in as `deps`, so voicerec.check.ts runs it without a browser. */
+   Everything it touches comes in as `deps`, so recorder.check.ts runs it without a browser or a phone. */
 
-import type { DictationState } from "../api.ts";
+import type { DictationState } from "./types.ts";
 import { english, follows, leaveOut } from "./fillers.ts";
 
 export const RATE = 16000;
@@ -60,7 +60,8 @@ export interface SocketLike {
   onmessage: ((e: { data: unknown }) => void) | null; onclose: ((e?: unknown) => void) | null; onerror: ((e?: unknown) => void) | null;
 }
 export interface Deps {
-  mic(hear: (pcm: Int16Array, level: number) => void, gone: () => void): Promise<Mic>;
+  /** `gone`: it was taken away, by a call for one; `why` in place of the usual words. */
+  mic(hear: (pcm: Int16Array, level: number) => void, gone: (why?: string) => void): Promise<Mic>;
   start(of: RecordingFor): Promise<StartAnswer>;
   finish(id: string, seconds: number): Promise<unknown>;
   transcribe(id: string, pcm: Int16Array, clean: boolean, signal: AbortSignal): Promise<Written>;
@@ -89,10 +90,11 @@ const WORDS: Record<string, string> = {
 };
 const OF: Record<string, string> = { quota_exceeded: "no_credit", unaccepted_terms: "terms", rate_limited: "busy", resource_exhausted: "busy", queue_overflow: "busy" };
 
+/** `words`: said by whoever knows it better than this list, as the phone about its own settings. */
 export function micWords(e: unknown): { code: string; message: string } {
-  const name = (e as { name?: string } | null)?.name ?? "";
+  const { name = "", words } = (e as { name?: string; words?: string } | null) ?? {};
   const code = /NotAllowed|Security|Permission/.test(name) ? "denied" : /NotFound|Overconstrained/.test(name) ? "missing" : "broken";
-  return { code, message: WORDS[code] };
+  return { code, message: words ?? WORDS[code]! };
 }
 
 export function base64(pcm: Int16Array): string {
@@ -121,7 +123,7 @@ export function downsampler(from: number): (f: Float32Array) => Int16Array {
     for (let i = 0; i < n; i++) {
       const a = Math.floor(skip + i * ratio), b = Math.max(a + 1, Math.floor(skip + (i + 1) * ratio));
       let sum = 0;
-      for (let j = a; j < b && j < all.length; j++) sum += all[j];
+      for (let j = a; j < b && j < all.length; j++) sum += all[j]!;
       out[i] = Math.max(-1, Math.min(1, sum / (Math.min(b, all.length) - a))) * 32767;
     }
     const end = skip + n * ratio, whole = Math.floor(end);
@@ -176,7 +178,7 @@ export class Recorder {
   async arm(): Promise<void> {
     this.phase = "armed";
     try {
-      const mic = await this.deps.mic((pcm, level) => this.heard(pcm, level), () => this.unplugged());
+      const mic = await this.deps.mic((pcm, level) => this.heard(pcm, level), (why) => this.unplugged(why));
       if (this.over || this.closing) { mic.close(); return; }
       this.mic = mic;
       this.to.changed();
@@ -235,7 +237,7 @@ export class Recorder {
     if (this.id && Math.floor(this.seconds) !== before) this.deps.note(this.id, this.mode === "live" ? this.sent : this.seconds);
     // A live one stops a little early: its last words still have to be settled inside the length it was granted.
     if (this.left !== null && this.left <= 0) {
-      this.message = WORDS.limit;
+      this.message = WORDS.limit!;
       this.finish("limit");
     }
     this.to.changed();
@@ -262,7 +264,7 @@ export class Recorder {
   private connect(url: string) {
     const ws = this.deps.socket(url);
     this.ws = ws;
-    const slow = this.slow = this.wait(10_000, () => this.fail("lost", WORDS.lost, "lost"));
+    const slow = this.slow = this.wait(10_000, () => this.fail("lost", WORDS.lost!, "lost"));
     ws.onmessage = (e) => {
       if (this.over) return;
       let m: { message_type?: string; text?: string; edited_text?: string; error?: string };
@@ -290,7 +292,7 @@ export class Recorder {
       } else if (this.phase === "cleaning" && (kind === "session_time_limit_exceeded" || m.error !== undefined)) {
         if (kind !== "warning") this.end(this.closing!);       // the words are in: only edits are lost
       } else if (kind === "session_time_limit_exceeded") {
-        this.message = WORDS.limit;
+        this.message = WORDS.limit!;
         this.end("limit");
       } else if (this.closing && !this.partial && ["commit_throttled", "insufficient_audio_activity"].includes(kind)) {
         this.wrap();                          // nothing was left to settle
@@ -298,12 +300,12 @@ export class Recorder {
         // asked again
       } else if (m.error !== undefined && !["warning", "commit_throttled", "insufficient_audio_activity"].includes(kind)) {
         const code = OF[kind] ?? "lost";
-        this.fail("lost", WORDS[code], code);
+        this.fail("lost", WORDS[code]!, code);
       }
     };
     ws.onclose = ws.onerror = () => {
       if (this.over) return;
-      if (this.phase === "cleaning") this.end(this.closing!); else this.fail("lost", WORDS.lost, "lost");
+      if (this.phase === "cleaning") this.end(this.closing!); else this.fail("lost", WORDS.lost!, "lost");
     };
   }
 
@@ -428,7 +430,7 @@ export class Recorder {
       const r = await this.deps.transcribe(id, pcm, this.of.clean, this.abort.signal);
       if (this.over) return;
       this.take(r.text);
-      if (r.edited !== undefined && this.parts.length) this.parts[0].edited = r.edited;
+      if (r.edited !== undefined && this.parts.length) this.parts[0]!.edited = r.edited;
       this.end(this.closing!);
     } catch (e) {
       if (this.over) return;
@@ -442,9 +444,9 @@ export class Recorder {
 
   retry() { if (this.phase === "stuck") void this.write(); }
 
-  private unplugged() {
+  private unplugged(why?: string) {
     if (this.over || this.closing) return;
-    this.message = WORDS.unplugged;
+    this.message = why ?? WORDS.unplugged!;
     if (this.begun) this.finish("lost"); else this.drop();
   }
 

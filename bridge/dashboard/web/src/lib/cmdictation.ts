@@ -1,4 +1,4 @@
-/* Spoken words in the message box (lib/voicerec hears them, components/Voice drives).
+/* Spoken words in the message box (shared/dictation/recorder hears them, components/Voice drives).
 
    The words arrive twice: a partial, replaced as it grows, then the settled text of that stretch.
    Each stretch starts at the end of the text, behind what you typed or said before; nothing that
@@ -18,7 +18,7 @@
 import { StateEffect, StateField, Transaction, type ChangeDesc, type EditorState, type TransactionSpec } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { Decoration, EditorView } from "@codemirror/view";
-import { spaced } from "./spokenspace.ts";
+import { spaced } from "../../../../../shared/dictation/spacing.ts";
 
 type Range = { from: number; to: number };
 export interface Dictation extends Range {

@@ -16,13 +16,14 @@ if [ "$added" -gt "$removed" ]; then
   echo "pre-commit: write a new known-limit comment as shortcut: <the limit>, <when to upgrade> (CODING_STANDARDS.md)"
   exit 1
 fi
-apps=$(git diff --cached --name-only | sed -nE 's#^bridge/(dashboard|miniapp)/web/.*#\1#p' | sort -u)
+# shared/dictation is part of the dashboard too.
+apps=$(git diff --cached --name-only | sed -nE -e 's#^bridge/(dashboard|miniapp)/web/.*#\1#p' -e 's#^shared/dictation/.*#dashboard#p' | sort -u)
 [ -n "$apps" ] || exit 0
 root=$(git rev-parse --show-toplevel)
 main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)   # a worktree borrows the main checkout's node_modules
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mystical-precommit.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
-git ls-files -z -- bridge/dashboard/web bridge/miniapp/web | git checkout-index -z --stdin --prefix="$tmp/"
+git ls-files -z -- bridge/dashboard/web bridge/miniapp/web shared/dictation | git checkout-index -z --stdin --prefix="$tmp/"
 for app in $apps; do
   nm=$root/bridge/$app/web/node_modules
   [ -d "$nm" ] || nm=$main/bridge/$app/web/node_modules

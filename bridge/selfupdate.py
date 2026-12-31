@@ -206,6 +206,7 @@ BOOT_HEAD = ""     # the commit under it, which is what the card names
 STARTED = 0.0
 _PY = ["bridge/*.py", "claude_telegram_bridge.py"]   # what a restart loads; a pathspec's * spans dirs
 _APPS = [("miniapp", "Mini App", "bridge/miniapp/web"), ("dashboard", "Dashboard", "bridge/dashboard/web")]
+_ALSO = {"dashboard": ["shared/dictation"]}             # what an app is built from outside its own folder
 _AFTER_EVERY = 3.0                                    # seconds between looks at the turns a wait is on
 _live_lock = threading.Lock()
 _after: dict = {}  # the armed wait: {"token", "jobs": [(job id, session id)], "restarting"}; empty when none
@@ -282,7 +283,7 @@ def live() -> dict:
         stamp, at = _built(web)
         if not at:
             continue                   # never built here (a Mini App turned off): nothing served to update
-        got = _behind(stamp, [web]) if stamp else {"commits": [], "dirty": 0, "files": 0, "unknown": True}
+        got = _behind(stamp, [web, *_ALSO.get(key, [])]) if stamp else {"commits": [], "dirty": 0, "files": 0, "unknown": True}
         if got:
             parts.append({"key": key, "name": name, "act": "rebuild", "since": at, **got})
     got = _behind(BOOT, _PY) if BOOT else None

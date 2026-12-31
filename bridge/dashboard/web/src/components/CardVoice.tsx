@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { MicButton, VoiceStrip, useDictation, useMic, useMicStage } from "./Voice";
 import { notify } from "./hud/Notifications";
-import { SEND_PAUSE_MS } from "../lib/voicerec";
-import { permissionAnswer } from "../lib/voiceanswer";
+import { SEND_PAUSE_MS } from "../../../../../shared/dictation/recorder.ts";
+import { permissionAnswer } from "../../../../../shared/dictation/answers.ts";
 
 /* The microphone of a card that waits on you: a question's (it fills in, you press the button) and
-   a permission's (one of a few whole phrases, lib/voiceanswer). Each is its own switch in SETTINGS ▸
+   a permission's (one of a few whole phrases, shared/dictation/answers). Each is its own switch in SETTINGS ▸
    Voice, off to start with, and the message box's recording never comes here. What was said holds
    for the card as it was when you began: `id` is all that is on it, and once that is different, or
    the card is gone, the words answer nothing. */

@@ -1,4 +1,4 @@
-"""bridge/fillers.py against the cases it shares with the page's copy (lib/fillers.check.ts)."""
+"""bridge/fillers.py against the cases it shares with the page's copy (shared/dictation/fillers.check.ts)."""
 import json
 import os
 
@@ -7,7 +7,7 @@ import pytest
 from bridge import fillers
 
 SHARED = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                    "bridge", "dashboard", "web", "src", "lib", "fillers.cases.json"), encoding="utf-8"))
+                                    "shared", "dictation", "fillers.cases.json"), encoding="utf-8"))
 
 
 @pytest.mark.parametrize("chosen, heard, said, left", SHARED["cases"])

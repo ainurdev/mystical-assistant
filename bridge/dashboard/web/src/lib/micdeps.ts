@@ -3,7 +3,7 @@
 
 import { api } from "../api";
 import { setAllowed } from "./mic";
-import { RATE, downsampler, leftOpen, type Deps, type SocketLike } from "./voicerec";
+import { RATE, downsampler, leftOpen, type Deps, type SocketLike } from "../../../../../shared/dictation/recorder.ts";
 
 const OPEN_KEY = "hud-voice-open";
 function notes(): Record<string, { s: number; at: number }> {
@@ -55,7 +55,7 @@ const mic: Deps["mic"] = async (hear, gone) => {
       for (const v of e.data) sum += v * v;
       hear(down(e.data), Math.min(1, Math.sqrt(sum / e.data.length) * 6));
     };
-    stream.getAudioTracks()[0].onended = gone;
+    stream.getAudioTracks()[0].onended = () => gone();
     src.connect(node);
     if (ctx.state === "suspended") await ctx.resume();
     // In the background a browser may pause the sound; a recording that goes on there asks for it back.
