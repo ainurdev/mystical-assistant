@@ -331,7 +331,39 @@ def test_a_worktree_a_turn_runs_in_isnt_replaced(machines, monkeypatch):
     one = _synced(NODE)
     mine = __import__("pathlib").Path(one["path"]) / "mine.txt"
     write(mine, "x\n")
-    monkeypatch.setattr(node_sync, "_busy", lambda path: path == one["path"])
-    with pytest.raises(node_sync.SyncError, match="turn is running"):
-        _synced(NODE)
-    assert mine.exists()
+    from types import SimpleNamespace as Job
+
+    from bridge import runner
+    # Opened there, or opened on the checkout and moved there since.
+    for job in (Job(status="running", cwd=one["path"], work_cwd=None), Job(status="running", cwd=str(here / "app"), work_cwd=one["path"])):
+        monkeypatch.setattr(runner, "_jobs", {"j": job})
+        with pytest.raises(node_sync.SyncError, match="turn is running"):
+            _synced(NODE)
+        assert mine.exists()
+    monkeypatch.setattr(runner, "_jobs", {"j": Job(status="running", cwd=str(here / "app"), work_cwd=None)})
+    _synced(NODE)
+
+
+@pytest.mark.parametrize("since", [{"branch": "sync/homelab/other", "path": "/elsewhere"}, {"action": "match", "branch": "main"}])
+def test_an_old_worktree_a_same_named_node_may_have_replaced_is_left_alone(machines, monkeypatch, since):
+    # Both synced to sync/homelab/main, then the newer one moved on: nothing says whose it is.
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    names = {"a" * 32: "homelab", "b" * 32: "homelab"}
+    _named(monkeypatch, names)
+    from bridge import git as bgit
+    path = bgit.worktree_path_for(str(here / "app"), "sync/homelab/main")
+    with monkeypatch.context() as m:
+        m.setattr(node_sync, "_worktree_at", lambda *a: ("sync/homelab/main", path))
+        one = _synced("a" * 32)
+    if since.get("action") == "match":
+        since = {**since, "path": one["repo"]}
+    newer = {**one, **since, "at": one["at"] + 9}
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): newer})
+    write(__import__("pathlib").Path(path) / "theirs.txt", "x\n")
+    assert _synced("a" * 32)["path"] != path and os.path.exists(os.path.join(path, "theirs.txt"))
+    # Another name can't have made it: then it stays this one's.
+    names["b" * 32] = "attic"
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): {**newer, "branch": "sync/attic/main"}})
+    assert _synced("a" * 32)["path"] == path

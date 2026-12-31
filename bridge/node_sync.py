@@ -352,8 +352,11 @@ def _state_path() -> str:
 
 
 def _load() -> dict:
-    """The last sync of each (node, project). Older syncs could give two of them one worktree
-    (_worktree_at): it holds what the newest brought, so only that record keeps it."""
+    """The last sync of each (node, project), without the ones whose worktree may be another's.
+
+    Before _tag was in its name, a worktree was told by the node's name alone, so syncs from two
+    nodes of one name (or two clones on one) replaced each other's. Such a one is only kept by the
+    newest record that could have made it: a lost record leaves a folder, a wrong one loses work."""
     try:
         with open(_state_path()) as f:
             d = json.load(f)
@@ -361,11 +364,18 @@ def _load() -> dict:
         return {}
     if not isinstance(d, dict):
         return {}
-    newest: dict = {}
-    for k, r in d.items():
-        if r.get("action") == "worktree" and (r["path"] not in newest or (r.get("at") or 0) > (d[newest[r["path"]]].get("at") or 0)):
-            newest[r["path"]] = k
-    return {k: r for k, r in d.items() if r.get("action") != "worktree" or newest[r["path"]] == k}
+
+    def made_as(k, r):      # the name in front of its branch, else the one its node has now
+        parts = str(r.get("branch") or "").split("/")
+        return parts[1] if r.get("action") == "worktree" and len(parts) == 3 else _node_slug(k.split("\n")[0])
+
+    def doubtful(k, r):
+        if r.get("action") != "worktree" or made_as(k, r).endswith(f"-{_tag(k)}"):
+            return False
+        return any(o != k and (x.get("at") or 0) > (r.get("at") or 0) and r.get("repo") in (x.get("repo"), x.get("path"))
+                   and made_as(o, x) == made_as(k, r) for o, x in d.items())
+
+    return {k: r for k, r in d.items() if not doubtful(k, r)}
 
 
 def _save(d: dict) -> None:
@@ -379,6 +389,10 @@ def _save(d: dict) -> None:
 
 def _key(node: str, project: str) -> str:
     return f"{node}\n{project}"
+
+
+def _tag(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()[:8]
 
 
 _jobs: "dict[str, dict]" = {}
@@ -401,7 +415,7 @@ def _worktree_at(node: str, project: str, here: str, there_branch: str, old: dic
     if (old.get("action") == "worktree" and old.get("repo") == here and old.get("there_branch") == there_branch
             and old.get("branch") and old.get("path")):
         return old["branch"], old["path"]
-    tag, b = hashlib.sha256(_key(node, project).encode()).hexdigest()[:8], git.slug(there_branch or "detached")
+    tag, b = _tag(_key(node, project)), git.slug(there_branch or "detached")
     made = _git(here, "for-each-ref", "--format=%(refname:short)", f"refs/heads/sync/*-{tag}/{b}", timeout=10)[1].split()
     name = made[0] if made else f"sync/{_node_slug(node)}-{tag}/{b}"
     return name, git.worktree_path_for(here, name)
@@ -552,8 +566,9 @@ def _busy(path: str) -> bool:
     from bridge import runner
 
     for j in list(getattr(runner, "_jobs", {}).values()):
-        cwd = getattr(j, "cwd", None) or getattr(j, "work_cwd", None)
-        if getattr(j, "status", "") == "running" and cwd and _within(cwd, path):
+        # work_cwd: the worktree its shell moved into, while cwd is still where it started.
+        at = (getattr(j, "cwd", None), getattr(j, "work_cwd", None))
+        if getattr(j, "status", "") == "running" and any(d and _within(d, path) for d in at):
             return True
     return False
 
