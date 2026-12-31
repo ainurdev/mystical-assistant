@@ -16,6 +16,10 @@ def fresh(monkeypatch):
     monkeypatch.setattr(sysinfo, "_HAVE", False)
     monkeypatch.setattr(sysinfo, "_cpu", None)
     monkeypatch.setattr(sysinfo, "_temp", None)
+    monkeypatch.setattr(sysinfo, "_temp_look", None)
+    yield
+    if sysinfo._temp_look:                  # noqa: SLF001 (a slow look must not write into the next test)
+        sysinfo._temp_look[1].join(15)      # noqa: SLF001
 
 
 @pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="no counters of our own there")
@@ -116,3 +120,82 @@ def test_a_mac_probe_that_fails_or_crashes_is_no_reading(monkeypatch, said):
         return said
     monkeypatch.setattr(sysinfo.subprocess, "run", run)
     assert sysinfo._mac_temp() is None                                     # noqa: SLF001
+
+
+# ------- inside WSL: Windows has the sensor ----------------------------------------
+
+def test_inside_wsl_windows_is_asked_only_when_linux_has_no_sensor(monkeypatch):
+    from bridge import wsl
+    asked = []
+    monkeypatch.setattr(sysinfo.sys, "platform", "linux")
+    monkeypatch.setattr(wsl, "windows_temp", lambda: asked.append(1) or 61.0)
+    monkeypatch.setattr(wsl, "is_wsl", lambda: True)
+    monkeypatch.setattr(sysinfo, "_linux_temp", lambda: None)
+    assert sysinfo._read_temp() == 61.0 and asked == [1]                   # noqa: SLF001
+    monkeypatch.setattr(sysinfo, "_linux_temp", lambda: 48.0)               # a sensor of its own comes first
+    assert sysinfo._read_temp() == 48.0 and asked == [1]                   # noqa: SLF001
+    monkeypatch.setattr(sysinfo, "_linux_temp", lambda: None)
+    monkeypatch.setattr(wsl, "is_wsl", lambda: False)                       # a Linux with no sensor has none
+    assert sysinfo._read_temp() is None and asked == [1]                   # noqa: SLF001
+
+
+def test_a_reading_that_fails_is_kept_for_a_minute_then_given_up(monkeypatch):
+    now = [1000.0]
+    answers = iter([50.0, None, None, None, 48.0])
+    monkeypatch.setattr(sysinfo.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(sysinfo, "_read_temp", lambda: next(answers))
+
+    def look(after):
+        now[0] += after
+        return sysinfo._temperature()                                      # noqa: SLF001
+
+    assert look(0) == 50.0
+    assert look(10) == 50.0                       # within 15 s: nothing asked again
+    assert look(10) == 50.0                       # asked, and silent: the last good one stays
+    assert look(35) == 50.0                       # 55 s since it was good
+    assert look(6) is None                        # 61 s: no longer true, though no new look is due
+    assert look(20) is None
+    assert look(20) == 48.0                       # and the next good one is shown at once
+
+
+def test_a_sensor_that_hangs_holds_nobody_up_and_is_asked_once(monkeypatch):
+    free, asked = threading.Event(), []
+
+    def stuck():
+        asked.append(1)
+        free.wait(10)
+        return 55.0
+
+    monkeypatch.setattr(sysinfo, "_read_temp", stuck)
+    monkeypatch.setattr(sysinfo, "TEMP_WAIT_S", 0.05)
+    monkeypatch.setattr(sysinfo, "TEMP_S", 0.0)          # a new look is always due
+    try:
+        assert [sysinfo.host_stats()["temp"] for _ in range(3)] == [None] * 3
+        assert asked == [1]                              # not one more process each time
+    finally:
+        free.set()
+    sysinfo._temp_look[1].join(5)                        # noqa: SLF001
+    monkeypatch.setattr(sysinfo, "TEMP_S", 15.0)
+    assert sysinfo.host_stats()["temp"] == 55            # it came late, and is shown
+
+
+def test_two_who_ask_at_once_both_get_the_first_reading(monkeypatch):
+    begun, free, seen = threading.Event(), threading.Event(), []
+
+    def slow():
+        begun.set()
+        free.wait(10)
+        return 61.0
+
+    monkeypatch.setattr(sysinfo, "_read_temp", slow)
+    monkeypatch.setattr(sysinfo, "TEMP_WAIT_S", 10.0)
+    askers = [threading.Thread(target=lambda: seen.append(sysinfo._temperature())) for _ in range(2)]  # noqa: SLF001
+    askers[0].start()
+    assert begun.wait(5)
+    askers[1].start()                       # the look is running, and there is nothing to show yet
+    askers[1].join(0.2)
+    assert seen == []                       # it waits too, and doesn't say "No sensor"
+    free.set()
+    for t in askers:
+        t.join(5)
+    assert seen == [61.0, 61.0]

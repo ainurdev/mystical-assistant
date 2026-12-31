@@ -22,6 +22,8 @@ import sys
 import threading
 import time
 
+from bridge import wsl
+
 try:
     import psutil  # type: ignore
     _HAVE = True
@@ -33,13 +35,16 @@ except Exception:  # noqa: BLE001 — psutil optional
 _net: tuple[float, int, int] | None = None
 _host = socket.gethostname().split(".")[0] or "host"
 _lock = threading.Lock()
-_temp_lock = threading.Lock()   # its own: a Mac's slow sensor holds nobody's CPU reading up
+_temp_lock = threading.Lock()   # held only to start a look, never while a sensor is read
 
 CPU_S = 1.0         # looks closer together than this share one answer
 OLD_S = 30.0        # a sample older than this would answer with an average of hours: take a new one
-TEMP_S = 15.0       # a Mac's takes a process of its own
+TEMP_S = 15.0       # a Mac's takes a process of its own, and so does Windows'
+TEMP_WAIT_S = 2.0   # list_agents gives another machine's load 3 s in all (node_helpers.LOAD_S)
+TEMP_KEEP_S = 60.0  # a look that gets nothing shows the last good one this long, then none
 _cpu: "tuple[float, tuple, float | None] | None" = None    # (at, (busy, total), percent)
-_temp: "tuple[float, float | None] | None" = None          # (at, °C)
+_temp: "tuple[float, float] | None" = None                 # (measured at, °C), the last good one
+_temp_look: "tuple[float, threading.Thread] | None" = None # (started at, the look)
 
 GB = 1024 ** 3
 _SYS = "/sys/class"
@@ -153,7 +158,13 @@ def _mac_temp() -> "float | None":
 
 
 def _read_temp() -> "float | None":
-    return _mac_temp() if sys.platform == "darwin" else _linux_temp() if sys.platform == "linux" else None
+    if sys.platform == "darwin":
+        return _mac_temp()
+    if sys.platform != "linux":
+        return None
+    # WSL 2's kernel has no sensors; Windows, around it, has (bridge/wsl.py).
+    got = _linux_temp()
+    return wsl.windows_temp() if got is None and wsl.is_wsl() else got
 
 
 def _try(read):
@@ -193,13 +204,35 @@ def _cpu_percent() -> "float | None":
         return pct
 
 
-def _temperature() -> "float | None":
+def _look_for_temp() -> None:
     global _temp
+    got = _try(_read_temp)
+    if got is not None:
+        _temp = (time.monotonic(), got)
+
+
+def _good_temp() -> "float | None":
+    last = _temp
+    return last[1] if last and time.monotonic() - last[0] < TEMP_KEEP_S else None
+
+
+def _temperature() -> "float | None":
+    """°C, looked for at most every TEMP_S, by one thread. Whoever starts a look, or comes during
+    one with no good reading to show, waits until it is TEMP_WAIT_S old and then answers without
+    it, so a Windows that hangs never costs the machine its other numbers. A look that finds
+    nothing leaves the last good reading up until it is TEMP_KEEP_S old."""
+    global _temp_look
     with _temp_lock:
-        if not _temp or time.monotonic() - _temp[0] >= TEMP_S:
-            got = _try(_read_temp)
-            _temp = (time.monotonic(), got)
-        return _temp[1]
+        now = time.monotonic()
+        due = not _temp_look or (now - _temp_look[0] >= TEMP_S and not _temp_look[1].is_alive())
+        if due:
+            look = threading.Thread(target=_look_for_temp, name="temperature", daemon=True)
+            _temp_look = (now, look)
+            look.start()
+        started, look = _temp_look
+    if due or _good_temp() is None:
+        look.join(max(0.0, started + TEMP_WAIT_S - now))
+    return _good_temp()
 
 
 def _net_rates() -> tuple[float, float]:

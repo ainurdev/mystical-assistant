@@ -313,9 +313,12 @@ def test_launch_tray_on_wsl_runs_windows_powershell_from_a_windows_dir(tmp_path,
     seen = {}
     monkeypatch.setattr(startup.subprocess, "Popen",
                         lambda argv, **kw: seen.update(argv=argv, **kw))
+    marker = {"WSL_INTEROP": "/run/WSL/11_interop"}
+    monkeypatch.setattr(startup.wsl, "windows_env", lambda env=None: marker)
     startup.launch_tray()
     assert seen["argv"][0] == str(ps) and "-File" in seen["argv"]
     assert seen["cwd"] == str(tmp_path) and seen["start_new_session"] is True
+    assert seen["env"] is marker            # a bridge started by systemd has no socket to Windows of its own
 
     # `mystical app open`: the exe, through Start-Process — cmd's `start` run
     # from WSL waits for its GUI child.

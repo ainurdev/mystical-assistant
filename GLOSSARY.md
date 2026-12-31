@@ -337,3 +337,7 @@ _Avoid_: design review, UI audit, critique
 **Busy**:
 How full a machine is right now, as one percentage: the fuller of its processor and its memory. What is left is its room. A full disk or a hot processor doesn't count towards it; each is shown on its own.
 _Avoid_: load, usage, utilization
+
+**Temperature**:
+How hot a machine runs: the hottest of its sensors at or near the processor, as its own system reports them. A machine with no such sensor shows none, not a guess.
+_Avoid_: heat, CPU temp
