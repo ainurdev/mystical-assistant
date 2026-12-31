@@ -71,6 +71,7 @@ _listed: "dict[str, float]" = {}  # node -> when its list was last asked for
 _listing: "set[str]" = set()
 _synced: "dict[str, float]" = {}  # session -> when its history was last asked for
 _sid_locks: "dict[str, threading.Lock]" = {}
+_catching: "set[str]" = set()    # chats catch_up is asking about now
 _following: "set[str]" = set()
 _on_change = []  # callbacks: the dashboard's list cache
 
@@ -432,6 +433,30 @@ def sync(session: dict, force: bool = False) -> int:
         return 0
     finally:
         lock.release()
+
+
+def catch_up(session: dict, wait: float = 5) -> None:
+    """sync() for a page that shows the chat: it waits this long for what the node added, and
+    no longer. A slow line's answer takes most of that; a node that took the connection and says
+    nothing would take 15 s and more. One at a time per chat: a page that reads again meanwhile
+    doesn't wait. What comes too late is there on the page's next read."""
+    sid, node = session["id"], mirror_of(session)
+    with _lock:
+        if not node or sid in _catching:
+            return
+        _catching.add(sid)
+
+    def run():
+        try:
+            if node_client.online(node):
+                sync(session)
+        finally:
+            with _lock:
+                _catching.discard(sid)
+
+    t = threading.Thread(target=run, daemon=True, name="mirror-catch-up")
+    t.start()
+    t.join(wait)
 
 
 def _sync(session: dict, node: str) -> int:

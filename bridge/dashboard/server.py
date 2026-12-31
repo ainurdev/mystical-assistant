@@ -1390,9 +1390,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(transcript_part(s, part))     # the rest of a lean page
             if not _via(self) and (s.get("origin") or "").startswith("mirror:"):
                 # Another machine's chat: what it added there since the last look first.
-                from bridge import node_client, node_mirror
-                if node_client.online(node_mirror.mirror_of(s)):
-                    node_mirror.sync(s)
+                from bridge import node_mirror
+                node_mirror.catch_up(s)
             if not _via(self):
                 from bridge import butler_activity
                 butler_activity.pull(s, wait=0 if cursor else 1)     # one made here, run on another machine
