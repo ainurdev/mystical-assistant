@@ -130,7 +130,7 @@ def fit(files: "list[str]", prompt: str) -> "tuple[list[str], str, list[str]]":
     said = []
     for p in words:
         try:
-            with open(p, encoding="utf-8") as f:
+            with open(p, encoding="utf-8", errors="replace") as f:      # a file you sent can have such a name
                 said.append(f.read())
         except OSError:
             pass                        # aged out while it waited, like any file (runner.adopt_uploads)

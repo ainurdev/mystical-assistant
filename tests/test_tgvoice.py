@@ -298,12 +298,16 @@ def test_a_turn_never_gets_more_files_than_a_paired_machine_takes(monkeypatch, t
         tgfiles.hold(CHAT, str(tmp_path / f"{i}.png"))
     for i in range(3):
         tgfiles.hold(CHAT, tgfiles.save_text(f"voice-{i}.txt", f"words {i}"))
+    odd = tgfiles.save_text("voice-3.txt", "")
+    with open(odd, "wb") as f:
+        f.write(b"caf\xe9")             # a document of yours with that name, in another encoding
+    tgfiles.hold(CHAT, odd)
     for _ in range(2):                  # nothing starts, so all of it waits, and is there the second time
         assert tglive.start(CHAT, s, "/sum these", tgfiles.take(CHAT)) is False
     for prompt, paths in got:
-        assert prompt == "/sum these\n\nwords 0\n\nwords 1\n\nwords 2"
+        assert prompt == "/sum these\n\nwords 0\n\nwords 1\n\nwords 2\n\ncaf\ufffd"
         assert len(paths) == config.UPLOAD_MAX_COUNT and all(p.endswith(".png") for p in paths)
-    assert len(got) == 2 and len(tgfiles.take(CHAT)) == config.UPLOAD_MAX_COUNT + 3
+    assert len(got) == 2 and len(tgfiles.take(CHAT)) == config.UPLOAD_MAX_COUNT + 4
 
 
 def test_a_forwarded_ones_caption_waits_when_its_sound_cant_be_had(bot, monkeypatch):
