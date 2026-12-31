@@ -234,6 +234,7 @@ export class Recorder {
     } catch (e) {
       const code = codeOf(e);
       this.owes(e);
+      void this.freeOwed();
       if (this.over) return;
       if (this.keeps && this.seconds >= (SETTING.has(code ?? "") ? SHORT_S : LEAST_S)) this.stick(e);
       else this.fail(code === "limit" ? "limit" : "failed", (e as Error).message, code);
@@ -268,16 +269,9 @@ export class Recorder {
   /** Ask for a recording that is over, by its length. What an earlier start still holds goes first,
    *  or it would hold the very time this one needs. */
   private async letInWhole(): Promise<void> {
-    if (this.id) this.owed.set(this.id, true);
-    this.id = null;
-    for (const [old, sure] of [...this.owed]) {
-      // One that can't be reached now is told the next time: this one may well go to another machine.
-      const freed = await this.deps.finish(old, 0).then(() => true, () => false);
-      if (freed) this.owed.delete(old);
-      // The lost one may still be on its way there: its note stays, to be reported once more (sweep).
-      if (freed && sure) this.deps.note(old, null);
-      if (this.over) return;
-    }
+    this.giveUp();
+    await this.freeOwed();
+    if (this.over) return;
     this.unfit = false;
     let r: StartAnswer;
     // Whole seconds: the bridge takes one more than it granted, for the rest.
@@ -286,6 +280,19 @@ export class Recorder {
     if (this.letIn(r) && r.mode === "live") { this.mode = "batch"; this.unfit = true; throw new Error(WORDS.older); }      // it doesn't know `seconds`
   }
 
+  private giveUp() {
+    if (this.id) this.owed.set(this.id, true);
+    this.id = null;
+  }
+  /** One that can't be reached now is told the next time: the next start may well go to another machine. */
+  private async freeOwed(): Promise<void> {
+    await Promise.all([...this.owed].map(async ([old, sure]) => {
+      try { await this.deps.finish(old, 0); } catch { return; }
+      this.owed.delete(old);
+      // The lost one may still be on its way there: its note stays, to be reported once more (sweep).
+      if (sure) this.deps.note(old, null);
+    }));
+  }
   private owes(e: unknown) {
     const id = (e as { data?: { maybe?: string } } | null)?.data?.maybe;
     if (id) this.owed.set(id, false);
@@ -381,7 +388,8 @@ export class Recorder {
   private broke(code: string) {
     if (this.open || !this.keeps || this.seconds < LEAST_S) { this.fail("lost", WORDS[code]!, code); return; }
     this.hangUp();
-    this.unfit = true;
+    this.giveUp();
+    void this.freeOwed();
     this.stick(Object.assign(new Error(WORDS[code]!.replace(KEPT, ".")), { data: { code } }));
   }
   private hangUp() {
@@ -536,6 +544,7 @@ export class Recorder {
   private stick(e: unknown) {
     this.deaf();
     this.phase = "stuck";
+    this.mode = "batch";       // whatever it began as: only its sound is left, and that stays when the chat is left
     this.message = (e as Error).message;
     this.code = codeOf(e);
     this.closing = this.closing === "moved" ? "moved" : "interrupted";    // tried again, it is read before it is sent
@@ -589,6 +598,7 @@ export class Recorder {
       this.deps.note(id, this.sent);
       void this.deps.finish(id, this.sent).then(() => this.deps.note(id, null), () => {});
     }
+    void this.freeOwed();
     this.to.ended({ why, text: this.text, mode: this.mode, code: this.code, message: this.message || undefined,
       ...(cleaned && { cleaned }), ...(this.uncleaned && { uncleaned: this.uncleaned }) });
     this.to.changed();

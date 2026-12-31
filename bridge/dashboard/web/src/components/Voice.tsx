@@ -65,11 +65,12 @@ export function useMic(to: MicTarget, { stopsAway = false, clean = false, edit =
   // Spent time and what is left of a cap move with each recording.
   useEffect(() => { if (stage === "off") void queryClient.invalidateQueries({ queryKey: settings.dictation().queryKey }); }, [stage]);
   // Escape throws it away. While held, wherever the focus is; a locked one only from its own box or
-  // from nowhere, so closing a menu elsewhere can't cost you the recording.
+  // from nowhere, so closing a menu elsewhere can't cost you the recording. One that waits for Try again
+  // only goes by its Discard: the way to Settings is right beside it, and Escape is how you close those.
   useEffect(() => {
     if (stage === "off") return;
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
+      if (e.key !== "Escape" || e.isComposing || mic.stage() === "stuck") return;
       const t = e.target as Element | null;
       if (mic.hold.at !== "holding" && mic.hold.at !== "pressed" && t !== document.body && !t?.closest?.("[data-voice-home]")) return;
       e.preventDefault();

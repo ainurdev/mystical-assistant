@@ -309,9 +309,12 @@ test("a start that failed: thrown away or cancelled in the middle of Try again, 
   w.let = no("Failed to fetch");
   void rec.begin();
   await tick();
-  w.let = whole("r2");
+  let answer = (_: StartAnswer) => {};
+  w.let = () => new Promise((r) => { answer = r; });
   rec.retry();
+  await tick();
   rec.cancel();
+  answer(await whole("r2")());
   await tick();
   assert.deepEqual([w.ends.map((e) => e.why), w.finished, w.batches, w.notes], [["cancelled"], [["r2", 0]], [], {}]);
 });
@@ -345,16 +348,17 @@ test("longer than it may be before the bridge answered: nothing is cut, its hold
   }
 });
 
-test("another chat opens while one let in live for too little waits: it stays, and its words go to the chat it was made in", async () => {
+for (const how of ["let in for too little", "refused", "with a line that never opened"] as const) test(`another chat opens while one waits that was ${how}: it stays, and its words go to the chat it was made in`, async () => {
   const { w, deps } = rig({ edit: true }), box = { settled: [] as string[], ends: 0 }, late: string[] = [];
   const mic = new Button({ began() {}, partial() {}, settled: (t) => box.settled.push(t), ended() { box.ends++; } }, deps, { lacks: () => null, allowed: () => true, ask: async () => {}, refused() {}, asking: "" });
   mic.edit = true;
-  w.let = async () => { w.let = no("Only 0:20 is left.", "limit"); return { id: "r1", mode: "live", max_seconds: 20, bound_by: "daily", url: "ws://x" }; };
+  w.let = how === "refused" ? no("Failed to fetch") : async () => { w.let = no("Only 0:20 is left.", "limit"); return { id: "r1", mode: "live", max_seconds: how === "let in for too little" ? 20 : 60, bound_by: "daily", url: "ws://x" }; };
   mic.do({ t: "press", by: "pointer", x: 0, y: 0 });
   await tick();
   w.hear(sound(25), 0.2);
   mic.do({ t: "held" });
   await tick();
+  w.ws?.onclose!();
   assert.deepEqual([mic.stage(), mic.hold.at], ["stuck", "idle"], "no button still says Finish");
   assert.ok(mic.leave((t) => late.push(t)));
   assert.equal(mic.stage(), "stuck", "leaving throws nothing away");
@@ -362,6 +366,22 @@ test("another chat opens while one let in live for too little waits: it stays, a
   mic.retry();
   await tick();
   assert.deepEqual([late, box, mic.stage()], [["Whole thing."], { settled: [], ends: 0 }, "off"]);
+});
+
+test("a lost start's time is given back when the recording is thrown away, and when there was hardly any", async () => {
+  for (const s of [3, 0.1]) {
+    const { w, rec } = rig({ edit: true });
+    await rec.arm();
+    w.hear(sound(s), 0.2);
+    w.finishFails = s === 3;
+    w.let = async () => { throw Object.assign(new Error("Away."), { data: { maybe: "lost1" } }); };
+    void rec.begin();
+    await tick();
+    w.finishFails = false;
+    rec.cancel();
+    await tick();
+    assert.deepEqual([...new Set(w.finished.map(String))], ["lost1,0"], `${s} s`);
+  }
 });
 
 test("an answer to the start that got lost may hold the time: that goes first, and its note stays for later", async () => {
@@ -461,6 +481,8 @@ test("the live line never opens: no sound had left, so it stays and is written o
     w.hear(sound(8), 0.2);
     if (how === "closed") w.ws!.onclose!(); else if (how === "silent") w.pass(10_000); else w.say("rate_limited", { error: "x" });
     assert.deepEqual([rec.phase, rec.message, w.ends.length, w.micOpen, w.closed], ["stuck", how === "refused" ? "ElevenLabs is busy." : "The connection was lost.", 0, 0, true], how);
+    await tick();
+    assert.deepEqual([w.finished, w.notes], [[["r1", 0]], {}], "nothing was sent, so its time is given back at once");
     w.let = whole("r2");
     rec.retry();
     await tick();
