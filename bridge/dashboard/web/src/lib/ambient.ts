@@ -1,4 +1,4 @@
-// Ambient widgets for the WORKSPACE panel + strip: host vitals (psutil), weather
+// Ambient widgets for the WORKSPACE panel + strip: host vitals, weather
 // (open-meteo) and a locally-persisted focus timer.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -13,7 +13,7 @@ const EMPTY_WX: Weather = {
   available: false, temp: null, cond: "—", hi: null, lo: null, wind: "—", hum: "—", unit: "C", loc: "—",
 };
 
-/** Host vitals (psutil), polled every 5 s while the page shows (lib/queries); a failed read keeps the last. */
+/** Host vitals, polled every 5 s while the page shows (lib/queries); a failed read keeps the last. */
 export function useHostVitals(): HostStats {
   return useQuery(rail.sysinfo()).data ?? EMPTY_HOST;
 }

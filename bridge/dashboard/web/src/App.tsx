@@ -4963,7 +4963,7 @@ export function App() {
                 {settings.leftOpen && pairedNodes.length > 0 && (
                   <NodeScopeRow scope={scope} selfName={nodesInfo?.self.name ?? ""} onPick={setNodeScope}
                     // The machines poll (10 s, each answer at most 20 s old) is fresher than the projects one (60 s).
-                    nodes={pairedNodes.map((r) => ({ id: r.id, name: r.name,
+                    nodes={pairedNodes.map((r) => ({ id: r.id, name: r.name, why: r.refused_why === "network" ? r.refused : undefined,
                       state: r.refused ? "removed" : (r.online ?? nodeProjectsQ.data?.nodes?.[r.id]?.online) === undefined ? "unknown"
                         : (r.online ?? nodeProjectsQ.data?.nodes?.[r.id]?.online) ? "online" : "offline" }))} />
                 )}

@@ -32,6 +32,7 @@ from bridge import node_trust
 
 TIMEOUT = 15
 _online: "dict[str, tuple[float, bool]]" = {}
+_told: "dict[str, float]" = {}      # when each last said its name and level (learn)
 _online_lock = threading.Lock()
 # Nodes that answered but don't let this device in, as (why, what they said): "unpaired"
 # (removed there) or "network" (not over the one this machine uses). What Settings ▸ Nodes
@@ -280,6 +281,7 @@ def forget(node: str) -> None:
     """Drop what the node last answered (its address changed): online() asks again."""
     with _online_lock:
         _online.pop(node, None)
+        _told.pop(node, None)
         _refused.pop(node, None)
     r = node_trust.remote(node) or {}
     if r.get("cf_route"):
@@ -424,12 +426,17 @@ def _mark(node: str, ok: bool) -> None:
         _online[node] = (time.time(), ok)
 
 
-def online(node: str, max_age: float = 20) -> bool:
+def online(node: str, max_age: float = 20, told: bool = False) -> bool:
     """Whether the node answered lately; asks it when we don't know (2 s, and 6 through
-    Cloudflare, which takes two more round trips)."""
+    Cloudflare, which takes two more round trips).
+
+    `told`: also ask one that answered other calls all along but hasn't said its name and
+    level in that time. The machine row's own reads keep a node "answering", so without this
+    a rename or a new level there never came while the dashboard was open."""
     with _online_lock:
-        seen = _online.get(node)
-    if seen and time.time() - seen[0] < max_age:
+        seen, said = _online.get(node), _told.get(node, 0.0)
+    now = time.time()
+    if seen and now - seen[0] < max_age and not (told and seen[1] and now - said >= max_age):
         return seen[1]
     at = node_trust.remote(node) or {}
     try:
@@ -443,7 +450,10 @@ def online(node: str, max_age: float = 20) -> bool:
     # The level that node gives us now: it's changed there (Settings ▸ Nodes on the
     # node), never here, and the MACHINE menu offers only the nodes that say admin.
     # Its network for this device and its addresses come along, for a move between them
-    # (node_api's remote_connection); an older node sends neither.
+    # (node_api's remote_connection); an older node sends neither. So does its name: a node
+    # is called what it calls itself, on every machine paired with it.
+    with _online_lock:
+        _told[node] = time.time()
     learn(node, info)
     if at.get("before"):
         node_trust.remote_answered(node, at)
@@ -455,6 +465,8 @@ def learn(node: str, info: dict) -> None:
     new = {}
     if info.get("level") in node_trust.LEVELS:
         new["level"] = info["level"]
+    if isinstance(info.get("name"), str) and (name := node_trust.clean_name(info["name"])):
+        new["name"] = name
     if info.get("network") in node_trust.NETWORKS:
         new["network"] = info["network"]
     if isinstance(info.get("addresses"), dict):

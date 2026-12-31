@@ -844,6 +844,57 @@ def test_the_level_a_node_gives_us_follows_it_and_a_refusal_stays_offline(monkey
     assert node_client.online("homelab") is False  # not the cached "answered"
 
 
+def test_a_node_is_called_what_it_calls_itself(monkeypatch):
+    _homelab()
+    said = {"level": "run", "name": "  The   attic "}
+    monkeypatch.setattr(node_client, "call_json", lambda *a, **k: said)
+    assert node_client.online("homelab")
+    assert node_trust.remote("homelab")["name"] == "The attic"
+    # No usable name in the answer: the one it had stays.
+    for name in ("", "   ", None, 7):
+        said["name"] = name
+        node_client.forget("homelab")
+        assert node_client.online("homelab")
+        assert node_trust.remote("homelab")["name"] == "The attic"
+
+
+def test_a_rename_made_there_arrives_while_other_calls_keep_the_node_answering(monkeypatch):
+    # The machine row reads each node's load every 10 s, and any answer counts as "online".
+    _homelab()
+    now, said = [1000.0], {"name": "homelab"}
+    monkeypatch.setattr(node_client.time, "time", lambda: now[0])
+    monkeypatch.setattr(node_client, "call_json", lambda *a, **k: dict(said))
+    node_client.forget("homelab")
+    assert node_api.overview(None)["remotes"][0]["name"] == "homelab"
+    said["name"] = "attic"
+    for _ in range(3):
+        now[0] += 10
+        node_client._mark("homelab", True)  # noqa: SLF001 — what a call that was answered does
+        got = node_api.overview(None)["remotes"][0]["name"]
+    assert got == "attic"
+
+
+def test_a_rename_made_from_here_shows_on_the_next_look(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from bridge.dashboard import server
+
+    _homelab()
+    names = {"name": "homelab"}
+    monkeypatch.setattr(node_client, "call_json", lambda *a, **k: dict(names))
+    assert node_client.online("homelab")
+
+    def call(node, method, path, body=b"", **k):
+        names["name"] = json.loads(body)["name"]
+        return 200, b"{}", "application/json"
+
+    monkeypatch.setattr(node_client, "call", call)
+    monkeypatch.setattr(server, "_via", lambda h: None)
+    server.Handler._nodes(MagicMock(), "POST", "/local/nodes/homelab/api/nodes", {},  # noqa: SLF001
+                          {"action": "rename", "name": "attic"}, CHAT)
+    assert node_api.overview(None)["remotes"][0]["name"] == "attic"
+
+
 def _following(monkeypatch, api, node="homelab"):
     monkeypatch.setattr(node_client, "api", api)
     monkeypatch.setattr(node_run, "POLL_FAST", 0.01)

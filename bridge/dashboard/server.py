@@ -3746,6 +3746,8 @@ class Handler(BaseHTTPRequestHandler):
                 json.dumps(body).encode() if body is not None else b"", timeout=60, query=query)
         except node_client.NodeError as e:
             return self._json({"error": str(e), "offline": True}, 502 if not e.status else e.status)
+        if method == "POST" and sub == "nodes" and status == 200:
+            node_client.forget(nid)   # its name may be what changed: the next look asks it
         # Another machine's bytes on this origin, which holds the dashboard token: never a
         # page that runs here. Sandboxed and never sniffed, like _send_image's SVG, and an
         # HTML/SVG/XML/script type goes as text, so even a link opened on its own can't run.

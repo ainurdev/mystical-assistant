@@ -374,8 +374,12 @@ def node_name() -> str:
     return read()["name"]
 
 
+def clean_name(name: object) -> str:
+    return " ".join(str(name or "").split())[:40]
+
+
 def set_name(name: str) -> str:
-    name = " ".join(str(name or "").split())[:40]
+    name = clean_name(name)
     if not name:
         raise ValueError("a name is required")
     with _lock:

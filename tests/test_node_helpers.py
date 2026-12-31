@@ -283,3 +283,9 @@ def test_a_chat_on_a_node_lists_the_agents_it_has_there(tmp_path, monkeypatch):
         raise node_client.NodeError("not answering")
     monkeypatch.setattr(node_client, "api", down)
     assert agent_tree.trees([s["id"]], CHAT) == {}, "a node that won't answer costs its rows, not the read"
+
+
+def test_a_load_with_a_part_that_couldnt_be_measured_says_so():
+    m = {"name": "attic", "online": True, "level": "run",
+         "load": {"available": True, "cpu": None, "mem_used": 3.1, "mem_total": 32.0, "mem_pct": 10, "load": 0.4}}
+    assert node_helpers.describe(m) == "attic: online, CPU not measured, RAM 3.1/32.0 GB (10%), load 0.4; readers only"
