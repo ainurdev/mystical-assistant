@@ -53,6 +53,8 @@ def finish(world, i=-1):
     deadline = time.time() + 3
     while time.time() < deadline and any(m.get("job") for m in au._mem.values()):
         time.sleep(0.02)
+    with au._lock:        # the watcher lets the job go first and saves the run after, in one hold of this
+        pass
 
 
 def test_refusals_say_what_to_change(world):
