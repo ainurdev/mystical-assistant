@@ -128,6 +128,16 @@ def test_a_node_that_says_no_is_named_and_no_other_key_is_spent(arda, fake, ther
     assert not fake.asked and d.usage()["today"]["held"] == 0
 
 
+def test_the_phones_own_id_ends_one_that_was_let_in_there(arda, fake):  # noqa: F811
+    """All it has when the answer to its start got lost between here and the phone."""
+    _join(arda, "lan", manage=True)
+    dn.start(chat(arda.id), far=True, rid="a" * 32)
+    assert used(arda)["held"] > 0
+    dn.finish("a" * 32, 0)
+    assert used(arda)["held"] == 0
+    assert refused(dn.finish, "b" * 32, 0).code == "gone"
+
+
 def test_a_recording_longer_than_what_is_left_there_says_so_all_the_way(arda, fake):  # noqa: F811
     """The phone words it itself (shared/dictation/keys.ts), from `limit` and `left`."""
     _join(arda, "lan", manage=True)

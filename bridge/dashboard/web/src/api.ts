@@ -2634,9 +2634,12 @@ export const api = {
   setDictationKey: (key: string | null) => req<DictationState>("/local/dictation/key", { method: "POST", body: { key } }),
   testDictation: () => req<{ ok: true; account: DictationAccount | null }>("/local/dictation/test", { method: "POST", body: {} }),
   /** `clean`: the words may be tidied as the settings say. Without it every word comes as it was said. */
-  dictationStart: ({ clean, edit, session, seconds }: RecordingFor) =>
-    req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean, edit, session, seconds } })
-      .catch((e: Error & { status?: number }) => { throw e.status ? e : new Error("Couldn't reach Mystical on this computer."); }),
+  dictationStart: ({ clean, edit, session, seconds }: RecordingFor) => {
+    // Named here: one whose answer got lost may hold its time, and only its name can free it.
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    return req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean, edit, session, seconds, id } })
+      .catch((e: Error & { status?: number }) => { throw e.status ? e : Object.assign(new Error("Couldn't reach Mystical on this computer."), { data: { maybe: id } }); });
+  },
   dictationNodes: () => req<{ nodes: DictationNode[] }>("/local/dictation/nodes"),
   /** keepalive: also as the page goes away. */
   dictationFinish: async (id: string, seconds: number) => {

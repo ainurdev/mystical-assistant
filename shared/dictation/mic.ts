@@ -173,7 +173,12 @@ export class Mic {
     const rec: Recorder = new Recorder(this.deps, {
       partial: (t) => { if (!this.sink) this.to.partial(t); },
       settled: (t) => { if (this.sink) this.late = this.late ? `${this.late} ${t}` : t; else this.to.settled(t); },
-      changed: () => { if (this.rec === rec) this.changed(); },
+      changed: () => {
+        if (this.rec !== rec) return;
+        // It stopped by itself and waits: nobody holds or locks anything now, so no button says Finish.
+        if (rec.phase === "stuck") this.hold = IDLE;
+        this.changed();
+      },
       ended: (e) => { if (this.rec === rec) this.ended(e); },
     }, { clean: this.clean, edit: this.edit, session: this.session });
     this.rec = rec;

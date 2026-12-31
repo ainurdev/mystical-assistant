@@ -8,12 +8,13 @@
           when its words are back, when you cancel, or with the page. A failure keeps it for Try again.
 
    A message box's recording that couldn't be let in isn't lost either: the bridge was away, or it had
-   grown longer by then than it may be. It stops, stays, and Try again asks for it whole (`seconds`),
-   which is always written out afterwards, live or not. It is never cut to what is left of a limit:
+   grown longer by then than it may be. It stops, stays, and is asked for whole (`seconds`): at once
+   where it was let in for too little, else by Try again. That is always written out afterwards, live
+   or not. It is never cut to what is left of a limit:
    half a message is no message, so the bridge's refusal says which limit to raise. The same goes for
    one whose words were made and then forgotten before they got here (`done`): the bridge hands them
    out again for a while (dictation.py `_words`), and after that Try again pays for them once more.
-   Never by itself. A card's recording just ends: tried again it would answer nothing.
+   Never by itself. A card's recording that couldn't be let in just ends: tried again it would answer nothing.
 
    Cleaned up after recording (its own switch, `edit`): the words come as above, and once the
    recording is over ElevenLabs' edited version of each stretch takes their place, all at once
@@ -186,6 +187,8 @@ export class Recorder {
   private keeps: boolean;
   /** Let in for less than it is long. */
   private unfit = false;
+  /** Its note is kept fresh from here on, also while it waits for Try again. */
+  private noting = false;
   private closing: EndWhy | null = null;
   private committed = false;
   private tail = false;
@@ -487,7 +490,7 @@ export class Recorder {
     this.abort = new AbortController();
     const noted = () => { if (this.id) this.deps.note(this.id, this.seconds); };
     const alive = () => { this.wait(20_000, () => { noted(); alive(); }); };
-    if (!this.timers.size) alive();
+    if (!this.noting) { this.noting = true; alive(); }
     const written = () => { noted(); return this.deps.transcribe(this.id!, pcm, this.of.clean, this.abort!.signal); };
     try {
       if (!this.id || this.unfit) await this.letInWhole();
@@ -504,6 +507,7 @@ export class Recorder {
       if (this.over) return;
       this.take(r.text);
       if (r.edited !== undefined && this.parts.length) this.parts[0]!.edited = r.edited;
+      if (this.closing === "limit") this.message = WORDS.limit!;
       this.end(this.closing!);
     } catch (e) {
       if (!this.over) this.stick(e);

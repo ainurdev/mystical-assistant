@@ -355,7 +355,7 @@ test("another chat opens while one let in live for too little waits: it stays, a
   w.hear(sound(25), 0.2);
   mic.do({ t: "held" });
   await tick();
-  assert.equal(mic.stage(), "stuck");
+  assert.deepEqual([mic.stage(), mic.hold.at], ["stuck", "idle"], "no button still says Finish");
   assert.ok(mic.leave((t) => late.push(t)));
   assert.equal(mic.stage(), "stuck", "leaving throws nothing away");
   w.let = whole("r2", 26);
@@ -386,6 +386,25 @@ test("at the very edge of what it was let in for, not a piece more is heard and 
   await tick();
   w.hear(sound(0.1), 0.2);
   assert.deepEqual([w.whole, w.ids, w.batches, w.ends[0]!.text], [[undefined, 20], ["r2"], [20.95], "Whole thing."]);
+  assert.deepEqual([w.ends[0]!.why, w.ends[0]!.message], ["limit", "This recording reached its limit. Its words are in the box."], "it says why it stopped");
+});
+
+test("let go of within its last moment: its note is kept fresh while it waits, so no other page ends it", async () => {
+  const { w, rec } = rig({ edit: true });
+  await rec.arm();
+  w.hear(sound(20.95), 0.2);
+  let answer = (_: StartAnswer) => {};
+  w.let = () => new Promise((r) => { answer = r; });
+  void rec.begin();
+  rec.finish();                                              // its last syllable is still being heard
+  w.let = whole("r2", 20);
+  w.batch = no("Couldn't reach Mystical on this computer.");
+  answer({ id: "r1", mode: "batch", max_seconds: 20, bound_by: "daily" });
+  await tick();
+  assert.equal(rec.phase, "stuck");
+  delete w.notes.r2;
+  w.pass(20_000);
+  assert.ok("r2" in w.notes);
 });
 
 test("refused as too long: Try again asks to be let in anew, so a raised limit counts", async () => {

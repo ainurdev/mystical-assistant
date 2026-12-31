@@ -500,3 +500,13 @@ test("a crashed page's recordings are the ones nobody has touched for a while", 
   assert.deepEqual(leftOpen({ old: 1000, now: QUIET_MS }, QUIET_MS + 2000), ["old"]);
 });
 
+test("the one that waits here for Try again isn't one of them, however long the page slept", async () => {
+  const r = await speaking(), { w, v } = r;
+  w.answer = async () => { throw refusal("Network error", 0); };
+  await letGo(r);
+  assert.deepEqual([v.phase, v.holds], ["stuck", "id1"]);
+  assert.deepEqual(leftOpen({ id1: 0, old: 0 }, QUIET_MS * 5, v.holds), ["old"]);
+  v.cancel();
+  assert.equal(v.holds, null);
+});
+

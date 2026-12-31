@@ -70,7 +70,10 @@ const mic: Deps["mic"] = async (hear, gone) => {
 
 export const browserDeps: Deps = {
   mic, note,
-  start: (of) => api.dictationStart(of),
+  start: (of) => api.dictationStart(of).catch((e: Error & { data?: { maybe?: string } }) => {
+    if (e.data?.maybe) note(e.data.maybe, 0);      // if nobody tries again, the next page ends it
+    throw e;
+  }),
   finish: (id, s) => api.dictationFinish(id, s),
   transcribe: (id, pcm, clean, signal) => api.dictationTranscribe(id, pcm, clean, signal),
   socket: (url) => new WebSocket(url) as SocketLike,

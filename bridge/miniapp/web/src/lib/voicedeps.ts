@@ -18,15 +18,17 @@ const note: Deps["note"] = (id, open) => {
 
 let again: ReturnType<typeof setTimeout> | undefined;
 /** End the recordings a crashed or closed page never did, so their time stops being held. One that
- *  was touched a moment ago may still be another window's: looked at again once it can't be. */
-export async function sweep(): Promise<void> {
+ *  was touched a moment ago may still be another window's: looked at again once it can't be. `here`:
+ *  the one this page still has. A page that slept only stopped noting it, and its end would have the
+ *  bridge forget words that are paid for. */
+export async function sweep(here: () => string | null): Promise<void> {
   clearTimeout(again);
-  for (const id of leftOpen(notes(), Date.now())) {
+  for (const id of leftOpen(notes(), Date.now(), here())) {
     try { await api.dictationFinish(id); note(id, false); }
     catch (e) { if ((e as { data?: { code?: string } }).data?.code === "gone") note(id, false); }   // else said again next time
   }
   clearTimeout(again);
-  if (Object.keys(notes()).length) again = setTimeout(() => void sweep(), QUIET_MS + 1000);
+  if (Object.keys(notes()).length) again = setTimeout(() => void sweep(here), QUIET_MS + 1000);
 }
 
 // The dashboard's own (its lib/micdeps): a tenth of a second at a time, off the page's thread.

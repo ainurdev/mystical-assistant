@@ -36,7 +36,7 @@ type Q = { header: string; question: string; options: { label: string }[]; multi
  *  with any apostrophe or none: a model writes ’ as often as '. */
 export const asksPermission = (q: Q): boolean =>
   !!q.computer || /\b(permission|permissions|access|approval|approve)\b/i.test(q.header)
-  || q.options.some((o) => /^\W*(yes,?\s+|no,?\s+|always\s+|don\W?t\s+|do not\s+)*(allow|approve|deny|grant|permit|authori[sz]e|reject|decline|disallow)\b/i.test(optionKey(o.label, 0).name));
+  || q.options.some((o) => /^\W*((yes|no|always|don\W?t|do not)\W+)*(allow|approve|deny|grant|permit|authori[sz]e|reject|decline|disallow)\b/i.test(optionKey(o.label, 0).name));
 
 const ORDER = ["first", "second", "third", "fourth", "fifth", "sixth"], COUNT = ["one", "two", "three", "four", "five", "six"];
 const FILLER = new Set(("a an the i i'd i'll i'm we we'd let's let us want would like love prefer go going with for pick picking choose choosing take taking select use option options answer number "
