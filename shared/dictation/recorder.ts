@@ -276,7 +276,7 @@ export class Recorder {
     let r: StartAnswer;
     // Whole seconds: the bridge takes one more than it granted, for the rest.
     try { r = await this.deps.start({ ...this.of, seconds: Math.max(1, Math.floor(this.seconds)) }); }
-    catch (e) { this.owes(e); throw e; }
+    catch (e) { this.owes(e); if (this.over) void this.freeOwed(); throw e; }
     if (this.letIn(r) && r.mode === "live") { this.mode = "batch"; this.unfit = true; throw new Error(WORDS.older); }      // it doesn't know `seconds`
   }
 
@@ -557,6 +557,19 @@ export class Recorder {
     if (this.over || this.closing) return;
     this.message = why ?? WORDS.unplugged!;
     if (this.begun) this.finish("lost"); else this.drop();
+  }
+
+  /** The box shows something else from now on. A live one whose line is still opening has sent no
+   *  sound and shown no word: it is written out whole, as one is that wasn't let in yet. */
+  away() {
+    if (this.over) return;
+    if (this.mode !== "live") { this.finish("moved"); return; }
+    if (this.open || !this.keeps || this.seconds < LEAST_S) { this.end("moved"); return; }
+    this.hangUp();
+    this.giveUp();
+    this.closing = "moved";
+    this.deaf();
+    void this.write();
   }
 
   /** Throw it away: its words go too (the box takes them out), an earlier draft stays. */

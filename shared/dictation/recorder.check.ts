@@ -368,6 +368,43 @@ for (const how of ["let in for too little", "refused", "with a line that never o
   assert.deepEqual([late, box, mic.stage()], [["Whole thing."], { settled: [], ends: 0 }, "off"]);
 });
 
+test("another chat opens while the live line is still opening: it is written out whole, for the chat it was made in", async () => {
+  for (const letgo of [false, true]) {
+    const { w, rec } = rig({ edit: true });
+    await rec.arm();
+    void rec.begin();
+    await tick();
+    w.hear(sound(5), 0.2);
+    if (letgo) letGo({ rec, w });
+    w.let = whole("r2");
+    rec.away();
+    await tick();
+    assert.deepEqual([w.closed, w.micOpen, w.finished[0], w.whole, w.batches], [true, 0, ["r1", 0], [undefined, 5], [5]]);
+    assert.deepEqual([w.ends[0]!.why, w.ends[0]!.text, w.notes], ["moved", "Whole thing.", {}]);
+  }
+  const { w, rec } = await speaking({ edit: true });         // once it is open its words are on show, and stay there
+  w.hear(sound(5), 0.2);
+  rec.away();
+  assert.deepEqual([w.ends[0]!.why, w.started], ["moved", 1]);
+});
+
+test("thrown away in the middle of Try again, and that start's answer is lost too: its time is given back", async () => {
+  const { w, rec } = rig({ edit: true });
+  await rec.arm();
+  w.hear(sound(3), 0.2);
+  w.let = no("Failed to fetch");
+  void rec.begin();
+  await tick();
+  let lose = (_: Error) => {};
+  w.let = () => new Promise((_, r) => { lose = r; });
+  rec.retry();
+  await tick();
+  rec.cancel();
+  lose(Object.assign(new Error("Away."), { data: { maybe: "lost2" } }));
+  await tick();
+  assert.deepEqual(w.finished, [["lost2", 0]]);
+});
+
 test("a lost start's time is given back when the recording is thrown away, and when there was hardly any", async () => {
   for (const s of [3, 0.1]) {
     const { w, rec } = rig({ edit: true });

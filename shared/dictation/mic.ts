@@ -237,8 +237,7 @@ export class Mic {
     if (!r || this.sink) return false;
     if (was === "pressed") { r.drop(); return false; }
     this.sink = sink;
-    if (r.mode === "live") r.leave();
-    else r.finish("moved");
+    r.away();
     this.changed();
     return true;
   }

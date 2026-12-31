@@ -24,7 +24,7 @@ let again: ReturnType<typeof setTimeout> | undefined;
 export async function sweep(here: () => string | null): Promise<void> {
   clearTimeout(again);
   for (const id of leftOpen(notes(), Date.now(), here())) {
-    try { await api.dictationFinish(id); note(id, false); }
+    try { await api.dictationFinish(id, true); note(id, false); }
     catch (e) { if ((e as { data?: { code?: string } }).data?.code === "gone") note(id, false); }   // else said again next time
   }
   clearTimeout(again);
