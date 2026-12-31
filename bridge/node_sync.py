@@ -352,12 +352,27 @@ def _state_path() -> str:
 
 
 def _load() -> dict:
+    """The last sync of each (node, project), without the ones whose worktree may be another's.
+
+    Before a hash of whose it is was in its name, a worktree was told by the node's name alone, so
+    syncs from two nodes of one name (or two clones on one) replaced each other's. Names change, so none says
+    today who had which then: any newer sync of that time of the same repo here may have taken it
+    over. Its record goes and the folder stays: a lost record leaves a folder, a wrong one loses
+    work. Records made since say "own", and are in no doubt and put none in doubt."""
     try:
         with open(_state_path()) as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(d, dict):
+        return {}
+
+    def doubtful(k, r):
+        return r.get("action") == "worktree" and not r.get("own") and any(
+            o != k and not x.get("own") and (x.get("at") or 0) > (r.get("at") or 0) and r.get("repo") in (x.get("repo"), x.get("path"))
+            for o, x in d.items())
+
+    return {k: r for k, r in d.items() if not doubtful(k, r)}
 
 
 def _save(d: dict) -> None:
@@ -373,6 +388,14 @@ def _key(node: str, project: str) -> str:
     return f"{node}\n{project}"
 
 
+def _put(key: str, make) -> None:
+    """Set one record to `make(what it was)`, None to drop it, while no other sync's end is lost."""
+    with _lock:
+        d = _load()
+        rec = make(d.pop(key, None) or {})
+        _save({**d, key: rec} if rec else d)
+
+
 _jobs: "dict[str, dict]" = {}
 
 
@@ -381,6 +404,23 @@ def _node_slug(node: str) -> str:
 
     r = node_trust.remote(node) or {}
     return git.slug(r.get("name") or node[:8]).lower()
+
+
+def _worktree_at(node: str, project: str, here: str, there_branch: str, old: dict) -> "tuple[str, str]":
+    """(branch, path) of the sync worktree for this project on this node. What is at the path goes,
+    so it is told by the node's id, the project and the branch there: nodes can share a name, one node
+    can have two clones of a repo, and feat/x and feat-x read the same in a path. The name in front
+    is for reading; a node renames itself, so the one made under an older name is looked for first."""
+    from bridge import git
+
+    if (old.get("action") == "worktree" and old.get("repo") == here and old.get("there_branch") == there_branch
+            and old.get("branch") and old.get("path")):
+        return old["branch"], old["path"]
+    tag = hashlib.sha256(f"{_key(node, project)}\n{there_branch}".encode()).hexdigest()[:8]
+    b = git.slug(there_branch or "detached")
+    made = _git(here, "for-each-ref", "--format=%(refname:short)", f"refs/heads/sync/*-{tag}/{b}", timeout=10)[1].split()
+    name = made[0] if made else f"sync/{_node_slug(node)}-{tag}/{b}"
+    return name, git.worktree_path_for(here, name)
 
 
 def _local_match(st: dict, there_project: str) -> "str | None":
@@ -434,12 +474,13 @@ def start(node: str, project: str, session: str, action: str) -> dict:
     def go():
         try:
             rec = _run(node, project, session, action, lambda s: _jobs[k].update(step=s))
-            d = _load()
-            old = d.get(k) or {}
-            if action == "match" and old.get("action") == "match" and old.get("undo") and old.get("path") == rec["path"]:
-                rec["undo"] = old["undo"]  # a re-sync keeps where you were before the first
-            d[k] = rec
-            _save(d)
+
+            def now(old):
+                if action == "match" and old.get("action") == "match" and old.get("undo") and old.get("path") == rec["path"]:
+                    rec["undo"] = old["undo"]  # a re-sync keeps where you were before the first
+                return rec
+
+            _put(k, now)
             _jobs[k] = {"running": False, "done": True, "action": action, "at": time.time()}
         except (SyncError, Exception) as e:  # noqa: BLE001 - the card says why
             msg = str(e) if isinstance(e, SyncError) else f"{type(e).__name__}: {e}"
@@ -463,8 +504,8 @@ def _have(repo: str) -> "list[str]":
 
 
 def _fetch_bundle(node: str, project: str, session: str, snap: str, repo: str, step) -> None:
-    """The commits `repo` lacks up to `snap`, from the node, onto refs/mystical/from/<node>."""
-    from bridge import node_client
+    """The commits `repo` lacks up to `snap`, from the node, onto refs/mystical/from/<node id>."""
+    from bridge import git, node_client
 
     q = f"project={_q(project)}&snap={snap}&have={','.join(_have(repo))}" + (f"&session={_q(session)}" if session else "")
     info = node_client.api(node, "GET", "/local/sync/bundle", query=q, timeout=900)
@@ -483,7 +524,7 @@ def _fetch_bundle(node: str, project: str, session: str, snap: str, repo: str, s
                     raise SyncError("The other machine stopped sending. Sync again.")
                 f.write(data)
                 got += len(data)
-        _ok(repo, "fetch", "-q", path, f"+{SNAP_REF}:refs/mystical/from/{_node_slug(node)}", timeout=900)
+        _ok(repo, "fetch", "-q", path, f"+{SNAP_REF}:refs/mystical/from/{git.slug(node)}", timeout=900)
     finally:
         try:
             os.unlink(path)
@@ -528,8 +569,9 @@ def _busy(path: str) -> bool:
     from bridge import runner
 
     for j in list(getattr(runner, "_jobs", {}).values()):
-        cwd = getattr(j, "cwd", None) or getattr(j, "work_cwd", None)
-        if getattr(j, "status", "") == "running" and cwd and _within(cwd, path):
+        # work_cwd: the worktree its shell moved into, while cwd is still where it started.
+        at = (getattr(j, "cwd", None), getattr(j, "work_cwd", None))
+        if getattr(j, "status", "") == "running" and any(d and _within(d, path) for d in at):
             return True
     return False
 
@@ -571,7 +613,7 @@ def _run(node: str, project: str, session: str, action: str, step) -> dict:
     if st.get("error"):
         raise SyncError(st["error"])
     head, snap, branch = st["head"], st["snap"], st.get("branch") or ""
-    rec = {"action": action, "tree": st["tree"], "head": head, "at": time.time(), "there_branch": branch}
+    rec = {"action": action, "tree": st["tree"], "head": head, "at": time.time(), "there_branch": branch, "own": True}
     here = _local_match(st, project)
     old = _load().get(_key(node, project)) or {}
 
@@ -586,8 +628,9 @@ def _run(node: str, project: str, session: str, action: str, step) -> dict:
         step("Copying the work over…")
         _fetch_bundle(node, project, session, snap, here, step)
     if action == "worktree":
-        name = f"sync/{_node_slug(node)}/{git.slug(branch or 'detached')}"
-        path = git.worktree_path_for(here, name)
+        name, path = _worktree_at(node, project, here, branch, old)
+        if _busy(path):
+            raise SyncError("A turn is running in that worktree. Try again when it ends.")
         if os.path.isdir(path):
             step("Replacing the last sync's worktree…")
             git.worktree_remove(here, path, force=True)
@@ -703,7 +746,7 @@ def undo(node: str, project: str) -> dict:
     mv = u.get("moved") or {}
     if mv.get("branch") and mv.get("was"):
         # A branch the sync moved forward goes back where it was (its commits stay reachable
-        # from refs/mystical/from/<node>).
+        # from refs/mystical/from/<node id>).
         if mv["branch"] == u.get("branch"):
             _ok(repo, "checkout", "-q", "-B", mv["branch"], mv["was"])
         else:
@@ -719,8 +762,7 @@ def undo(node: str, project: str) -> dict:
         ids = _ok(repo, "stash", "list", "--format=%H").split()
         if u["stash"] in ids:
             _git(repo, "stash", "drop", "-q", f"stash@{{{ids.index(u['stash'])}}}")
-    d.pop(k, None)
-    _save(d)
+    _put(k, lambda _: None)
     return {"ok": True}
 
 
@@ -739,6 +781,5 @@ def remove(node: str, project: str) -> dict:
         git.worktree_remove(rec["repo"], rec["path"], force=True)
     if rec.get("branch"):
         _git(rec["repo"], "branch", "-q", "-D", rec["branch"])
-    d.pop(k, None)
-    _save(d)
+    _put(k, lambda _: None)
     return {"ok": True}

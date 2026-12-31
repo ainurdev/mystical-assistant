@@ -475,5 +475,7 @@ def learn(node: str, info: dict) -> None:
             for k, v in info["addresses"].items()
             if isinstance(v, str) and k in ("lan", "tailscale") and node_trust.classify(v) == k
         }
-    if r and any(r.get(k) != v for k, v in new.items()):
+    # Paired both ways, it is also a device here, under the name it had when it paired.
+    device = next((p for p in node_trust.read()["peers"] if p.get("id") == node), None) if r and "name" in new else None
+    if r and (any(r.get(k) != v for k, v in new.items()) or (device and device.get("name") != new["name"])):
         node_trust.update_remote(node, **new)

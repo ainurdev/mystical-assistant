@@ -147,7 +147,7 @@ def _read(b: dict, turn: str, raw, i: int, strict: bool) -> dict:
         if raw.get("node"):
             m = node_helpers.find(str(raw["node"]))
             if not m:
-                raise Refused(f"No paired machine called “{raw['node']}”.")
+                raise Refused(node_helpers.not_found(str(raw["node"])))
             out["node"] = m["id"]
     return out
 
