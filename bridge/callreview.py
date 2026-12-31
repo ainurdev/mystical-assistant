@@ -22,6 +22,11 @@ second is the VPN and the first is the way around it. Any other address is "can'
 An IP address stays in this module's own state file. It is never in a message, the bell, the log or
 an investigation's prompt.
 
+The backup route is LiveKit's relay (TURN over TLS on 443, since 2026-12-31), for a network that cuts UDP.
+The relay stands between you and the server, so the log shows the server's own address as yours: it says
+neither VPN nor direct, and it is never learned. One cut that route saved gets a few lines and no cause:
+the log can't show how bad the cut was, and that day's cost half a minute of frozen video (the user's pick).
+
 Quiet hours hold the review whole and it goes out as they end, rather than as a line of the bell's
 digest, which would cut the advice off and has no button.
 
@@ -90,12 +95,20 @@ def _save(state: dict) -> None:
 # --- the log, as events ------------------------------------------------------------
 
 _KINDS = {"starting RTC session": "join", "participant closing": "leave", "resuming RTC session": "resume",
-          "short ice connection": "short", "setting ICE config": "ice", "ice reconnected or switched pair": "pair",
+          "participant active": "active", "short ice connection": "short", "setting ICE config": "ice", "ice reconnected or switched pair": "pair",
           "received sender report, clock skew against media path": "late"}
 
 
 def _at(line: dict) -> float:
     return datetime.fromisoformat(line["timestamp"].replace("Z", "+00:00")).timestamp()
+
+
+def _way(candidate: "dict | None") -> dict:
+    """How a pair reaches you: {proto, addr}. The relay's address is the call server's own, so it is left out."""
+    c = candidate or {}
+    if c.get("remoteCandidateType") == "relay":
+        return {"proto": "relay", "addr": ""}
+    return {"proto": c.get("remoteProtocol") or "", "addr": c.get("remoteAddress") or ""}
 
 
 def _events(lines: list) -> list:
@@ -115,12 +128,16 @@ def _events(lines: list) -> list:
             client = p.get("clientInfo") or {}
             e.update(dur=float(p.get("sessionDuration") or 0), browser=client.get("browser") or "", os=client.get("os") or "")
         elif kind == "ice":
-            if "ICT_TCP" not in json.dumps(p.get("iceConfig") or {}):
+            chosen = json.dumps(p.get("iceConfig") or {})
+            if "ICT_TCP" not in chosen and "ICT_TLS" not in chosen:
                 continue
-            e["kind"] = "tcp"
+            e["kind"] = "tcp" if "ICT_TCP" in chosen else "tls"
         elif kind == "pair":
-            new = p.get("newPair") or {}
-            e.update(proto=new.get("remoteProtocol") or "", addr=new.get("remoteAddress") or "")
+            e.update(_way(p.get("newPair")), was=_way(p.get("existingPair")))
+        elif kind == "active":
+            if p.get("connectionType") != "turn":     # the only line that names the route of a call starting on the relay
+                continue
+            e.update(kind="pair", proto="relay", addr="", first=True)
         elif kind == "late":
             if not str(p.get("mime") or "").startswith("audio/"):
                 continue
@@ -175,6 +192,9 @@ def _learn(known: dict, events: list) -> None:
             cut.add(pid)
         elif e["kind"] == "pair" and e["proto"] == "udp":
             udp[pid] = e["addr"]
+            cut.discard(pid)
+        elif e["kind"] == "pair" and e["proto"] == "relay":    # what follows the relay is no longer that cut
+            udp.pop(pid, None)
             cut.discard(pid)
         elif e["kind"] == "pair" and e["proto"] == "tcp" and pid in cut and _on_this_mac(devices.get(pid)):
             direct = udp.get(pid)
@@ -248,22 +268,44 @@ _VIA = {"vpn": "through the VPN", "direct": "direct"}
 
 
 def _hops(mine: list, known: dict) -> list:
-    """The route, one (UDP|TCP, vpn|direct|"") per change."""
+    """The route, one (UDP|TCP|RELAY, vpn|direct|"") per change."""
     out: list = []
+    paired = set()
     for e in mine:
         if e["kind"] == "pair":
-            hop = (e["proto"].upper(), known.get(e["addr"], ""))
-            if not out or out[-1] != hop:
-                out.append(hop)
+            # A call that starts on UDP can log no pair: the line for its move to the relay then names what came before.
+            ways = [e["was"], e] if e["proto"] == "relay" and e["pid"] not in paired and (e.get("was") or {}).get("proto") else [e]
+            paired.add(e["pid"])
+            for way in ways:
+                hop = (way["proto"].upper(), known.get(way["addr"], ""))
+                if not out or out[-1] != hop:
+                    out.append(hop)
     return out
+
+
+def _backup(mine: list) -> tuple:
+    """(spans, moves): each time on the backup route as (stay, from, to), and the events that moved a call to it.
+    Starting on it is no move: the server still remembers the last call's cut, or this network has no UDP."""
+    joined = {e["pid"]: e["at"] for e in mine if e["kind"] == "join"}
+    spans, moves, on = [], [], {}
+    for e in mine:
+        pid = e["pid"]
+        if e["kind"] == "tls" or (e["kind"] == "pair" and e["proto"] == "relay"):
+            if pid not in on:
+                on[pid] = e["at"]
+                if not e.get("first") and e["at"] - joined.get(pid, 0) >= JOIN_S:
+                    moves.append(e)
+        elif e["kind"] in ("pair", "tcp") and pid in on:
+            spans.append((pid, on.pop(pid), e["at"]))
+    return spans + [(pid, at, math.inf) for pid, at in on.items()], moves
 
 
 def _route(hops: list) -> str:
     if not hops:
         return "the server didn't log it"
-    words = [f"{p}, {_VIA[via]}" if via else p for p, via in hops]
+    words = ["the backup route" if p == "RELAY" else f"{p}, {_VIA[via]}" if via else p for p, via in hops]
     said = ", then ".join(words[:3]) + (f", and {_count(len(words) - 3, 'more switch', 'more switches')}" if len(words) > 3 else "")
-    return said + ("" if all(via for _, via in hops) else ". I can't tell if it went through the VPN")
+    return said + ("" if all(via or p == "RELAY" for p, via in hops) else ". I can't tell if it went through the VPN")
 
 
 def _cut_stay(mine: list, known: dict) -> "tuple | None":
@@ -276,7 +318,7 @@ def _cut_stay(mine: list, known: dict) -> "tuple | None":
         if e["kind"] == "join":
             if at is None or e["at"] - at > NEAR_S or devices.get(e["pid"]) != devices.get(pid):
                 pid, short, at = "", False, None
-        elif e["kind"] == "pair" and e["proto"] == "udp":
+        elif e["kind"] == "pair" and e["proto"] in ("udp", "relay"):
             pid, short, at = e["pid"] if known.get(e["addr"]) == "direct" else "", False, None
         elif e["kind"] == "pair" and known.get(e["addr"]) == "vpn" and short and at is not None:
             return pid, at
@@ -287,14 +329,17 @@ def _cut_stay(mine: list, known: dict) -> "tuple | None":
     return None
 
 
+_SERVER = ("trouble on the server's side: someone else in the room dropped in the same minute.",
+           "Nothing on your side. If it repeats, look at the call server.", False)
+
+
 def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset: float, cut: list, cut_at, device) -> "tuple | None":
     """(what, what to do, worth investigating) by the first signature that fits, or None."""
     # Your drops that count: where it began, and where the Wi-Fi was cut or, with no such cut, each one.
-    drops = [e["at"] for e in mine if e["kind"] in ("tcp", "resume")]
+    drops = [e["at"] for e in mine if e["kind"] in ("tcp", "tls", "resume")]
     drops = [onset, *([cut_at] if cut else drops)]
     if any(e["room"] == call["room"] and abs(e["at"] - at) <= NEAR_S for e in others for at in drops):
-        return ("trouble on the server's side: someone else in the room dropped in the same minute.",
-                "Nothing on your side. If it repeats, look at the call server.", False)
+        return _SERVER
     first = hops[0] if hops else ("", "")
     fell = any(e["kind"] == "tcp" for e in mine)
     if cut:
@@ -306,10 +351,30 @@ def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset
     if first[0] == "TCP" and any(e["kind"] == "tcp" for e in before):
         return ("the slow route was left over from your call before this one.",
                 "Stay out for a few minutes before you join again, so the server forgets it.", False)
-    if hops and not fell and all(h == ("UDP", "vpn") for h in hops) and any(e["kind"] == "late" and e["s"] > LATE_S for e in mine):
+    spans, moves = _backup(mine)
+    if hops and not fell and not moves and all(h == ("UDP", "vpn") for h in hops) and any(e["kind"] == "late" and e["s"] > LATE_S for e in mine):
         return ("the VPN was slow: the call kept its good route, but the sound came late.",
                 "Try another VPN server before your next call.", False)
+
+    def explained(e: dict) -> bool:                  # the old route goes bad shortly before the browser gives up on it
+        return any(e["pid"] == pid and start - NEAR_S <= e["at"] <= end for pid, start, end in spans)
+    late = [e for e in mine if e["kind"] == "late" and e["s"] > LATE_S]
+    signs = late + moves + [e for e in mine if e["kind"] in ("resume", "tcp")]
+    if all(map(explained, late)) and any(map(explained, signs)):
+        if not moves:
+            what = "the call started on the backup route, which is slower, because its usual route (UDP) had been cut or blocked."
+        elif _saved(mine, moves):
+            what = "the call's usual route (UDP) was cut, so it moved to the backup route, which is slower."
+        else:
+            what = "the call's usual route (UDP) was cut, and the log doesn't show the backup route taking over."
+        return (what, "Before your next call, turn the VPN on or off, or use another network. Then stay out for a few minutes "
+                "before you join again, so the server forgets the backup route.", False)
     return None
+
+
+def _saved(mine: list, moves: list) -> bool:
+    """Did the call carry on over the backup route after it was last cut?"""
+    return any(e["kind"] == "pair" and e["proto"] == "relay" and e["at"] >= moves[-1]["at"] for e in mine)
 
 
 def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
@@ -318,27 +383,35 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
     resumes = [e for e in mine if e["kind"] == "resume"]
     late = [e for e in mine if e["kind"] == "late" and e["s"] > LATE_S]
     fell = [e for e in mine if e["kind"] == "tcp"]
-    if not (fell or late or len(resumes) >= RESUMES):
+    moves = _backup(mine)[1]
+    if not (fell or late or moves or len(resumes) >= RESUMES):
         return None
-    first_bad = min(fell + late + (resumes if len(resumes) >= RESUMES else []), key=lambda e: e["at"])
+    first_bad = min(fell + late + moves + (resumes if len(resumes) >= RESUMES else []), key=lambda e: e["at"])
     onset, (pid, cut_at) = first_bad["at"], _cut_stay(mine, known) or ("", None)
     cut = [e for e in mine if e["pid"] == pid]
     device = next(((e["browser"], e["os"]) for e in mine
                    if e["pid"] == (pid or first_bad["pid"]) and (e.get("browser") or e.get("os"))), None)
     before = [e for e in events if e["pid"] in call["before"]]
-    others = [e for e in events if e["who"] != me and e["kind"] in ("resume", "tcp")]
+    others = [e for e in events if e["who"] != me and e["kind"] in ("resume", "tcp", "tls")]
     hops = _hops(mine, known)
     found = _cause(call, mine, before, others, hops, onset, cut, cut_at, device)
     what, do, dig = found or ("No known cause matches.", "Nothing I know of yet.", True)
 
     long = _long(call["end"] - call["start"])
     on = " on ".join(w for w in (device or ()) if w).replace("Mac OS X", "Mac") if device else ""
-    last_bad = max(e["at"] for e in fell + late + resumes)
+    last_bad = max(e["at"] for e in fell + late + moves + resumes)
     ended_bad = (hops and hops[-1][0] == "TCP") or call["end"] - last_bad < 300
     numbers = [_count(len(resumes), "reconnect")] + ([f"sound up to {round(max(e['s'] for e in late))} s late"] if late else [])
     if fell:
         numbers.append(f"fell back to TCP {_count(len(fell), 'time')}")
+    if moves:
+        numbers.append(f"moved to the backup route {_count(len(moves), 'time')}")
     head = f"{call['room']} · {_day(call['start'])}, {_clock(call['start'])} to {_clock(call['end'])} ({long})" + (f" · {on}" if on else "")
+    title = f"{call['room']} · {_day(call['start'])} · {long}"
+    if len(moves) == 1 and not (fell or late or len(resumes) >= RESUMES) and _saved(mine, moves) and found is not _SERVER:
+        said = (f"The usual route (UDP) was cut at {_clock(onset)}, {_long(max(0, onset - call['start']))} in, and the backup route "
+                "saved the call. It may have frozen for up to a minute.")
+        return {"title": title, "text": f"📞 Your Osanwe call was cut once\n{head}\n\n{said}", "body": said, "dig": False, "prompt": ""}
     text = "\n".join([
         "📞 Your Osanwe call lagged", head, "",
         f"When: from {_clock(onset)}, {_long(max(0, onset - call['start']))} in, " + ("until the end" if ended_bad else f"last at {_clock(last_bad)}"),
@@ -346,7 +419,7 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
         f"Numbers: {' · '.join(numbers)}", "",
         f"Likely cause: {what}", "",
         f"What to do: {do}"])
-    return {"title": f"{call['room']} · {_day(call['start'])} · {long}", "text": text, "body": f"{what[:1].upper()}{what[1:]} {do}",
+    return {"title": title, "text": text, "body": f"{what[:1].upper()}{what[1:]} {do}",
             "dig": dig, "prompt": _prompt(text, mine, known)}
 
 
@@ -359,8 +432,8 @@ def _prompt(text: str, mine: list, known: dict) -> str:
                 continue
             worst = e["s"]
         said = {"join": "joined", "leave": "left", "resume": "reconnected", "short": "its connection was cut right after it opened",
-                "tcp": "the server moved it to TCP", "late": f"sound {e.get('s', 0):.1f} s late",
-                "pair": f"on {e.get('proto', '').upper()}, {_VIA.get(known.get(e.get('addr'), ''), 'route not known')}"}[e["kind"]]
+                "tcp": "the server moved it to TCP", "tls": "the server chose the backup route", "late": f"sound {e.get('s', 0):.1f} s late",
+                "pair": "on the backup route" if e.get("proto") == "relay" else f"on {e.get('proto', '').upper()}, {_VIA.get(known.get(e.get('addr'), ''), 'route not known')}"}[e["kind"]]
         lines.append(f"{datetime.fromtimestamp(e['at']).strftime('%H:%M:%S')} {said}")
     more = [f"… {len(lines) - 120} more"] if len(lines) > 120 else []
     return ("Find out why this Osanwe call of mine lagged. The fixed rules in bridge/callreview.py found no fix for it.\n\n"
@@ -415,10 +488,10 @@ def _look(cfg: dict, state: dict, now: float) -> None:
             call["before"] = [pid for c in earlier for pid in c["pids"]]
             back = min(c["start"] for c in [call, *earlier])
             mine = [e for e in ask(me, back) if e["who"] == me]
-            # Someone who joins on the slow route has dropped from nothing.
+            # Someone who joins on a slow route has dropped from nothing.
             joined = {e["pid"]: e["at"] for e in seen if e["kind"] == "join"}
             rest = [e for q in ("setting ICE config", "resuming RTC session") for e in ask(q, call["start"])
-                    if e["who"] != me and not (e["kind"] == "tcp" and e["at"] - joined.get(e["pid"], 0) < JOIN_S)]
+                    if e["who"] != me and not (e["kind"] in ("tcp", "tls") and e["at"] - joined.get(e["pid"], 0) < JOIN_S)]
             _learn(known, mine)
             got = _review(call, mine + rest, me, known)
             if got:
