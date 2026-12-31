@@ -26,8 +26,8 @@ Quiet hours hold the review whole and it goes out as they end, rather than as a 
 digest, which would cut the advice off and has no button.
 
 shortcut: a server that dies mid-call logs no leaving, so that stay counts only if you join the room
-again, up to its last line in the log, and a stay of over OPEN_MAX_S is taken for one of those; read the container's restarts if
-either ever matters.
+again within a day, up to its last line in the log, and a stay of over OPEN_MAX_S is taken for one of
+those; read the container's restarts if either ever matters.
 
 Stdlib only.
 """
@@ -128,9 +128,9 @@ def _events(lines: list) -> list:
     return sorted(out, key=lambda e: e["at"])
 
 
-def _calls(events: list, me: str, now: float, last=dict) -> list:
+def _calls(events: list, me: str, now: float, last_lines=dict) -> list:
     """Your calls, first ended first: {room, start, end, pids}, one still going ending now. Rejoins within OFF_S
-    are one call. `last()` gives each stay's last line, asked only for a stay whose leaving was never logged."""
+    are one call. `last_lines()` gives each stay's last line, asked only for a stay whose leaving was never logged."""
     stays: dict = {}
     for e in events:
         if e["who"] != me or e["kind"] not in ("join", "leave"):
@@ -145,15 +145,15 @@ def _calls(events: list, me: str, now: float, last=dict) -> list:
     for i, s in enumerate(ordered):
         again = next((n["start"] for n in ordered[i + 1:] if n["room"] == s["room"]), None)
         if s["end"] is None and again is not None:   # one identity is in a room once: joining again means this stay ended
-            lines = last() if lines is None else lines
+            lines = last_lines() if lines is None else lines
             s["end"] = min(again, max(s["start"], lines.get(s["pid"], again)))
         if s["end"] is None and now - s["start"] > OPEN_MAX_S:
             continue
         end = now if s["end"] is None else s["end"]
-        last = next((c for c in reversed(out) if c["room"] == s["room"]), None)
-        if last and s["start"] - last["end"] <= OFF_S:
-            last["end"] = max(last["end"], end)
-            last["pids"].append(s["pid"])
+        prev = next((c for c in reversed(out) if c["room"] == s["room"]), None)
+        if prev and s["start"] - prev["end"] <= OFF_S:
+            prev["end"] = max(prev["end"], end)
+            prev["pids"].append(s["pid"])
         else:
             out.append({"room": s["room"], "start": s["start"], "end": end, "pids": [s["pid"]]})
     return sorted(out, key=lambda c: c["end"])
@@ -380,7 +380,7 @@ def _look(cfg: dict, state: dict, now: float) -> None:
     # Both as far back: a joining whose leaving is out of reach reads as a call still going.
     seen = [e for q in ("participant closing", "starting RTC session") for e in ask(q, since - OPEN_MAX_S)]
 
-    def last() -> dict:
+    def last_lines() -> dict:
         out: dict = {}
         for ln in lines(me, since - OPEN_MAX_S):
             pid = ln["payload"].get("participantID") if isinstance(ln.get("payload"), dict) else None
@@ -388,10 +388,10 @@ def _look(cfg: dict, state: dict, now: float) -> None:
                 out[pid] = max(out.get(pid, 0), _at(ln))
         return out
 
-    calls = _calls(seen, me, now, last)
+    calls = _calls(seen, me, now, last_lines)
     # By stay, not by a time: one the server never closed gets its end later, behind calls already looked at.
     done = state["done"] = {pid: end for pid, end in (state.get("done") or {}).items() if now - end < MAX_HOURS * 3600}
-    todo = [c for c in calls if c["end"] > state["armed"] and c["pids"][-1] not in done]
+    todo = [c for c in calls if c["end"] > state["armed"] and not any(pid in done for pid in c["pids"])]
     for call in todo:
         if now - call["end"] < OFF_S:
             continue

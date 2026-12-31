@@ -700,6 +700,16 @@ def test_a_stay_the_server_never_closed_ends_at_its_last_line_not_hours_later(wo
     assert "(20 min)" in only(world)[0]
 
 
+def test_a_stay_the_server_never_closed_is_reviewed_after_ordinary_calls_too(world):
+    arm(world)
+    later(world, T0, room="attic", pid="PA_0")
+    world.join(T0 + 2000)
+    world.fall_back(T0 + 2011)
+    world.add(T0 + 3200, "some other line")                 # the server died here
+    later(world, T0 + 9000, pid="PA_2")
+    assert "(20 min)" in only(world)[0]
+
+
 def test_a_stay_the_server_never_closed_and_a_quick_rejoin_are_one_call(world):
     arm(world)
     world.join(T0)
@@ -794,6 +804,20 @@ def test_a_call_is_not_reviewed_again_as_its_joinings_age_out_of_reach(world):
     world.leave(T0 + 30, 20, pid="PA_2")
     for i in range(6, 330):
         tick(world, T0 + i * 300)
+    only(world)
+
+
+def test_a_lost_stay_given_up_and_later_closed_brings_no_second_review(world):
+    arm(world)
+    cut(world, leave=600)
+    world.join(T0 + 700, pid="PA_2")                        # the server dies: no leaving
+    world.add(T0 + 720, "some other line", pid="PA_2")
+    for i in range(26):
+        tick(world, T0 + i * 3600)                          # given up after a day, so the first stay is told alone
+    only(world)
+    world.join(T0 + 90100, pid="PA_3")                      # which gives the lost one its end
+    world.leave(T0 + 90400, 299, pid="PA_3")
+    tick(world, T0 + 91000)
     only(world)
 
 
