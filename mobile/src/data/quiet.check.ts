@@ -95,7 +95,8 @@ test("the app gives nobody the bare connection", () => {
   assert.equal(app.match(/node\.link/g)!.filter(Boolean).length, 2, "once in a comment, once inside quietLink");
   assert.match(app, /quiet = quietLink\(checks\.watch\(node\.link\), !!unreleased\), gate = feedbackGate\(quiet\), placed = withholdReceived\(gate\.link\), pins = pinWorktrees\(placed, storage\), marks = createAppearanceBook\(pins\.link\), marksEditor = createAppearanceEditor\(marks\), link = ruleless\(marks\.link\)/);
   assert.match(app, /createTeamShares\(\{ link: sharesLink\(quiet, link\) \}\)/);
-  assert.equal(app.match(/\bquiet\b(?!")/g)!.length, 3, "made, gated for everything, and the team shares' own narrow reads (data/shares.ts)");
+  assert.equal(app.match(/\bquiet\b(?!")/g)!.length, 4, "made, gated for everything, the team shares' own narrow reads (data/shares.ts), and voice input's own few requests (data/voice.ts)");
+  assert.match(app, /link: voiceLink\(quiet\)/);
   assert.deepEqual(app.match(/\bplaced\b(?!\.\w|=\{)/g)!.length, 2, "made, and given to the pins: nobody else reads through it");
   // Beside the lists it knows and forgetting them, these five and in these places alone: each only looks at or changes what is in memory (shared/sessions/received.check.ts).
   assert.deepEqual(app.match(/\bplaced\.\w+/g)!.filter((s) => s !== "placed.rows" && s !== "placed.forget").sort(), ["placed.continued", "placed.hitName", "placed.row", "placed.row", "placed.unname"]);

@@ -57,7 +57,12 @@ def test_a_claude_commit_checks_the_staged_web_app_only_and_a_failing_check_bloc
     (repo / "notes.md").write_text("n\n")
     git("add", "-A")
     assert git("commit", "-qm", "d", CLAUDECODE="1", FAKE_NPM_RC="1").returncode == 0   # no web file
-    assert len(log.read_text().splitlines()) == 2     # the staged check, then the failing one
+    (repo / "shared/dictation").mkdir(parents=True)
+    (repo / "shared/dictation/mic.ts").write_text("m\n")
+    git("add", "-A")
+    assert git("commit", "-qm", "e", CLAUDECODE="1", FAKE_NPM_RC="1").returncode != 0   # the dashboard's too
+    git("reset", "-q")
+    assert len(log.read_text().splitlines()) == 3     # the staged check, then the failing ones
 
 
 # --- commit-msg: a Claude Code commit message is one line of at most 72 characters ---

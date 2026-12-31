@@ -48,6 +48,8 @@ import { demoGitLevels, GIT_CHATS } from "../../../contract/gitLevels/mock.ts";
 import { addGit, demoGit, PROPOSED, repoOf as gitRepoOf } from "../../../contract/git/mock.ts";
 import { addComputers } from "../../../contract/computerStatus/mock.ts";
 import { addLoads, NO_PSUTIL, SAMPLE } from "../../../contract/desktopLoad/mock.ts";
+import { addDictation, MockMic, MockSocket, stateOf } from "../../../contract/dictation/mock.ts";
+import { phoneMic, type PhoneMic } from "../../modules/voice-mic/src/index.ts";
 import { addWeather, NONE, PARTIAL, SAMPLE as WEATHER } from "../../../contract/desktopWeather/mock.ts";
 import { LOUD } from "../../../contract/devServers/mock.ts";
 import { addTerminals } from "../../../contract/terminals/mock.ts";
@@ -173,6 +175,19 @@ const computer = addComputers(world).get(IDS.studio)!, load = addLoads(world).ge
 const LOADS = { "an ordinary load": SAMPLE, "a high load": { ...SAMPLE, cpu: 97, mem_pct: 91 }, "0 for its processor": { ...SAMPLE, cpu: 0 }, "no memory": { ...SAMPLE, mem_total: 0, mem_pct: 0 }, "that it can't measure": NO_PSUTIL, "something unreadable": { available: "?" } };
 let says: keyof typeof LOADS = "an ordinary load";
 /** What the desktops say of the weather, all invented, and the next answer slow enough to turn to another desktop. */
+const voices = addDictation(world), voiced = voices.get(IDS.studio)!, pretend = new MockMic(true), VOICES = {
+  "live, as it starts out": stateOf(), "after the end, as one piece": stateOf({ live: false }), "with clean-up and auto-send": stateOf({ clean_up: true, auto_send: true }),
+  "with voice on cards": stateOf({ voice_questions: true, voice_permissions: true }), "without a key": stateOf({}, { key_set: false }), "off": stateOf({ enabled: false }),
+} as const;
+/** Studio alone has a key to start with, and Laptop none: a chat there runs on Studio's. */
+voices.get(IDS.laptop)!.state = stateOf({}, { key_set: false });
+/** The pretend microphone, until somebody switches to this phone's own: to see its notification and what a call does. What is heard is made up either way. */
+let ownMic = false;
+const ear: PhoneMic = {
+  has: () => (ownMic ? phoneMic! : pretend).has(), allowed: () => (ownMic ? phoneMic! : pretend).allowed(), ask: () => (ownMic ? phoneMic! : pretend).ask(), open: (hear, gone) => (ownMic ? phoneMic! : pretend).open(hear, gone),
+  keep: () => (ownMic ? phoneMic! : pretend).keep(), after: (ms, fn) => (ownMic ? phoneMic! : pretend).after(ms, fn),
+  get onFinish() { return (ownMic ? phoneMic! : pretend).onFinish; }, set onFinish(f) { (ownMic ? phoneMic! : pretend).onFinish = f; },
+};
 const weather = addWeather(world), WEATHERS = { "overcast and 11 °C": WEATHER, "that its service failed": NONE, "nothing of what it is like now": PARTIAL } as const;
 /** The next suggestion of a command takes this long to be told: time to go back or lose access. */
 let slowRoute = false, dropRoute = false;
@@ -477,6 +492,18 @@ function Tools() {
       <Group radio label="What Studio says of the weather">
         {(Object.keys(WEATHERS) as (keyof typeof WEATHERS)[]).map((k, i) => <PickRow key={k} first={!i} label={k} on={weather.get(IDS.studio)!.body === WEATHERS[k]} onPress={act(() => { weather.get(IDS.studio)!.body = WEATHERS[k]; })} />)}
       </Group>
+      <Label>Voice input at Studio</Label>
+      <Group radio label="Voice input at Studio">
+        {(Object.keys(VOICES) as (keyof typeof VOICES)[]).map((k, i) => <PickRow key={k} first={!i} label={k} on={voiced.state === VOICES[k]} onPress={act(() => { voiced.state = VOICES[k]; })} />)}
+      </Group>
+      <Group>
+        <PickRow first kind="switch" label="Its limit for today is used up" on={voiced.refuse !== null} onPress={act(() => { voiced.refuse = voiced.refuse ? null : { code: "limit", limit: "daily" }; })} />
+        <PickRow kind="switch" label="It can't write out a recording" on={voiced.down} onPress={act(() => { voiced.down = !voiced.down; })} />
+        <PickRow kind="switch" label="The microphone hasn't been asked for" on={pretend.answer === "asks"} onPress={act(() => { pretend.answer = pretend.answer === "asks" ? "allowed" : "asks"; })} />
+        <PickRow kind="switch" label="The answer to that is no" on={!pretend.yes} onPress={act(() => { pretend.yes = !pretend.yes; })} />
+        {!!phoneMic && <PickRow kind="switch" label="Use this phone's own microphone" on={ownMic} onPress={act(() => { ownMic = !ownMic; })} />}
+      </Group>
+      <Txt size={13} color={c.txm} testID="mock-voice">{`Recordings let in ${voiced.starts.length}, ended ${voiced.finished.length}, sent whole ${voiced.heard.length}`}</Txt>
       <Txt size={13} color={c.txm} testID="mock-held">{`A Send's last look: ${sendHeld}`}</Txt>
       <Txt size={13} color={c.txm} testID="mock-weather">{`Weather asked of Studio ${weather.get(IDS.studio)!.asked}, of Laptop ${weather.get(IDS.laptop)!.asked}`}</Txt>
       <Label>Texts the share stand-in got</Label>
@@ -486,4 +513,4 @@ function Tools() {
 }
 
 void profiles;
-export const mock: Parts = { node: { link, pairing: phones }, streams: terms.streams, storage, picker, clipboard, share, tools: () => <Tools />, unreleased: { git: PROPOSED } };
+export const mock: Parts = { node: { link, pairing: phones }, streams: terms.streams, storage, picker, clipboard, voice: { mic: ear, socket: (url) => new MockSocket(url) }, share, tools: () => <Tools />, unreleased: { git: PROPOSED } };

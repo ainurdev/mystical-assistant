@@ -46,8 +46,11 @@ test("the app is put together as this file puts it together", () => {
   const src = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
   assert.match(src, /checks\.subscribe\(\(\) => \{ const id = loads\.get\(\)\.nodeId; if \(id !== null && shutOut\(checks\.get\(\)\[id\]\?\.link\?\.value\) && \(loads\.get\(\)\.last \|\| loads\.get\(\)\.asking\)\) loads\.forget\(id\); \}\);/);
   for (const x of ["checks.clear(id)", "computers.forget(id)", "loads.forget(id)", "terminals.delete(x)"]) assert.ok(src.includes(x), x);
-  assert.equal(src.match(/checks\.cut\(\);\s+(?:if \(state === "background"\) void |await )node\.disconnect/g)?.length, 2, "its own cuts are no news of a desktop");
-  assert.match(src, /void sessions\.suspend\(\); notices\.rest\(\); checks\.cut\(\); void node\.disconnect/, "nor are they while the app itself can't be drawn");
+  assert.equal(src.match(/checks\.cut\(\);\s+(?:void |await )node\.disconnect/g)?.length, 2, "its own cuts are no news of a desktop");
+  assert.equal(src.match(/node\.disconnect/g)?.length, 2, "and there are no others");
+  assert.match(src, /if \(voice\) voice\.whenIdle\(go\); else go\(\);/, "off the screen only a recording keeps the connection, until it is over");
+  assert.match(src, /if \(state === "background"\) hangUp\(\);/);
+  assert.match(src, /void sessions\.suspend\(\); notices\.rest\(\); hangUp\(\);/, "nor are they while the app itself can't be drawn");
   assert.match(src, /createTerminalsClient\(link, id, streams\)/);
 });
 

@@ -312,6 +312,20 @@ class NodeLinkCheck {
     assertEquals(NodeLinkError.WRONG_MACHINE, code { link.bytes(mine, "/node/api/attachment", 9) })
   }
 
+  @Test fun aRecordingArrivesAsItIs() {
+    val id = paired("sound")
+    val sound = ByteArray(400_001) { (it * 7).toByte() }
+    fun sent() {
+      val r = link.upload(id, "/node/api/sound?id=a&clean=1", sound)
+      assertEquals(listOf(200, Protocol.sha256(sound), sound.size), listOf(r.status, json(r).getString("sha256"), json(r).getInt("bytes")))
+    }
+    sent()
+    link.move(id, CLOUDFLARE, address(route("sound")), null)
+    sent()
+    assertEquals(NodeLinkError.NOT_SENT, code { link.upload(id, "/local/dictation", sound) })
+    assertEquals(NodeLinkError.NOT_SENT, code { link.upload(id, "/node/api/sound", ByteArray(Protocol.MAX_BODY + 1)) })
+  }
+
   @Test fun aTunnelThatFailsWaitsAndThenStops() {
     assumeTrue(where != null)
     val untrusted = client(trusted = false)

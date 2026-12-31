@@ -15,7 +15,7 @@ import { freshness, lowWindow, meterTone, readAgo, windowWord } from "../lib/cli
 import { Spinner } from "./ui";
 import { openSettings } from "../lib/opensettings";
 import { MicButton, VoiceStrip, useDictation, useMic, useMicStage, usePushToTalk } from "./Voice";
-import { SEND_PAUSE_MS, mayAutoSend } from "../lib/voicerec";
+import { SEND_PAUSE_MS, mayAutoSend } from "../../../../../shared/dictation/recorder.ts";
 import { useIntegrations } from "../lib/integrations";
 import { ImageLightbox, MediaThumb, ZoomButton, isFileUrl, withName, type Shown } from "./ImageLightbox";
 import { FileIcon } from "../lib/fileicon";

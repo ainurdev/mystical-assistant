@@ -130,11 +130,23 @@ class NodeLink(
     return send(id, method, path, data, Most.ANY)
   }
 
+  /**
+   * A POST of a recording's sound, as it is. The desktop writes it out before it answers, which can
+   * take longer than the sound itself does, so the time to wait grows with it.
+   */
+  fun upload(id: String, path: String, data: ByteArray): Reply {
+    if (data.size > Protocol.MAX_BODY) fail(NodeLinkError.NOT_SENT, "That is too large to send.")
+    return send(id, "POST", path, data, Most.ANY, limits.write + data.size / SOUND_BYTES_PER_MS * 2)
+  }
+
   /** A GET for a file, a picture in a chat. One longer than `maxBytes` is a 413, and isn't read. */
   fun bytes(id: String, path: String, maxBytes: Int): Reply =
     send(id, "GET", path, NOTHING, Most(maxBytes.coerceIn(0, Protocol.MAX_BODY), quietly = true))
 
-  private fun send(id: String, method: String, path: String, data: ByteArray, most: Most): Reply {
+  private fun send(
+    id: String, method: String, path: String, data: ByteArray, most: Most,
+    timeoutMs: Int = if (method == "GET") limits.read else limits.write
+  ): Reply {
     Protocol.checkRequest(method, path)
     record(id)
     val line = synchronized(lines) { lines.getOrPut(id) { Line() } }
@@ -146,7 +158,7 @@ class NodeLink(
       // the new address or a line that is already over.
       val r = record(id)
       val c = line.take(limits.keep) ?: line.open(r, dialer, limits.connect)
-      return line.run(c) { signed(it, r, method, path, data, if (method == "GET") limits.read else limits.write, most) }
+      return line.run(c) { signed(it, r, method, path, data, timeoutMs, most) }
     } finally {
       line.slots.release()
     }
@@ -272,6 +284,8 @@ class NodeLink(
 
   private companion object {
     const val MAX_CONNECTIONS = 6
+    /** PCM16 at 16 kHz. */
+    const val SOUND_BYTES_PER_MS = 32
     val NOTHING = ByteArray(0)
     val ID = Regex("[A-Za-z0-9]{1,64}")
 
