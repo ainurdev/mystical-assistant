@@ -404,9 +404,10 @@ def _settle(rid: str, add: float = 0.0, held: float = 0.0) -> None:
         c.execute("UPDATE dictation SET used=used+?, held=? WHERE id=?", (add, held, rid))
 
 
-def finish(rid, seconds) -> dict:
+def finish(rid, seconds, left: bool = False) -> dict:
     """A recording ended after `seconds` of audio sent; 0 for one cancelled before any went.
-    Safe to repeat: only one that still holds time is changed."""
+    Safe to repeat: only one that still holds time is changed. `left`: another page says it, of one that
+    looked left; if that one only slept it may still ask for its words, so they stay for KEEP_S."""
     r = _row(rid)
     if not r:
         raise DictationError("gone", "No such recording", 404)
@@ -416,7 +417,8 @@ def finish(rid, seconds) -> dict:
         if rid in _running:         # its upload is out: that settles it, whatever it costs
             _dropped.add(rid)
             return usage()
-        _words.pop(rid, None)
+        if not left:
+            _words.pop(rid, None)
     if r["held"] > 0:
         # A batch recording costs only what is sent, and transcribe() counted that already.
         add = 0.0 if r["mode"] == "batch" else min(float(seconds), r["granted"], max(0.0, _now() - r["started"]) + 2)

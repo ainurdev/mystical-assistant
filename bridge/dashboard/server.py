@@ -995,7 +995,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True, edit=edit,
                                           need=body.get("seconds") or 0))
             if verb == "finish":
-                return self._json({"usage": dictation_node.finish(body.get("id"), body.get("seconds"))})
+                return self._json({"usage": dictation_node.finish(body.get("id"), body.get("seconds"), body.get("left") is True)})
             if verb == "test":
                 return self._json(d.test())
             if verb == "key":

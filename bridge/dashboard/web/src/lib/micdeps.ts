@@ -20,7 +20,7 @@ const note: Deps["note"] = (id, seconds) => {
 /** Report the recordings a crashed or closed page never did, so their time stops being held. */
 export async function sweep(): Promise<void> {
   for (const { id, seconds } of leftOpen(notes(), Date.now())) {
-    try { await api.dictationFinish(id, seconds); note(id, null); } catch { /* the next page says it: one machine away doesn't hold up the rest */ }
+    try { await api.dictationFinish(id, seconds, true); note(id, null); } catch { /* the next page says it: one machine away doesn't hold up the rest */ }
   }
 }
 

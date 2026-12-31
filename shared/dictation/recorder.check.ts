@@ -436,20 +436,36 @@ test("a desktop from before this lets it in live all the same: it is said, freed
   assert.deepEqual([w.finished, w.notes], [[["r1", 0]], {}]);
 });
 
-test("too long, and the bridge can't be told: its hold is freed before it is asked again", async () => {
+test("too long, and its hold can't be freed now: it is asked for all the same, and freed the next time", async () => {
   const { w, rec } = rig({ edit: true });
   await rec.arm();
   w.hear(sound(25), 0.2);
-  w.let = async () => ({ id: "r1", mode: "batch", max_seconds: 20, bound_by: "daily" });
+  w.let = async () => { w.let = no("Only 0:05 is left.", "limit"); return { id: "r1", mode: "batch", max_seconds: 20, bound_by: "daily" }; };
   w.finishFails = true;
   void rec.begin();
   await tick();
-  assert.deepEqual([rec.phase, w.started, w.notes], ["stuck", 1, { r1: 0 }]);
+  assert.deepEqual([rec.phase, rec.message, w.started, w.notes], ["stuck", "Only 0:05 is left.", 2, { r1: 0 }]);
   w.finishFails = false;
   w.let = whole("r2", 26);
   rec.retry();
   await tick();
   assert.deepEqual([w.finished[0], w.ids, w.notes], [["r1", 0], ["r2"], {}]);
+});
+
+test("the live line never opens: no sound had left, so it stays and is written out whole", async () => {
+  for (const how of ["closed", "silent", "refused"] as const) {
+    const { w, rec } = rig({ edit: true });
+    await rec.arm();
+    void rec.begin();
+    await tick();
+    w.hear(sound(8), 0.2);
+    if (how === "closed") w.ws!.onclose!(); else if (how === "silent") w.pass(10_000); else w.say("rate_limited", { error: "x" });
+    assert.deepEqual([rec.phase, rec.message, w.ends.length, w.micOpen, w.closed], ["stuck", how === "refused" ? "ElevenLabs is busy." : "The connection was lost.", 0, 0, true], how);
+    w.let = whole("r2");
+    rec.retry();
+    await tick();
+    assert.deepEqual([w.finished[0], w.whole, w.batches, w.ends[0]!.text, w.notes], [["r1", 0], [undefined, 8], [8], "Whole thing.", {}], how);
+  }
 });
 
 test("batch: cancelled while it is written out, its late words are dropped", async () => {

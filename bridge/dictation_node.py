@@ -195,14 +195,14 @@ def _split(rid) -> "tuple[str, str]":
     return node, theirs
 
 
-def finish(rid, seconds) -> dict:
+def finish(rid, seconds, left: bool = False) -> dict:
     """dictation.finish() on the machine that let it in."""
     if isinstance(rid, str) and not d._row(rid):         # noqa: SLF001 - one that fell back to this machine is here
         rid = _picked.get(rid, rid)
     node, theirs = _split(rid)
     if not node:
-        return d.finish(rid, seconds)
-    status, got = _ask(node, "POST", "finish", {"id": theirs, "seconds": seconds})
+        return d.finish(rid, seconds, left)
+    status, got = _ask(node, "POST", "finish", {"id": theirs, "seconds": seconds, **({"left": True} if left else {})})
     if status == 200:
         return got.get("usage") or {}
     if status == 0:                             # the page says it again later

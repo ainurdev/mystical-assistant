@@ -7,7 +7,7 @@
    differs between a browser and a phone, asking to use the microphone, comes in as `Host`. */
 
 import { HOLD_MS, IDLE, step, type Hold, type HoldEvent } from "./gesture.ts";
-import { Recorder, micWords, type Deps, type End } from "./recorder.ts";
+import { KEPT, Recorder, inSettings, micWords, type Deps, type End } from "./recorder.ts";
 import type { DictationState } from "./types.ts";
 
 export interface MicTarget {
@@ -200,7 +200,7 @@ export class Mic {
       return;
     }
     // "Kept" only of words there were.
-    if (e.message) this.say(e.text ? e.message : e.message.replace(/ (The words so far are kept|Its words are in the box)\.$/, ""), e.why === "limit" || e.why === "interrupted" ? "info" : "err", ["limit", "no_key", "bad_key", "no_permission", "off"].includes(e.code ?? "") || e.why === "limit");
+    if (e.message) this.say(e.text ? e.message : e.message.replace(KEPT, "."), e.why === "limit" || e.why === "interrupted" ? "info" : "err", inSettings(e.code) || e.why === "limit");
     // A refusal stays on show till you've read it.
     if (e.message) { clearTimeout(this.noteTimer); this.mendable(e.code); }
     if (e.why === "finished" && !e.text) this.say("No words were heard.");

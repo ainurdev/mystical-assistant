@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronUp, Lock, Mic as MicIcon, SendHorizontal, X } from "lucide-react";
 import { Mic, watchPermission, type MicTarget } from "../lib/mic";
 import { browserDeps, sweep } from "../lib/micdeps";
+import { inSettings } from "../../../../../shared/dictation/recorder.ts";
 import { pull, talkPressed, talkReleased } from "../lib/holdgesture";
 import { chord } from "../lib/chord";
 import { capsOf, inTerminal, isMac, pressed } from "../lib/shortcuts";
@@ -198,6 +199,7 @@ export function VoiceStrip({ mic, sending, onStopSending, card = false }: {
       <span className="vc-say err">{rec?.message} The recording is still here{mic.away ? ", for the other chat" : ""}.</span>
       <button type="button" className="vc-act" onClick={mic.retry}>Try again</button>
       <button type="button" className="vc-act" onClick={mic.cancel}>Discard</button>
+      {inSettings(rec?.code) && <button type="button" className="vc-act" onClick={() => openSettings("voice")}>Open voice settings</button>}
     </>);
   } else if (note) {
     body = (<>

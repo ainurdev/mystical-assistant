@@ -1,6 +1,6 @@
 /* What is said of a recording, and what can be done about it, for the strip above the words. Apart
    from the drawing, so it can be checked. */
-import type { Mic } from "../../../shared/dictation/index.ts";
+import { inSettings, type Mic } from "../../../shared/dictation/index.ts";
 
 export type Act = "dontSend" | "cancel" | "skip" | "retry" | "note" | "settings";
 export interface Strip {
@@ -41,7 +41,7 @@ export function stripOf(mic: Mic, { sending = null, card = false }: { sending?: 
   }
   if (stage === "stuck") {
     const text = `${rec?.message ?? ""} The recording is still here.`.trim();
-    return { k: "stuck", text, tone: "bad", spoken: text, under: [], acts: [{ do: "retry", label: "Try again" }, { do: "cancel", label: "Discard" }] };
+    return { k: "stuck", text, tone: "bad", spoken: text, under: [], acts: [{ do: "retry", label: "Try again" }, { do: "cancel", label: "Discard" }, ...(inSettings(rec?.code) ? [{ do: "settings" as const, label: "Voice settings" }] : [])] };
   }
   if (note) {
     return { k: "note", text: note.text, tone: note.tone === "err" ? "bad" : "quiet", spoken: note.text, under: [], dismiss: true,

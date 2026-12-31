@@ -105,7 +105,7 @@ def test_a_phone_names_its_chat_and_a_machine_says_how(ask, monkeypatch):
         assert ask("POST", "/start", body, **via)[0] == 200
     assert len(seen) == 1
     # One let in on another machine ends and is written out there.
-    monkeypatch.setattr(dn, "finish", lambda rid, s: seen.append((rid, s)) or {})
+    monkeypatch.setattr(dn, "finish", lambda rid, s, left: seen.append((rid, s)) or {})
     monkeypatch.setattr(dn, "transcribe", lambda rid, raw, clean: seen.append((rid, len(raw), clean)) or {"text": "There."})
     assert ask("POST", "/finish", {"id": "n1.abc", "seconds": 2}, **via)[0] == 200
     assert ask("POST", "/transcribe?id=n1.abc&clean=1", pcm(1), **via)[1]["text"] == "There."
@@ -128,6 +128,9 @@ def test_the_page_goes_deaf_while_it_waits_and_asks_again(ask, fake):  # noqa: F
     while (got := ask("POST", f"/transcribe?id={rid}", pcm(2)))[1].get("code") == "running" and time.monotonic() < until:
         time.sleep(0.05)
     assert (got[0], got[1].get("text"), len(fake.batches)) == (200, "Hello there.", 1), got
+    # A page that opens meanwhile takes a sleeping one for gone, and reports it: the words stay for it.
+    assert ask("POST", "/finish", {"id": rid, "seconds": 0, "left": True})[0] == 200
+    assert ask("POST", f"/transcribe?id={rid}", pcm(2))[1]["text"] == "Hello there." and len(fake.batches) == 1
     assert ask("POST", "/finish", {"id": rid, "seconds": 0})[1]["usage"]["today"]["seconds"] == 2
 
 

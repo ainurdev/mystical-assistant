@@ -149,6 +149,17 @@ test("the desktop's answer to the start is lost: what was said is still here, an
   assert.deepEqual([t.c.now.draft.text, t.voice.starts.at(-1)!.seconds, t.box.sending, t.at.sent], [`Draft. ${t.voice.says}`, 1, null, []]);
 });
 
+test("a limit in the way of what was already said: it waits, with the way to the setting beside Try again", async () => {
+  const t = await setup();
+  t.voice.refuse = { code: "limit", limit: "daily" };
+  t.box.mic.do({ t: "press", by: "pointer", x: 0, y: 0 });
+  await rest(20);
+  t.mic.talk(3000);
+  await rest(300);
+  assert.deepEqual([stripOf(t.box.mic)!.k, stripOf(t.box.mic)!.acts.map((a) => a.do)], ["stuck", ["retry", "cancel", "settings"]]);
+  t.box.mic.cancel();
+});
+
 test("a phone that slept with a recording waiting doesn't report it as left: its words may be kept for it there", async () => {
   const t = await setup({ live: false });
   await t.hold(900);

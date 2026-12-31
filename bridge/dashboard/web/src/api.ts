@@ -2641,9 +2641,9 @@ export const api = {
       .catch((e: Error & { status?: number }) => { throw e.status ? e : Object.assign(new Error("Couldn't reach Mystical on this computer."), { data: { maybe: id } }); });
   },
   dictationNodes: () => req<{ nodes: DictationNode[] }>("/local/dictation/nodes"),
-  /** keepalive: also as the page goes away. */
-  dictationFinish: async (id: string, seconds: number) => {
-    const r = await fetch("/local/dictation/finish", { method: "POST", keepalive: true, body: JSON.stringify({ id, seconds }),
+  /** keepalive: also as the page goes away. `left`: said for a page that seems gone. */
+  dictationFinish: async (id: string, seconds: number, left?: true) => {
+    const r = await fetch("/local/dictation/finish", { method: "POST", keepalive: true, body: JSON.stringify({ id, seconds, left }),
       headers: { "Content-Type": "application/json", "X-Dash-Token": TOKEN } });
     // 404: the bridge knows no such recording, so there is nothing left to report.
     if (!r.ok && r.status !== 404) throw new Error(`HTTP ${r.status}`);
