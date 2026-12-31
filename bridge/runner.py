@@ -2843,6 +2843,10 @@ def _register(job: Job):
 _summarize_tool = transcript_jsonl._summarize_tool
 
 
+def _named(q: dict) -> str:
+    return q.get("header") or q.get("question") or ""
+
+
 def _format_answers(questions: list, answers: list) -> str:
     """Turn the user's AskUserQuestion selections into a message Claude reads as
     the tool result (we feed it via a `deny` whose message is the answer).
@@ -2850,13 +2854,15 @@ def _format_answers(questions: list, answers: list) -> str:
     the escape hatch for when none of the prepared options fit."""
     # Headers can repeat (one "Task" question per repo), so each question takes
     # the next unused answer under its header; the surfaces send them in order.
+    # So one without a header (ask_user may leave it out) is its place's.
     by_header: dict = {}
-    for a in answers:
+    for i, a in enumerate(answers):
         if isinstance(a, dict):
-            by_header.setdefault(a.get("header"), []).append(a)
+            place = _named(questions[i]) if len(answers) == len(questions) else None
+            by_header.setdefault(a.get("header") or place, []).append(a)
     parts: list[str] = []
     for q in questions:
-        header = q.get("header") or q.get("question") or ""
+        header = _named(q)
         same = by_header.get(header)
         a = same.pop(0) if same else None
         if a is None and len(answers) == 1 and len(questions) == 1:

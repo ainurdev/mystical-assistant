@@ -392,6 +392,10 @@ def test_format_answers():
     msg = runner._format_answers(qs, [{"header": "Task", "labels": ["Create A"]},
                                       {"header": "Task", "labels": ["Not a task"]}])
     assert msg == 'The user answered. For "Task": Create A; For "Task": Not a task'
+    # ask_user lets a question leave its header out, and the answer has none then either.
+    qs = [{"question": "Which database?"}, {"header": "Port", "question": "Which port?"}, {"question": "Which host?"}]
+    msg = runner._format_answers(qs, [{"labels": ["Postgres"]}, {"header": "Port", "labels": ["8080"]}, {"labels": ["db1"]}])
+    assert msg == 'The user answered. For "Which database?": Postgres; For "Port": 8080; For "Which host?": db1'
 
 
 def test_base_cmd_interactive_and_blocking():
