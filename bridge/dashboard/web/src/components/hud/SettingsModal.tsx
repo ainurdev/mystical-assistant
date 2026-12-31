@@ -1305,6 +1305,7 @@ const NOTIFY_ROWS: { head: string; ask?: boolean; rows: [string, string, string?
     ["team", "From teammates", "a session, a picture or a file a teammate sent you"]] },
   { head: "PRs", rows: [["pr", "Checks failing · changes requested"]] },
   { head: "THE BRIDGE", rows: [["bridge", "MOVE finished"], ["weekly", "Weekly report"],
+    ["calls", "Laggy Osanwe call", "what went wrong and what to do, once you have left the call"],
     ["updates", "Mystical updates · what's coming, what changed", "an update waiting upstream before you pull it, what it changed after, and notes the maintainers wrote — kept in the changelog over UPDATE"]] },
 ];
 const SOUND_OPTS = ["none", ...Object.keys(TONES)] as ("none" | ToneKey)[];

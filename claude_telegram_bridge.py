@@ -49,7 +49,7 @@ from bridge import dotenv  # noqa: E402  before config: a ⟳ (os.execv) keeps t
 
 dotenv.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
-from bridge import (acp_setup, automations, config, devserver, dream, envsettings, landing, limits,
+from bridge import (acp_setup, automations, callreview, config, devserver, dream, envsettings, landing, limits,
                     native_activity, notices, onboard, panellink, profiles, pubsub, queue_manager, rebase, recovery,
                     report, reports, rivendell, run_api, runner, selfupdate, state, store,
                     tgboard, tghold, tgtopics, tickets, toolsets, tunnel, whatsnew)
@@ -339,6 +339,7 @@ def main():
             tgboard.watch()            # the Live board: one pinned widget that follows the running turns
         dream.boot()                   # nightly per-repo digest (catches up a night asleep)
         automations.boot()             # your timers, listeners and commands that run agents
+        callreview.boot()              # a laggy Osanwe call of yours, reviewed on Telegram (off until set up)
         run_api.boot()                 # other programs' runs: publish the address, pick up what a restart left
         whatsnew.boot()                # what the last update changed, and new notes, into the changelog
         whatsnew.watch()               # hourly look upstream: what a waiting update brings, before it's taken

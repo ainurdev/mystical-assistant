@@ -3662,6 +3662,24 @@ def _tool(w: Worker, name: str, args: dict):
         raise TasksError("refused", text) from None
 
 
+def service_logs(service_id: str, search: str, hours: int, instance_id: str = "") -> list:
+    """A deployed service's log lines that contain `search`, over the last `hours` (a week at most),
+    each {timestamp, payload}. Without an instance, the first link that is on. Raises TasksError.
+    shortcut: 10 pages of 1000 lines, the newest; a caller that needs more should search narrower."""
+    if not instance_id:
+        with _manager_lock:
+            instance_id = next(iter(_workers), "")
+    w, lines, page = _worker(instance_id), [], None
+    for _ in range(10):
+        args = {"serviceId": service_id, "search": search, "sinceHours": str(hours), "limit": "1000"}
+        got = _tool(w, "get_service_logs", {**args, "pageToken": page} if page else args) or {}
+        lines += got.get("lines") or []
+        page = got.get("olderPageToken")
+        if not page or not got.get("lines"):
+            break
+    return lines
+
+
 def task_detail(instance_id: str, task_id: str) -> dict:
     """The tab's peek: one task in full (get_task), plus the GitHub issue its
     description defers to, when it names one — IB Groups' tasks say only "the

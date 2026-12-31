@@ -59,10 +59,12 @@ def _fake_export(monkeypatch, gate=None):
 
 
 def test_an_export_runs_on_a_thread_and_ends_done(tmp_path, monkeypatch):
-    _fake_export(monkeypatch)
+    gate = threading.Event()     # or it can be done before we look
+    _fake_export(monkeypatch, gate)
     out = str(tmp_path / "m.tar.gz")
     got = movejob.export(out, ["history"])
     assert got["status"] == "running" and got["kind"] == "export"
+    gate.set()
     j = _wait()
     assert j["status"] == "done" and j["pct"] == 100
     assert j["result"] == {"path": out, "bytes": 10}
