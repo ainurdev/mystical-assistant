@@ -155,6 +155,22 @@ def _next_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
                  thread=tgtopics.thread_for(chat_id, session["id"]))
 
 
+def _call_review_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
+    """Investigate, under a laggy call's review: a session that starts from the call's timeline."""
+    from bridge import callreview
+    case = callreview.take(data.split(":", 1)[1])
+    if not case:
+        answer_cb(cb["id"], "Already started, or too old.")
+        return
+    session = store.create_session(chat_id, rel(case["cwd"]), origin="bot", cwd=case["cwd"],
+                                   profile_id=profiles.project_default(rel(case["cwd"])))
+    store.set_subject_title(session["id"], case["title"])
+    answer_cb(cb["id"], "Starting…")
+    edit_markup(chat_id, msg_id, None)
+    tglive.start(chat_id, store.get_session(session["id"]) or session, case["prompt"],
+                 thread=tgtopics.thread_for(chat_id, session["id"]))
+
+
 def _rivendell_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> None:
     """Approve/Dismiss a queued Rivendell plugin request from its Telegram ping.
     The button token resolves (one-shot) to the instance + request; a stale or
@@ -945,6 +961,10 @@ def handle_callback(cb: dict):
 
     elif data.startswith("nx:"):
         threading.Thread(target=_next_callback,
+                         args=(cb, chat_id, msg_id, data), daemon=True).start()
+
+    elif data.startswith("cr:"):
+        threading.Thread(target=_call_review_callback,
                          args=(cb, chat_id, msg_id, data), daemon=True).start()
 
     elif data.startswith("rv:"):

@@ -13,6 +13,7 @@ const KINDS: Record<string, readonly [says: string, there?: string]> = {
   team_in: ["From a teammate", "the Team tab"], pr_failing: ["Pull request checks failing", "its bell"], pr_changes: ["Changes asked on a pull request", "its bell"],
   move_done: ["Move finished", "Settings, Move"], move_failed: ["Move failed", "Settings, Move"], panel_down: ["Mini App can't be reached", "its bell"],
   styled: ["Projects styled", "Settings, Projects"], style_failed: ["Styling failed", "Settings, Projects"], weekly: ["Weekly report", "its bell"], saver_trial: ["Saver trial done", "its bell"],
+  call_lag: ["An Osanwe call lagged", "its bell"], call_blind: ["Calls can't be checked", "its bell"],
 };
 const kindOf = (kind: string) => (Object.hasOwn(KINDS, kind) ? KINDS[kind]! : null);
 export const sayKind = (kind: string): string => kindOf(kind)?.[0] ?? "Something this app doesn't know yet";

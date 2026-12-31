@@ -1,0 +1,482 @@
+"""Call review: after a laggy Osanwe call of yours, one Telegram message says what happened.
+
+When it went wrong, the route the call took, the numbers, the likely cause and what to do. A good
+call says nothing. Design and the week of calls behind the limits: docs/superpowers/specs/call-review.md.
+
+Why here, with fixed rules, and not an Automation: an Automation always starts an agent, sends only
+the first line it says and ignores quiet hours. The causes are few and known, so rules answer the
+same way each time for no tokens. A call no rule explains gets an Investigate button instead.
+
+The source is the LiveKit service's log, read through the bridge's own Rivendell link. A quiet look
+costs two small searches (who left, who joined); a call's own lines are read only once it is over.
+
+Off unless call_review.json sits beside the database: {"service_id", "identity", "project"} and, with
+several Rivendells, "instance". It names one person's account, so it is never in the repo, and it is
+read at each look, so setting it up needs no restart.
+
+VPN or direct: this machine can't look its own exit up, as the VPN leaves from another address for
+the call server than for the lookup services (tried 2026-12-31). The log teaches it instead: when a
+call from Firefox on a Mac has its UDP cut at one address and carries on over TCP from another, the
+second is the VPN and the first is the way around it. Any other address is "can't tell".
+
+An IP address stays in this module's own state file. It is never in a message, the bell, the log or
+an investigation's prompt.
+
+Quiet hours hold the review whole and it goes out as they end, rather than as a line of the bell's
+digest, which would cut the advice off and has no button.
+
+shortcut: a server that dies mid-call logs no leaving, so that stay counts only if you join the room
+again, and a stay of over OPEN_MAX_S is taken for one of those; read the container's restarts if
+either ever matters.
+
+Stdlib only.
+"""
+
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime
+
+from bridge import config, notices
+
+EVERY_S = 300
+OFF_S = 300              # off this long and the call is over; back sooner and it is the same call
+MIN_CALL_S = 60
+LATE_S = 2.0
+RESUMES = 2
+OPEN_MAX_S = 24 * 3600   # an open stay older than this lost its leaving
+BEFORE_S = 3600          # how far back a fallback can have left its slow route behind
+NEAR_S = 60
+BLIND_S, BLIND_TRIES = 86400, 12
+KEEP = 20
+MAX_HOURS = 168          # Rivendell reads a week back at most
+PREF = "media.peerconnection.ice.default_address_only"
+FIREFOX = os.path.expanduser("~/Library/Application Support/Firefox Workspaces")
+
+_lock = threading.RLock()
+_started = False
+
+
+# --- its files -------------------------------------------------------------------
+
+def _file(name: str) -> str:
+    return os.path.join(os.path.dirname(config.BRIDGE_DB), name)
+
+
+def _read(name: str) -> dict:
+    try:
+        with open(_file(name), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(state: dict) -> None:
+    path = _file("call_review_state.json")
+    tmp = f"{path}.tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.replace(tmp, path)
+
+
+# --- the log, as events ------------------------------------------------------------
+
+_KINDS = {"starting RTC session": "join", "participant closing": "leave", "resuming RTC session": "resume",
+          "short ice connection": "short", "setting ICE config": "ice", "ice reconnected or switched pair": "pair",
+          "received sender report, clock skew against media path": "late"}
+
+
+def _events(lines: list) -> list:
+    """The lines that matter, small and in order: {at, kind, who, pid, room, …}."""
+    out = []
+    for ln in lines:
+        p = ln.get("payload")
+        kind = _KINDS.get(p.get("msg")) if isinstance(p, dict) else None
+        if not kind or not p.get("participantID"):
+            continue
+        e = {"at": datetime.fromisoformat(ln["timestamp"].replace("Z", "+00:00")).timestamp(), "kind": kind,
+             "who": p.get("participant"), "pid": p["participantID"], "room": p.get("room") or ""}
+        if kind == "join":
+            client = (p.get("participantInit") or {}).get("Client") or {}
+            e.update(browser=client.get("browser") or "", os=client.get("os") or "")
+        elif kind == "leave":
+            client = p.get("clientInfo") or {}
+            e.update(dur=float(p.get("sessionDuration") or 0), browser=client.get("browser") or "", os=client.get("os") or "")
+        elif kind == "ice":
+            if "ICT_TCP" not in json.dumps(p.get("iceConfig") or {}):
+                continue
+            e["kind"] = "tcp"
+        elif kind == "pair":
+            new = p.get("newPair") or {}
+            e.update(proto=new.get("remoteProtocol") or "", addr=new.get("remoteAddress") or "")
+        elif kind == "late":
+            if not str(p.get("mime") or "").startswith("audio/"):
+                continue
+            e["s"] = abs(float(p.get("diffFirst") or 0)) / 48000    # Opus always counts at 48 kHz
+        out.append(e)
+    return sorted(out, key=lambda e: e["at"])
+
+
+def _calls(events: list, me: str, now: float) -> list:
+    """Your calls, first ended first: {room, start, end, pids, open}. Rejoins within OFF_S are one call."""
+    stays: dict = {}
+    for e in events:
+        if e["who"] != me or e["kind"] not in ("join", "leave"):
+            continue
+        s = stays.setdefault(e["pid"], {"room": e["room"], "pid": e["pid"], "start": e["at"], "end": None})
+        s["start"] = min(s["start"], e["at"] - e.get("dur", 0))    # its length counts from after the joining
+        if e["kind"] == "leave":
+            s["end"] = e["at"]
+    out: list = []
+    ordered = sorted(stays.values(), key=lambda s: s["start"])
+    for i, s in enumerate(ordered):
+        if s["end"] is None:     # one identity is in a room once: joining again ended this stay, logged or not
+            s["end"] = next((n["start"] for n in ordered[i + 1:] if n["room"] == s["room"]), None)
+        if s["end"] is None and now - s["start"] > OPEN_MAX_S:
+            continue
+        end = now if s["end"] is None else s["end"]
+        last = next((c for c in reversed(out) if c["room"] == s["room"]), None)
+        if last and s["start"] - last["end"] <= OFF_S:
+            last["end"] = max(last["end"], end)
+            last["pids"].append(s["pid"])
+            last["open"] = last["open"] or s["end"] is None
+        else:
+            out.append({"room": s["room"], "start": s["start"], "end": end, "pids": [s["pid"]], "open": s["end"] is None})
+    return sorted(out, key=lambda c: c["end"])
+
+
+def _on_this_mac(device: "tuple | None") -> bool:
+    return bool(device) and device[0] == "Firefox" and device[1].startswith("Mac")
+
+
+def _learn(known: dict, events: list) -> None:
+    """Which address is the VPN's and which goes around it (the module docstring says how)."""
+    devices, udp, cut = {}, {}, set()
+    for e in events:
+        pid = e["pid"]
+        if e["kind"] == "join":
+            devices[pid] = (e["browser"], e["os"])
+        elif e["kind"] == "tcp":
+            cut.add(pid)
+        elif e["kind"] == "pair" and e["proto"] == "udp":
+            udp[pid] = e["addr"]
+            cut.discard(pid)
+        elif e["kind"] == "pair" and e["proto"] == "tcp" and pid in cut and _on_this_mac(devices.get(pid)):
+            direct = udp.get(pid)
+            if direct and direct != e["addr"]:
+                known.setdefault(e["addr"], "vpn")
+                known.setdefault(direct, "direct")
+
+
+# --- the Firefox fix -----------------------------------------------------------------
+
+def firefox_fix(start: float) -> str:
+    """Did the call have the fix? missing | stale (Firefox is older than it) | failed (it had it) |
+    unsure (Firefox was closed or restarted since, so nobody can say)."""
+    path = os.path.join(FIREFOX, "Profile", "user.js")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        written = os.path.getmtime(path)
+    except OSError:
+        return "missing"
+    if not re.search(r'^\s*user_pref\("' + re.escape(PREF) + r'",\s*true\)', text, re.M):
+        return "missing"
+    try:
+        out = subprocess.run(["ps", "-axo", "lstart=,command="], capture_output=True, text=True, timeout=10,
+                             env={**os.environ, "LC_ALL": "C"}).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "unsure"
+    began = None
+    for ln in out.splitlines():
+        # lstart is 24 characters: "Thu Dec 31 03:26:35 2026". The helpers run from their own .app inside.
+        if ln[24:].strip().startswith(os.path.join(FIREFOX, "Firefox.app/Contents/MacOS/firefox")):
+            try:
+                began = time.mktime(time.strptime(ln[:24].strip(), "%a %b %d %H:%M:%S %Y"))
+            except ValueError:
+                return "unsure"
+            break
+    if began is None or began > start:
+        return "unsure"
+    return "stale" if began < written else "failed"
+
+
+_FIX = {
+    "missing": f"The Firefox setting that prevents this is gone. In the Firefox Workspaces profile's user.js, put it back: {PREF} = true. Then restart Firefox.",
+    "stale": "The Firefox fix is in place, but Firefox hasn't restarted since. Restart Firefox.",
+    "unsure": "The Firefox fix is in place, and Firefox was closed or restarted since this call began. Your next call should hold; if it doesn't, the fix isn't enough.",
+    "failed": "The Firefox fix was on during this call and didn't help.",
+}
+
+
+# --- judging one call ------------------------------------------------------------------
+
+def _clock(at: float) -> str:
+    return datetime.fromtimestamp(at).strftime("%H:%M")
+
+
+def _long(s: float) -> str:
+    return f"{round(s)} s" if s < 90 else f"{round(s / 60)} min"
+
+
+def _count(n: int, word: str, many: str = "") -> str:
+    return f"{n} {word if n == 1 else many or word + 's'}"
+
+
+_VIA = {"vpn": "through the VPN", "direct": "direct"}
+
+
+def _hops(mine: list, known: dict) -> list:
+    """The route, one (UDP|TCP, vpn|direct|"") per change."""
+    out: list = []
+    for e in mine:
+        if e["kind"] == "pair":
+            hop = (e["proto"].upper(), known.get(e["addr"], ""))
+            if not out or out[-1] != hop:
+                out.append(hop)
+    return out
+
+
+def _route(hops: list) -> str:
+    if not hops:
+        return "the server didn't log it"
+    words = [f"{p}, {_VIA[via]}" if via else p for p, via in hops]
+    said = ", then ".join(words[:3]) + (f", and {_count(len(words) - 3, 'more switch', 'more switches')}" if len(words) > 3 else "")
+    return said + ("" if all(via for _, via in hops) else ". I can't tell if it went through the VPN")
+
+
+def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset: float, device) -> "tuple | None":
+    """(what, what to do, worth investigating) by the first signature that fits, or None."""
+    if any(e["room"] == call["room"] and abs(e["at"] - onset) <= NEAR_S for e in others):
+        return ("trouble on the server's side: someone else in the room dropped in the same minute.",
+                "Nothing on your side. If it repeats, look at the call server.", False)
+    first = hops[0] if hops else ("", "")
+    fell = any(e["kind"] == "tcp" for e in mine)
+    if fell and ("UDP", "direct") in hops and ("TCP", "vpn") in hops and any(e["kind"] == "short" for e in mine):
+        what = "the direct Wi-Fi path was cut, so the call fell back to TCP inside the VPN."
+        if not _on_this_mac(device):
+            return (what, "If this was your Mac, join from Firefox: a setting there prevents this. Other apps have none.", False)
+        state = firefox_fix(call["start"])
+        return (what, _FIX[state], state == "failed")
+    if first[0] == "TCP" and any(e["kind"] == "tcp" for e in before):
+        return ("the slow route was left over from your call before this one.",
+                "Stay out for a few minutes before you join again, so the server forgets it.", False)
+    if hops and not fell and all(h == ("UDP", "vpn") for h in hops) and any(e["kind"] == "late" and e["s"] > LATE_S for e in mine):
+        return ("the VPN was slow: the call kept its good route, but the sound came late.",
+                "Try another VPN server before your next call.", False)
+    return None
+
+
+def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
+    """The call's review, or None for a good call: {title, text, body, prompt, dig}."""
+    mine = [e for e in events if e["pid"] in call["pids"]]
+    resumes = [e for e in mine if e["kind"] == "resume"]
+    late = [e for e in mine if e["kind"] == "late" and e["s"] > LATE_S]
+    fell = [e for e in mine if e["kind"] == "tcp"]
+    if not (fell or late or len(resumes) >= RESUMES):
+        return None
+    onset = min(e["at"] for e in fell + late + (resumes if len(resumes) >= RESUMES else []))
+    device = next(((e["browser"], e["os"]) for e in mine if e.get("browser") or e.get("os")), None)
+    before = [e for e in events if e["who"] == me and call["start"] - BEFORE_S <= e["at"] < call["start"]]
+    others = [e for e in events if e["who"] != me and e["kind"] in ("resume", "tcp")]
+    hops = _hops(mine, known)
+    found = _cause(call, mine, before, others, hops, onset, device)
+    what, do, dig = found or ("No known cause matches.", "Nothing I know of yet.", True)
+
+    long = _long(call["end"] - call["start"])
+    on = " on ".join(w for w in (device or ()) if w).replace("Mac OS X", "Mac") if device else ""
+    last_bad = max(e["at"] for e in fell + late + resumes)
+    ended_bad = (hops and hops[-1][0] == "TCP") or call["end"] - last_bad < 300
+    numbers = [_count(len(resumes), "reconnect")] + ([f"sound up to {round(max(e['s'] for e in late))} s late"] if late else [])
+    if fell:
+        numbers.append(f"fell back to TCP {_count(len(fell), 'time')}")
+    head = f"{call['room']} · {_clock(call['start'])} to {_clock(call['end'])} ({long})" + (f" · {on}" if on else "")
+    text = "\n".join([
+        "📞 Your Osanwe call lagged", head, "",
+        f"When: from {_clock(onset)}, {_long(max(0, onset - call['start']))} in, " + ("until the end" if ended_bad else f"last at {_clock(last_bad)}"),
+        f"Route: {_route(hops)}",
+        f"Numbers: {' · '.join(numbers)}", "",
+        f"Likely cause: {what}", "",
+        f"What to do: {do}"])
+    return {"title": f"{call['room']} · {long}", "text": text, "body": f"{what[:1].upper()}{what[1:]} {do}",
+            "dig": dig, "prompt": _prompt(text, mine, known)}
+
+
+def _prompt(text: str, mine: list, known: dict) -> str:
+    """What an investigation starts with: the review and the call's timeline, no address in either."""
+    lines, worst = [], 0.0
+    for e in mine:
+        if e["kind"] == "late":
+            if e["s"] < worst + 1:
+                continue
+            worst = e["s"]
+        said = {"join": "joined", "leave": "left", "resume": "reconnected", "short": "its connection was cut right after it opened",
+                "tcp": "the server moved it to TCP", "late": f"sound {e.get('s', 0):.1f} s late",
+                "pair": f"on {e.get('proto', '').upper()}, {_VIA.get(known.get(e.get('addr'), ''), 'route not known')}"}[e["kind"]]
+        lines.append(f"{datetime.fromtimestamp(e['at']).strftime('%H:%M:%S')} {said}")
+    more = [f"… {len(lines) - 120} more"] if len(lines) > 120 else []
+    return ("Find out why this Osanwe call of mine lagged. The fixed rules in bridge/callreview.py found no fix for it.\n\n"
+            f"{text}\n\nTimeline, from the call server's log:\n" + "\n".join(lines[:120] + more) +
+            "\n\nRead docs/superpowers/specs/call-review.md for the known causes, then the call server's log through "
+            "Rivendell (get_service_logs). Say what you found and what would prove it. Change nothing, and never "
+            "write an IP address in your answer.")
+
+
+# --- the look, every five minutes ---------------------------------------------------------
+
+def _look(cfg: dict, state: dict, now: float) -> None:
+    from bridge import rivendell
+    me = str(cfg["identity"])
+
+    def ask(search: str, since: float) -> list:
+        hours = min(MAX_HOURS, max(1, math.ceil((now - since) / 3600) + 1))
+        return _events(rivendell.service_logs(str(cfg["service_id"]), search, hours, str(cfg.get("instance") or "")))
+
+    known = state.setdefault("known", {})
+    if "done" not in state:      # the first look: learn the addresses from the past week, review none of it
+        week = now - MAX_HOURS * 3600
+        found = [e for q in ("starting RTC session", "setting ICE config", "ice reconnected or switched pair") for e in ask(q, week)]
+        _learn(known, sorted((e for e in found if e["who"] == me), key=lambda e: e["at"]))
+        state["done"] = now
+        return
+    since = state.get("ok") or state["done"]
+    # Both as far back: a joining whose leaving is out of reach reads as a call still going.
+    seen = [e for q in ("participant closing", "starting RTC session") for e in ask(q, since - OPEN_MAX_S)]
+    for call in _calls(seen, me, now):
+        if call["open"] or call["end"] <= state["done"] or now - call["end"] < OFF_S:
+            continue
+        if call["end"] - call["start"] >= MIN_CALL_S:
+            back = call["start"] - BEFORE_S
+            mine = [e for e in ask(me, back) if e["who"] == me]
+            rest = [e for q in ("setting ICE config", "resuming RTC session") for e in ask(q, call["start"]) if e["who"] != me]
+            _learn(known, mine)
+            got = _review(call, mine + rest, me, known)
+            if got:
+                _tell(cfg, state, call, got, now)
+        state["done"] = call["end"]
+    waiting = [c["start"] for c in _calls(seen, me, now) if c["end"] > state["done"]]
+    state["ok"] = min([now, *waiting])     # a call still going keeps the searches reaching back to it
+
+
+def _tell(cfg: dict, state: dict, call: dict, got: dict, now: float) -> None:
+    text, keys, cwd = got["text"], None, _project(cfg)
+    if got["dig"] and cwd:
+        token = uuid.uuid4().hex[:10]
+        cases = state.setdefault("cases", {})
+        cases[token] = {"prompt": got["prompt"], "cwd": cwd, "title": f"Laggy call: {got['title']}"}
+        for old in list(cases)[:-KEEP]:
+            del cases[old]
+        text += " Tap Investigate to have an agent look into it."
+        keys = {"inline_keyboard": [[{"text": "Investigate", "callback_data": f"cr:{token}"}]]}
+    _queue(state, now, "call_lag", f"call:{call['pids'][-1]}", got["title"], got["body"], text, keys)
+
+
+def _queue(state: dict, now: float, kind: str, subject: str, title: str, body: str, text: str, keys: "dict | None" = None) -> None:
+    state.setdefault("unsent", []).append({"at": now, "bell": {"kind": kind, "subject": subject, "title": title, "body": body},
+                                           "kind": kind, "text": text, "keys": keys})
+
+
+def _project(cfg: dict) -> str:
+    """The folder an investigation runs in, or "" and the review has no button."""
+    name = str(cfg.get("project") or "")
+    path = os.path.join(config.BASE_PATH, name.lstrip("/"))
+    return path if name and os.path.isdir(path) else ""
+
+
+def _deliver(state: dict, now: float, save) -> None:
+    """The bell, then Telegram, for what waits. `save` runs before each, so a tap finds its case and a
+    restart rings no bell twice. Quiet hours hold a message; one Telegram refused is tried for a day."""
+    from bridge import telegram
+    for m in list(state.get("unsent") or []):
+        if (bell := m.pop("bell", None)):
+            save()
+            # meta quiet: the digest leaves it out, as it comes whole when quiet hours end.
+            notices.emit(bell["kind"], bell["subject"], title=bell["title"], body=bell["body"], meta={"quiet": True})
+        if notices.quiet():
+            continue
+        if config.TOKEN and notices.telegram_ok(m["kind"]):
+            if not telegram.send(config.DASH_CHAT_ID, m["text"], m["keys"], markdown=False) and now - m["at"] < 86400:
+                continue
+        state["unsent"].remove(m)
+        save()
+
+
+def _blind(state: dict, now: float, why: str) -> None:
+    """A look that failed. After a day of them, one message: silence must mean good calls."""
+    b = state.setdefault("blind", {"since": now, "tries": 0, "told": False})
+    b["tries"] += 1
+    if b["tries"] == 1:
+        print(f"[callreview] can't read the call log: {why}", file=sys.stderr)
+    if not b["told"] and b["tries"] >= BLIND_TRIES and now - b["since"] >= BLIND_S:
+        b["told"] = True
+        body = "For a day I can't read the call server's log, so a laggy call goes unnoticed. Check the Rivendell link in Settings, Plugins."
+        _queue(state, now, "call_blind", "call-review", "Call reviews", body, f"📞 Call reviews are off. {body}")
+
+
+def on() -> bool:
+    """Whether this machine watches somebody's calls."""
+    cfg = _read("call_review.json")
+    return bool(cfg.get("service_id") and cfg.get("identity"))
+
+
+def tick(now: "float | None" = None) -> None:
+    """One look. Does nothing until call_review.json says whose calls to watch."""
+    now = now or time.time()
+    if not on():
+        return
+    cfg = _read("call_review.json")
+    from bridge import rivendell
+    with _lock:
+        state = _read("call_review_state.json")
+    filed = set(state.get("cases") or {})
+
+    def save() -> None:
+        """No lock is held while the log is read or Telegram answers, so a case tapped meanwhile stays gone."""
+        nonlocal filed
+        with _lock:
+            still = _read("call_review_state.json").get("cases") or {}
+            state["cases"] = {k: v for k, v in (state.get("cases") or {}).items() if k in still or k not in filed}
+            filed = set(state["cases"])
+            _save(state)
+
+    try:
+        _look(cfg, state, now)
+        state.pop("blind", None)
+    except rivendell.TasksError as e:
+        _blind(state, now, e.code)       # its code, never its words: they can name an address
+    save()
+    _deliver(state, now, save)
+
+
+def take(token: str) -> "dict | None":
+    """An Investigate tap: {prompt, cwd, title}, once. None when it was tapped before, or is too old."""
+    with _lock:
+        state = _read("call_review_state.json")
+        case = (state.get("cases") or {}).pop(token, None)
+        if case:
+            _save(state)
+    return case
+
+
+def _loop() -> None:
+    time.sleep(60)               # the Rivendell links connect first
+    while True:
+        try:
+            tick()
+        except Exception as e:  # noqa: BLE001 - one odd log line mustn't end the reviews
+            print(f"[callreview] {type(e).__name__} at a look", file=sys.stderr)
+        time.sleep(EVERY_S)
+
+
+def boot() -> None:
+    global _started
+    if not _started:
+        _started = True
+        threading.Thread(target=_loop, daemon=True, name="callreview").start()

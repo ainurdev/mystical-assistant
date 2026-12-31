@@ -83,6 +83,8 @@ CATALOG = {
     "styled": ("bridge", "news", "bridge"),         # STYLE WITH AI finished (logostyle.py)
     "style_failed": ("bridge", "news", "bridge"),
     "weekly": ("weekly", "fyi", "bridge"),
+    "call_lag": ("calls", "news", "bridge"),        # a laggy call of yours, reviewed (callreview.py)
+    "call_blind": ("calls", "news", "bridge"),      # ...or a day it couldn't read the call log
     "saver_trial": ("bridge", "news", "bridge"),    # a Savers trial reached its sessions (savers.py)
     "tickets": ("tickets", "news", "session"),      # a ticket set stopped before BUILD (tickets.py)
     "tickets_wait": ("tickets", "needs", "session"),  # ...or waits for Approve & build
@@ -104,6 +106,7 @@ VERBS = {
     "rv_brief": "BRIEF READY", "rv_health": "SCORED", "team_in": "SENT YOU",
     "pr_failing": "CHECKS FAILING", "pr_changes": "CHANGES ASKED", "move_done": "MOVED",
     "move_failed": "MOVE FAILED", "panel_down": "MINI APP DOWN", "styled": "STYLED", "style_failed": "STYLE FAILED", "weekly": "WEEKLY REPORT", "saver_trial": "TRIAL DONE",
+    "call_lag": "CALL LAGGED", "call_blind": "CALLS UNCHECKED",
     "tickets": "PARTS", "tickets_wait": "PARTS", "tickets_yours": "YOURS",
     "updated": "UPDATED", "coming": "UPDATE READY",
 }
@@ -136,6 +139,7 @@ DEFAULTS = {
     "pr": {"pop": True, "sound": "blip", "tg": "away"},
     "bridge": {"pop": True, "sound": "none", "tg": "off"},
     "weekly": {"pop": False, "sound": "none", "tg": "always"},
+    "calls": {"pop": False, "sound": "none", "tg": "always"},
     "updates": {"pop": True, "sound": "none", "tg": "off"},
     "tickets": {"pop": True, "sound": "knock", "tg": "away"},
 }
@@ -278,6 +282,9 @@ def prefs() -> dict:
     # A save writes every group, so one from before "v" holds From teammates' old default, not a choice.
     if "v" not in raw and p["events"]["team"]["tg"] == "away":
         p["events"]["team"]["tg"] = "always"
+    from bridge import callreview    # lazy: it imports this module
+    if not callreview.on():
+        p["events"].pop("calls")     # nobody's calls are watched here: no row for them in Settings, on any surface
     return p
 
 
@@ -339,7 +346,7 @@ def held(since: float, until: float, p: "dict | None" = None) -> list:
     out = []
     for r in reversed(store.list_notices(since, LIMIT)):
         group, tier, _ = CATALOG.get(r["kind"], (None, "", ""))
-        if (group and r["at"] <= until and p["events"][group]["tg"] != "off"
+        if (group in p["events"] and r["at"] <= until and p["events"][group]["tg"] != "off"
                 and not r["meta"].get("quiet") and not (tier == "needs" and p["quiet"]["needs"])):
             out.append(r)
     return out
