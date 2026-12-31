@@ -448,6 +448,7 @@ def start_build(flow_session_id: str, folder: str = "") -> str:
         since = at or 0
         st = {"slug": slug, "parent_session": flow_session_id, "flow": fl, "flow_at": at, "checkout": co,
               "feature_branch": "", "feature_checkout": "", "status": "building", "tickets": {}, "merge_session": "",
+              "base": old.get("base") or "",      # a failed start made the branch already: _branch
               # the branch the flow's agent named, kept here: an approval or a rebuild can come after the session moved on
               "wanted_branch": (flow.get("branch") if flow.get("at") == at else None) or old.get("wanted_branch") or "",
               "wanted_repo": (flow.get("repo") if flow.get("at") == at else None) or old.get("wanted_repo") or ""}
@@ -541,7 +542,10 @@ def _branch(st: dict, sess: dict, flow_session_id: str, since) -> None:
     prefix, name = flowbranch.branch_name(st.get("wanted_branch")) or ("feat", st["slug"])
     st["drafts"] = flowbranch.drafts(flow_session_id, since) if paths.design_pack(flow_session_id) else []
     src = flowbranch.code_checkout(sess, flowbranch.written(flow_session_id, since), st.get("wanted_repo") or "")
+    cut, have = git.cut_from(src), git.branches(src)
     st["feature_branch"], st["feature_checkout"] = flowbranch.ensure_feature_branch({"cwd": src}, name, prefix)
+    if st["feature_branch"] not in have:   # one that was here already was cut from something else
+        st["base"] = cut                   # the Base branch REVIEW reads against (paths._branch_off)
     for d in {st["checkout"], src}:
         flowbranch.copy_drafts(d, st["feature_checkout"], st["drafts"])
     flowbranch.carry_and_commit(src, st["feature_checkout"],
@@ -966,12 +970,13 @@ def _at_review(flow_session_id: str) -> bool:
 
 
 def start_review(flow_session_id: str) -> bool:
-    """REVIEW: the council reads the merged feature branch in the merge session, which
-    fixes what it finds, round by round (bridge/council.py). True once it runs, or once
-    the step is passed over because no council can read anything: the tickets were
-    merged by hand (this path has no merged set), the merge session is gone, or a push
-    would send nothing. False leaves it pending: the set is still building or merging,
-    or the merge session is mid-turn (_merge_end starts it when either ends).
+    """REVIEW: the council reads the merged feature branch, since its Base branch, in the
+    merge session, which fixes what it finds, round by round (bridge/council.py). True
+    once it runs, or once the step is passed over because no council can read anything:
+    the tickets were merged by hand (this path has no merged set), the merge session is
+    gone, or the set made nothing (one line says so). False leaves it pending: the set is
+    still building or merging, or the merge session is mid-turn (_merge_end starts it
+    when either ends).
     shortcut: only the feature checkout is read, so a set's work in other repos (a
     ticket's `repos`) goes unreviewed; upgrade to a council per repo when a set that
     spans repos needs it."""
@@ -983,12 +988,18 @@ def start_review(flow_session_id: str) -> bool:
         return False
     sess = store.get_session(st.get("merge_session") or "") if st.get("status") == "merged" else None
     if sess:
+        co, base = st["feature_checkout"], st.get("base") or ""
+        if not git.fork_point(co, base, f"origin/{base}"):      # none on record, or gone since
+            follows = git._run(co, "rev-parse", "-q", "--verify", "@{upstream}")[0] == 0  # noqa: SLF001
+            base = "" if follows else git.default_branch(co)    # "": what a push would send
         try:
-            council.start(sess, st["feature_checkout"])
+            council.start(sess, co, base, st.get("flow_at") or 0)
             return True
         except ValueError as e:
             if str(e) != "nothing":
                 return False    # mid-turn, or a run of yours is under way there: its pass counts too
+        notices.emit("tickets", flow_session_id,
+                     body=f"REVIEW passed over: nothing to read{f' since {base}' if base else ''}.")
     paths.advance(flow_session_id, "review")
     return True
 
@@ -1006,9 +1017,10 @@ def review_here(sid: str) -> bool:
     if not any(v["state"] == "on" for v in council.seats_for(sess, council.settings()).values()):
         why = "no reviewer can read now (Settings ▸ Review)"
     else:
-        base = git.base_branch(co, (paths.get(sid) or {}).get("base") or "")[0]
+        flow = paths.get(sid) or {}
+        base = git.base_branch(co, flow.get("base") or "")[0]
         try:
-            council.start(sess, co, base)
+            council.start(sess, co, base, flow.get("at") or 0)
             return True
         except ValueError as e:
             if str(e) != "nothing":

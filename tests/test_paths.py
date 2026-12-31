@@ -2,6 +2,7 @@
 (the `router` AI switch) is on. Run: python -m pytest tests/test_paths.py -v"""
 
 import os
+import time
 
 import pytest
 
@@ -754,7 +755,7 @@ def council_fake(monkeypatch):
     monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS))
     monkeypatch.setattr(council, "seats_for", lambda session, st: box.seats)
 
-    def start(session, cwd, base=""):
+    def start(session, cwd, base="", since=0):
         if box.raise_:
             raise ValueError(box.raise_)
         box.started.append((session["id"], cwd, base))
@@ -777,6 +778,42 @@ def test_review_here_is_the_council_on_the_sessions_checkout_and_base(repo_sessi
     assert council_fake.started == [(sid, cwd, "release/x")] and not fake_queue.items   # no /ponytail-review turn
     council_fake.passed(sid)                                    # the council passed
     assert paths.get(sid)["done"][-1] == "review" and fake_queue.items[-1]["prompt"] == "/mattpocock-skills:retro"
+
+
+def test_review_here_reads_the_build_whole_and_alone_also_once_it_is_live(repo_session, fake_queue, monkeypatch):
+    """Rivendell, 2026-12-30: the folder stood on an old commit, where a merged branch had ended too, so the council
+    read what others did since: 47 files, 1 of them among the build's 14. With the build on main it read nothing."""
+    from bridge import council
+    read = []
+    monkeypatch.setattr(aifeatures, "enabled", lambda key: key in ("router", "nextstep", "mergereview"))   # PONYTAIL off
+    monkeypatch.setattr(council, "_spawn", lambda fn, *a: fn(*a))
+    monkeypatch.setattr(council, "settings", lambda: dict(council.DEFAULTS))
+    monkeypatch.setattr(council, "seats_for",
+                        lambda session, st: {"claude:1": dict(council._seat("on"), agent="claude", label="")})   # noqa: SLF001
+    monkeypatch.setattr(council, "seat_claude", lambda prompt, *a, **k: read.append(prompt) or
+                        {"ok": True, "score": 9.5, "summary": "", "findings": []})
+    monkeypatch.setattr(runner, "_notify", lambda *a, **k: None)
+    sid, main = repo_session
+
+    def commit(cwd, name):
+        with open(os.path.join(cwd, name), "w") as f:
+            f.write("x\n")
+        _git(cwd, "add", "-A")
+        _git(cwd, "commit", "-qm", f"add {name}")
+
+    _git(main, "branch", "fix/old")
+    with monkeypatch.context() as m:
+        m.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) - 60} +0000")
+        commit(main, "theirs.txt")
+    _git(main, "checkout", "-q", "--detach", "fix/old")
+    flowsettings.change({"flow": "build", "key": "step", "step": "grill", "value": False})
+    t = _turn(sid, paths.start_flow(sid, "build", "you", "add a digest"))
+    cwd = store.get_session(sid)["cwd"]
+    _git(cwd, "merge", "-q", "--ff-only", "master")
+    commit(cwd, "mine.txt")
+    _git(main, "branch", "-f", "master", _git(cwd, "rev-parse", "HEAD"))        # live, from the build
+    assert paths.step_done(sid, t) == "review" and paths.continue_after_turn(_end(sid, t)) is True
+    assert len(read) == 1 and "mine.txt" in read[0] and "theirs.txt" not in read[0]
 
 
 def test_review_with_nothing_to_read_or_no_reviewer_is_passed_over_with_a_line(sess, fake_queue, council_fake,

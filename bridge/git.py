@@ -1410,6 +1410,15 @@ def fresh_start(cwd: str) -> str:
     return d if ours else "HEAD"
 
 
+def cut_from(cwd: str) -> str:
+    """The branch a new one made here is cut from (GLOSSARY: Base branch). With none out, as `git checkout origin/main`
+    leaves it, that is the default branch when it holds the commit: current_branch would name any old branch that
+    ended there."""
+    d = default_branch(cwd)
+    none_out = _run(cwd, "symbolic-ref", "-q", "HEAD")[0] != 0
+    return d if none_out and any(is_ancestor(cwd, "HEAD", r) for r in (d, f"origin/{d}")) else current_branch(cwd)
+
+
 def branches(cwd: str) -> list[str]:
     """Local branch names, current first."""
     if not is_repo(cwd):
@@ -1423,6 +1432,43 @@ def branches(cwd: str) -> list[str]:
     return names
 
 
+def fork_point(cwd: str, *refs: str) -> str:
+    """The commit where this checkout's branch left `refs`, the copies of one branch (local and origin's); "" when
+    neither is here. Both are asked at once: one nobody pulled would pass the work merged since as this branch's own."""
+    have = [r for r in refs if _run(cwd, "rev-parse", "-q", "--verify", f"{r}^{{commit}}")[0] == 0]
+    return _run(cwd, "merge-base", "HEAD", *have)[1].strip() if have else ""
+
+
+def _tips(cwd: str, ref: str) -> list[tuple[str, int, int]]:
+    """(commit, when it was made, since when `ref` stood there) for each place in its reflog, newest first; only where
+    it stands when the reflog is gone, and nothing when the ref isn't here."""
+    out = (_run(cwd, "reflog", "show", "--no-show-signature", "--date=unix", "--format=%H %ct %gd", ref)[1]
+           or _run(cwd, "log", "-1", "--no-show-signature", "--format=%H %ct {0}", ref, "--")[1])
+    return [(sha, int(made), int(at.rpartition("{")[2].rstrip("}")))       # at: "feat/x@{1798647870}"
+            for sha, made, at in (line.split(" ", 2) for line in out.splitlines())]
+
+
+def work_start(cwd: str, base: str, since: int = 0) -> str:
+    """The commit to read this branch's work from: where it left `base`, or "" when that is neither here nor on origin.
+    The work can be on the base already: live from the build, or its pull request merged. With `since`, when it began,
+    the base is asked as it stood before it held any of it: what this folder made since then, or took in before the
+    base had it.
+    shortcut: others' work taken in on top of live work comes along, and a squash merge taken in hides what it
+    squashed; read commit by commit if that bites."""
+    copies = [_tips(cwd, ref) for ref in (f"refs/heads/{base}", f"refs/remotes/origin/{base}")]
+
+    def had(sha: str, when: int) -> bool:
+        return any(is_ancestor(cwd, sha, next((tip for tip, _, at in c if at <= when), "")) for c in copies)
+
+    work = {sha for sha, made, at in _tips(cwd, "HEAD") if since and made >= since and (made == at or not had(sha, at))}
+
+    def holds(tip: str) -> set:     # what of the work
+        return work and work - set(_run(cwd, "rev-list", *work, "--not", tip)[1].split())
+
+    before = [next((tip for tip, *_ in c if not holds(tip)), "") for c in copies]
+    return fork_point(cwd, *before) or fork_point(cwd, base, f"origin/{base}")
+
+
 def base_branch(cwd: str, recorded: str = "") -> tuple[str, str]:
     """(name, merge-base sha) of the branch this checkout's branch was cut from (GLOSSARY:
     Base branch); the sha is "" when there is no merge-base. In order: `recorded`, the base
@@ -1433,11 +1479,7 @@ def base_branch(cwd: str, recorded: str = "") -> tuple[str, str]:
     writes it), so it falls through too. The default branch alone is a poor guess: in apex
     it put the review 1,896 commits away from a 1-commit release branch."""
     def fork(name: str) -> str:
-        for ref in (name, f"origin/{name}"):
-            rc, out, _ = _run(cwd, "merge-base", "HEAD", ref)
-            if rc == 0 and out.strip():
-                return out.strip()
-        return ""
+        return fork_point(cwd, name, f"origin/{name}")
     cur = _run(cwd, "symbolic-ref", "-q", "--short", "HEAD")[1].strip()
     made = ""
     if cur:

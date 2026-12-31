@@ -45,9 +45,9 @@ Design choices (the why):
   sends no prompt and sits the round out. A watchdog owns hangs, since ACP's
   session/prompt has no timeout of its own.
 - What a push would send is base..HEAD plus uncommitted and untracked work. The
-  base is the upstream; with none, the local default branch, then origin's: a
-  worktree branch's own commits are what its session wrote, and local master
-  may be far ahead of origin. On the default branch itself, origin's first.
+  base is the upstream; with none, the default branch, whichever copy this branch
+  took in last: the local one may be far ahead of origin's, or left behind it. On
+  the default branch itself, origin's.
 - A diff over DIFF_CAP drops whole-file sections, never cuts one mid-file, and
   names what it left out so the reviewer knows its view is partial. The cap
   counts bytes and each list in the prompt shows its first 50: the Claude seat
@@ -393,41 +393,34 @@ def _out(cwd: str, *args, **kw) -> str:
     return out
 
 
-def counts(cwd: str, base: str = "") -> "dict | None":
+def counts(cwd: str, base: str = "", since: int = 0) -> "dict | None":
     """What a push from `cwd` would send, without the diff text: its base, the
     commits, numstat's totals and the untracked files. None when that's nothing.
     The tab's idle poll reads only this; material() adds the diff. A given `base`
-    (a flow's Base branch) replaces the push base: the work since it left that."""
+    (a flow's Base branch) replaces the push base: the work since it left that, with
+    what it made since the time `since` even when that is on the base by now."""
     rc, head, _ = git._run(cwd, "rev-parse", "HEAD")
     if rc != 0:
         return None
     head = head.strip()
     given = base
-    cands = [base, f"origin/{base}"] if base else []
-    base = ""
-    rc, _, _ = git._run(cwd, "rev-parse", "--verify", "-q", "@{upstream}")
-    if not cands and rc == 0:
-        cands = ["@{upstream}"]
-    if not cands:
-        # What this branch added to the local default (master may be far ahead of
-        # origin). On the default itself that is HEAD: then what origin lacks.
+    if given:
+        base = git.work_start(cwd, given, since)
+    elif git._run(cwd, "rev-parse", "--verify", "-q", "@{upstream}")[0] == 0:
+        base = git.fork_point(cwd, "@{upstream}")
+    else:
+        # What this branch added to the default (the local one may be far ahead of
+        # origin's). On the default itself that is HEAD: then what origin lacks.
         d = git.default_branch(cwd)
         on_d = git._run(cwd, "rev-parse", "--abbrev-ref", "HEAD")[1].strip() == d
-        cands = [f"origin/{d}", d] if on_d else [d, f"origin/{d}"]
-    for c in cands:
-        rc, out, _ = git._run(cwd, "merge-base", "HEAD", c)
-        if rc == 0 and out.strip():
-            base = out.strip()
-            break
+        base = git.fork_point(cwd, f"origin/{d}", *([] if on_d else [d]))
     if given and not base:  # a wrong or deleted Base branch must not read as "nothing to review"
         raise RuntimeError(f"base branch {given} is not here or on origin")
     base = base or head     # shortcut: no base found reviews only uncommitted work
     log = _out(cwd, "log", "--format=%h%x00%s", f"{base}..HEAD")
     commits = [l.split("\0", 1) for l in log.splitlines() if "\0" in l]
-    # Read against a Base branch, some commits may be on the upstream already: only a force-push rewords them.
-    local = None
-    if given and git._run(cwd, "rev-parse", "-q", "--verify", "@{upstream}")[0] == 0:
-        local = set(_out(cwd, "log", "--format=%h", "@{upstream}..HEAD").split())
+    # Read against a Base branch, some commits may be pushed already: only a force-push rewords them.
+    local = set(_out(cwd, "log", "--format=%h", f"{base}..HEAD", "--not", "--remotes").split()) if given else None
     pushed = [sha for sha, _ in commits if local is not None and sha not in local]
     stat = _out(cwd, "diff", "--numstat", base, timeout=60, errors="replace")
     nums = [l.split("\t", 2) for l in stat.splitlines() if l.count("\t") == 2]
@@ -440,9 +433,9 @@ def counts(cwd: str, base: str = "") -> "dict | None":
             "del": sum(int(n[1]) for n in nums if n[1].isdigit()), "untracked": untracked}
 
 
-def material(cwd: str, base: str = "", cap: int = DIFF_CAP) -> "dict | None":
+def material(cwd: str, base: str = "", cap: int = DIFF_CAP, since: int = 0) -> "dict | None":
     """counts() and the diff: whole-file sections up to `cap` bytes."""
-    m = counts(cwd, base)
+    m = counts(cwd, base, since)
     if m is None:
         return None
     diff = _out(cwd, "diff", m["base"], timeout=60, errors="replace")
@@ -824,21 +817,21 @@ def _fix(sid: str, c: dict, text: str = "", sent: "list | None" = None) -> None:
         _stop(c, f"couldn't queue the fix: {e}")
 
 
-def start(session: dict, cwd: str, base: str = "") -> dict:
+def start(session: dict, cwd: str, base: str = "", since: int = 0) -> dict:
     """RUN: review what a push from `cwd` would send, or with `base` (a flow's Base
-    branch) the work since it left that, then loop."""
+    branch) the work since it left that (counts: `since`, when the flow began), then loop."""
     sid = session["id"]
     if state.is_running(sid):
         raise ValueError("running")
     if _busy(get(sid)):
         raise ValueError("busy")
     try:
-        if counts(cwd, base) is None:
+        if counts(cwd, base, since) is None:
             raise ValueError("nothing")
     except RuntimeError:
         pass                        # a git failure is the round's to report, as its stop reason
     s, now = settings(), time.time()
-    c = {"status": "reviewing", "round": 1, "rounds": [], "boot": _BOOT, "cwd": cwd, "base": base,
+    c = {"status": "reviewing", "round": 1, "rounds": [], "boot": _BOOT, "cwd": cwd, "base": base, "from": since,
          "bar": s["bar"], "max_rounds": s["max_rounds"], "stop_early": s["stop_early"],
          "gate": "severity" if s["severity_gate"] else "score", "refute": s["refute"], "post": s["post_review"],
          "dismissed": [], "item": None, "since": now, "at": now, "seats": _seats(session, s)}
@@ -917,7 +910,7 @@ def _round(sid: str) -> None:
         seats = _seats(session, settings())
         _land(sid, key, seats=seats)
         rules, base = standards(c["cwd"]), c.get("base") or ""
-        m = material(c["cwd"], base, DIFF_CAP - len(rules.encode()))
+        m = material(c["cwd"], base, DIFF_CAP - len(rules.encode()), c.get("from") or 0)
         if m is None:               # pushed or committed elsewhere while the loop ran
             return _land(sid, key, stop="nothing left to review")
         on = [k for k, v in seats.items() if v["state"] == "running"]

@@ -1065,7 +1065,7 @@ def _branch_off(session_id: str, sess: dict, flow: dict, chat_id, title: str = "
         return None
     try:
         drafts = flowbranch.drafts(session_id, flow["at"]) if design_pack(session_id) else []
-        cut = git.current_branch(src)   # what the branch is cut from
+        cut = git.cut_from(src)
         branch, co = flowbranch.ensure_feature_branch({"cwd": src}, slug, prefix)
         for d in {here, src}:
             flowbranch.copy_drafts(d, co, drafts)

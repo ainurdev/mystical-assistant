@@ -349,8 +349,8 @@ def ensure_feature_branch(session: dict, slug: str, prefix: str = "feat", fresh:
     wt = git.worktree_path_for(main, branch, free=True)
     os.makedirs(os.path.dirname(wt), exist_ok=True)
     exists = branch in have
-    ok, out = git.worktree_add(main, wt, branch, start="" if exists else git.fresh_start(main) if fresh else "HEAD",
-                               create=not exists)
+    start = "" if exists else git.fresh_start(main) if fresh else "HEAD"
+    ok, out = git.worktree_add(co, wt, branch, start=start, create=not exists)   # co's HEAD, not the main checkout's
     if not ok:
         raise RuntimeError(f"feature worktree failed: {out}")
     git.copy_env(main, wt)

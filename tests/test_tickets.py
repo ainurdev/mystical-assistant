@@ -1350,8 +1350,7 @@ def test_a_review_that_stops_waits_at_review_until_you_take_it_on(reviewed):
 
 def test_nothing_to_review_skips_the_step(reviewed):
     r = reviewed
-    _merge_for_real(r.s)
-    _git(r.s.main, "merge", "-q", "--ff-only", "feat/x")       # master holds it already: a push would send nothing
+    _git(r.s.state["tickets"]["01"]["worktree"], "reset", "-q", "--hard", "feat/x")     # its ticket made nothing
     paths.step_done(r.merge, store.latest_turn_id(r.merge))
     tickets.after_turn(_merge_job(r.s))
     assert r.council.get(r.merge) is None
