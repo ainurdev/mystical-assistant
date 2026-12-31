@@ -986,6 +986,9 @@ def update_remote(node: str, **fields) -> bool:
                     r.pop("cf_route", None)
                 if not r.get("before"):
                     r.pop("before", None)
+                for p in data["peers"]:     # paired both ways: one machine, one name
+                    if p.get("id") == node and fields.get("name"):
+                        p["name"] = fields["name"]
                 _save(data)
                 return True
     return False

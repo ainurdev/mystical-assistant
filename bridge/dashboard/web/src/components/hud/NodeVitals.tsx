@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { amount, cpu, level, roomiest, setBy, tempText, type Level, type Reading, type Vitals } from "../../lib/nodevitals";
+import { amount, cpu, level, memText, roomiest, setBy, tempText, type Level, type Reading, type Vitals } from "../../lib/nodevitals";
 
 /** A machine's ring and the two cards the machine row opens (NodeScopeRow): one machine in
  *  full, and every machine side by side. What the numbers mean is lib/nodevitals'. */
@@ -53,7 +53,7 @@ export function MachineCard({ m }: { m: Machine }) {
           <div className="nc-top"><NodeRing got={got} size={72} width={7} text={17} /><p><b>{100 - got.busy}% free</b>{setBy(got.v)}</p></div>
           <Line label="CPU" pct={cpu(got.v)} at={level("busy", cpu(got.v))}>{cpu(got.v) == null ? "Not measured" : `${cpu(got.v)}%`}</Line>
           {got.v.mem_total > 0
-            ? <Line label="Memory" pct={got.v.mem_pct} at={level("busy", got.v.mem_pct)}>{got.v.mem_used} / {amount(got.v.mem_total)}</Line>
+            ? <Line label="Memory" pct={got.v.mem_pct} at={level("busy", got.v.mem_pct)}>{memText(got.v)}</Line>
             : <Line label="Memory">Not measured</Line>}
           <Line label="Disk" pct={got.v.disk_pct} at={level("disk", got.v.disk_pct)}>{disk(got.v)}{got.v.disk_free != null && " free"}</Line>
           <Line label="Temperature" pct={got.v.temp} at={level("temp", got.v.temp)}>{tempText(got.v.temp)}</Line>

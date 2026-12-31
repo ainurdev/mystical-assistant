@@ -73,9 +73,9 @@ def machines() -> list:
         if not nid:
             continue
         up = node_client.online(nid)
-        out.append({"id": nid, "name": r.get("name") or nid[:8], "level": r.get("level") or "run",
-                    "online": up, "load": _load(nid) if up else None})
-    return out
+        out.append({"id": nid, "level": r.get("level") or "run", "online": up, "load": _load(nid) if up else None})
+    called = labels()       # after asking them: an answer may have brought a new name
+    return [{**m, "name": called.get(m["id"]) or m["id"][:8]} for m in out]
 
 
 def _load(node: str) -> "dict | None":
@@ -115,14 +115,37 @@ def here_load() -> str:
     return f"This machine: {_vitals(ld)}"
 
 
+def labels() -> dict:
+    """{id: what to call it}. A machine names itself and may change that at any time, so two can
+    share one, this machine's own included: then the start of its id tells it apart."""
+    st = node_trust.read()
+    names = {r["id"]: r.get("name") or r["id"][:8] for r in st["remotes"] if r.get("id")}
+    taken = [n.lower() for n in names.values()] + [str(st.get("name") or "").lower()]
+    return {i: f"{n} ({i[:8]})" if taken.count(n.lower()) > 1 else n for i, n in names.items()}
+
+
 def find(wanted: str) -> "dict | None":
+    """The machine with this id, else the only one with this name. A name two of them have is
+    nobody's: the work would go, with its brief, to whichever paired first."""
     w = (wanted or "").strip().lower()
     if not w:
         return None
-    for r in node_trust.read()["remotes"]:
-        if (r.get("id") or "").lower() == w or (r.get("name") or "").lower() == w:
-            return dict(r)
-    return None
+    called = labels()
+    for i in called:
+        if i.lower() == w:
+            return node_trust.remote(i)
+    hits = [i for i, label in called.items() if label.lower() == w]
+    return node_trust.remote(hits[0]) if len(hits) == 1 else None
+
+
+def not_found(wanted: str) -> str:
+    called = labels()
+    w = (wanted or "").strip().lower()
+    same = [label for i, label in called.items() if label.lower() == f"{w} ({i[:8].lower()})"]
+    if same:
+        here = " This machine is called that too: name none to stay on it." if str(node_trust.read().get("name") or "").lower() == w else ""
+        return f'More than one machine is called "{wanted}". Say which, as written here: {", ".join(same)}.{here}'
+    return f'No paired machine is called "{wanted}". Paired: {", ".join(called.values())}.'
 
 
 # ------- may it run? -----------------------------------------------------------
@@ -255,10 +278,9 @@ def plan(chat: dict, a: dict) -> "tuple[dict | None, str | None]":
     why = refusal(chat) or _stray(a)
     if why:
         return None, why
-    names = ", ".join(r.get("name") or r.get("id", "")[:8] for r in node_trust.read()["remotes"])
     r = find(str(a.get("node") or ""))
     if r is None:
-        return None, f'No paired machine is called "{a.get("node") or ""}". Paired: {names}.'
+        return None, not_found(str(a.get("node") or ""))
     if not node_client.online(r["id"]):
         return None, f"{r.get('name')} isn't answering right now. Nothing was started."
     tasks = a.get("tasks")
@@ -279,7 +301,7 @@ def plan(chat: dict, a: dict) -> "tuple[dict | None, str | None]":
     why = channel._load_problem(chat, "", "", adding=len(out))  # noqa: SLF001 - the chat's agent limit
     if why:
         return None, why
-    name = r.get("name") or r["id"][:8]
+    name = labels().get(r["id"]) or r["id"][:8]
     wanted = str(a.get("project") or "").strip()
     key, how = (wanted, "explicit") if wanted else _default_there(chat, r["id"])
     try:
@@ -318,6 +340,9 @@ def drifted(shown: dict, now: dict) -> "str | None":
     """Why an Allow doesn't cover `now`: it was given for what the card showed."""
     if all(shown[k] == now[k] for k in ("node", "path", "tasks")):
         return None
+    if shown["node"] != now["node"]:
+        return (f"The machine changed while the card was open: it showed {shown['name']}, and the call now means another "
+                f"one, {now['name']}. Nothing was started. Call spawn_on_node again so the user can approve that.")
     return (f"The folder on {shown['name']} changed while the card was open: it showed {shown['path']}, and the call now "
             f"means {now['path']}. Nothing was started. Call spawn_on_node again so the user can approve that.")
 

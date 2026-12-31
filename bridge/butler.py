@@ -810,7 +810,7 @@ def add(butler: dict, rows: list, by: str = "butler", claim=None) -> list:
         if raw.get("node"):
             m = node_helpers.find(str(raw["node"]))
             if not m:
-                raise Refused(f"No paired machine called “{raw['node']}”.")
+                raise Refused(node_helpers.not_found(str(raw["node"])))
             from bridge import node_trust
             node = "" if m["id"] == node_trust.node_id() else m["id"]
         if not node and not os.path.isdir(root):

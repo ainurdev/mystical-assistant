@@ -44,7 +44,7 @@ GIT here shows the same diff.
    commit (on the same branch name when it points there, else detached), then lay the
    snapshot's files over it with the index left at the base, deleting what the snapshot
    deleted. The result is the base commit plus uncommitted changes, as there.
-   - Worktree: `git.worktree_path_for`, branch `sync/<node>/<branch there>`. RE-SYNC
+   - Worktree: `git.worktree_path_for`, branch `sync/<node name>-<hash of its id, the project and the branch>/<branch there>`, kept through a rename. RE-SYNC
      updates the same worktree.
    - Match my checkout: first your own uncommitted work is stashed (`mystical sync: before
      <node> <time>`) and your previous HEAD noted. UNDO puts both back. Refused while a turn

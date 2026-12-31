@@ -241,3 +241,175 @@ def test_a_branch_behind_moves_forward_and_undo_moves_it_back(machines):
     _same_state(mine, git(app, "rev-parse", "HEAD").strip())
     node_sync.undo(NODE, "/app")
     assert git(mine, "rev-parse", "main").strip() == was and git(mine, "status", "--porcelain") == ""
+
+
+def _synced(node, action="worktree"):
+    rec = node_sync._run(node, "/app", "", action, lambda s: None)
+    node_sync._save({**node_sync._load(), node_sync._key(node, "/app"): rec})
+    return rec
+
+
+def _old(rec):
+    """As a sync before `own` left it."""
+    return {k: v for k, v in rec.items() if k != "own"}
+
+
+def _named(monkeypatch, names):
+    from bridge import node_trust
+    monkeypatch.setattr(node_trust, "remote", lambda n: {"id": n, "name": names[n]})
+
+
+def test_two_nodes_of_one_name_keep_a_worktree_each(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    _work(app)
+    names = {"a" * 32: "homelab", "b" * 32: "homelab"}
+    _named(monkeypatch, names)
+    one = _synced("a" * 32)
+    write(__import__("pathlib").Path(one["path"]) / "mine.txt", "x\n")
+    two = _synced("b" * 32)
+    assert one["path"] != two["path"] and one["branch"] != two["branch"]
+    assert os.path.exists(os.path.join(one["path"], "mine.txt"))
+    refs = git(here / "app", "for-each-ref", "--format=%(refname)", "refs/mystical/from").split()
+    assert refs == [f"refs/mystical/from/{n * 32}" for n in "ab"], "one's commits don't take the other's place"
+
+
+def test_a_renamed_nodes_next_sync_uses_the_same_worktree_and_remove_finds_it(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    mine = here / "app"
+    git(here, "clone", "-q", str(app), str(mine))
+    names = {"a" * 32: "homelab"}
+    _named(monkeypatch, names)
+    one = _synced("a" * 32)
+    names["a" * 32] = "attic"
+    two = _synced("a" * 32)
+    assert (two["path"], two["branch"]) == (one["path"], one["branch"])
+    node_sync.remove("a" * 32, "/app")
+    assert not os.path.exists(one["path"]) and "sync/" not in git(mine, "branch", "--list")
+
+
+def test_a_worktree_two_records_share_belongs_to_the_newest(machines, monkeypatch):
+    # What syncs before the id was in the path left.
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    _named(monkeypatch, {"a" * 32: "homelab", "b" * 32: "homelab"})
+    from bridge import git as bgit
+    with monkeypatch.context() as m:
+        m.setattr(node_sync, "_worktree_at", lambda *a: ("sync/homelab/main", bgit.worktree_path_for(str(here / "app"), "sync/homelab/main")))
+        one = _old(_synced("a" * 32))
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): {**one, "at": one["at"] + 9}})
+    assert "synced" not in node_sync.plan("a" * 32, "/app"), "it holds the other's work now"
+    with pytest.raises(node_sync.SyncError):
+        node_sync.remove("a" * 32, "/app")
+    assert _synced("b" * 32)["path"] == one["path"]
+    assert _synced("a" * 32)["path"] != one["path"] and os.path.isdir(one["path"])
+    # A sync made since has a folder of its own, so b's is still b's. So does a match.
+    assert node_sync.plan("b" * 32, "/app")["synced"]["path"] == one["path"]
+    b = node_sync._load()[node_sync._key("b" * 32, "/app")]
+    node_sync._save({node_sync._key("b" * 32, "/app"): _old(b)})
+    _synced("a" * 32, "match")
+    assert node_sync.plan("b" * 32, "/app")["synced"]["path"] == one["path"]
+
+
+def test_a_branch_switched_there_leaves_the_earlier_ones_worktree(machines):
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    one = _synced(NODE)
+    write(__import__("pathlib").Path(one["path"]) / "mine.txt", "x\n")
+    git(app, "checkout", "-q", "-b", "next")
+    two = _synced(NODE)
+    assert two["path"] != one["path"] and os.path.exists(os.path.join(one["path"], "mine.txt"))
+    git(app, "checkout", "-q", "-b", "feat/x")
+    slash = _synced(NODE)
+    git(app, "checkout", "-q", "-b", "feat-x")
+    assert _synced(NODE)["path"] != slash["path"], "two names that read the same in a path"
+
+
+def test_syncs_that_end_together_each_keep_their_record(machines, monkeypatch):
+    import threading
+    import time
+    real = node_sync._save
+    monkeypatch.setattr(node_sync, "_save", lambda d: (time.sleep(0.05), real(d)))
+    ts = [threading.Thread(target=node_sync._put, args=(f"k{i}", lambda old, i=i: {"action": "match", "at": i + 1})) for i in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(node_sync._load()) == ["k0", "k1", "k2", "k3"]
+    node_sync._put("k1", lambda old: None)
+    assert sorted(node_sync._load()) == ["k0", "k2", "k3"]
+
+
+def test_two_clones_there_of_one_repo_here_get_a_worktree_each(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    shutil.copytree(app, there / "app2")
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    monkeypatch.setattr(node_sync, "_local_match", lambda st, project: str(here / "app"))
+    one = _synced(NODE)
+    write(__import__("pathlib").Path(one["path"]) / "mine.txt", "x\n")
+    two = node_sync._run(NODE, "/app2", "", "worktree", lambda s: None)
+    assert two["path"] != one["path"] and os.path.exists(os.path.join(one["path"], "mine.txt"))
+
+
+def test_a_rename_after_a_match_still_finds_the_worktree(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    names = {"a" * 32: "homelab"}
+    _named(monkeypatch, names)
+    one = _synced("a" * 32)
+    _synced("a" * 32, "match")          # its record takes the worktree's place
+    names["a" * 32] = "attic"
+    assert _synced("a" * 32)["path"] == one["path"]
+
+
+def test_a_worktree_a_turn_runs_in_isnt_replaced(machines, monkeypatch):
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    one = _synced(NODE)
+    mine = __import__("pathlib").Path(one["path"]) / "mine.txt"
+    write(mine, "x\n")
+    from types import SimpleNamespace as Job
+
+    from bridge import runner
+    # Opened there, or opened on the checkout and moved there since.
+    for job in (Job(status="running", cwd=one["path"], work_cwd=None), Job(status="running", cwd=str(here / "app"), work_cwd=one["path"])):
+        monkeypatch.setattr(runner, "_jobs", {"j": job})
+        with pytest.raises(node_sync.SyncError, match="turn is running"):
+            _synced(NODE)
+        assert mine.exists()
+    monkeypatch.setattr(runner, "_jobs", {"j": Job(status="running", cwd=str(here / "app"), work_cwd=None)})
+    _synced(NODE)
+
+
+@pytest.mark.parametrize("since", [{"branch": "sync/homelab/other", "path": "/elsewhere"}, {"branch": "sync/attic/main", "path": "/elsewhere"}, {"action": "match", "branch": "main"}])
+def test_an_old_worktree_a_same_named_node_may_have_replaced_is_left_alone(machines, monkeypatch, since):
+    # Both synced to sync/homelab/main, then the newer one moved on: nothing says whose it is.
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    names = {"a" * 32: "homelab", "b" * 32: "homelab"}
+    _named(monkeypatch, names)
+    from bridge import git as bgit
+    path = bgit.worktree_path_for(str(here / "app"), "sync/homelab/main")
+    with monkeypatch.context() as m:
+        m.setattr(node_sync, "_worktree_at", lambda *a: ("sync/homelab/main", path))
+        one = _old(_synced("a" * 32))
+    if since.get("action") == "match":
+        since = {**since, "path": one["repo"], "repo": None}      # a match has no repo of its own
+    newer = {**one, **since, "at": one["at"] + 9}
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): newer})
+    write(__import__("pathlib").Path(path) / "theirs.txt", "x\n")
+    assert _synced("a" * 32)["path"] != path and os.path.exists(os.path.join(path, "theirs.txt"))
+    # It was renamed since: its name now says nothing of then.
+    names["b" * 32] = "attic"
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): newer})
+    assert "synced" not in node_sync.plan("a" * 32, "/app")
+    # No newer sync of this repo: nobody can have taken it, and it stays this one's.
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): {**newer, "at": one["at"] - 9},
+                     node_sync._key("b" * 32, "/web"): {**newer, "repo": "/web", "path": "/web/x"}})
+    assert _synced("a" * 32)["path"] == path
