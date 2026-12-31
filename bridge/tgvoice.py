@@ -83,13 +83,16 @@ def forwarded(chat_id: int, session_id: str) -> "list[str]":
     it was sent after them, so it is its. Other files that came meanwhile are for the next message.
     shortcut: a /new sent before the text is there opens another line, so what follows goes without
     it and the text waits for the message after; line up by chat if that is ever missed."""
-    return tgfiles.take(chat_id, only={p for p, s in list(_forwards.items()) if s == session_id})
+    with _lock:
+        its = {p for p, s in _forwards.items() if s == session_id}
+    return tgfiles.take(chat_id, only=its)
 
 
 def _wait(v: dict, path: str) -> None:
-    for p in [p for p in _forwards if not os.path.exists(p)]:
-        del _forwards[p]                        # its turn took it, or it aged out
-    _forwards[path] = v["session"]["id"]
+    with _lock:
+        for p in [p for p in _forwards if not os.path.exists(p)]:
+            del _forwards[p]                    # its turn took it, or it aged out
+        _forwards[path] = v["session"]["id"]
     tgfiles.hold(v["chat"], path)
 
 
@@ -234,7 +237,11 @@ def _work(v: dict) -> None:
                 _show(v, shown, f"⚠️ {e} " + (TYPE_IT if v["asked"] else "Nothing was started. Send the voice message again, or type it."))
             return
         if not text:
-            _show(v, shown, "🎙 I heard no words in that voice message, so nothing was started.")
+            kept = v["forwarded"] and v["caption"]
+            if kept:
+                _wait(v, _caption_file(v["msg"], v["caption"]))
+            _show(v, shown, "🎙 I heard no words in that voice message, so nothing was started."
+                  + (" Its caption goes with your next message." if kept else ""))
             return
         if v["asked"]:
             _offer(v, shown, text, note)

@@ -2,6 +2,7 @@
 fake ElevenLabs on loopback. Only the turn itself is a stub: what would have run is in `bot.runs`."""
 import json
 import os
+import sys
 import threading
 import time
 import uuid
@@ -229,6 +230,40 @@ def test_a_forwarded_one_kept_as_sound_goes_with_what_was_typed_at_once(bot, mon
     [run] = bot.runs
     [sound, words] = run["files"]
     assert not sound.endswith(".txt") and "from Sam" in open(words, encoding="utf-8").read() and tgfiles.take(CHAT) == []
+
+
+def test_a_forwarded_one_without_words_keeps_its_caption(bot, fake):  # noqa: F811
+    fake.says = [""]
+    bot.voice(caption="from Sam", **FORWARDED)
+    bot.done()
+    [words] = tgfiles.take(CHAT)
+    assert bot.runs == [] and "from Sam" in open(words, encoding="utf-8").read()
+    assert "no words" in bot.said[-1] and "caption goes with your next message" in bot.said[-1]
+
+
+def test_forwarded_ones_that_end_together_are_all_kept(bot, tmp_path):
+    """Each chat's line writes down what it made, at the same moment as the others."""
+    errors = []
+
+    def one(i):
+        try:
+            for n in range(150):
+                p = tmp_path / f"{i}-{n}.txt"
+                p.write_text("x")
+                tgvoice._wait({"chat": CHAT, "session": {"id": f"s{i}"}}, str(p))
+                p.unlink()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    was = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        ts = [threading.Thread(target=one, args=(i,)) for i in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+    finally:
+        sys.setswitchinterval(was)
+        tgfiles.take(CHAT)
+    assert errors == []
 
 
 def test_a_forwarded_one_answers_nothing_and_waits_for_no_turn(bot, fake, monkeypatch):  # noqa: F811
