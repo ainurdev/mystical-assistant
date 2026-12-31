@@ -356,8 +356,9 @@ def _load() -> dict:
 
     Before _tag was in its name, a worktree was told by the node's name alone, so syncs from two
     nodes of one name (or two clones on one) replaced each other's. Names change, so none says
-    today who had which then: any newer sync of the same repo here may have taken it over. Its
-    record goes and the folder stays: a lost record leaves a folder, a wrong one loses work."""
+    today who had which then: any newer sync of that time of the same repo here may have taken it
+    over. Its record goes and the folder stays: a lost record leaves a folder, a wrong one loses
+    work. Records made since say "own", and are in no doubt and put none in doubt."""
     try:
         with open(_state_path()) as f:
             d = json.load(f)
@@ -367,10 +368,9 @@ def _load() -> dict:
         return {}
 
     def doubtful(k, r):
-        if r.get("action") != "worktree" or f"-{_tag(k)}/" in str(r.get("branch")):
-            return False
-        return any(o != k and (x.get("at") or 0) > (r.get("at") or 0) and r.get("repo") in (x.get("repo"), x.get("path"))
-                   for o, x in d.items())
+        return r.get("action") == "worktree" and not r.get("own") and any(
+            o != k and not x.get("own") and (x.get("at") or 0) > (r.get("at") or 0) and r.get("repo") in (x.get("repo"), x.get("path"))
+            for o, x in d.items())
 
     return {k: r for k, r in d.items() if not doubtful(k, r)}
 
@@ -607,7 +607,7 @@ def _run(node: str, project: str, session: str, action: str, step) -> dict:
     if st.get("error"):
         raise SyncError(st["error"])
     head, snap, branch = st["head"], st["snap"], st.get("branch") or ""
-    rec = {"action": action, "tree": st["tree"], "head": head, "at": time.time(), "there_branch": branch}
+    rec = {"action": action, "tree": st["tree"], "head": head, "at": time.time(), "there_branch": branch, "own": True}
     here = _local_match(st, project)
     old = _load().get(_key(node, project)) or {}
 

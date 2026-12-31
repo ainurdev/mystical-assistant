@@ -249,6 +249,11 @@ def _synced(node, action="worktree"):
     return rec
 
 
+def _old(rec):
+    """As a sync before `own` left it."""
+    return {k: v for k, v in rec.items() if k != "own"}
+
+
 def _named(monkeypatch, names):
     from bridge import node_trust
     monkeypatch.setattr(node_trust, "remote", lambda n: {"id": n, "name": names[n]})
@@ -294,13 +299,30 @@ def test_a_worktree_two_records_share_belongs_to_the_newest(machines, monkeypatc
     from bridge import git as bgit
     with monkeypatch.context() as m:
         m.setattr(node_sync, "_worktree_at", lambda *a: ("sync/homelab/main", bgit.worktree_path_for(str(here / "app"), "sync/homelab/main")))
-        one = _synced("a" * 32)
+        one = _old(_synced("a" * 32))
     node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): {**one, "at": one["at"] + 9}})
     assert "synced" not in node_sync.plan("a" * 32, "/app"), "it holds the other's work now"
     with pytest.raises(node_sync.SyncError):
         node_sync.remove("a" * 32, "/app")
     assert _synced("b" * 32)["path"] == one["path"]
     assert _synced("a" * 32)["path"] != one["path"] and os.path.isdir(one["path"])
+    # A sync made since has a folder of its own, so b's is still b's. So does a match.
+    assert node_sync.plan("b" * 32, "/app")["synced"]["path"] == one["path"]
+    b = node_sync._load()[node_sync._key("b" * 32, "/app")]
+    node_sync._save({node_sync._key("b" * 32, "/app"): _old(b)})
+    _synced("a" * 32, "match")
+    assert node_sync.plan("b" * 32, "/app")["synced"]["path"] == one["path"]
+
+
+def test_a_branch_switched_there_leaves_the_earlier_ones_worktree(machines):
+    there, here = machines
+    app = _repo_there(there)
+    git(here, "clone", "-q", str(app), str(here / "app"))
+    one = _synced(NODE)
+    write(__import__("pathlib").Path(one["path"]) / "mine.txt", "x\n")
+    git(app, "checkout", "-q", "-b", "next")
+    two = _synced(NODE)
+    assert two["path"] != one["path"] and os.path.exists(os.path.join(one["path"], "mine.txt"))
 
 
 def test_two_clones_there_of_one_repo_here_get_a_worktree_each(machines, monkeypatch):
@@ -359,7 +381,7 @@ def test_an_old_worktree_a_same_named_node_may_have_replaced_is_left_alone(machi
     path = bgit.worktree_path_for(str(here / "app"), "sync/homelab/main")
     with monkeypatch.context() as m:
         m.setattr(node_sync, "_worktree_at", lambda *a: ("sync/homelab/main", path))
-        one = _synced("a" * 32)
+        one = _old(_synced("a" * 32))
     if since.get("action") == "match":
         since = {**since, "path": one["repo"]}
     newer = {**one, **since, "at": one["at"] + 9}
