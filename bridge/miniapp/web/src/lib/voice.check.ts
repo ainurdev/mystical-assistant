@@ -3,28 +3,28 @@
 // The Mini App's microphone with a made-up phone and bridge: what it heard is kept until its words
 // are in, the words go to the chat they were spoken in, and every way out frees the time it held.
 import assert from "node:assert";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { behind } from "./spokenspace.ts";
-import { QUIET_MS, RATE, TAIL_MS, Voice, downsampler, leftOpen, unlanded, type Deps, type LetIn, type VoiceState } from "./voice.ts";
+import { RATE } from "../../../../../shared/dictation/recorder.ts";
+import { QUIET_MS, TAIL_MS, Voice, Waiting, afterSend, leftOpen, type Deps, type LetIn, type VoiceState } from "./voice.ts";
 
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const sound = (s: number) => new Int16Array(Math.round(RATE * s)).fill(7);
 const refusal = (message: string, status: number, code?: string) => Object.assign(new Error(message), { status, data: code ? { code } : { error: message } });
 const OK: VoiceState = { key_set: true, settings: { enabled: true }, usage: { today: { seconds: 0, cap_seconds: 1800, warn: false }, month: { seconds: 0, cap_seconds: 7200, warn: false } } };
 
-function rig(over: { denied?: string; start?: () => Promise<LetIn>; noMic?: boolean } = {}) {
+function rig(over: { denied?: string; start?: (id: string) => Promise<LetIn>; noMic?: boolean } = {}) {
   const w = {
     hear: (_: Int16Array, _l: number) => {}, gone: () => {}, micOpen: 0, opened: 0, started: [] as string[], finished: [] as string[],
     sent: [] as [string, number][], notes: {} as Record<string, number>, landed: [] as [string, string][], n: 0,
     timers: new Map<number, [number, () => void]>(),
     answer: async (): Promise<{ text: string; edited?: string | null }> => ({ text: "Fix the page." }),
-    finishFails: false,
+    finishFails: false as boolean | string, hidden: false,
     pass(ms: number) { for (const [k, [t, fn]] of [...w.timers]) if (t <= ms) { w.timers.delete(k); fn(); } },
   };
   let ids = 0;
   const deps: Deps = {
     canRecord: () => !over.noMic,
+    hidden: () => w.hidden,
     async mic(hear, gone) {
       w.opened++;
       if (over.denied) throw Object.assign(new Error("x"), { name: over.denied });
@@ -32,8 +32,8 @@ function rig(over: { denied?: string; start?: () => Promise<LetIn>; noMic?: bool
       return { close() { w.micOpen--; } };
     },
     newId: () => `id${++ids}`,
-    async start(id) { w.started.push(id); return over.start ? over.start() : { id, max_seconds: 60, bound_by: "recording" }; },
-    async finish(id) { if (w.finishFails) throw refusal("Network error", 0); w.finished.push(id); },
+    async start(id) { w.started.push(id); return over.start ? over.start(id) : { id, max_seconds: 60, bound_by: "recording" }; },
+    async finish(id) { if (w.finishFails) throw typeof w.finishFails === "string" ? refusal("No such recording", 404, w.finishFails) : refusal("Network error", 0); w.finished.push(id); },
     async transcribe(id, pcm) { w.sent.push([id, pcm.length / RATE]); return w.answer(); },
     note(id, on) { if (on) w.notes[id] = 1; else delete w.notes[id]; },
     land: (session, text) => { w.landed.push([session, text]); },
@@ -122,12 +122,12 @@ test("cancel before the microphone is open: it is let go when it comes, and noth
   assert.deepEqual([w.micOpen, w.started, v.phase], [0, [], "off"]);
 });
 
-test("at the limit it stops by itself, keeps what it has and sends no more than it may", async () => {
+test("at the limit it stops by itself, keeps all it has", async () => {
   const { w, v } = await speaking({}, 59.95);
   w.hear(sound(0.1), 0.5);
   assert.equal(w.micOpen, 0);
   await tick();
-  assert.equal(w.sent[0][1], 60);
+  assert.equal(w.sent[0][1], 60.05, "the bridge takes a last chunk that runs over");
   assert.deepEqual(w.landed, [["A", "Fix the page."]]);
   assert.match(v.note!.text, /reached its limit/);
 });
@@ -218,11 +218,80 @@ test("refused when it asks to be let in: the reason names the dashboard, and the
   }
 });
 
-test("the start's answer got lost: its time may be held, so it stays noted for the next page", async () => {
-  const { w, v } = await speaking({ start: async () => { throw refusal("Network error", 0); } });
-  assert.equal(v.phase, "off");
-  assert.deepEqual(w.notes, { id1: 1 });
-  assert.deepEqual(w.finished, []);
+const lost = [refusal("Network error", 0), refusal("Bad Gateway", 502), refusal("HTTP 524", 524), refusal("KeyError: 'x'", 500)];
+
+test("the start's answer got lost: the sound is kept, and Try again asks to be let in first", async () => {
+  for (const e of lost) {
+    const none = rig({ start: async () => { throw e; } });
+    none.v.press(OK); await tick();
+    assert.equal(none.v.phase, "off", "with nothing said yet there is nothing to keep");
+    assert.match(none.v.note!.text, /connection/);
+    let fails = true, fail = (_: unknown) => {};
+    const r = rig({ start: (id) => fails ? new Promise((_ok, no) => { fail = no; }) : Promise.resolve({ id, max_seconds: 60, bound_by: "recording" }) });
+    r.v.press(OK); await tick();
+    r.w.hear(sound(2), 0.5);
+    fail(e); await tick();
+    assert.equal(r.v.phase, "stuck");
+    assert.match(r.v.message, /connection/);
+    assert.equal(r.w.micOpen, 0);
+    assert.deepEqual(r.w.finished, ["id1"], "it may have been let in all the same, so its end is reported");
+    fails = false;
+    r.v.retry(); await tick();
+    assert.deepEqual(r.w.started, ["id1", "id2"]);
+    assert.deepEqual(r.w.sent, [["id2", 2]]);
+    assert.deepEqual(r.w.landed, [["A", "Fix the page."]]);
+  }
+});
+
+test("a lost start that the bridge doesn't know yet stays noted: it may still get there", async () => {
+  for (const [finishFails, status, stays] of [["gone", 524, true], [true, 0, true], [false, 502, false]] as const) {
+    const r = rig({ start: async () => { throw refusal("x", status); } });
+    r.w.finishFails = finishFails;
+    r.v.press(OK); await tick();
+    assert.equal("id1" in r.w.notes, stays);
+  }
+});
+
+test("only the bridge's own refusal drops the note", async () => {
+  for (const [status, code] of [[429, "limit"], [500, "address"], [400, undefined], [401, undefined], [403, undefined], [404, undefined]] as const) {
+    const r = rig({ start: async () => { throw refusal("x", status, code); } });
+    r.v.press(OK); await tick();
+    assert.deepEqual([r.w.notes, r.w.finished, r.v.phase], [{}, [], "off"]);
+  }
+});
+
+test("let in anew for less than it is long: nothing is cut, that time is freed, and the limit is named", async () => {
+  for (const [bound_by, says] of [["daily", /0:20.*today's limit leaves 0:10.*dashboard's Settings/], ["monthly", /this month's limit/], ["recording", /one recording/]] as const) {
+    let max = 60;
+    const r = await speaking({ start: async (id: string) => ({ id, max_seconds: max, bound_by }) }, 20), { w, v } = r;
+    w.answer = async () => { throw refusal("Network error", 0); };
+    await letGo(r);
+    w.answer = async () => { if (w.sent.at(-1)![0] === "id1") throw refusal("done", 409, "done"); return { text: "All of it." }; };
+    max = 10;
+    for (const id of ["id2", "id3"]) {
+      v.retry(); await tick();
+      assert.equal(v.phase, "stuck");
+      assert.match(v.message, says);
+      assert.equal(w.finished.at(-1), id);
+      assert.deepEqual(w.notes, {});
+    }
+    assert.ok(w.sent.every((s) => s[1] === 20));
+    max = 30;
+    v.retry(); await tick();
+    assert.deepEqual(w.sent.at(-1), ["id4", 20], "raised meanwhile, all of it goes");
+    assert.deepEqual(w.landed, [["A", "All of it."]]);
+  }
+});
+
+test("a first grant shorter than what was already said cuts nothing either", async () => {
+  let ok = (_: LetIn) => {};
+  const r = rig({ start: () => new Promise((y) => { ok = y; }) });
+  r.v.press(OK); await tick();
+  r.w.hear(sound(20), 0.5);
+  ok({ id: "id1", max_seconds: 10, bound_by: "daily" }); await tick();
+  r.w.hear(sound(0.1), 0.5); await tick();
+  assert.equal(r.v.phase, "stuck");
+  assert.deepEqual([r.w.sent, r.w.finished], [[], ["id1"]]);
 });
 
 test("an end that couldn't be reported stays noted", async () => {
@@ -259,12 +328,37 @@ test("another chat opens while it is written out, by way of a new chat with no i
   assert.deepEqual(w.landed, [["A", "For A."]]);
 });
 
-test("words that landed for a chat are added to that chat's draft only, behind what is typed", () => {
-  const all = [{ session: "A", text: "Then test it." }, { session: "B", text: "Other." }, { session: "A", text: "And ship." }];
-  assert.deepEqual(unlanded(all, "B", "typed"), { draft: "typed Other.", rest: [all[0], all[2]] });
-  assert.deepEqual(unlanded(all, "A", "Fix it."), { draft: "Fix it. Then test it. And ship.", rest: [all[1]] });
-  assert.equal(unlanded(all, "C", "x"), null);
-  assert.equal(unlanded(all, null, "x"), null);
+function shelf(broken = false) {
+  const kept: Record<string, string> = {};
+  const no = () => { throw new Error("denied"); };
+  return { kept, getItem: (k: string) => broken ? no() : kept[k] ?? null, setItem: (k: string, v: string) => { if (broken) no(); kept[k] = v; } };
+}
+
+test("words wait for their own chat, outlive the page, and are handed over once", () => {
+  for (const broken of [false, true]) {
+    const s = shelf(broken), a = new Waiting(() => s);
+    a.add("A", "Then test it."); a.add("B", "Other."); a.add("A", "And ship.");
+    assert.equal(a.take("C", "x"), null);
+    assert.equal(a.take(null, "x"), null);
+    const next = broken ? a : new Waiting(() => s);       // the app was closed and opened again
+    assert.equal(next.take("A", "Fix it."), "Fix it. Then test it. And ship.");
+    assert.equal(next.take("A", "Fix it."), null);
+    assert.equal(a.take("A", ""), null, "nor in another window");
+    assert.equal(next.take("B", ""), "Other.");
+  }
+  const s = shelf();
+  for (const junk of ["{", "{}", "[1,null]", '[{"session":"A"}]']) assert.equal(new Waiting(() => ({ ...s, getItem: () => junk })).take("A", ""), null);
+  const w = new Waiting(() => { throw new Error("no localStorage at all"); });
+  w.add("A", "Kept.");
+  assert.equal(w.take("A", ""), "Kept.");
+});
+
+test("sending takes out what was sent and leaves what came meanwhile", () => {
+  assert.equal(afterSend("fix it", "fix it"), "");
+  assert.equal(afterSend(" fix it \n", "fix it"), "");
+  assert.equal(afterSend("fix it Then test it.", "fix it"), "Then test it.");
+  assert.equal(afterSend("fix its tests", "fix it"), "fix its tests", "changed: all of it stays");
+  assert.equal(afterSend("something else", "fix it"), "something else");
 });
 
 test("leaving the app or the chat page stops it and keeps what it has", async () => {
@@ -278,10 +372,24 @@ test("leaving the app or the chat page stops it and keeps what it has", async ()
   }
   const { w, v } = rig();       // the phone's own question may hide the page: that is no leaving
   v.press(OK);
+  w.hidden = true;
   v.gone("app");
+  w.hidden = false;
   await tick();
   assert.equal(v.phase, "recording");
   assert.equal(w.micOpen, 1);
+});
+
+test("left while the microphone is still opening: it never records out of sight", async () => {
+  for (const why of ["page", "app"] as const) {
+    const { w, v } = rig();
+    v.press(OK);
+    w.hidden = why === "app";
+    v.gone(why);
+    await tick();
+    assert.deepEqual([v.phase, w.micOpen, w.started], ["off", 0, []]);
+    if (why === "app") assert.match(v.note!.text, /out of sight/);
+  }
 });
 
 test("the page closes: the microphone goes and its end is reported", async () => {
@@ -324,17 +432,3 @@ test("a crashed page's recordings are the ones nobody has touched for a while", 
   assert.deepEqual(leftOpen({ old: 1000, now: QUIET_MS }, QUIET_MS + 2000), ["old"]);
 });
 
-test("sound at another rate becomes 16 kHz without losing any", () => {
-  const down = downsampler(48000);
-  let n = 0;
-  for (let i = 0; i < 10; i++) n += down(new Float32Array(4800).fill(0.5)).length;
-  assert.equal(n, RATE);
-  assert.equal(downsampler(RATE)(new Float32Array([0, 1, -1])).join(), "0,32767,-32767");
-});
-
-test("the space before spoken words is the dashboard's", () => {
-  assert.equal(behind("Fix it", "now."), "Fix it now.");
-  assert.equal(behind("", " Hello. "), "Hello.");
-  const code = (p: string) => { const s = readFileSync(new URL(p, import.meta.url), "utf8"); return s.slice(s.indexOf("// Scripts")); };
-  assert.equal(code("./spokenspace.ts"), code("../../../../dashboard/web/src/lib/spokenspace.ts"));
-});

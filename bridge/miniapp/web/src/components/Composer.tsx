@@ -167,6 +167,7 @@ export function Composer() {
   const {
     draft,
     setDraft,
+    clearSent,
     draftAttachments,
     addAttachments,
     openChat,
@@ -367,7 +368,7 @@ export function Composer() {
     setSteerErr(null);
     try {
       await api.channelSend(sessionId, helperName ?? "main", text);
-      setDraft("");
+      clearSent(text);
     } catch (e) {
       setSteerErr(e instanceof Error ? e.message : "That didn't reach it. Your words are still here.");
     } finally {
@@ -507,7 +508,7 @@ export function Composer() {
         // effort on another agent, whose ids aren't this phone's.
         effort: (!onAgent && effort) || undefined,
       });
-      setDraft("");
+      clearSent(text);
       draftAttachments.forEach((a) => removeAttachment(a.id));
       void qc.invalidateQueries({ queryKey: ["queues"] });
     } catch {

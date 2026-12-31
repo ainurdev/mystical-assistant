@@ -103,7 +103,7 @@ export function base64(pcm: Int16Array): string {
   for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
   return btoa(s);
 }
-export function join(chunks: Int16Array[]): Int16Array {
+export function join(chunks: Int16Array[]): Int16Array<ArrayBuffer> {
   const out = new Int16Array(chunks.reduce((n, c) => n + c.length, 0));
   let at = 0;
   for (const c of chunks) { out.set(c, at); at += c.length; }

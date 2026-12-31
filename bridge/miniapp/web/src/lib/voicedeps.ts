@@ -2,7 +2,8 @@
    note of which recordings are open, for a page that never came back. */
 
 import { api } from "./api";
-import { QUIET_MS, RATE, downsampler, leftOpen, type Deps } from "./voice";
+import { RATE, downsampler } from "../../../../../shared/dictation/recorder.ts";
+import { QUIET_MS, leftOpen, type Deps } from "./voice";
 
 const OPEN_KEY = "miniapp:voice-open:v1";
 function notes(): Record<string, number> {
@@ -81,6 +82,7 @@ const mic: Deps["mic"] = async (hear, gone) => {
 export const phoneDeps: Omit<Deps, "land"> = {
   mic, note,
   canRecord: () => !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== "undefined",
+  hidden: () => document.hidden,
   newId: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""),
   start: (id) => api.dictationStart(id),
   finish: (id) => api.dictationFinish(id),

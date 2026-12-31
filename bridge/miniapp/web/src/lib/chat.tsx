@@ -35,7 +35,7 @@ import { spendingSlot } from "./accounts";
 import { useExperimental, withHelperFields } from "./multi";
 import { withName } from "../components/ImageLightbox";
 import { sameChat, type OpenChat } from "./pasted";
-import { Voice, unlanded, type Spoken } from "./voice";
+import { Voice, Waiting, afterSend } from "./voice";
 import { phoneDeps } from "./voicedeps";
 
 export interface Attachment {
@@ -216,6 +216,8 @@ export interface ChatContextValue {
   turns: Turn[];
   draft: string;
   setDraft: (v: string) => void;
+  /** After `sent` went out: empties the box of it, and only of it. */
+  clearSent: (sent: string) => void;
   draftAttachments: Attachment[];
   /** Only if `into` is still the open chat once they're read; false if not. */
   addAttachments: (files: File[], into: OpenChat) => Promise<boolean>;
@@ -331,9 +333,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const boxRef = useRef<HTMLTextAreaElement>(null);
-  // Spoken words that aren't in a draft yet, each with the chat it was said in.
-  const [spoken, setSpoken] = useState<Spoken[]>([]);
-  const [voice] = useState(() => new Voice({ ...phoneDeps, land: (session, text) => setSpoken((all) => [...all, { session, text }]) }));
+  // Spoken words that aren't in a draft yet; `landed` goes up when some came.
+  const [waiting] = useState(() => new Waiting(() => localStorage));
+  const [landed, setLanded] = useState(0);
+  const [voice] = useState(() => new Voice({ ...phoneDeps, land: (session, text) => { waiting.add(session, text); setLanded((n) => n + 1); } }));
   const [imgErr, setImgErr] = useState<string | null>(null);
   const [draftAttachments, setDraftAttachments] = useState<Attachment[]>([]);
   const [sendError, setSendError] = useState<ApiError | null>(null);
@@ -832,13 +835,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  function clearDraft() {
-    setDraft("");
+  // Words can land in the box while a request is out: only what was sent goes.
+  const clearSent = (sent: string) => setDraft((d) => afterSend(d, sent));
+  function clearDraft(sent: string) {
+    clearSent(sent);
     setDraftAttachments([]);
   }
 
   async function send() {
-    await runPrompt(draft.trim(), draftAttachments, clearDraft);
+    await runPrompt(draft.trim(), draftAttachments, () => clearDraft(draft));
   }
 
   // The held prompt's three exits. "Start new" routes it to a fresh session
@@ -857,7 +862,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         sessions.find((s) => s.id === sessionId)?.cwd ?? undefined);
       setSessions((prev) => [session, ...prev]);
       openSession(session.id);
-      await runPrompt(h.text, h.attachments, clearDraft,
+      await runPrompt(h.text, h.attachments, () => clearDraft(h.text),
                       { force: true, sessionId: session.id, agent: session.agent ?? "claude" });
     } catch {
       setSendError(new ApiError(0, "Failed to start a new session."));
@@ -870,7 +875,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const h = held;
     if (!h) return;
     setHeld(null);
-    await runPrompt(h.text, h.attachments, clearDraft, { force: true });
+    await runPrompt(h.text, h.attachments, () => clearDraft(h.text), { force: true });
   }
 
   // Compact the conversation to reclaim context. `/compact` is a Claude Code
@@ -981,15 +986,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     };
   }, [voice]);
   // Into the box once their chat is the open one, and not under a prompt that is going out or held
-  // back: the draft is emptied when that one is sent, and they would go with it.
+  // back: they are the next message's.
   const settled = !checking && !held && !heldBusy;
   useEffect(() => {
-    const got = settled ? unlanded(spoken, sessionId, draftRef.current) : null;
-    if (!got) return;
-    setSpoken(got.rest);
-    setDraft(got.draft);
+    const got = settled ? waiting.take(sessionId, draftRef.current) : null;
+    if (got === null) return;
+    draftRef.current = got;
+    setDraft(got);
     requestAnimationFrame(() => { if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight; });
-  }, [spoken, sessionId, settled]);
+  }, [waiting, landed, sessionId, settled]);
 
   const value: ChatContextValue = {
     turns,
@@ -1003,6 +1008,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     project,
     draft,
     setDraft,
+    clearSent,
     draftAttachments,
     addAttachments,
     openChat,

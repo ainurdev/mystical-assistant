@@ -3,8 +3,8 @@
    Batch only (the bridge asks for it whatever the live setting is): the sound stays in this page's
    memory until you stop, goes to the bridge once, and is let go when its words are back, when you
    cancel, or with the page. A failure keeps it for Try again. bridge/dictation.py lets it in and
-   holds the limits. The dashboard's lib/voicerec and lib/mic are where the wording comes from;
-   this is their batch half with a press instead of a hold, since holding a finger down in a web
+   holds the limits. The recorder the dashboard and the phone app share
+   (shared/dictation) is where the wording comes from; this is its batch half with a press instead of a hold, since holding a finger down in a web
    view brings up the phone's own menus.
 
    A recording belongs to the chat that was open at the press. Its words are handed over with that
@@ -15,9 +15,9 @@
 
    Everything it touches comes in as `deps`, so voice.check.ts runs it without a phone. */
 
-import { behind } from "./spokenspace.ts";
+import { RATE, join } from "../../../../../shared/dictation/recorder.ts";
+import { behind } from "../../../../../shared/dictation/spacing.ts";
 
-export const RATE = 16000;
 /** People stop on their last syllable: it listens this much longer. */
 export const TAIL_MS = 200;
 /** A microphone that opened and gave nothing for this long gives nothing. */
@@ -37,6 +37,8 @@ export interface Written { text: string; edited?: string | null }
 export interface Note { text: string; tone: "info" | "err" }
 export interface Deps {
   canRecord(): boolean;
+  /** The page is out of sight. */
+  hidden(): boolean;
   mic(hear: (pcm: Int16Array, level: number) => void, gone: () => void): Promise<{ close(): void }>;
   newId(): string;
   start(id: string): Promise<LetIn>;
@@ -58,6 +60,7 @@ const WORDS = {
   unplugged: "The microphone went away. The words so far are in the box.",
   limit: "This recording reached its limit. Its words are in the box.",
   app: "Recording stopped, because you left the app. Its words are in the box.",
+  hidden: "The app was out of sight when the microphone opened, so nothing was recorded. Press it again.",
   page: "Recording stopped, because you left the chat. Its words are in the box.",
   moved: "The words from the other chat are waiting in its message box.",
   old: "The bridge on your computer is older than this button. Restart the bridge, then try again.",
@@ -73,6 +76,9 @@ export function micWords(e: unknown): string {
 }
 
 const codeOf = (e: unknown) => (e as { data?: { code?: string } } | null)?.data?.code;
+/** The bridge itself said no, so it holds nothing. Anything else (no answer, or the tunnel's own 502
+ *  or 524) can come after it let the recording in. */
+const refused = (e: unknown) => !!codeOf(e) || [400, 401, 403, 404].includes((e as { status?: number } | null)?.status ?? 0);
 /** A refusal in words for a phone: the bridge's own name the settings, which are on the dashboard. */
 export function refusalWords(e: unknown): string {
   const { status = 0, message = "" } = e as { status?: number; message?: string };
@@ -82,39 +88,16 @@ export function refusalWords(e: unknown): string {
   return "The connection to your computer was lost.";
 }
 
-function join(chunks: Int16Array[], most: number): Int16Array<ArrayBuffer> {
-  const out = new Int16Array(Math.min(most, chunks.reduce((n, c) => n + c.length, 0)));
-  let at = 0;
-  for (const c of chunks) { out.set(c.subarray(0, out.length - at), at); at += Math.min(c.length, out.length - at); }
-  return out;
-}
-
-/** Float sound at the microphone's own rate to PCM16 at 16 kHz, in pieces: each sample is the mean
- *  of the ones it stands for, and what a piece leaves over starts the next one. */
-export function downsampler(from: number): (f: Float32Array) => Int16Array {
-  const ratio = from / RATE;
-  let left = new Float32Array(0), skip = 0;
-  return (f) => {
-    const all = new Float32Array(left.length + f.length);
-    all.set(left); all.set(f, left.length);
-    const n = Math.max(0, Math.floor((all.length - skip) / ratio));
-    const out = new Int16Array(n);
-    for (let i = 0; i < n; i++) {
-      const a = Math.floor(skip + i * ratio), b = Math.max(a + 1, Math.floor(skip + (i + 1) * ratio));
-      let sum = 0;
-      for (let j = a; j < b && j < all.length; j++) sum += all[j];
-      out[i] = Math.max(-1, Math.min(1, sum / (Math.min(b, all.length) - a))) * 32767;
-    }
-    const end = skip + n * ratio, whole = Math.floor(end);
-    left = all.slice(whole); skip = end - whole;
-    return out;
-  };
-}
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const BOUND: Record<string, string> = { daily: "today's limit", monthly: "this month's limit" };
+/** Shorter than this and there is nothing in it. */
+const LEAST_S = 0.3;
 
 /** One press, and all that belongs to it. */
 interface Take {
   session: string; chunks: Int16Array[]; seconds: number;
-  id: string | null; let: LetIn | null; mic: { close(): void } | null;
+  /** `unsure`: one asked for whose answer never came. */
+  id: string | null; unsure: string | null; let: LetIn | null; mic: { close(): void } | null;
   why: Why | null; tail: boolean; abort: AbortController | null; timers: Set<() => void>;
 }
 
@@ -161,7 +144,7 @@ export class Voice {
     if (why) { this.say(why, "info", true); return; }
     if (!this.deps.canRecord()) { this.say(WORDS.unsupported, "err"); return; }
     this.say("");
-    void this.listen({ session: this.open, chunks: [], seconds: 0, id: null, let: null, mic: null, why: null, tail: false, abort: null, timers: new Set() });
+    void this.listen({ session: this.open, chunks: [], seconds: 0, id: null, unsure: null, let: null, mic: null, why: null, tail: false, abort: null, timers: new Set() });
   }
 
   private async listen(t: Take) {
@@ -172,6 +155,8 @@ export class Voice {
       const mic = await this.deps.mic((pcm, level) => this.heard(t, pcm, level), () => this.stop(t, "unplugged"));
       if (this.take !== t) { mic.close(); return; }
       t.mic = mic;
+      // The phone's question can hide the page, so only now is it known whether you left.
+      if (this.deps.hidden()) { this.end(t, WORDS.hidden, "info", true); return; }
     } catch (e) {
       if (this.take === t) this.end(t, micWords(e), "err");
       return;
@@ -183,22 +168,31 @@ export class Voice {
       await this.letIn(t);
     } catch (e) {
       if (this.take !== t) return;
-      // No answer: it may hold its time all the same, so its note stays for sweep. Refused, it holds nothing.
-      if (t.id && (e as { status?: number }).status) this.deps.note(t.id, false);
-      t.id = null;
-      this.end(t, refusalWords(e), "err");
+      if (refused(e) || t.seconds < LEAST_S) { this.end(t, refusalWords(e), "err"); return; }
+      this.quiet(t);
+      t.why ??= "finished";
+      this.stick(e);
       return;
     }
     if (this.take === t && t.why) void this.write(t);
   }
 
   private async letIn(t: Take) {
+    // One that may have been let in unheard would hold the very time this one needs.
+    if (t.unsure) { const id = t.unsure; t.unsure = null; await this.free(id, false); if (this.take !== t) return; }
     const id = t.id = this.deps.newId();
     this.deps.note(id, true);
     const alive = () => this.wait(t, ALIVE_MS, () => { if (t.id === id) { this.deps.note(id, true); alive(); } });
     alive();
-    const got = await this.deps.start(id);
-    if (this.take !== t) { this.free(id); return; }      // cancelled meanwhile, and end() may have come too early for it
+    let got: LetIn;
+    try {
+      got = await this.deps.start(id);
+    } catch (e) {
+      t.id = null;
+      if (refused(e)) this.deps.note(id, false); else { t.unsure = id; void this.free(id, false); }
+      throw e;
+    }
+    if (this.take !== t) { void this.free(id); return; }      // cancelled meanwhile, and end() may have come too early for it
     t.let = got;
     this.changed();
   }
@@ -229,22 +223,50 @@ export class Voice {
     if (this.take !== t || t.why || this.phase === "off") return;
     if (this.phase === "opening") { this.end(t, why === "unplugged" ? WORDS.broken : "", "err"); return; }
     t.why = why;
-    t.mic?.close();
-    t.mic = null;
-    this.level = 0;
+    this.quiet(t);
     this.phase = "writing";
     this.changed();
     if (t.let) void this.write(t);        // else once it is let in
   }
 
+  private quiet(t: Take) {
+    t.mic?.close();
+    t.mic = null;
+    this.level = 0;
+  }
+
+  private stick(e: unknown) {
+    this.phase = "stuck";
+    this.message = refusalWords(e);
+    this.changed();
+  }
+
+  /** Let in, for all of it. Never cut to what is left: it gives that back and says which limit is
+   *  too low. (The bridge takes a second more than it granted, for a last piece that runs over.) */
+  private async admit(t: Take) {
+    if (!t.let) await this.letIn(t);
+    if (this.take !== t || !t.let || t.seconds < t.let.max_seconds + 1) return;
+    const { max_seconds, bound_by } = t.let;
+    this.unlet(t);
+    throw Object.assign(new Error(`This recording is ${clock(t.seconds)} long, and ${BOUND[bound_by] ?? "the limit for one recording"} `
+      + `leaves ${clock(max_seconds)}. Raise it in Settings ▸ Voice.`), { data: { code: "short" } });
+  }
+
+  private unlet(t: Take) {
+    if (t.id) void this.free(t.id);
+    t.id = t.let = null;
+  }
+
   private async write(t: Take, again = false): Promise<void> {
-    const pcm = join(t.chunks, t.let!.max_seconds * RATE);
-    if (pcm.length < RATE * 0.3) { this.end(t, "No words were heard."); return; }
+    if (t.seconds < LEAST_S) { this.end(t, "No words were heard."); return; }
     this.phase = "writing";
     this.message = "";
     t.abort = new AbortController();
     this.changed();
     try {
+      await this.admit(t);
+      if (this.take !== t) return;
+      const pcm = join(t.chunks);
       let r: Written;
       try {
         r = await this.deps.transcribe(t.id!, pcm, t.abort.signal);
@@ -253,7 +275,8 @@ export class Voice {
         // your Try again pays for the same sound once more. Never by itself.
         if (this.take !== t || !again || !["done", "gone"].includes(codeOf(e) ?? "")) throw e;
         this.deps.note(t.id!, false);
-        await this.letIn(t);
+        t.id = t.let = null;
+        await this.admit(t);
         if (this.take !== t) return;
         r = await this.deps.transcribe(t.id!, pcm, t.abort.signal);
       }
@@ -264,10 +287,7 @@ export class Voice {
       this.end(t, this.away ? WORDS.moved : why !== "finished" && why !== "moved" ? WORDS[why]
         : r.edited === null ? "The clean-up didn't work this time, so the words are as you said them." : "", "info", this.away || why === "limit");
     } catch (e) {
-      if (this.take !== t) return;
-      this.phase = "stuck";
-      this.message = refusalWords(e);
-      this.changed();
+      if (this.take === t) this.stick(e);
     }
   }
 
@@ -288,14 +308,22 @@ export class Voice {
   }
 
   /** You went out of sight of it, so it stops: nothing may record where you can't see that it does.
-   *  Not while the phone asks about the microphone, which can hide the page too. */
-  gone(why: "app" | "page") { if (this.take && this.phase === "recording") this.stop(this.take, why); }
+   *  One still opening ends with the chat's page. Not with the app: the phone's own question about
+   *  the microphone can hide it, so listen() looks again once that is answered. */
+  gone(why: "app" | "page") {
+    if (!this.take) return;
+    if (this.phase === "recording") this.stop(this.take, why);
+    else if (this.phase === "opening" && why === "page") this.end(this.take);
+  }
 
   /** The page goes: let go of everything. */
   close = () => { if (this.take) this.end(this.take); };
 
-  private free(id: string) {
-    void this.deps.finish(id).then(() => this.deps.note(id, false), (e: unknown) => { if (codeOf(e) === "gone") this.deps.note(id, false); });
+  /** Report its end. `sure`: it was let in, so "no such recording" is the last word; else its start
+   *  may still be on the way there, and the note stays for sweep to ask again. */
+  private async free(id: string, sure = true) {
+    try { await this.deps.finish(id); } catch (e) { if (!sure || codeOf(e) !== "gone") return; }
+    this.deps.note(id, false);
   }
 
   private end(t: Take, says = "", tone: Note["tone"] = "info", stays?: boolean) {
@@ -309,7 +337,7 @@ export class Voice {
     t.timers.clear();
     t.chunks = [];
     if (t.id) {
-      if (t.let) this.free(t.id);
+      if (t.let) void this.free(t.id);
       // Not let in yet: letIn frees it when the answer comes, and its note stands if none does.
     }
     if (says) this.say(says, tone, stays); else this.changed();
@@ -318,11 +346,48 @@ export class Voice {
 
 // ---- around it -------------------------------------------------------------------------------
 
-export interface Spoken { session: string; text: string }
-/** The open chat's draft with the words that were waiting for it, and what still waits for others. */
-export function unlanded(all: Spoken[], open: string | null, draft: string): { draft: string; rest: Spoken[] } | null {
-  const mine = all.filter((s) => s.session === open);
-  return mine.length ? { draft: mine.reduce((d, s) => behind(d, s.text), draft), rest: all.filter((s) => s.session !== open) } : null;
+interface Spoken { session: string; text: string }
+type Shelf = Pick<Storage, "getItem" | "setItem">;
+const WAITING_KEY = "miniapp:voice-waiting:v1";
+
+/** Words that wait for their chat to be the open one. On the phone's own storage till they are in its
+ *  box, so closing the app loses none; read afresh each time, so two windows don't both take them.
+ *  Where storage throws, they are kept here.
+ *  shortcut: words for a chat that is never opened again stay stored; drop old ones if they ever add up. */
+export class Waiting {
+  private here: Spoken[] = [];
+  private shelf: () => Shelf;
+  constructor(shelf: () => Shelf) { this.shelf = shelf; }
+
+  private read(): Spoken[] {
+    try {
+      const all: unknown = JSON.parse(this.shelf().getItem(WAITING_KEY) ?? "[]");
+      return Array.isArray(all) ? all.filter((s: Spoken | null) => typeof s?.session === "string" && typeof s.text === "string") : [];
+    } catch { return []; }
+  }
+
+  add(session: string, text: string) {
+    try { this.shelf().setItem(WAITING_KEY, JSON.stringify([...this.read(), { session, text }])); }
+    catch { this.here.push({ session, text }); }
+  }
+
+  /** `draft` with the words that waited for this chat behind it; null when none did. */
+  take(session: string | null, draft: string): string | null {
+    const kept = this.read(), of = (s: Spoken) => s.session === session, mine = [...kept, ...this.here].filter(of);
+    if (!mine.length) return null;
+    this.here = this.here.filter((s) => !of(s));
+    if (kept.some(of)) try { this.shelf().setItem(WAITING_KEY, JSON.stringify(kept.filter((s) => !of(s)))); } catch { /* it was read a line ago */ }
+    return mine.reduce((d, s) => behind(d, s.text), draft);
+  }
+}
+
+/** The draft once `sent` went out: what came behind it meanwhile stays, and so does a draft that is no
+ *  longer the one that was sent. */
+export function afterSend(now: string, sent: string): string {
+  const all = now.trimStart(), was = sent.trim();
+  if (!all.startsWith(was)) return now;
+  const rest = all.slice(was.length);
+  return !rest.trim() ? "" : /^\s/.test(rest) ? rest.trimStart() : now;
 }
 
 /** Recordings another page left open, by when each was last touched. */

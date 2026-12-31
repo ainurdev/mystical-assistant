@@ -168,7 +168,7 @@ web_build() {   # $1 = "force" to build even when a bundle looks current
   for e in "${WEB_DIRS[@]}"; do
     name="${e%%:*}"; dir="$REPO/${e#*:}"
     dist="$dir/dist/index.html"
-    also=; [ "$name" = dashboard ] && also="$REPO/shared/dictation"   # what it shares with the phone app
+    also=; [ "$name" != "landing page" ] && also="$REPO/shared/dictation"   # what they share with the phone app
     if [ "${1:-}" != force ] && [ -f "$dist" ] && \
        [ -z "$(find "$dir/src" "$dir/public" "$dir/index.html" "$dir/package.json" \
                     "$dir/package-lock.json" "$dir/vite.config.ts" ${also:+"$also"} \

@@ -38,5 +38,7 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // shared/dictation, which the dashboard and the phone app have too, lies outside this folder.
+    fs: { allow: [".", "../../../shared"] },
   },
 });
