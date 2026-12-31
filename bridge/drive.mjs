@@ -6,7 +6,7 @@
 //
 // spec: {url, width, height, mobile, scale, wait, steps: [
 //   {click: "text or /regex/"} | {tap_at: [x, y]} | {type: "text"} | {key: "Enter"}
-//   | {wait: ms} | {scroll: pixels} | {eval: "js"}
+//   | {wait: ms} | {wait_for: "text or /regex/"} | {scroll: pixels} | {eval: "js"}
 //   | {shot: "label", full: true for the whole page, selector: "css" for one element} ]}
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -103,6 +103,13 @@ for (const s of spec.steps || []) {
   } else if (s.key) {
     for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: s.key, code: s.key, windowsVirtualKeyCode: s.key === "Enter" ? 13 : s.key === "Escape" ? 27 : s.key === "Tab" ? 9 : 0 });
     await sleep(300);
+  } else if (s.wait_for !== undefined) {
+    const q = String(s.wait_for), m = q.match(/^\/(.*)\/([a-z]*)$/), end = Date.now() + 20000;
+    const test = m ? `new RegExp(${JSON.stringify(m[1])},${JSON.stringify(m[2])}).test(t)` : `t.includes(${JSON.stringify(q)})`;
+    const shows = async () => (await send("Runtime.evaluate", { expression: `(()=>{const t=document.body?.innerText||'';return ${test}})()`, returnByValue: true })).result?.value === true;
+    let there;
+    while (!(there = await shows()) && Date.now() < end) await sleep(150);
+    if (!there) out.log.push(`wait_for: ${JSON.stringify(q)} never showed`);
   } else if (s.wait) {
     await sleep(Math.min(+s.wait, 20000));
   } else if (s.scroll !== undefined) {

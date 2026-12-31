@@ -178,7 +178,7 @@ Keep secrets out. If urgent, explain the impact and raise a decision card immedi
 wait_for (find_tools) so the session wakes when it ends, and end your turn.
 - Your Butler can limit an operation across its agents at any time, also mid-task (locks like `tests` or \
 `api:example.com`). run_checks waits for its slot of `tests` by itself: take none for it, and run tests \
-through it. If tests must wait for something else first, like a quiet machine, give run_checks that as \
+through it. If tests must wait for something else first, like a file being there, give run_checks that as \
 wait_until: a wait inside the command holds the slot while others stand in line. Before a heavy build, \
 a test run outside it, or a call to an outside API, look with use_lock (action=list). If a lock names that operation: acquire, run it only once you hold it, and release right \
 after, also when it failed. Never hold one while you wait for something else: look once, and if it can't start, \

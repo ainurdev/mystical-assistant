@@ -145,11 +145,12 @@ CHECKS = _t("run_checks", "Run this project's tests or checks and record the res
             "once for a project and it's remembered. It runs in the chat's folder (its worktree): for a subfolder "
             "use `cd sub && …`, and join several checks with `&&`. The full log is kept and its path comes with the "
             "result, so don't pipe into `tail` or `grep`: that hides the exit code. Under a Butler that limits "
-            "`tests` it waits for its turn by itself, so take no lock for it. If it may only start when something else is "
-            "true, like a quiet machine, give that as `wait_until`: a wait inside `command` holds the slot.",
+            "`tests` it waits for its turn by itself, so take no lock for it. It also waits by itself for room on this "
+            "machine. If it may only start when something else is true, like a file being there, give that as "
+            "`wait_until`: a wait inside `command` holds the slot.",
             {"command": {"type": "string", "description": "Leave out to use the project's own or a detected one."},
              "wait_until": {"type": "string", "description": "A quick shell command that exits 0 when the checks may "
-                            "start, like scripts/laptop_free.sh. It is asked again until it does, for up to an hour, with no "
+                            "start, like `[ -e out/ready ]`. It is asked again until it does, for up to an hour, with no "
                             "slot held. No loop or sleep in it."},
              "baseline": {"type": "boolean", "description": "True: record these failures as the known ones. Only "
                           "on a clean base branch, or when the user says so."}})
@@ -158,7 +159,9 @@ DRIVE = _t("drive_page", "Open a page in a headless browser, go through steps wi
            "browser script. Doesn't show anything to the user: call show_image for what they should see.",
            {"url": _S, "viewport": {"type": "string", "enum": ["desktop", "phone"]},
             "steps": {"type": "array", "description": "In order. Each is one of {click: 'visible text or /regex/'}, "
-                      "{type: 'text'}, {key: 'Enter'}, {wait: ms}, {scroll: pixels}, {eval: 'js'}, {shot: 'label'}.",
+                      "{type: 'text'}, {key: 'Enter'}, {wait_for: 'visible text or /regex/'} (goes on once it shows, 20 s at "
+                      "most), {wait: ms}, {scroll: pixels}, {eval: 'js'}, {shot: 'label'}. The whole call has 45 s, so "
+                      "wait_for what the page shows when it is ready.",
                       "items": {"type": "object"}}}, ["url"])
 # Loaded up front, out of tool search: an agent about to test or script a browser reaches for Bash
 # when using these costs a ToolSearch first. The rest stay deferred so prompts don't grow.
@@ -1071,7 +1074,7 @@ def _drive(s: dict, job, a: dict) -> dict:
         try:
             p = subprocess.run([node, js, path, d], capture_output=True, text=True, timeout=_MCP_S)
         except subprocess.TimeoutExpired:
-            return _text(f"The page took over {_MCP_S} s. Use fewer steps or shorter waits.", error=True)
+            return _text(f"The page took over {_MCP_S} s. Use wait_for for what it shows when ready, or fewer steps.", error=True)
         try:
             got = json.loads((p.stdout or "").strip().splitlines()[-1])
         except (ValueError, IndexError):

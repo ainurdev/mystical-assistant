@@ -476,11 +476,13 @@ def test_drive_page_clicks_and_reports_errors(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     s, _ = _session(tmp_path)
     res = gt.call(s, None, "drive_page", {"url": f"http://127.0.0.1:{srv.server_port}/", "steps": [
-        {"click": "Press me"}, {"eval": "document.title"}, {"click": "Not there"}, {"shot": "after"}]})
+        {"eval": "setTimeout(() => document.body.append('Late'), 700) && 1"}, {"wait_for": "/late/i"},
+        {"eval": "document.body.innerText.includes('Late') ? 'it waited' : 'too early'"}, {"click": "Press me"}, {"eval": "document.title"}, {"click": "Not there"}, {"shot": "after"}]})
     srv.shutdown()
     t = text(res)
     assert "kaput" in t and "boom" in t and "404" in t and 'clicked "Press me"' in t and '"clicked"' in t
     assert "nothing on the page matches" in t
+    assert "it waited" in t and "never showed" not in t
     assert any(b["type"] == "image" for b in res["content"])
     assert gt.call(s, None, "drive_page", {"url": "file:///etc/passwd"}).get("isError")
 
