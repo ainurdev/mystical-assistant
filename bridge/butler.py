@@ -1895,8 +1895,8 @@ def _mark(r: dict) -> list:
 
 
 def turn_ended(job, resumed: bool) -> None:
-    """A turn's end. A child's turn that stopped (or parked) is news for its Butler; and any turn's end
-    may free a slot for a queued task."""
+    """A turn's end. A child's turn that stopped (or parked on a limit) is news for its Butler; and any
+    turn's end may free a slot for a queued task."""
     try:
         sid = getattr(job, "store_session_id", None)
         if not sid:
@@ -1918,7 +1918,7 @@ def turn_ended(job, resumed: bool) -> None:
         elif t["state"] == "running":
             if resumed:
                 from bridge import limits
-                if sid not in limits.parked():
+                if (limits.parked().get(sid) or {}).get("kind") != "limit":
                     return
             _asks.pop(sid, None)
             if getattr(job, "status", "") == "error":

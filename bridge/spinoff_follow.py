@@ -137,8 +137,8 @@ def _state(sid: str, chat_id, last: dict, live: "dict | None") -> str:
     st = live.get("state")
     if st in ("awaiting", "asking", "credits"):
         return "needs"
-    if st == "parked" or sid in limits.parked():
-        return "parked"
+    if parked := live if st == "parked" else limits.parked().get(sid):      # a lost connection is tried again in minutes
+        return "working" if parked.get("kind") == "server" else "parked"
     if st in ("working", "background", "waiting", "checking", "live"):
         return "working"
     if not last or last.get("status") == "running":

@@ -59,6 +59,12 @@ class _Rec:
         return self._job
 
 
+def _due():
+    """Every park's wait is over."""
+    for e in limits._pending.values():
+        e["at"] = time.time()
+
+
 def _check(fn, yes, no):
     for t in yes:
         assert fn(t), f"{fn.__name__} should match: {t!r}"
@@ -206,7 +212,7 @@ def test_defer_server_walks_the_backoff_ladder():
             assert attempt == i
             assert abs(when - (time.time() + wait)) < 5, f"attempt {i} wait"
             assert limits._pending["s-b"]["kind"] == "server"
-            limits._pending["s-b"]["at"] = time.time()   # skip the real wait
+            _due()
             limits._fire(run=run, notify=_Rec())         # resume → 500 again → re-defer
         assert len(run.calls) == len(limits.SERVER_BACKOFF)
         assert limits.defer_server("s-b", CHAT, "/tmp/b") is None   # ladder exhausted
@@ -268,8 +274,11 @@ def test_with_no_network_every_park_waits_for_it_and_no_try_is_spent(monkeypatch
             assert limits.parked()["s-off"]["offline"]
             m.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")               # the proxy looks the name up, not this machine
             assert limits.online()
+            assert not limits.parked()["s-limit"]["offline"]               # it goes on at its reset, not when the network is back
         limits._fire(run=run, notify=_Rec())                               # it is back
-        assert "s-off" in [kw["session_id"] for _a, kw in run.calls]
+        # Never the one that waits for its limit: woken with every lost connection, a chat spent its
+        # twelve tries and was given up two hours before its reset (2026-12-31).
+        assert [kw["session_id"] for _a, kw in run.calls] == ["s-off"]
         assert limits.defer_server("s-off", CHAT, None)[1] == 2            # dies again: only that one was spent
         assert not limits.parked()["s-off"]["offline"]
     finally:
@@ -287,7 +296,8 @@ def test_a_reset_that_fires_while_the_bridge_stops_stays_parked(monkeypatch):
     config.ALLOWED_CHAT_IDS = {CHAT}
     try:
         limits.defer_server("s-stopping", CHAT, None)          # attempt 1 → due now
-        monkeypatch.setattr(state, "shutting_down", True)
+        # Told to stop while it looks for the network, which can take seconds.
+        monkeypatch.setattr(limits, "online", lambda: monkeypatch.setattr(state, "shutting_down", True) or True)
         run = _Rec(job=None)
         limits._fire(run=run, notify=_Rec())
         assert run.calls == []
@@ -300,21 +310,24 @@ def test_a_reset_that_fires_while_the_bridge_stops_stays_parked(monkeypatch):
 
 
 def test_boot_rearms_persisted_pending_keeping_due_time_and_account():
+    """Another login having room says nothing of the one a session waits for."""
     _reset_limits()
     due = time.time() + 900
     with open(limits._path(), "w") as f:
         json.dump({"s-b6": {"chat_id": CHAT, "cwd": None, "model": None,
                             "effort": None, "tries": 4, "since": time.time(),
                             "at": due, "kind": "server"},
-                   "s-6": {"chat_id": CHAT, "cwd": None, "model": None,
-                           "effort": None, "tries": 1, "since": time.time(), "slot": 4}}, f)
-    restore = _usage(percent=42, resets_at=None)      # limit already reset
+                   "s-6": {"chat_id": CHAT, "cwd": None, "model": None, "at": due + 9000, "kind": "limit",
+                           "effort": None, "tries": 1, "since": time.time(), "slot": 4},
+                   "s-past": {"chat_id": CHAT, "cwd": None, "model": None, "at": time.time() - 60, "kind": "limit",
+                              "effort": None, "tries": 1, "since": time.time()}}, f)
+    restore = _usage(percent=42, resets_at=None)      # the default login has room
     try:
         limits.boot()
-        assert abs(limits._pending["s-b6"]["at"] - due) < 1     # a backoff isn't pulled forward
-        assert "s-6" in limits._pending and limits._pending["s-6"]["slot"] == 4   # the account survives
+        assert abs(limits._pending["s-b6"]["at"] - due) < 1     # neither wait is pulled forward
+        assert abs(limits._pending["s-6"]["at"] - due - 9000) < 1 and limits._pending["s-6"]["slot"] == 4
         assert limits._timer is not None
-        assert limits._fire_at <= time.time() + 61    # the limit one fires shortly
+        assert limits._fire_at <= time.time() + 61    # the one that came due meanwhile goes shortly
     finally:
         restore()
         _reset_limits()
@@ -353,6 +366,7 @@ def test_fire_resumes_pending_and_clears():
         run, notify = _Rec(), _Rec()
         saved = config.ALLOWED_CHAT_IDS
         config.ALLOWED_CHAT_IDS = {CHAT}
+        _due()
         try:
             limits._fire(run=run, notify=notify)
         finally:
@@ -381,6 +395,7 @@ def test_redefer_counts_tries_and_gives_up():
             d = limits.defer("s-4", CHAT, None)
             assert d is not None
             assert d[1] == (i == 1)                   # only the first defer is 'first'
+            _due()
             limits._fire(run=run, notify=_Rec())      # still limited → re-defer next loop
         assert limits.defer("s-4", CHAT, None) is None  # exhausted
         limits.note_ok("s-4")                          # a completed turn resets the episode
@@ -405,6 +420,7 @@ def test_fire_resumes_dashboard_session_without_telegram_but_skips_an_unauthoriz
     try:
         limits.defer("s-dash", config.DASH_CHAT_ID, "/tmp/rez", model="opus")
         limits.defer("s-evil", 999999, None)
+        _due()
         run, notify = _Rec(), _Rec()
         limits._fire(run=run, notify=notify)
         assert len(run.calls) == 1, "dashboard session was dropped, not resumed"
@@ -425,6 +441,7 @@ def test_fire_skips_busy_session_silently():
         run, notify = _Rec(job=None), _Rec()          # run slot busy → job None
         saved = config.ALLOWED_CHAT_IDS
         config.ALLOWED_CHAT_IDS = {CHAT}
+        _due()
         try:
             limits._fire(run=run, notify=notify)
         finally:

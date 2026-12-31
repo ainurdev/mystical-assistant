@@ -79,6 +79,8 @@ def w(c, q, monkeypatch):  # noqa: F811
         return t
 
     def resets():
+        for e in limits._pending.values():
+            e["at"] = 0
         limits._fire(run=run, notify=lambda *a, **k: None)
     p.timed, p.happens, p.session, p.target_ends, p.run, p.resets = timed, happens, session, target_ends, run, resets
     p.park = lambda sid=c.sid: limits.defer(sid, CHAT, None, reset_at=time.time() + HOUR)
