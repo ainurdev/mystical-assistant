@@ -987,7 +987,8 @@ class Handler(BaseHTTPRequestHandler):
             if verb == "start":
                 clean, edit = body.get("clean") is True, body.get("edit") is True
                 if not via or "as" not in body and _via_owns(via, body.get("session")):
-                    return self._json(dictation_node.start(body.get("session"), clean, edit, bool(via), via and body.get("id") or ""))
+                    return self._json(dictation_node.start(body.get("session"), clean, edit, bool(via), via and body.get("id") or "",
+                                                              need=body.get("seconds") or 0))
                 return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True, edit=edit,
                                           need=body.get("seconds") or 0))
             if verb == "finish":

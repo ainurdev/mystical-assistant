@@ -134,6 +134,21 @@ test("batch: a desktop that is away leaves the recording here to try again, also
   assert.equal(t.c.now.draft.text, t.voice.says);
 });
 
+test("the desktop's answer to the start is lost: what was said is still here, and Try again writes all of it out", async () => {
+  const t = await setup({ auto_send: true }, "Draft.");
+  t.world.lose("reply", (r) => r.path.endsWith("/start"));
+  t.box.mic.do({ t: "press", by: "pointer", x: 0, y: 0 });
+  await rest(20);
+  t.mic.talk(1500);                    // said while the desktop is still asked
+  await rest(300);
+  assert.match(stripOf(t.box.mic)!.text, /^Studio can't be reached\. The recording is still here\.$/);
+  assert.deepEqual([stripOf(t.box.mic)!.acts.map((a) => a.label), t.mic.isOpen], [["Try again", "Discard"], false]);
+  t.box.mic.do({ t: "release" });
+  t.box.mic.retry();
+  await rest(30);
+  assert.deepEqual([t.c.now.draft.text, t.voice.starts.at(-1)!.seconds, t.box.sending, t.at.sent], [`Draft. ${t.voice.says}`, 1, null, []]);
+});
+
 test("leaving the chat: what was on show stays, and a batch one's words come after it", async () => {
   const live = await setup();
   await live.hold(900); live.close();

@@ -2634,8 +2634,8 @@ export const api = {
   setDictationKey: (key: string | null) => req<DictationState>("/local/dictation/key", { method: "POST", body: { key } }),
   testDictation: () => req<{ ok: true; account: DictationAccount | null }>("/local/dictation/test", { method: "POST", body: {} }),
   /** `clean`: the words may be tidied as the settings say. Without it every word comes as it was said. */
-  dictationStart: ({ clean, edit, session }: RecordingFor) =>
-    req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean, edit, session } }),
+  dictationStart: ({ clean, edit, session, seconds }: RecordingFor) =>
+    req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean, edit, session, seconds } }),
   dictationNodes: () => req<{ nodes: DictationNode[] }>("/local/dictation/nodes"),
   /** keepalive: also as the page goes away. */
   dictationFinish: async (id: string, seconds: number) => {

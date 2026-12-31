@@ -55,6 +55,16 @@ test("a key that is refused, out of credit or over its limit is an answer, and s
   assert.deepEqual([...t.notes.keys()], [`${S}|${t.at(S).starts[0]!.id as string}`], "it may have been let in, so its end is reported later");
 });
 
+test("a recording that is already made is asked for by its length, on whichever key, and what is left is said", async () => {
+  const t = setup(S, L), of = { ...OF, seconds: 25 };
+  assert.equal((await t.line.start(S, of, stateOf().settings)).mode, "batch");
+  t.at(S).state = stateOf({}, { key_set: false });
+  await t.line.start(S, of, stateOf().settings);
+  assert.deepEqual([t.at(S).starts[0]!.seconds, t.at(L).starts[0]!.seconds], [25, 25]);
+  t.at(L).refuse = { code: "limit", limit: "daily", left: 20 };
+  await assert.rejects(t.line.start(S, of, stateOf().settings), refused("limit", /longer than what is left of the voice input limit for today on Laptop/));
+});
+
 test("nobody has a key, a phone with less access, and an older desktop are each said", async () => {
   const t = setup(S, L);
   for (const id of [S, L]) t.at(id).state = stateOf({}, { key_set: false });

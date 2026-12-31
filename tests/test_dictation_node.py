@@ -85,6 +85,9 @@ def test_a_batch_recordings_sound_goes_there_and_its_words_come_back(arda, fake)
     assert got["text"] == "From Arda, here." and got["usage"]["today"]["seconds"] == 2
     assert pcm(2) in arda.el.batches[-1] and not fake.batches
     assert d.usage()["today"]["seconds"] == 0
+    again = dn.transcribe(r["id"], pcm(2), True)         # the answer got lost on the way here: said again, for nothing
+    assert again["text"] == got["text"] and again["usage"] == got["usage"] and len(arda.el.batches) == 2
+    dn.finish(r["id"], 0)
     assert refused(dn.transcribe, r["id"], pcm(2), True).code == "done"
     r = dn.start(chat(arda.id))                          # nothing asked to be tidied: every word
     assert "leave_out" not in r

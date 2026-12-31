@@ -35,8 +35,8 @@ One hop all the same: a machine that asks for another's chat sends how to record
 and gets this machine's key and nothing further. Where nobody here has a key the phone asks the other
 computers it is paired with itself (shared/dictation/keys.ts), and only for that reason.
 
-A sound file with its length told first (`need`, Telegram's voice messages in bridge/tgvoice.py) goes the
-same way. A machine from before that says so (no `files` in its state) and counts as too old.
+A recording with its length told first (`need`: Telegram's voice messages in bridge/tgvoice.py, and one
+a page or phone still has whole after its start failed) goes the same way. A machine from before that says so (no `files` in its state) and counts as too old.
 """
 
 import json
@@ -108,7 +108,7 @@ def _refused(name: str, got: dict) -> d.DictationError:
 
 
 def whose(session_id, here: str = "this computer", file: bool = False) -> Place:
-    """The machine whose key a recording for this chat runs on (`file`: a sound file). Raises when that
+    """The machine whose key a recording for this chat runs on (`file`: one with its length told first). Raises when that
     machine has a key and says no. `here`: what a note calls this machine."""
     node = node_of(session_id)
     r = node_trust.remote(node) if node else None

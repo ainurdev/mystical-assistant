@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import threading
+import time
 
 import pytest
 
@@ -357,6 +358,7 @@ def test_a_finished_recording_is_written_out_and_counted_by_its_bytes(fake):
         assert part in sent
     u = d.usage()["today"]
     assert u["seconds"] == 3 and u["held"] == 0
+    d.finish(r["id"], 0)
     assert refused(d.transcribe, r["id"], pcm(3)) == "done"
     assert GOOD.encode() not in open(config.BRIDGE_DB, "rb").read()
 
@@ -393,6 +395,53 @@ def test_a_lost_answer_counts_and_sending_again_has_to_fit(fake):
     assert len(fake.batches) == 1
     d.finish(r["id"], 0)                                # dropped: what was sent stays counted
     assert d.usage()["today"]["seconds"] == 40
+
+
+def test_words_whose_answer_got_lost_are_handed_out_again_for_nothing(fake):
+    """Written out and paid for, and the connection to the page broke before it had them."""
+    d.save({"live": False, "clean_up": True})
+    fake.says, fake.edits = [SAID], {SAID: EDITED}
+    r = d.start(True, edit=True)
+    first = d.transcribe(r["id"], pcm(3), True)
+    before = d.usage()
+    fake.fail = {"batch": "no_credit"}                  # nothing is asked of ElevenLabs, so nothing there can refuse it
+    d.save({"daily_minutes": 1})
+    assert d.transcribe(r["id"], pcm(3), True) == first and first["edited"] == EDITED
+    assert len(fake.batches) == 1 and d.usage()["today"]["seconds"] == before["today"]["seconds"] == 3
+    assert SAID.encode() not in open(config.BRIDGE_DB, "rb").read()
+    d.finish(r["id"], 0)                                # the page has them: they are let go of
+    assert r["id"] not in d._words
+    assert refused(d.transcribe, r["id"], pcm(3), True) == "done"
+    assert d.usage()["today"]["seconds"] == 3
+
+
+def test_words_nobody_asks_for_are_forgotten(fake, monkeypatch):
+    monkeypatch.setattr(d, "KEEP_S", 0.2)
+    d.save({"live": False})
+    r = d.start()
+    d.transcribe(r["id"], pcm(1))
+    assert r["id"] in d._words
+    until = time.monotonic() + 10
+    while d._words.get(r["id"]) and time.monotonic() < until:
+        time.sleep(0.02)
+    assert not d._words.get(r["id"])                    # by itself, with nobody calling
+    assert refused(d.transcribe, r["id"], pcm(1)) == "done"
+
+
+def test_words_of_a_cancelled_one_and_of_a_sound_file_arent_kept(fake):
+    d.save({"live": False})
+    r = d.start()
+    fake.fail = {"batch_wait": 0.4}
+    t = threading.Thread(target=d.transcribe, args=(r["id"], pcm(1)))
+    t.start()
+    while not fake.batches:
+        pass
+    d.finish(r["id"], 0)                                # thrown away while it was out
+    t.join()
+    fake.fail = {}
+    f = d.start(need=3)
+    d.transcribe(f["id"], b"no OGG", encoded=True)      # Telegram's: it never asks twice (bridge/tgvoice.py)
+    assert not {r["id"], f["id"]} & set(d._words)
 
 
 def test_cancelled_while_it_is_written_out(fake):

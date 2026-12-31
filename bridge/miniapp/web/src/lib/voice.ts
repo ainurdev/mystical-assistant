@@ -277,8 +277,9 @@ export class Voice {
       try {
         r = await this.deps.transcribe(t.id!, pcm, t.abort.signal);
       } catch (e) {
-        // Its words were made and the answer got lost on the way: nobody has them any more, so
-        // your Try again pays for the same sound once more. Never by itself.
+        // Its words were made and the answer got lost on the way, longer ago than the bridge keeps
+        // them for that (dictation.py `_words`): nobody has them any more, so your Try again pays
+        // for the same sound once more. Never by itself.
         if (this.take !== t || !again || !["done", "gone"].includes(codeOf(e) ?? "")) throw e;
         this.deps.note(t.id!, false);
         t.id = t.let = null;

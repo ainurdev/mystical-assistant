@@ -1,6 +1,8 @@
 """The voice routes: what each answers, and who may ask through the node port."""
 import json
+import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -31,6 +33,7 @@ def ask(fake, monkeypatch):  # noqa: F811
             code, text = e.code, e.read().decode()
         assert GOOD not in text
         return code, json.loads(text)
+    go.port = port
     yield go
     srv.shutdown()
 
@@ -93,7 +96,10 @@ def test_a_phone_names_its_chat_and_a_machine_says_how(ask, monkeypatch):
     real = dn.start
     monkeypatch.setattr(dn, "start", lambda *a, **kw: seen.append((a, kw)) or real(*a, **kw))
     got = ask("POST", "/start", {"session": mine, "clean": True, "id": "b" * 32}, **via)[1]
-    assert got["mode"] == "live" and got["id"] == "b" * 32 and seen == [((mine, True, False, True, "b" * 32), {})]
+    assert got["mode"] == "live" and got["id"] == "b" * 32 and seen == [((mine, True, False, True, "b" * 32), {"need": 0})]
+    # One it already has whole, after its first start failed: always written out, let in by its length.
+    whole = ask("POST", "/start", {"session": mine, "clean": True, "id": "c" * 32, "seconds": 25}, **via)[1]
+    assert (whole["mode"], whole["max_seconds"], seen.pop()[1]) == ("batch", 26, {"need": 25})
     # Another machine's way of recording, no chat, and a chat that is another machine's: this key, one hop.
     for body in ({"session": mine, "as": {"live": False}}, {}, {"session": far}, {"session": "nope"}):
         assert ask("POST", "/start", body, **via)[0] == 200
@@ -104,6 +110,36 @@ def test_a_phone_names_its_chat_and_a_machine_says_how(ask, monkeypatch):
     assert ask("POST", "/finish", {"id": "n1.abc", "seconds": 2}, **via)[0] == 200
     assert ask("POST", "/transcribe?id=n1.abc&clean=1", pcm(1), **via)[1]["text"] == "There."
     assert seen[1:] == [("n1.abc", 2), ("n1.abc", 32000, True)]
+
+
+def test_the_page_goes_deaf_while_it_waits_and_asks_again(ask, fake):  # noqa: F811
+    """The connection breaks after the sound is in and before the words are back: they are made, paid
+    for and answered into nothing. The same recording sent again gets them, once paid."""
+    ask("POST", "", {"set": {"live": False}})
+    rid = ask("POST", "/start", {})[1]["id"]
+    fake.fail = {"batch_wait": 0.3}
+    with socket.create_connection(("127.0.0.1", ask.port), timeout=5) as s:
+        s.sendall(f"POST /local/dictation/transcribe?id={rid} HTTP/1.1\r\nHost: 127.0.0.1:{ask.port}\r\nX-Dash-Token: tok\r\n"
+                  f"Content-Length: {2 * d.BYTES_PER_S}\r\n\r\n".encode() + pcm(2))
+        until = time.monotonic() + 10
+        while not fake.batches and time.monotonic() < until:
+            time.sleep(0.01)
+    until = time.monotonic() + 10
+    while (got := ask("POST", f"/transcribe?id={rid}", pcm(2)))[1].get("code") == "running" and time.monotonic() < until:
+        time.sleep(0.05)
+    assert (got[0], got[1].get("text"), len(fake.batches)) == (200, "Hello there.", 1), got
+    assert ask("POST", "/finish", {"id": rid, "seconds": 0})[1]["usage"]["today"]["seconds"] == 2
+
+
+def test_a_recording_longer_than_what_is_left_is_refused_whole_until_the_limit_is_raised(ask, fake):  # noqa: F811
+    ask("POST", "", {"set": {"daily_minutes": 1}})
+    code, out = ask("POST", "/start", {"seconds": 75})
+    assert (code, out["code"], out["limit"]) == (429, "limit", "daily") and "1:15 long, and only 1:00 of today's" in out["error"]
+    ask("POST", "", {"set": {"daily_minutes": 2}})
+    r = ask("POST", "/start", {"seconds": 75})[1]        # live is on, and it is written out all the same
+    assert r["mode"] == "batch" and ask("POST", f"/transcribe?id={r['id']}", pcm(75.9))[1]["text"] == "Hello there."
+    for bad in ("x", True, -1, [5]):
+        assert ask("POST", "/start", {"seconds": bad})[0] == 400
 
 
 def test_the_lower_levels_dont_reach_it():

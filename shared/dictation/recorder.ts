@@ -7,6 +7,14 @@
    batch  the sound stays in this page's or app's memory until Stop, goes to the bridge once, and is let go
           when its words are back, when you cancel, or with the page. A failure keeps it for Try again.
 
+   A message box's recording that couldn't be let in isn't lost either: the bridge was away, or it had
+   grown longer by then than it may be. It stops, stays, and Try again asks for it whole (`seconds`),
+   which is always written out afterwards, live or not. It is never cut to what is left of a limit:
+   half a message is no message, so the bridge's refusal says which limit to raise. The same goes for
+   one whose words were made and then forgotten before they got here (`done`): the bridge hands them
+   out again for a while (dictation.py `_words`), and after that Try again pays for them once more.
+   Never by itself. A card's recording just ends: tried again it would answer nothing.
+
    Cleaned up after recording (its own switch, `edit`): the words come as above, and once the
    recording is over ElevenLabs' edited version of each stretch takes their place, all at once
    (`End.cleaned`). In live mode an edit follows its stretch by a moment, in any order, and nothing
@@ -29,6 +37,11 @@ export const RATE = 16000;
 
 export const TAIL_MS = 200;
 export const CLEAN_MS = 8000;
+/** Under this there is nothing to write out. */
+const LEAST_S = 0.3;
+/** Refused for what only a setting can change: this much is said again sooner than it is kept. */
+const SHORT_S = 2;
+const SETTING = new Set(["limit", "no_key", "bad_key", "no_permission", "no_credit", "terms", "off", "access", "old", "address", "bad"]);
 
 /** Why it ended. Only "finished" may ever be sent by itself (mayAutoSend). */
 export type EndWhy = "finished" | "cancelled" | "interrupted" | "limit" | "lost" | "failed" | "moved";
@@ -52,8 +65,9 @@ export interface StartAnswer { id: string; mode: "live" | "batch"; max_seconds: 
   where?: { id: string; name: string }; usage?: DictationState["usage"];
   /** Edited versions will follow. */ clean_up?: boolean;
   /** Why it is this machine's key all the same. */ note?: string }
-/** What a recording is for: the chat it is made in, and whether its words may be tidied, and edited afterwards. */
-export interface RecordingFor { clean: boolean; edit: boolean; session: string | null }
+/** What a recording is for: the chat it is made in, and whether its words may be tidied, and edited afterwards (only a message box asks for that).
+ *  `seconds`: it is over and that long, so it is let in whole or not at all. */
+export interface RecordingFor { clean: boolean; edit: boolean; session: string | null; seconds?: number }
 export interface Mic { close(): void }
 export interface SocketLike {
   send(s: string): void; close(): void;
@@ -81,6 +95,8 @@ const WORDS: Record<string, string> = {
   denied: "The microphone is blocked. Allow it for this page in your browser or system settings.",
   missing: "No microphone was found.",
   broken: "The microphone couldn't be opened. Another app may be using it.",
+  older: "The computer runs an older Mystical, which can't take a recording it didn't let in at the start. Update it there, then try again.",
+  away: "The connection to your computer was lost.",
   unplugged: "The microphone went away. The words so far are kept.",
   lost: "The connection was lost. The words so far are kept.",
   no_credit: "There is no ElevenLabs credit left. The words so far are kept.",
@@ -88,6 +104,7 @@ const WORDS: Record<string, string> = {
   busy: "ElevenLabs is busy. The words so far are kept.",
   limit: "This recording reached its limit. Its words are in the box.",
 };
+const codeOf = (e: unknown) => (e as { data?: { code?: string } } | null)?.data?.code;
 const OF: Record<string, string> = { quota_exceeded: "no_credit", unaccepted_terms: "terms", rate_limited: "busy", resource_exhausted: "busy", queue_overflow: "busy" };
 
 /** `words`: said by whoever knows it better than this list, as the phone about its own settings. */
@@ -162,6 +179,10 @@ export class Recorder {
   private open = false;
   private begun = false;
   private over = false;
+  /** Tried again it is worth something: a message box's. */
+  private keeps: boolean;
+  /** Let in for less than it is long. */
+  private unfit = false;
   private closing: EndWhy | null = null;
   private committed = false;
   private tail = false;
@@ -172,7 +193,7 @@ export class Recorder {
   private deps: Deps;
   private to: Hears;
   private of: RecordingFor;
-  constructor(deps: Deps, to: Hears, of: RecordingFor = { clean: false, edit: false, session: null }) { this.deps = deps; this.to = to; this.of = of; }
+  constructor(deps: Deps, to: Hears, of: RecordingFor = { clean: false, edit: false, session: null }) { this.deps = deps; this.to = to; this.of = of; this.keeps = of.edit; }
 
   /** Open the microphone and keep what it hears. Nothing is asked of the bridge yet. */
   async arm(): Promise<void> {
@@ -202,11 +223,25 @@ export class Recorder {
     try {
       r = await this.deps.start(this.of);
     } catch (e) {
-      const d = (e as { data?: { code?: string } }).data;
-      this.fail(d?.code === "limit" ? "limit" : "failed", (e as Error).message, d?.code);
+      const code = codeOf(e);
+      if (this.over) return;
+      if (this.keeps && this.seconds >= (SETTING.has(code ?? "") ? SHORT_S : LEAST_S)) this.stick(e);
+      else this.fail(code === "limit" ? "limit" : "failed", (e as Error).message, code);
       return;
     }
-    if (this.over) { void this.deps.finish(r.id, 0).catch(() => {}); return; }
+    if (!this.letIn(r)) return;
+    if (this.keeps && (r.mode === "live" ? this.left! <= 0 : this.seconds >= r.max_seconds + 1)) {     // the bridge takes a second more than it granted
+      this.unfit = true;
+      this.closing ??= "limit";
+      this.deaf();
+      void this.write();
+    } else if (r.mode === "live") this.connect(r.url!);
+    else if (this.closing) void this.write();
+    this.to.changed();
+  }
+
+  private letIn(r: StartAnswer): boolean {
+    if (this.over) { void this.deps.finish(r.id, 0).catch(() => {}); return false; }
     this.id = r.id;
     this.mode = r.mode;
     this.where = r.where?.name ?? "";
@@ -217,9 +252,22 @@ export class Recorder {
     this.max = r.max_seconds;
     this.boundBy = r.bound_by;
     this.deps.note(r.id, 0);
-    if (r.mode === "live") this.connect(r.url!);
-    else if (this.closing) void this.write();
-    this.to.changed();
+    return true;
+  }
+
+  /** Ask for a recording that is over, by its length. What an earlier start still holds goes first,
+   *  or it would hold the very time this one needs. */
+  private async letInWhole(): Promise<void> {
+    const old = this.id;
+    if (old) {
+      try { await this.deps.finish(old, 0); } catch { throw new Error(WORDS.away); }
+      this.deps.note(old, null);
+      if (this.over) return;
+      this.id = null;
+    }
+    this.unfit = false;
+    const r = await this.deps.start({ ...this.of, seconds: Math.max(1, Math.floor(this.seconds)) });
+    if (this.letIn(r) && r.mode === "live") { this.unfit = true; throw new Error(WORDS.older); }      // it doesn't know `seconds`
   }
 
   /** Seconds it may still listen; null before it was let in. */
@@ -405,9 +453,7 @@ export class Recorder {
   private stop(why: EndWhy) {
     if (this.over || this.closing) return;
     this.closing = why;
-    this.mic?.close();
-    this.mic = null;
-    this.level = 0;
+    this.deaf();
     if (why === "moved" && this.mode === "live") { this.end("moved"); return; }
     this.phase = "settling";
     this.to.changed();
@@ -416,33 +462,55 @@ export class Recorder {
     // else: still being let in or connecting; begin() and session_started carry on from `closing`
   }
 
-  private async write(): Promise<void> {
-    const id = this.id!, pcm = join(this.chunks);
-    if (pcm.length < RATE * 0.3) { this.end(this.closing!); return; }
+  private deaf() {
+    this.mic?.close();
+    this.mic = null;
+    this.level = 0;
+  }
+
+  private async write(again = false): Promise<void> {
+    const pcm = join(this.chunks);
+    if (pcm.length < RATE * LEAST_S) { this.end(this.closing!); return; }
     this.phase = "writing";
     this.message = "";
     this.to.changed();
     this.abort = new AbortController();
-    this.deps.note(id, this.seconds);
-    const alive = () => { this.wait(20_000, () => { this.deps.note(id, this.seconds); alive(); }); };
+    const noted = () => { if (this.id) this.deps.note(this.id, this.seconds); };
+    const alive = () => { this.wait(20_000, () => { noted(); alive(); }); };
     if (!this.timers.size) alive();
+    const written = () => { noted(); return this.deps.transcribe(this.id!, pcm, this.of.clean, this.abort!.signal); };
     try {
-      const r = await this.deps.transcribe(id, pcm, this.of.clean, this.abort.signal);
+      if (!this.id || this.unfit) await this.letInWhole();
+      if (this.over) return;
+      let r: Written;
+      try { r = await written(); }
+      catch (e) {
+        // Its words were made, and nobody has them any more.
+        if (this.over || !again || !this.keeps || !["done", "gone"].includes(codeOf(e) ?? "")) throw e;
+        await this.letInWhole();
+        if (this.over) return;
+        r = await written();
+      }
       if (this.over) return;
       this.take(r.text);
       if (r.edited !== undefined && this.parts.length) this.parts[0]!.edited = r.edited;
       this.end(this.closing!);
     } catch (e) {
-      if (this.over) return;
-      this.phase = "stuck";
-      this.message = (e as Error).message;
-      this.code = (e as { data?: { code?: string } }).data?.code;
-      this.closing = this.closing === "moved" ? "moved" : "interrupted";    // tried again, it is read before it is sent
-      this.to.changed();
+      if (!this.over) this.stick(e);
     }
   }
 
-  retry() { if (this.phase === "stuck") void this.write(); }
+  /** It stays here, for Try again. */
+  private stick(e: unknown) {
+    this.deaf();
+    this.phase = "stuck";
+    this.message = (e as Error).message;
+    this.code = codeOf(e);
+    this.closing = this.closing === "moved" ? "moved" : "interrupted";    // tried again, it is read before it is sent
+    this.to.changed();
+  }
+
+  retry() { if (this.phase === "stuck") void this.write(true); }
 
   private unplugged(why?: string) {
     if (this.over || this.closing) return;

@@ -20,6 +20,7 @@ A refused key, no credit, a used-up limit and silence are answers and never go o
 | Another app | The recording goes on, held or locked, and the connection stays until it is over (`VoiceDesk.whenIdle`). Finished there, nothing sends itself |
 | Another chat | Listening stops. Live words stay in that chat's draft; a whole recording is written out and put behind it. One that failed waits in that chat with Try again, in memory only |
 | A call, the app swiped away, a lost line | The words so far are kept and nothing is sent |
+| The desktop can't be reached at the start, or answers after you said more than is left of a limit | In the message box what was said stays, with Try again, which asks for it by its length and has it written out whole. Nothing is cut and nothing sends itself |
 | Auto-send | A second to stop it, six with a screen reader. Typing, a card, or leaving the app stops it. It is the Send button's own way out, with all its looks |
 | Cards | A microphone of their own, only with the desktop's two switches, both off at first. They stop when the app leaves the screen. A permission takes a whole phrase, once, and only when the button would do the same: seen to its end, nothing refused. None on plans, helpers, keys or questions that give permission |
 | Killed in the middle | The desktop holds the recording's full length until it is told how long it was. The phone notes that each second (ids and seconds, no words) and reports it at the next start |
