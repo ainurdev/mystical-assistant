@@ -17,6 +17,9 @@ def fresh(monkeypatch):
     monkeypatch.setattr(sysinfo, "_cpu", None)
     monkeypatch.setattr(sysinfo, "_temp", None)
     monkeypatch.setattr(sysinfo, "_temp_look", None)
+    yield
+    if sysinfo._temp_look:                  # noqa: SLF001 (a slow look must not write into the next test)
+        sysinfo._temp_look[1].join(15)      # noqa: SLF001
 
 
 @pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="no counters of our own there")
@@ -174,3 +177,25 @@ def test_a_sensor_that_hangs_holds_nobody_up_and_is_asked_once(monkeypatch):
     sysinfo._temp_look[1].join(5)                        # noqa: SLF001
     monkeypatch.setattr(sysinfo, "TEMP_S", 15.0)
     assert sysinfo.host_stats()["temp"] == 55            # it came late, and is shown
+
+
+def test_two_who_ask_at_once_both_get_the_first_reading(monkeypatch):
+    begun, free, seen = threading.Event(), threading.Event(), []
+
+    def slow():
+        begun.set()
+        free.wait(10)
+        return 61.0
+
+    monkeypatch.setattr(sysinfo, "_read_temp", slow)
+    monkeypatch.setattr(sysinfo, "TEMP_WAIT_S", 10.0)
+    askers = [threading.Thread(target=lambda: seen.append(sysinfo._temperature())) for _ in range(2)]  # noqa: SLF001
+    askers[0].start()
+    assert begun.wait(5)
+    askers[1].start()                       # the look is running, and there is nothing to show yet
+    askers[1].join(0.2)
+    assert seen == []                       # it waits too, and doesn't say "No sensor"
+    free.set()
+    for t in askers:
+        t.join(5)
+    assert seen == [61.0, 61.0]

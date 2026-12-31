@@ -211,22 +211,28 @@ def _look_for_temp() -> None:
         _temp = (time.monotonic(), got)
 
 
-def _temperature() -> "float | None":
-    """°C, looked for at most every TEMP_S, by one thread. Whoever starts a look gives it TEMP_WAIT_S
-    and then answers without it, so a Windows that hangs never costs the machine its other numbers.
-    A look that finds nothing leaves the last good reading up until it is TEMP_KEEP_S old."""
-    global _temp_look
-    mine = None
-    with _temp_lock:
-        now = time.monotonic()
-        if not _temp_look or (now - _temp_look[0] >= TEMP_S and not _temp_look[1].is_alive()):
-            mine = threading.Thread(target=_look_for_temp, name="temperature", daemon=True)
-            _temp_look = (now, mine)
-            mine.start()
-    if mine:
-        mine.join(TEMP_WAIT_S)
+def _good_temp() -> "float | None":
     last = _temp
     return last[1] if last and time.monotonic() - last[0] < TEMP_KEEP_S else None
+
+
+def _temperature() -> "float | None":
+    """°C, looked for at most every TEMP_S, by one thread. Whoever starts a look, or comes during
+    one with no good reading to show, waits until it is TEMP_WAIT_S old and then answers without
+    it, so a Windows that hangs never costs the machine its other numbers. A look that finds
+    nothing leaves the last good reading up until it is TEMP_KEEP_S old."""
+    global _temp_look
+    with _temp_lock:
+        now = time.monotonic()
+        due = not _temp_look or (now - _temp_look[0] >= TEMP_S and not _temp_look[1].is_alive())
+        if due:
+            look = threading.Thread(target=_look_for_temp, name="temperature", daemon=True)
+            _temp_look = (now, look)
+            look.start()
+        started, look = _temp_look
+    if due or _good_temp() is None:
+        look.join(max(0.0, started + TEMP_WAIT_S - now))
+    return _good_temp()
 
 
 def _net_rates() -> tuple[float, float]:

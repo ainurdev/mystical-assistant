@@ -106,7 +106,7 @@ def windows_temp(run=subprocess.run, ps: str = POWERSHELL) -> "float | None":
         return None
     try:
         done = run([ps, "-NoProfile", "-NonInteractive", "-Command", _QUERY], capture_output=True, text=True,
-                   timeout=_ASK_S, env=windows_env(),
+                   errors="replace", timeout=_ASK_S, env=windows_env(),
                    stdin=subprocess.DEVNULL)    # a Windows exe reads stdin, and eats what follows it
     except (OSError, subprocess.SubprocessError):
         return None
