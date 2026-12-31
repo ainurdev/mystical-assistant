@@ -1096,6 +1096,8 @@ def test_a_failed_answer_leaves_the_card_waiting_and_a_refused_steer_is_reported
     while not job.pending and time.time() < deadline:
         time.sleep(0.01)
     assert not job.respond("q1", answers=[])
+    while not job.pending and time.time() < deadline:      # away while the answer was under way, back at the next look
+        time.sleep(0.01)
     assert "q1" not in job.resolved and job.pending, "still there to answer"
     assert runner.steer(s["id"], "go left") is False, "a steer the node refuses is reported"
     assert job.interrupt()
