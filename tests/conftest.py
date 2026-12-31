@@ -279,7 +279,10 @@ def _turn_ends_stay_in_their_test(monkeypatch, request):
     while turns := [t for t in set(threading.enumerate()) - before if _runs_a_turn(t)]:
         if time.monotonic() > hung:
             break
-        turns[0].join(0.5)
+        if turns[0].ident is None:
+            time.sleep(0.005)       # enumerate() lists one that is only about to start, and that can't be joined yet
+        else:
+            turns[0].join(0.5)
     deadline = time.monotonic() + 2       # a follow a test means to leave running is left
     while time.monotonic() < deadline and any(_ends_a_turn(t) for t in set(threading.enumerate()) - before):
         time.sleep(0.005)

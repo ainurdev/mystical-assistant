@@ -536,3 +536,35 @@ def test_another_chat_has_settings_of_its_own(cut):
     assert hold["own"][0] == other and "runs" not in hold and "runs" in store.held_turn(turn)
     LATER["phone removed"](w, sid)
     _ended(w, turn)
+
+
+# ── after its start ──────────────────────────────────────────────────────────
+
+
+def test_what_it_was_read_as_counts_for_its_start_alone(read):
+    """Feedback on a page is there to change that page: the turn that does so goes on as any (its flow's next step,
+    its carry-on), and only a chat that moved doesn't."""
+    w = read
+    sid = _chat(w)
+    assert _yes(w, sid, _look(w, sid, design=True))[0] == 200
+    ran(w)
+    job = runner._latest_jobs()[sid]  # noqa: SLF001
+    _edit(w, "two")
+    assert not runner._went_elsewhere(job)  # noqa: SLF001
+    _over(sid)                              # the queue's next turn can begin before that is asked
+    assert not runner._went_elsewhere(job)  # noqa: SLF001
+    move(sid, "/shop", w.shop)
+    assert runner._went_elsewhere(job)  # noqa: SLF001
+
+
+@pytest.mark.resumes
+def test_a_resumed_one_goes_on_too_once_another_turn_began(cut):
+    w = cut
+    sid, turn = _approved(w, "crash")
+    assert _resumes(w, "crash", sid, turn) == [SAME]
+    job = runner._latest_jobs()[sid]  # noqa: SLF001
+    _over(sid)
+    assert not runner._went_elsewhere(job)  # noqa: SLF001
+    CHANGES["looser"](w, sid)
+    assert runner._went_elsewhere(job)  # noqa: SLF001
+

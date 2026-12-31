@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+import uuid
 
 import pytest
 
@@ -51,6 +52,9 @@ if "BUILD" in told:
 """
 
 
+_TELLING: list = []       # a turn's end on its way: the row says so first, then the check or the message it was for
+
+
 @pytest.fixture
 def desk(parked, monkeypatch, tmp_path):  # noqa: F811
     """`parked`, with that agent, and the checks' and waits' files in this test's folder."""
@@ -64,6 +68,15 @@ def desk(parked, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(experimental, "enabled", lambda: True)
     q = queue_manager._instance  # noqa: SLF001 — wired as get() does it
     q._steer_fn, q._idle_job_fn = queue_manager._default_steer, queue_manager._default_idle_job  # noqa: SLF001
+    done = queue_manager.PreviewQueue.notify_job_done
+
+    def notify(*a, **k):
+        _TELLING.append(1)
+        try:
+            return done(*a, **k)
+        finally:
+            _TELLING.pop()
+    monkeypatch.setattr(queue_manager.PreviewQueue, "notify_job_done", notify)
     w.titled = []
     monkeypatch.setattr(titler, "kick", lambda c, s, turn: w.titled.append(turn))
     yield w
@@ -127,7 +140,7 @@ def _record(cid):
 
 def _over(sid):
     """The queue's rows, once none is on its way."""
-    _until(lambda: not any(i["status"] in ("queued", "running") for i in queue_manager.snapshot(sid)["items"]))
+    _until(lambda: not any(i["status"] in ("queued", "running") for i in queue_manager.snapshot(sid)["items"]) and not _TELLING)
     return queue_manager.snapshot(sid)["items"]
 
 
@@ -710,3 +723,64 @@ def test_your_own_message_to_another_chat_is_held_to_nothing(desk):
     move(other, "/other", w.other)
     queue_manager.resume(other)
     assert _over(other)[-1]["status"] == "done" and ran(w)[-1]["cwd"] == w.other
+
+
+# ── an ordinary chat, and an older Mystical ──────────────────────────────────
+
+
+def test_a_row_of_your_own_can_be_read_by_an_older_mystical(desk):
+    """One from before `cause` drops every row with a field it doesn't know (PreviewQueue._load), so only a held row has it."""
+    w = desk
+    sid, mine = _held(w), chat(w)
+    for s in (sid, mine):
+        queue_manager.pause(s)
+    _queue(mine, "yours")
+    queue_manager.enqueue(sid, text="later", prompt="later", images=[], model=None, effort=None, permission_mode=None, width=None,
+                          sel=[], surface="goal", chat_id=CHAT, project="/shop", sent_by="mystical:goal")
+    with open(queue_manager._instance._path, encoding="utf-8") as f:  # noqa: SLF001
+        disk = json.load(f)
+    assert "cause" not in disk[mine]["items"][0] and disk[sid]["items"][0]["cause"]
+
+
+@pytest.mark.parametrize("whose", ["yours", "the phone's"])
+def test_a_result_a_restart_cut_off_and_nobody_carried_on_is_sent_again(desk, whose):
+    """Its turn has its id already, and a second one with that id can't be written: that would hold up the whole queue."""
+    w = desk
+    sid = _held(w) if whose != "yours" else chat(w)
+    if whose == "yours":
+        _direct(sid, "go on", sent_by="dashboard")
+        ran(w)
+    n = len(ran(w))
+    cid = _check(sid)
+    _verdict(cid)
+    _over(sid)
+    assert len(ran(w)) == n + 1
+    q = queue_manager._instance  # noqa: SLF001
+    q._q[sid]["items"][-1].status = "running"  # noqa: SLF001 — as the restart finds it
+    q._save()  # noqa: SLF001
+    _reload()
+    _queue(sid, "behind it")
+    assert [i["status"] for i in _over(sid)[-2:]] == ["done", "done"]
+    assert len(ran(w)) == n + 3 and _record(cid)["delivered"]
+
+
+@pytest.mark.parametrize("by", [channel.MAIN, channel.USER])
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_helper_the_phone_is_done_with_works_for_you_again(desk, by, busy):
+    """What it reports on the desktop's own words isn't lost with the phone. While it is at the phone's work, or its report of
+    that still waits, nobody can tell the two apart: held."""
+    w = desk
+    sid = chat(w, w.tidy)
+    _phones(w, sid)
+    _, h = _helper(w, sid)
+    _ends(w, sid, h["id"])
+    if busy:
+        store.add_channel_message({"id": uuid.uuid4().hex, "chat": sid, "sender": "Scout", "recipient": channel.MAIN, "kind": "result",
+                                   "body": "the phone's", "meta": {}, "state": "held", "at": time.time(), "delivered_at": None})
+    w.trust["peers"] = [w.hub]
+    channel.post(store.get_session(sid), by, "Scout", "human" if by == channel.USER else "message", "look again")
+    _over(h["id"])
+    ran(w)
+    channel.post(store.get_session(sid), "Scout", channel.MAIN, "result", "found it again")
+    assert _over(sid)[-1]["status"] == ("failed" if busy else "done")
+    assert any("found it again" in x for x in _told(w)) == (not busy)
