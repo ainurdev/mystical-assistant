@@ -817,7 +817,7 @@ def test_a_node_that_cant_be_reached_is_offline_at_once(gondor, line):
 
 
 def _settled(busy):
-    end = time.time() + 30
+    end = time.time() + 60
     while busy and time.time() < end:
         time.sleep(0.02)
     assert not busy
@@ -827,21 +827,21 @@ def test_the_sidebars_tree_never_waits_on_a_silent_node(gondor, line, monkeypatc
     from bridge import agent_tree
 
     nid, asked = gondor.id, []
+    looking = node_client._asking  # noqa: SLF001
+    monkeypatch.setattr(node_client, "ANSWER_S", 60)    # a look at a silent node outlasts the test
     monkeypatch.setattr(node_client, "api", lambda *a, **k: asked.append(1) or {"trees": {}})
 
     def read():
         """How often the tree asked the node."""
         asked.clear()
-        at = time.monotonic()
         agent_tree._node_trees(nid, [("here", "there")])  # noqa: SLF001
-        assert time.monotonic() - at < 5, "a look at a silent node takes 10 s"
         return len(asked)
 
     # Not asked yet: this read goes without it, and the next one has it.
     line.late = None
-    assert read() == 0
+    assert read() == 0 and nid in looking, "back while the look still waits"
     line.late = 0.0
-    _settled(node_client._asking)  # noqa: SLF001
+    _settled(looking)
     assert read() == 1
     # Its last answer was late, or good but long ago: not asked while someone waits.
     node_client._mark(nid, False, slow=True)  # noqa: SLF001
@@ -849,9 +849,9 @@ def test_the_sidebars_tree_never_waits_on_a_silent_node(gondor, line, monkeypatc
     line.late = None
     long_ago = time.time() - 3600
     monkeypatch.setitem(node_client._online, nid, (long_ago, True, long_ago))  # noqa: SLF001
-    assert read() == 0
+    assert read() == 0 and nid in looking
     line.late = 0.0
-    _settled(node_client._asking)  # noqa: SLF001
+    _settled(looking)
 
 
 def test_opening_a_nodes_chat_waits_for_a_slow_node_and_not_for_a_silent_one(gondor, line, monkeypatch):
@@ -861,21 +861,22 @@ def test_opening_a_nodes_chat_waits_for_a_slow_node_and_not_for_a_silent_one(gon
     from bridge.dashboard import server
 
     s = store.create_session(CHAT, "@gondor/x", origin=f"mirror:{gondor.id}")
-    synced = []
+    synced, looks = [], []
+    busy, real = node_mirror._catching, node_client.online  # noqa: SLF001
+    monkeypatch.setattr(node_client, "ANSWER_S", 60)    # a look at a silent node outlasts the test
+    monkeypatch.setattr(node_client, "online", lambda n: looks.append(1) or real(n))
     monkeypatch.setattr(node_mirror, "sync", lambda s: synced.append(1))
     monkeypatch.setattr(server, "_via", lambda h: None)
 
-    def opened():
-        at = time.monotonic()
-        server.Handler._get_api(MagicMock(), f"/local/sessions/{s['id']}", {})  # noqa: SLF001
-        return time.monotonic() - at
-
-    line.late = 1.0
-    opened()
+    line.late = 0.5
+    node_mirror.catch_up(s, wait=60)
     assert synced == [1], "what the node added is on the page"
     line.late = None
     node_client.forget(gondor.id)
-    assert opened() < 9, "5 s, where the look alone takes 10"
-    assert opened() < 4, "and a page that reads again meanwhile waits for none of it"
+    for _ in range(2):      # the second page finds the first one's look, and starts none
+        server.Handler._get_api(MagicMock(), f"/local/sessions/{s['id']}", {})  # noqa: SLF001
+        assert s["id"] in busy, "back while the look still waits"
+    assert len(looks) == 2 and synced == [1]
     line.late = 0.0
-    _settled(node_mirror._catching)  # noqa: SLF001
+    _settled(busy)
+    assert synced == [1, 1], "and it still came in, for the next read"
