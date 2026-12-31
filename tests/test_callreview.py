@@ -667,6 +667,51 @@ def test_with_no_known_cause_the_device_named_is_the_one_that_dropped(world):
     assert text.split("\n")[1].endswith("(22 min) · Firefox on Mac")
 
 
+def test_a_left_over_route_that_later_moves_to_wifi_was_not_cut(world):
+    known(world)
+    text = later(world, T0 + 1200, (0, "fall_back"), (1, "pair", "tcp", VPN), (300, "pair", "udp", WIFI))
+    assert "Route: TCP, through the VPN, then UDP, direct\n" in text and "left over" in text
+
+
+def test_a_drop_from_the_vpn_is_not_a_wifi_cut_because_wifi_came_before(world):
+    known(world)
+    text = later(world, FAR, (1, "pair", "udp", WIFI), (60, "pair", "udp", VPN), (300, "fall_back"), (301, "pair", "tcp", VPN))
+    assert "No known cause" in text
+
+
+@pytest.mark.parametrize("after,blamed", [(0, False), (10, True)])
+def test_someone_joining_on_the_slow_route_did_not_drop(world, after, blamed):
+    """In the real log a left-over route shows as you join; a cut never within ten seconds of it."""
+    known(world)
+    world.join(FAR + 30, who=HER, pid="PA_9")
+    world.fall_back(FAR + 30 + after, who=HER, pid="PA_9")
+    assert ("server's side" in later(world, FAR, *FELL)) == blamed
+
+
+@pytest.mark.parametrize("back,device,cut_named", [
+    (1, ("Firefox", "Mac OS X"), True), (90, ("Firefox", "Mac OS X"), False), (1, ("Safari", "iOS"), False)])
+def test_a_cut_that_made_the_browser_rejoin_is_still_a_cut(world, back, device, cut_named):
+    """As on 27 December: on the slow route, then on Wi-Fi, cut there, and back a second later as a new stay."""
+    known(world)
+    world.join(FAR, pid="PA_2")
+    world.pair(FAR + 1, "tcp", VPN, pid="PA_2")
+    world.pair(FAR + 1600, "udp", WIFI, pid="PA_2")
+    world.fall_back(FAR + 1617, pid="PA_2")
+    world.leave(FAR + 1618, 1600, pid="PA_2")
+    world.join(FAR + 1617 + back, *device, pid="PA_3")
+    world.fall_back(FAR + 1617 + back, pid="PA_3")
+    world.pair(FAR + 1618 + back, "tcp", VPN, pid="PA_3")
+    world.leave(FAR + 2400, 700, pid="PA_3")
+    tick(world, FAR + 3000)
+    assert ("direct Wi-Fi path was cut" in only(world)[0]) == cut_named
+
+
+def test_a_switch_to_tcp_the_server_did_not_order_is_not_called_a_cut(world):
+    known(world)
+    assert "No known cause" in later(world, FAR, (1, "pair", "udp", WIFI), (11, "add", "short ice connection"), (12, "pair", "tcp", VPN),
+                                     (12, "resume"), (20, "resume"))
+
+
 def test_a_wifi_stay_and_a_vpn_stay_do_not_add_up_to_a_cut(world):
     known(world)
     world.join(FAR, pid="PA_2")

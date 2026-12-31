@@ -45,7 +45,8 @@ Seven days of calls of a minute or more, to 2026-12-31, by participant session:
 
 1. **Server side:** others in the same room fell back or reconnected in the same minute as your call went bad
    or as you dropped. After a Wi-Fi cut (2), only the cut itself counts, not the reconnects it brings later.
-2. **Direct Wi-Fi path cut:** started on UDP outside the VPN, `short ice connection`, then TCP through the VPN. For
+   Someone who joins on TCP has not dropped: theirs is a route left over.
+2. **Direct Wi-Fi path cut:** started on UDP outside the VPN, `short ice connection`, then TCP through the VPN, in that order; the TCP may come in a stay the browser rejoined within a minute. For
    Firefox on this machine, check `media.peerconnection.ice.default_address_only` is still true in the
    Firefox Workspaces profile's `user.js`, and that Firefox started after that file was written. The
    advice follows: put the setting back, restart Firefox, or say that the fix is in place and didn't help.

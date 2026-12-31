@@ -53,6 +53,7 @@ RESUMES = 2
 OPEN_MAX_S = 24 * 3600   # an open stay older than this lost its leaving
 BEFORE_S = 3600          # how long after a call that fell back its slow route can still be there
 NEAR_S = 60
+JOIN_S = 5               # TCP this soon after joining is a route left over: the real log has those at 0 s, cuts from 10 s
 DAY_S, DAY_TRIES = 86400, 12     # failing for a day is this long and this many tries: a sleep is neither
 KEEP = 20
 MAX_HOURS = 168          # Rivendell reads a week back at most
@@ -265,22 +266,32 @@ def _route(hops: list) -> str:
     return said + ("" if all(via for _, via in hops) else ". I can't tell if it went through the VPN")
 
 
-def _cut_stay(mine: list, known: dict) -> str:
-    """The stay whose direct UDP was cut and that carried on over TCP inside the VPN, or "". One stay
-    is one device: a call can move from a phone to the Mac."""
-    for pid in dict.fromkeys(e["pid"] for e in mine):
-        its = [e for e in mine if e["pid"] == pid]
-        hops, kinds = _hops(its, known), {e["kind"] for e in its}
-        if {"tcp", "short"} <= kinds and ("UDP", "direct") in hops and ("TCP", "vpn") in hops:
-            return pid
-    return ""
+def _cut_stay(mine: list, known: dict) -> "tuple | None":
+    """(stay, when) its direct UDP was cut, if the call then carried on over TCP inside the VPN. In that order: a
+    slow route left over can move to Wi-Fi later. The TCP can come in the next stay, as a cut can make the browser
+    rejoin, but only at once and on the same device: a call can also move from a phone to the Mac."""
+    devices = {e["pid"]: (e["browser"], e["os"]) for e in mine if e.get("browser") or e.get("os")}
+    pid, short, at = "", False, None                 # the stay on direct UDP, and what has happened to it
+    for e in mine:
+        if e["kind"] == "join":
+            if at is None or e["at"] - at > NEAR_S or devices.get(e["pid"]) != devices.get(pid):
+                pid, short, at = "", False, None
+        elif e["kind"] == "pair" and e["proto"] == "udp":
+            pid, short, at = e["pid"] if known.get(e["addr"]) == "direct" else "", False, None
+        elif e["kind"] == "pair" and known.get(e["addr"]) == "vpn" and short and at is not None:
+            return pid, at
+        elif e["pid"] == pid and e["kind"] == "short":
+            short = True
+        elif e["pid"] == pid and e["kind"] == "tcp" and at is None:
+            at = e["at"]
+    return None
 
 
-def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset: float, cut: list, device) -> "tuple | None":
+def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset: float, cut: list, cut_at, device) -> "tuple | None":
     """(what, what to do, worth investigating) by the first signature that fits, or None."""
     # Your drops that count: where it began, and where the Wi-Fi was cut or, with no such cut, each one.
     drops = [e["at"] for e in mine if e["kind"] in ("tcp", "resume")]
-    drops = [onset, *([min(e["at"] for e in cut if e["kind"] == "tcp")] if cut else drops)]
+    drops = [onset, *([cut_at] if cut else drops)]
     if any(e["room"] == call["room"] and abs(e["at"] - at) <= NEAR_S for e in others for at in drops):
         return ("trouble on the server's side: someone else in the room dropped in the same minute.",
                 "Nothing on your side. If it repeats, look at the call server.", False)
@@ -310,14 +321,14 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
     if not (fell or late or len(resumes) >= RESUMES):
         return None
     first_bad = min(fell + late + (resumes if len(resumes) >= RESUMES else []), key=lambda e: e["at"])
-    onset, pid = first_bad["at"], _cut_stay(mine, known)
+    onset, (pid, cut_at) = first_bad["at"], _cut_stay(mine, known) or ("", None)
     cut = [e for e in mine if e["pid"] == pid]
     device = next(((e["browser"], e["os"]) for e in mine
                    if e["pid"] == (pid or first_bad["pid"]) and (e.get("browser") or e.get("os"))), None)
     before = [e for e in events if e["pid"] in call["before"]]
     others = [e for e in events if e["who"] != me and e["kind"] in ("resume", "tcp")]
     hops = _hops(mine, known)
-    found = _cause(call, mine, before, others, hops, onset, cut, device)
+    found = _cause(call, mine, before, others, hops, onset, cut, cut_at, device)
     what, do, dig = found or ("No known cause matches.", "Nothing I know of yet.", True)
 
     long = _long(call["end"] - call["start"])
@@ -404,7 +415,10 @@ def _look(cfg: dict, state: dict, now: float) -> None:
             call["before"] = [pid for c in earlier for pid in c["pids"]]
             back = min(c["start"] for c in [call, *earlier])
             mine = [e for e in ask(me, back) if e["who"] == me]
-            rest = [e for q in ("setting ICE config", "resuming RTC session") for e in ask(q, call["start"]) if e["who"] != me]
+            # Someone who joins on the slow route has dropped from nothing.
+            joined = {e["pid"]: e["at"] for e in seen if e["kind"] == "join"}
+            rest = [e for q in ("setting ICE config", "resuming RTC session") for e in ask(q, call["start"])
+                    if e["who"] != me and not (e["kind"] == "tcp" and e["at"] - joined.get(e["pid"], 0) < JOIN_S)]
             _learn(known, mine)
             got = _review(call, mine + rest, me, known)
             if got:
