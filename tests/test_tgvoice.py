@@ -191,6 +191,46 @@ def test_what_follows_a_forwarded_one_at_once_has_its_text(bot, monkeypatch, tmp
     assert [f.endswith(".txt") for f in run["files"]] == [True] and tgfiles.take(CHAT) == [str(p)]
 
 
+def _held_back(monkeypatch, which):
+    """_hear() waits for the event for the messages `which` picks."""
+    go, hear = threading.Event(), tgvoice._hear
+
+    def slow(v):
+        if which(v):
+            go.wait(10)
+        return hear(v)
+    monkeypatch.setattr(tgvoice, "_hear", slow)
+    return go
+
+
+def test_a_forwarded_ones_text_never_goes_to_another_topics_prompt(bot, monkeypatch):
+    b, a = {"message_thread_id": 78, "is_topic_message": True}, {"message_thread_id": 79, "is_topic_message": True}
+    go = _held_back(monkeypatch, lambda v: v["thread"] == 78)
+    bot.voice(**b)
+    bot.text("about topic B", **b)
+    bot.voice(**a, **FORWARDED)
+    for _ in range(1000):
+        if tgfiles._held.get(CHAT):
+            break
+        time.sleep(0.01)
+    go.set()
+    bot.done()
+    assert [r["files"] for r in bot.runs] == [[], []]
+    assert [p.endswith(".txt") for p in tgfiles.take(CHAT)] == [True]
+
+
+def test_a_forwarded_one_kept_as_sound_goes_with_what_was_typed_at_once(bot, monkeypatch):
+    go = _held_back(monkeypatch, lambda v: v["forwarded"])
+    d.set_key(None)
+    bot.voice(caption="from Sam", **FORWARDED)
+    bot.text("summarize this")
+    go.set()
+    bot.done()
+    [run] = bot.runs
+    [sound, words] = run["files"]
+    assert not sound.endswith(".txt") and "from Sam" in open(words, encoding="utf-8").read() and tgfiles.take(CHAT) == []
+
+
 def test_a_forwarded_one_answers_nothing_and_waits_for_no_turn(bot, fake, monkeypatch):  # noqa: F811
     d.save({"voice_questions": True}, confirm=["voice_questions"])
     monkeypatch.setattr(tgask, "peek", lambda *a: ("question", "s1"))
@@ -206,15 +246,14 @@ def test_a_forwarded_one_that_cant_be_written_out_is_kept_as_sound(bot, fake, tm
     bot.voice(caption="do this", **FORWARDED)
     bot.done()
     assert bot.runs == [] and any("Not written out" in s for s in bot.said)
-    [name] = kept(tmp_path)
-    assert not name.endswith(".txt")
+    assert sorted(n.endswith(".txt") for n in kept(tmp_path)) == [False, True]      # the sound, and its caption
     d.save({"telegram": False})
     bot.voice(caption="do this", **FORWARDED)
     for _ in range(300):
-        if len(kept(tmp_path)) == 2:
+        if len(kept(tmp_path)) == 4:
             break
         time.sleep(0.01)
-    assert bot.runs == [] and len(kept(tmp_path)) == 2
+    assert bot.runs == [] and len(kept(tmp_path)) == 4
 
 
 # --- the way it goes ---------------------------------------------------------------------

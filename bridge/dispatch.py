@@ -646,7 +646,7 @@ def _run_prompt(chat_id: int, text: str, files: list[str] | None = None, *,
     session = _session_for(chat_id, thread)
     files = (files or []) + tgfiles.take(chat_id)
     if not tgvoice.after(session["id"], lambda: _start(chat_id, store.get_session(session["id"]) or session, text,
-                                                       files + tgvoice.forwarded(chat_id), thread=thread, msg_id=msg_id)):
+                                                       files + tgvoice.forwarded(chat_id, session["id"]), thread=thread, msg_id=msg_id)):
         _start(chat_id, session, text, files, thread=thread, msg_id=msg_id)
 
 
