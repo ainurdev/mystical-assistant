@@ -8262,7 +8262,7 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 .nsring[data-kind="offline"] .t, .nsring[data-kind="removed"] .t { stroke: var(--err); }
 .nsring[data-kind="offline"] text, .nsring[data-kind="removed"] text { fill: var(--err); }
 @media (prefers-reduced-motion: reduce) { .nsring .f { transition: none; } }
-@media (pointer: coarse) { .nsbtn { min-height: 44px; } .nsbtn[data-short] { min-width: 44px; justify-content: center; } }
+@media (hover: none), (pointer: coarse), (max-width: 760px) { .nsbtn { min-height: 44px; } .nsbtn[data-short] { min-width: 44px; justify-content: center; } }
 /* Its card (NodeVitals), hung from the page. */
 .nodecard { position: fixed; z-index: 80; width: 304px; max-width: calc(100vw - 16px); padding: 14px; box-sizing: border-box; font-family: var(--ui-font); font-size: var(--t13); line-height: 1.4; color: var(--tx);
   background: var(--panel); border: 1px solid var(--line2, var(--border-bright)); border-radius: var(--f-rad, 0); box-shadow: var(--f-pop-shadow, 0 16px 44px var(--shadow-pop)); }

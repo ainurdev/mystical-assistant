@@ -58,8 +58,9 @@ export function NodeScopeRow({ scope, selfName, nodes, onPick }: {
     const inside = (t: EventTarget | null) => t instanceof Node && (row.current?.contains(t) || card.current?.contains(t));
     const away = (e: PointerEvent) => { if (!inside(e.target)) show(null); };
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (inside(document.activeElement)) e.stopPropagation();   // else it is another panel's Esc too
+      const typing = e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable='true']");
+      if (e.key !== "Escape" || typing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      e.stopPropagation();
       show(null);
     };
     const moved = () => show(null);
@@ -79,7 +80,7 @@ export function NodeScopeRow({ scope, selfName, nodes, onPick }: {
       data-short={[...name].length < 9 || undefined} data-open={open?.id === id || undefined}
       aria-describedby={open?.id === id ? CARD : undefined}
       onPointerEnter={(e) => { if (e.pointerType === "mouse") soon(id); }} onPointerLeave={(e) => { if (e.pointerType === "mouse") soon(null); }}
-      onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) show(id); }} onBlur={() => soon(null)}
+      onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) show(id); }} onBlur={() => { if (!card.current?.matches(":hover")) soon(null); }}
       onClick={() => { onPick(id); show(id); }}>
       {m && <NodeRing got={m.got} />}
       <span className="nsname"><bdi>{name}</bdi></span>

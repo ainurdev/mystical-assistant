@@ -223,7 +223,11 @@ Telegram when both run a bot).
 ## The machine row (sidebar)
 
 Added 2026-12-06 (MYS-1). With a node paired, a row above the logo and workspaces:
-**All** (the default), this machine, then each node (dimmed while it doesn't answer).
+**All** (the default), this machine, then each node, by the name it gives itself (Settings ▸
+Nodes ▸ NAME there). Each machine leads with a ring that fills with how **Busy** it is; one
+that doesn't answer has a red ring with a cross. Hovering, focusing or tapping one opens its
+card (CPU, memory, disk, temperature), and All opens a table of every machine
+(`NodeVitals.tsx`, `lib/nodevitals.ts`; the numbers are `bridge/sysinfo.py`'s).
 Which one a window is on is that window's (`localStorage` `hud-node-scope`), like its
 workspace.
 

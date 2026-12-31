@@ -33,8 +33,10 @@ except Exception:  # noqa: BLE001 — psutil optional
 _net: tuple[float, int, int] | None = None
 _host = socket.gethostname().split(".")[0] or "host"
 _lock = threading.Lock()
+_temp_lock = threading.Lock()   # its own: a Mac's slow sensor holds nobody's CPU reading up
 
 CPU_S = 1.0         # looks closer together than this share one answer
+OLD_S = 30.0        # a sample older than this would answer with an average of hours: take a new one
 TEMP_S = 15.0       # a Mac's takes a process of its own
 _cpu: "tuple[float, tuple, float | None] | None" = None    # (at, (busy, total), percent)
 _temp: "tuple[float, float | None] | None" = None          # (at, °C)
@@ -134,8 +136,10 @@ def _linux_temp() -> "float | None":
 
     chips = [d for d in glob.glob(f"{_SYS}/hwmon/hwmon*") if word(f"{d}/name") in _CPU_CHIPS]
     zones = [d for d in glob.glob(f"{_SYS}/thermal/thermal_zone*") if word(f"{d}/type").startswith(_CPU_ZONES)]
-    got = [number(p) for d in chips for p in glob.glob(f"{d}/temp*_input")] or [number(f"{d}/temp") for d in zones]
-    return max((t for t in got if t is not None), default=None)
+    for paths in ([p for d in chips for p in glob.glob(f"{d}/temp*_input")], [f"{d}/temp" for d in zones]):
+        if got := [t for t in map(number, paths) if t is not None]:
+            return max(got)
+    return None
 
 
 def _mac_temp() -> "float | None":
@@ -163,28 +167,35 @@ def _try(read):
 # ------- kept between looks ------------------------------------------------------
 
 def _cpu_percent() -> "float | None":
-    """Whole-machine CPU use: one fully busy core of N reads ~100/N%. The first look takes a
-    short sample of its own, later ones the time since the last."""
+    """Whole-machine CPU use: one fully busy core of N reads ~100/N%. The first look, or one
+    after a long quiet, takes a short sample of its own; the others, the time since the last."""
     global _cpu
     with _lock:
         if _cpu and time.monotonic() - _cpu[0] < CPU_S:
             return _cpu[2]
-        before = _cpu[1] if _cpu else _try(_ticks)
-        if not _cpu:
-            time.sleep(0.1)
-        now = _try(_ticks)
+        kept = _cpu if _cpu and time.monotonic() - _cpu[0] < OLD_S else None
+        before = now = kept[1] if kept else _try(_ticks)
+        # A Mac hands out the same counters for up to about a second, however often it's asked.
+        for _ in range(1 if kept else 15):
+            if not kept:
+                time.sleep(0.1)
+            now = _try(_ticks)
+            if not before or not now or now[1] != before[1]:
+                break
         if not before or not now:
             return None
-        # A Mac's counters are 32 bits and start over: that look has nothing to compare with.
         span, used = now[1] - before[1], now[0] - before[0]
-        pct = min(100.0, 100 * used / span) if span > 0 and used >= 0 else (_cpu[2] if _cpu else None)
+        if span == 0 and kept:
+            return kept[2]          # nothing new yet: the sample stays, to measure from next time
+        # Its counters are 32 bits, too, and start over: that look has nothing to compare with.
+        pct = min(100.0, 100 * used / span) if span > 0 and used >= 0 else (kept[2] if kept else None)
         _cpu = (time.monotonic(), now, pct)
         return pct
 
 
 def _temperature() -> "float | None":
     global _temp
-    with _lock:
+    with _temp_lock:
         if not _temp or time.monotonic() - _temp[0] >= TEMP_S:
             got = _try(_read_temp)
             _temp = (time.monotonic(), got)

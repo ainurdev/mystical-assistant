@@ -50,6 +50,30 @@ def test_cpu_is_the_share_since_the_last_look_whichever_thread_asks(monkeypatch)
     assert seen == [10, 10, 75]
 
 
+def test_after_a_long_quiet_the_cpu_is_now_not_the_average_since(monkeypatch):
+    now = [100.0]
+    ticks = iter([(0, 0), (10, 100), (1000, 100000), (1090, 100100)])   # idle for hours, then pinned
+    monkeypatch.setattr(sysinfo, "_ticks", lambda: next(ticks))
+    monkeypatch.setattr(sysinfo.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sysinfo.time, "monotonic", lambda: now[0])
+    assert sysinfo.host_stats()["cpu"] == 10
+    now[0] += 8 * 3600
+    assert sysinfo.host_stats()["cpu"] == 90
+
+
+def test_counters_that_stand_still_for_a_moment_are_waited_for_then_kept(monkeypatch):
+    now = [100.0]
+    ticks = iter([(0, 0), (0, 0), (0, 0), (20, 100), (20, 100), (100, 200)])
+    monkeypatch.setattr(sysinfo, "_ticks", lambda: next(ticks))
+    monkeypatch.setattr(sysinfo.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sysinfo.time, "monotonic", lambda: now[0])
+    seen = []
+    for _ in range(3):
+        seen.append(sysinfo.host_stats()["cpu"])
+        now[0] += 5
+    assert seen == [20, 20, 80]
+
+
 def test_what_cant_be_measured_is_none_not_zero(monkeypatch):
     monkeypatch.setattr(sysinfo, "_ticks", lambda: None)
     monkeypatch.setattr(sysinfo, "_memory", lambda: (8 * 1024 ** 3, 25))
@@ -75,6 +99,8 @@ def test_linux_reads_the_processors_sensor_not_the_disks(monkeypatch, tmp_path):
     sensor("hwmon/hwmon0", name="nvme", temp1_input="71000")
     assert sysinfo._linux_temp() is None                                   # noqa: SLF001
     sensor("thermal/thermal_zone0", type="x86_pkg_temp", temp="48000")
+    assert sysinfo._linux_temp() == 48                                     # noqa: SLF001
+    sensor("hwmon/hwmon2", name="k10temp", temp1_input="broken")           # then the zone's
     assert sysinfo._linux_temp() == 48                                     # noqa: SLF001
     sensor("hwmon/hwmon1", name="coretemp", temp1_input="52400", temp2_input="50000")
     assert sysinfo._linux_temp() == 52.4                                   # noqa: SLF001

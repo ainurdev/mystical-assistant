@@ -104,7 +104,7 @@ def overview(via: "str | None") -> dict:
     remotes = node_trust.remotes()
     if remotes:
         with ThreadPoolExecutor(max_workers=min(8, len(remotes))) as ex:
-            ups = list(ex.map(lambda r: node_client.online(r["id"]), remotes))
+            ups = list(ex.map(lambda r: node_client.online(r["id"], told=True), remotes))
         # An answer just taken may have changed its name or level (node_client.learn).
         now = {r["id"]: r for r in node_trust.remotes()}
         for r, up in zip(remotes, ups):

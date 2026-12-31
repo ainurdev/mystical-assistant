@@ -10,8 +10,8 @@
  * sends 0, where a newer one sends null. So each 0 is read for what it can mean:
  *  - `available: false`, with zeros all over: it has no way to measure. No number of it counts.
  *  - a memory of 0 in total: not measured. No computer has none.
- *  - a processor at 0: idle, not measured, or nothing to compare with yet (contract/desktopLoad/README.md).
- *    Those can't be told apart here, so the 0 is kept and words.ts says so.
+ *  - a processor at 0: idle; from an older one (no disk in its answer) also not measured, or nothing to
+ *    compare with yet (contract/desktopLoad/README.md). The 0 is kept, and words.ts says which.
  */
 export interface Measured {
   kind: "measured";

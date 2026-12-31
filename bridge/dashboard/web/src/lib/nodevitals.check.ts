@@ -8,6 +8,8 @@ const mac: Vitals = { available: true, cpu: 38, mem_used: 14.1, mem_total: 18, m
 same(busy(mac), 78, "busy is the fuller of CPU and memory: the disk at 95% doesn't count");
 same(busy({ ...mac, cpu: 91 }), 91, "a busy processor sets it too");
 same(busy({ ...mac, cpu: null }), 78, "an unmeasured CPU leaves memory");
+same(setBy({ ...mac, cpu: 0, temp: undefined }), "Memory only: CPU isn't measured", "an older Mystical's 0 is no reading");
+same(setBy({ ...mac, cpu: 0, temp: null }), "Memory is busier than CPU", "a newer one's is a real 0");
 same(busy({ ...mac, cpu: 40, mem_total: 0, mem_pct: 0 }), 40, "memory of 0 in total is not measured, not empty");
 same(busy({ ...mac, cpu: null, mem_total: 0 }), null, "neither: no number");
 
@@ -17,7 +19,7 @@ same(setBy({ ...mac, cpu: 78 }), "CPU and memory are level", "a tie");
 same(setBy({ ...mac, cpu: null }), "Memory only: CPU isn't measured", "one alone says so");
 same(setBy({ ...mac, mem_total: 0 }), "CPU only: memory isn't measured", "and the other alone");
 
-same([74, 75, 89, 90].map((n) => level("load", n)), ["", "warn", "warn", "err"], "CPU, memory and busy: 75 and 90");
+same([74, 75, 89, 90].map((n) => level("busy", n)), ["", "warn", "warn", "err"], "CPU, memory and busy: 75 and 90");
 same([84, 85, 95].map((n) => level("disk", n)), ["", "warn", "err"], "disk: 85 and 95");
 same([79, 80, 92].map((n) => level("temp", n)), ["", "warn", "err"], "temperature: 80 and 92");
 same(level("temp", null), "", "no reading, no colour");

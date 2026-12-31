@@ -5,7 +5,8 @@
  *  but the machine still has room to run on.
  *
  *  The numbers are each machine's own (bridge/sysinfo.py, GET sysinfo). A machine on an older
- *  Mystical sends no disk or temperature (undefined here), and 0 for a CPU it couldn't measure. */
+ *  Mystical sends no disk or temperature (undefined here), and 0 for a CPU it couldn't measure,
+ *  which was nearly every read (bridge/sysinfo.py): a 0 from one counts as not measured. */
 
 export type NodeState = "online" | "offline" | "removed" | "unknown";
 
@@ -21,20 +22,22 @@ export type Reading = { kind: "vitals"; v: Vitals; busy: number } | { kind: "wai
 
 const memory = (v: Vitals): number | null => (v.mem_total > 0 ? v.mem_pct : null);
 
+export const cpu = (v: Vitals): number | null => (v.cpu === 0 && v.temp === undefined ? null : v.cpu);
+
 export function busy(v: Vitals): number | null {
-  const m = memory(v);
-  return v.cpu == null ? m : m == null ? v.cpu : Math.max(v.cpu, m);
+  const m = memory(v), c = cpu(v);
+  return c == null ? m : m == null ? c : Math.max(c, m);
 }
 
 /** Which of the two the number is. */
 export function setBy(v: Vitals): string {
-  const m = memory(v);
-  if (v.cpu == null) return "Memory only: CPU isn't measured";
+  const m = memory(v), c = cpu(v);
+  if (c == null) return "Memory only: CPU isn't measured";
   if (m == null) return "CPU only: memory isn't measured";
-  return v.cpu === m ? "CPU and memory are level" : v.cpu > m ? "CPU is busier than memory" : "Memory is busier than CPU";
+  return c === m ? "CPU and memory are level" : c > m ? "CPU is busier than memory" : "Memory is busier than CPU";
 }
 
-const LIMITS = { load: [75, 90], disk: [85, 95], temp: [80, 92] } as const;
+const LIMITS = { busy: [75, 90], disk: [85, 95], temp: [80, 92] } as const;
 export type Level = "" | "warn" | "err";
 export function level(of: keyof typeof LIMITS, n: number | null | undefined): Level {
   const [warn, err] = LIMITS[of];

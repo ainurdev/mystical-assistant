@@ -1,20 +1,21 @@
 import type { ReactNode } from "react";
-import { amount, level, roomiest, setBy, tempText, type Level, type Reading, type Vitals } from "../../lib/nodevitals";
+import { amount, cpu, level, roomiest, setBy, tempText, type Level, type Reading, type Vitals } from "../../lib/nodevitals";
 
 /** A machine's ring and the two cards the machine row opens (NodeScopeRow): one machine in
  *  full, and every machine side by side. What the numbers mean is lib/nodevitals'. */
 
 export interface Machine { id: string; name: string; here?: boolean; got: Reading; why?: string }
 
-/** A ring that fills with how busy the machine is. Decoration: the words are beside it. */
+/** A ring that fills with how busy the machine is. Decoration: the words are beside it. It is
+ *  drawn in its own units and sized by the type scale, so its number grows with BASE FONT SIZE. */
 export function NodeRing({ got, size = 25, width = 2.6, text = 9.5 }: { got: Reading; size?: number; width?: number; text?: number }) {
   const mid = size / 2, r = (size - width) / 2, round = 2 * Math.PI * r;
   const busy = got.kind === "vitals" ? got.busy : null;
   const says = busy !== null ? `${busy}${size > 40 ? "%" : ""}` : got.kind === "none" ? "–" : got.kind === "wait" ? "" : "×";
   return (
-    <svg className="nsring" data-kind={got.kind} width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
+    <svg className="nsring" data-kind={got.kind} style={{ width: `calc(var(--fsu) * ${size})`, height: `calc(var(--fsu) * ${size})` }} viewBox={`0 0 ${size} ${size}`} aria-hidden>
       <circle className="t" cx={mid} cy={mid} r={r} strokeWidth={width} />
-      {!!busy && <circle className="f" data-level={level("load", busy)} cx={mid} cy={mid} r={r} strokeWidth={width}
+      {!!busy && <circle className="f" data-level={level("busy", busy)} cx={mid} cy={mid} r={r} strokeWidth={width}
         strokeDasharray={`${(busy / 100) * round} ${round}`} transform={`rotate(-90 ${mid} ${mid})`} />}
       {text > 0 && says && <text x={mid} y={mid + 0.5} fontSize={busy === 100 && size < 40 ? text - 1.5 : says === "×" ? text + 4.5 : text}>{says}</text>}
     </svg>
@@ -50,9 +51,9 @@ export function MachineCard({ m }: { m: Machine }) {
       {got.kind === "vitals" ? (
         <>
           <div className="nc-top"><NodeRing got={got} size={72} width={7} text={17} /><p><b>{100 - got.busy}% free</b>{setBy(got.v)}</p></div>
-          <Line label="CPU" pct={got.v.cpu} at={level("load", got.v.cpu)}>{got.v.cpu == null ? "Not measured" : `${got.v.cpu}%`}</Line>
+          <Line label="CPU" pct={cpu(got.v)} at={level("busy", cpu(got.v))}>{cpu(got.v) == null ? "Not measured" : `${cpu(got.v)}%`}</Line>
           {got.v.mem_total > 0
-            ? <Line label="Memory" pct={got.v.mem_pct} at={level("load", got.v.mem_pct)}>{got.v.mem_used} / {amount(got.v.mem_total)}</Line>
+            ? <Line label="Memory" pct={got.v.mem_pct} at={level("busy", got.v.mem_pct)}>{got.v.mem_used} / {amount(got.v.mem_total)}</Line>
             : <Line label="Memory">Not measured</Line>}
           <Line label="Disk" pct={got.v.disk_pct} at={level("disk", got.v.disk_pct)}>{disk(got.v)}{got.v.disk_free != null && " free"}</Line>
           <Line label="Temperature" pct={got.v.temp} at={level("temp", got.v.temp)}>{tempText(got.v.temp)}</Line>
@@ -84,8 +85,8 @@ export function AllCard({ machines }: { machines: Machine[] }) {
             return (
               <tr key={m.id}>
                 <th scope="row"><bdi>{m.name}</bdi></th>
-                <td><span className="nc-busy"><NodeRing got={got} size={16} width={3} text={0} /><b data-level={level("load", got.busy)}>{got.busy}%</b></span></td>
-                <td>{v.cpu == null ? <Dash is="Not measured" /> : `${v.cpu}%`}</td>
+                <td><span className="nc-busy"><NodeRing got={got} size={16} width={3} text={0} /><b data-level={level("busy", got.busy)}>{got.busy}%</b></span></td>
+                <td>{cpu(v) == null ? <Dash is="Not measured" /> : `${cpu(v)}%`}</td>
                 <td>{v.mem_total > 0 ? `${v.mem_pct}%` : <Dash is="Not measured" />}</td>
                 <td>{v.disk_free == null ? <Dash is={disk(v)} /> : <b data-level={level("disk", v.disk_pct)}>{amount(v.disk_free)}</b>}</td>
                 <td>{v.temp == null ? <Dash is={tempText(v.temp)} /> : <b data-level={level("temp", v.temp)}>{tempText(v.temp)}</b>}</td>

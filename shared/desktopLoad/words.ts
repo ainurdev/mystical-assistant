@@ -13,10 +13,10 @@ const FULL = 95, HOT = 80;
 export function lines({ cpu, memory, disk, temperature: t }: Measured, desktop: string): Line[] {
   const unknown = { value: "Not known", sub: `${desktop} sent no usable number` };
   return [
-    { name: "Processor", ...(cpu === null ? { value: "Not known", sub: `${desktop} sent no usable number` }
-      : cpu === 0 ? { value: "0%, or not measured", sub: `${desktop} sends 0 for both. Checking again may tell` }
+    { name: "Processor", ...(cpu === null ? unknown
+      : cpu === 0 && disk === undefined ? { value: "0%, or not measured", sub: `${desktop} sends 0 for both. Checking again may tell` }
         : { value: `${cpu}% in use${cpu > HIGH ? ", high" : ""}`, sub: `All cores together. An average, and ${desktop} doesn't say over how long` }) },
-    { name: "Memory", ...(memory === null ? { value: "Not known", sub: `${desktop} sent no usable number` }
+    { name: "Memory", ...(memory === null ? unknown
       : { value: `${memory.percent}% in use`, sub: `Of ${memory.total} GB` }) },
     ...(disk === undefined ? [] : [{ name: "Disk", ...(disk === null ? unknown
       : { value: `${disk.percent}% in use${disk.percent >= FULL ? ", almost full" : ""}`, sub: `${disk.free} of ${disk.total} GB free` }) }]),
