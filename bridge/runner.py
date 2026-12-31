@@ -2622,6 +2622,8 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         sess = store.get_session(sid)
         if not _resumable(job, sess):
             return False                          # died before init — nothing to resume
+        if state.is_running(sid):
+            return False                          # a queued prompt has the chat now: no retry would come, so it failed
         d = limits.defer_server(sid, job.chat_id, cwd, model, effort,
                                 slot=job.account_slot)
         if d is None:

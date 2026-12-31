@@ -495,6 +495,11 @@ def test_runner_backs_off_a_server_error_turn_never_reaching_the_ladder(monkeypa
     assert deferred[1] == ((s3["id"], CHAT, "/tmp/net", "opus", None), {"slot": None})
     assert "Lost the connection" in notes[1][0] and "API error" not in notes[1][0] and notes[1][1] == "retrying"
     assert runner._resume_fails.get(s3["id"]) is None
+    # A prompt that waited behind it has the chat now, so no retry would come: the turn says it failed.
+    with monkeypatch.context() as m:
+        m.setattr(runner.state, "is_running", lambda sid: True)
+        assert runner._maybe_auto_resume(job3, "/tmp/net", "opus", None) is False
+        assert len(deferred) == len(notes) == 2
     _s2, job2 = _job("srv2", error_msg="API Error: 529 Overloaded")
     monkeypatch.setattr(limits, "defer_server", lambda *a, **kw: None)
     assert runner._maybe_auto_resume(job2, "/tmp/srv2", None, None) is False
