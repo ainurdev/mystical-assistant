@@ -246,6 +246,14 @@ def cached(creds_path: str | None = None) -> dict:
         return _view(e) if fresh or e.get("live_at") else {"available": False}
 
 
+def fresh(creds_path: str | None = None) -> bool:
+    """Is the number get_usage() just gave this login's number of now? One that can't be read
+    (signed out, say) keeps the last a turn reported for good."""
+    with _lock:
+        e = _entry(creds_path or CREDENTIALS_FILE)
+        return not e["next_try"] or time.time() - (e.get("live_at") or 0.0) < LIVE_WINDOW
+
+
 def _saved_file() -> str:
     from bridge import config
     return os.path.join(os.path.dirname(config.BRIDGE_DB), "meters.json")

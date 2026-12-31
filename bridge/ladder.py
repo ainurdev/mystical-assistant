@@ -117,14 +117,12 @@ def rungs(session: "dict | None", dead_slot: "int | None" = None,
     Auto-switch order). Waiting itself is always available and is not listed
     here -- the caller offers it alongside these. With auto_switch, only
     accounts still in Auto-switch: those it may move to without asking. With model, only accounts with room left for it.
-    With sure, not the one whose meter won't read, which pick() takes as a last resort."""
+    With sure, only one that reads as having room now."""
     out = []
     slot = accounts.pick(exclude=(dead_slot,) if dead_slot else (),
-                         auto_switch=auto_switch, model=model)
+                         auto_switch=auto_switch, model=model, sure=sure)
     if slot:
         left = accounts.headroom(slot)
-        if sure and left is None:
-            return out
         room = f" ({left}% left)" if left is not None else ""
         out.append({"kind": "account", "slot": slot,
                     "label": f"Account {slot}{room}"})
@@ -138,8 +136,8 @@ def escalate(session: dict, chat_id: int, *, dead_slot: "int | None" = None,
     that took the work (and the park is cancelled), or None when the park stands.
 
     waiting is the park of a chat looked at again later (limits._fire): it moves
-    only to a login that reads as having room, since a try there costs a turn at
-    each look, and it asks you once.
+    only to a login sure to have room, for its own model too, since a refusal there
+    costs a turn and steps it down to a lower model for good. It asks you once.
 
     out_of is the model whose own cap the turn died on (limits.limit_model).
     A login out of it is no rung: handing the work there, on that model, only
@@ -151,7 +149,8 @@ def escalate(session: dict, chat_id: int, *, dead_slot: "int | None" = None,
     if policy == "wait":
         return None
     sure = waiting is not None
-    available = rungs(session, dead_slot=dead_slot, auto_switch=policy == "auto", model=out_of, sure=sure)
+    needs = out_of or next((m for m in config.MODELS_LOW_TO_HIGH if sure and m in (model or "")), None)
+    available = rungs(session, dead_slot=dead_slot, auto_switch=policy == "auto", model=needs, sure=sure)
     if policy == "auto" and not available and out_of in config.MODELS_LOW_TO_HIGH[1:]:
         # Every login in Auto-switch is out of that model: the next model down, on
         # any of them, the one it died on too (only that model ran out there).
@@ -161,13 +160,20 @@ def escalate(session: dict, chat_id: int, *, dead_slot: "int | None" = None,
     why = None
     if policy == "auto" and not available:
         # Only accounts you kept out of Auto-switch may have room: ask instead.
-        available = rungs(session, dead_slot=dead_slot, model=out_of, sure=sure)
+        available = rungs(session, dead_slot=dead_slot, model=needs, sure=sure)
         if available:
             policy = "ask"
             # The label says how much room only when its meter reads (pick's last resort may not).
             why = f"No account in Auto-switch has room, and {available[0]['label']} is kept out of it."
     if not available:
         return None                       # nothing to offer: the park is the answer
+    if waiting:
+        # Reading the meters takes a while, and a chat you went on with by hand stays parked until that turn ends.
+        from bridge import limits, state
+        now = limits.parked_entry(session["id"])
+        if not now or now.get("since") != waiting.get("since") or state.is_running(session["id"]):
+            return None
+        waiting = now
     if run is None:
         from bridge import runner
         run = runner.start_streaming_job

@@ -760,7 +760,7 @@ def with_meters(max_age: float = usage.CACHE_TTL) -> list:
 
 
 def pick(exclude=(), auto_switch: bool = False,
-         model: "str | None" = None) -> "int | None":
+         model: "str | None" = None, sure: bool = False) -> "int | None":
     """The slot that should take over, or None when nothing has headroom: the
     first login down the Auto-switch order (set_order) with room. The order is
     the user's to set, so a login further down with more left still waits.
@@ -779,6 +779,8 @@ def pick(exclude=(), auto_switch: bool = False,
     accounts back-to-back is enough to trip it), and treating "can't tell" as
     "no headroom" used to hide a perfectly healthy login — leaving the session
     parked for a reset it didn't need. Trying it and failing beats waiting.
+    Not with sure, for a chat that already waits safely: a login that turns it
+    away, or is signed out, leaves it worse off (limits._fire).
     """
     skip = {int(s) for s in exclude}
     unknown = []
@@ -789,8 +791,8 @@ def pick(exclude=(), auto_switch: bool = False,
             continue
         meter = usage_for(a["slot"])
         used = _used(meter)
-        if used is None:
+        if used is None or sure and not usage.fresh(credentials_path(a["slot"])):
             unknown.append(a["slot"])
         elif used < EXHAUSTED and not (model and _model_used(meter, model) >= EXHAUSTED):
             return a["slot"]
-    return unknown[0] if unknown else None
+    return unknown[0] if unknown and not sure else None

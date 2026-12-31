@@ -16,7 +16,7 @@ os.environ.setdefault("TELEGRAM_BOT_TOKEN", "12345:TESTTOKEN")
 os.environ["ALLOWED_CHAT_IDS"] = "555"
 os.environ["BRIDGE_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
 
-from bridge import accounts, config, limits, runner, store  # noqa: E402
+from bridge import accounts, config, limits, runner, state, store  # noqa: E402
 
 store.init()
 
@@ -433,7 +433,7 @@ def test_fire_resumes_dashboard_session_without_telegram_but_skips_an_unauthoriz
         _reset_limits()
 
 
-def test_fire_skips_busy_session_silently():
+def test_fire_skips_busy_session_silently(monkeypatch):
     _reset_limits()
     restore = _usage(percent=100, resets_at=time.time() + 60)
     try:
@@ -448,7 +448,15 @@ def test_fire_skips_busy_session_silently():
             config.ALLOWED_CHAT_IDS = saved
         assert len(run.calls) == 1 and notify.calls == []
         assert "s-5" not in limits._last_tries        # episode closed — user moved on
+        # The same while that turn only waits for its build, which another turn's start would end.
+        limits.defer("s-5", CHAT, None)
+        _due()
+        state.acquire_run("s-5", CHAT)
+        monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", {CHAT})
+        limits._fire(run=run, notify=notify)
+        assert len(run.calls) == 1 and "s-5" not in limits.parked()
     finally:
+        state.release_run("s-5")
         restore()
         _reset_limits()
 

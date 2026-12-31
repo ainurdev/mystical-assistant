@@ -439,13 +439,12 @@ def _fire(run=None, notify=None) -> None:
             _arm_locked(min(e.get("at", now) for e in _pending.values()))
     if not entries and not waiting:
         return
+    from bridge import ladder, profiles, runner, store, wakes   # lazy: runner imports limits
     if run is None:
-        from bridge import runner  # lazy: runner imports limits
         run = runner.start_streaming_job
     if notify is None:
         from bridge import telegram
         notify = telegram.send
-    from bridge import ladder, profiles, store, wakes   # lazy, like runner above
     for sid, e in entries.items():
         sess = store.get_session(sid)
         # Put away while it waited: it stays put, as with a timed wait (bridge/timed_waits.py).
@@ -456,10 +455,12 @@ def _fire(run=None, notify=None) -> None:
         # The login it was parked on, unless the chat was moved to another meanwhile.
         slot, _ = profiles.resume_login(sess, e.get("slot"))
         try:
-            job = run(e["chat_id"], SERVER_NUDGE if server else NUDGE, [],
-                      project=e.get("cwd"), session_id=sid,
-                      model=e.get("model"), effort=e.get("effort"),
-                      account_slot=slot)
+            # Asked here too: a turn of yours that only waits for its build would give way to this one.
+            job = None if state.is_running(sid) else run(
+                e["chat_id"], SERVER_NUDGE if server else NUDGE, [],
+                project=e.get("cwd"), session_id=sid,
+                model=e.get("model"), effort=e.get("effort"),
+                account_slot=slot)
         except Exception as ex:  # noqa: BLE001
             print(f"[limits] resume failed for {sid}: {ex}", file=sys.stderr)
             continue
@@ -485,9 +486,8 @@ def _fire(run=None, notify=None) -> None:
             continue
         try:
             if ladder.escalate(sess, e["chat_id"], dead_slot=e.get("slot"), model=e.get("model"),
-                               effort=e.get("effort"), out_of=e.get("out_of"), waiting=e, run=run, notify=notify) \
-                    and wakes.cut_since(sid, e.get("since")):
-                wakes.clear(sid)     # its task was cancelled while this moved it
+                               effort=e.get("effort"), out_of=e.get("out_of"), waiting=e, run=run, notify=notify):
+                wakes.undo(sid, e.get("since"), job=runner.live_job(sid))     # as above: cancelled while this moved it
         except Exception as ex:  # noqa: BLE001
             print(f"[limits] no look at another login for {sid}: {ex}", file=sys.stderr)
 

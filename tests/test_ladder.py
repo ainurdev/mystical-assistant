@@ -65,7 +65,7 @@ def _stub(accounts_pick=None, headroom=None):
     (exclude, auto_switch) so tests can model 'the next account in the order'."""
     saved = (ladder.accounts.pick, ladder.accounts.headroom)
     given = accounts_pick or (lambda exclude=(), auto_switch=False: None)
-    ladder.accounts.pick = lambda exclude=(), auto_switch=False, model=None: given(
+    ladder.accounts.pick = lambda exclude=(), auto_switch=False, model=None, sure=False: given(
         exclude=exclude, auto_switch=auto_switch)
     ladder.accounts.headroom = headroom or (lambda slot: None)
 
@@ -279,8 +279,9 @@ def test_ask_still_offers_an_account_kept_out_of_auto_switch_without_a_why():
 
 def test_a_chat_that_waits_goes_to_a_login_that_has_room_again(monkeypatch):
     """The ladder is asked when a turn dies. Its login was out for the week and the other one for two
-    hours: with nothing asking again, the chat sat still for days beside a login with room (2026-12-31)."""
-    from bridge import config, limits, notices
+    hours: with nothing asking again, the chat sat still for days beside a login with room (2026-12-31).
+    It waits safely, so it stays where the other login may turn it away, and where you went on in it yourself."""
+    from bridge import accounts, config, limits, notices, state, usage
     monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", {CHAT})
     used, runs, asked = {1: 100, 2: 100}, _Rec(), []
     restore = _logins(used)
@@ -288,24 +289,36 @@ def test_a_chat_that_waits_goes_to_a_login_that_has_room_again(monkeypatch):
     parks = {}
     for policy in ("auto", "ask", "wait"):
         s = _session(policy)
-        limits.defer(s["id"], CHAT, None, slot=1, reset_at=time.time() + 84 * 3600)
+        limits.defer(s["id"], CHAT, None, model="claude-fable-5", slot=1, reset_at=time.time() + 84 * 3600)
         parks[policy] = s["id"]
 
     def look():
         limits._fire(run=runs, notify=_Rec())
         return [(kw["session_id"], kw["account_slot"]) for _a, kw in runs.calls]
     try:
-        assert look() == [] and not asked                       # both are out
+        assert look() == []                                     # both are out
         assert limits._fire_at - time.time() <= limits.LOOK     # it looks again long before the reset
-        monkeypatch.setitem(used, 2, None)
-        assert look() == []                                     # a meter that won't read is no reason to spend a turn
-        monkeypatch.setitem(used, 2, 5)
+        used[2] = None
+        assert look() == []                                     # its meter won't read
+        used[2] = 5
+        with monkeypatch.context() as m:
+            m.setattr(usage, "fresh", lambda path=None: False)
+            assert look() == []                                 # a number from before it was signed out
+        with monkeypatch.context() as m:
+            m.setitem(accounts._model_out, (2, "fable"), time.time() + 60)
+            assert look() == []                                 # out of the chat's own model
+        for sid in parks.values():
+            state.acquire_run(sid, CHAT)
+        assert look() == [] and not asked                       # you are at work in them: a turn here ends your build
+        for sid in parks.values():
+            state.release_run(sid)
         assert look() == look() == [(parks["auto"], 2)]         # moved, once
         assert asked == [parks["ask"]]                          # asked, once
         assert set(limits.parked()) == {parks["ask"], parks["wait"]}
     finally:
         restore()
         for sid in parks.values():
+            state.release_run(sid)
             limits.cancel(sid)
 
 
