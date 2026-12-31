@@ -27,10 +27,11 @@ RUN_DIR = "/run/WSL"
 POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 
 # One line per zone: the exact reading (tenths of a kelvin; 0 where Windows has none) and the
-# whole-kelvin one (the only one an older Windows has).
-_QUERY = ("Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation | "
-          'ForEach-Object { "$($_.HighPrecisionTemperature) $($_.Temperature)" }')
-_ASK_S = 5           # 0.7 s on the Asus; the load answer waits for it, so a stuck Windows can't hold it long
+# whole-kelvin one. [int] makes a property a Windows doesn't have a 0, not a hole in the line.
+# The query gives up by itself before _ASK_S ends the process (which does end it on Windows' side too).
+_QUERY = ("Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -OperationTimeoutSec 6 | "
+          'ForEach-Object { "$([int]$_.HighPrecisionTemperature) $([int]$_.Temperature)" }')
+_ASK_S = 10          # 0.5 to 1.3 s on the Asus, over 5 the first time; sysinfo doesn't wait for all of it
 
 
 def is_wsl() -> bool:

@@ -198,7 +198,8 @@ def test_a_windows_opener_is_started_with_a_socket_to_windows(monkeypatch):
             return 0
 
     monkeypatch.setattr(cf, "_scoped", lambda cmd: cmd)
+    monkeypatch.setattr(cf, "_desktop_env", lambda: {"DISPLAY": ":7"})
     monkeypatch.setattr(cf.subprocess, "Popen", lambda cmd, **kw: seen.update(kw) or P())
     monkeypatch.setattr(cf.wsl, "windows_env", lambda env=None: {**(env or {}), "WSL_INTEROP": "/run/WSL/11_interop"})
     assert cf._spawn(["explorer.exe", r"C:\x"]) is None
-    assert seen["env"]["WSL_INTEROP"] == "/run/WSL/11_interop"
+    assert seen["env"] == {"DISPLAY": ":7", "WSL_INTEROP": "/run/WSL/11_interop"}

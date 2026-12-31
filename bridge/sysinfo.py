@@ -35,14 +35,16 @@ except Exception:  # noqa: BLE001 — psutil optional
 _net: tuple[float, int, int] | None = None
 _host = socket.gethostname().split(".")[0] or "host"
 _lock = threading.Lock()
-_temp_lock = threading.Lock()   # its own: a Mac's slow sensor holds nobody's CPU reading up
+_temp_lock = threading.Lock()   # held only to start a look, never while a sensor is read
 
 CPU_S = 1.0         # looks closer together than this share one answer
 OLD_S = 30.0        # a sample older than this would answer with an average of hours: take a new one
 TEMP_S = 15.0       # a Mac's takes a process of its own, and so does Windows'
+TEMP_WAIT_S = 2.0   # list_agents gives another machine's load 3 s in all (node_helpers.LOAD_S)
 TEMP_KEEP_S = 60.0  # a look that gets nothing shows the last good one this long, then none
 _cpu: "tuple[float, tuple, float | None] | None" = None    # (at, (busy, total), percent)
-_temp: "tuple[float, float | None, float] | None" = None   # (looked at, °C shown, when it was last measured)
+_temp: "tuple[float, float] | None" = None                 # (measured at, °C), the last good one
+_temp_look: "tuple[float, threading.Thread] | None" = None # (started at, the look)
 
 GB = 1024 ** 3
 _SYS = "/sys/class"
@@ -202,22 +204,29 @@ def _cpu_percent() -> "float | None":
         return pct
 
 
-def _temperature() -> "float | None":
-    """°C, looked for at most every TEMP_S. A look that finds nothing (a sensor that stops
-    answering for a moment) shows the last good reading for TEMP_KEEP_S, so the number doesn't
-    blink out; after that the machine has none."""
+def _look_for_temp() -> None:
     global _temp
+    got = _try(_read_temp)
+    if got is not None:
+        _temp = (time.monotonic(), got)
+
+
+def _temperature() -> "float | None":
+    """°C, looked for at most every TEMP_S, by one thread. Whoever starts a look gives it TEMP_WAIT_S
+    and then answers without it, so a Windows that hangs never costs the machine its other numbers.
+    A look that finds nothing leaves the last good reading up until it is TEMP_KEEP_S old."""
+    global _temp_look
+    mine = None
     with _temp_lock:
         now = time.monotonic()
-        if not _temp or now - _temp[0] >= TEMP_S:
-            got = _try(_read_temp)
-            if got is not None:
-                _temp = (now, got, now)
-            elif _temp and _temp[1] is not None and now - _temp[2] < TEMP_KEEP_S:
-                _temp = (now, _temp[1], _temp[2])
-            else:
-                _temp = (now, None, now)
-        return _temp[1]
+        if not _temp_look or (now - _temp_look[0] >= TEMP_S and not _temp_look[1].is_alive()):
+            mine = threading.Thread(target=_look_for_temp, name="temperature", daemon=True)
+            _temp_look = (now, mine)
+            mine.start()
+    if mine:
+        mine.join(TEMP_WAIT_S)
+    last = _temp
+    return last[1] if last and time.monotonic() - last[0] < TEMP_KEEP_S else None
 
 
 def _net_rates() -> tuple[float, float]:

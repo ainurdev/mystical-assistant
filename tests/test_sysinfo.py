@@ -16,6 +16,7 @@ def fresh(monkeypatch):
     monkeypatch.setattr(sysinfo, "_HAVE", False)
     monkeypatch.setattr(sysinfo, "_cpu", None)
     monkeypatch.setattr(sysinfo, "_temp", None)
+    monkeypatch.setattr(sysinfo, "_temp_look", None)
 
 
 @pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="no counters of our own there")
@@ -148,6 +149,28 @@ def test_a_reading_that_fails_is_kept_for_a_minute_then_given_up(monkeypatch):
     assert look(0) == 50.0
     assert look(10) == 50.0                       # within 15 s: nothing asked again
     assert look(10) == 50.0                       # asked, and silent: the last good one stays
-    assert look(30) == 50.0                       # 50 s since it was good
-    assert look(30) is None                       # 80 s: it is no longer true
+    assert look(35) == 50.0                       # 55 s since it was good
+    assert look(6) is None                        # 61 s: no longer true, though no new look is due
+    assert look(20) is None
     assert look(20) == 48.0                       # and the next good one is shown at once
+
+
+def test_a_sensor_that_hangs_holds_nobody_up_and_is_asked_once(monkeypatch):
+    free, asked = threading.Event(), []
+
+    def stuck():
+        asked.append(1)
+        free.wait(10)
+        return 55.0
+
+    monkeypatch.setattr(sysinfo, "_read_temp", stuck)
+    monkeypatch.setattr(sysinfo, "TEMP_WAIT_S", 0.05)
+    monkeypatch.setattr(sysinfo, "TEMP_S", 0.0)          # a new look is always due
+    try:
+        assert [sysinfo.host_stats()["temp"] for _ in range(3)] == [None] * 3
+        assert asked == [1]                              # not one more process each time
+    finally:
+        free.set()
+    sysinfo._temp_look[1].join(5)                        # noqa: SLF001
+    monkeypatch.setattr(sysinfo, "TEMP_S", 15.0)
+    assert sysinfo.host_stats()["temp"] == 55            # it came late, and is shown

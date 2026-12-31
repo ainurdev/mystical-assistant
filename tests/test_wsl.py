@@ -98,7 +98,7 @@ def test_a_socket_nobody_listens_on_is_dead(kind):
 @pytest.mark.parametrize("text, want", [
     ("3392 339\n", 66.05),                    # tenths of a kelvin: the exact one
     ("3392 339\r\n3012 301\r\n", 66.05),      # several zones: the hottest, and Windows' CRLF
-    ("0 339", 65.85),                         # an older Windows says only whole kelvin
+    ("0 339", 65.85),                         # no exact reading: the whole-kelvin one
     ("3012 301\n0 0\n", 28.05),               # a zone with no reading doesn't hide the others
     ("", None), ("junk", None), ("\n\n", None), ("3392", None),         # a half line is no reading
     ("0 0", None),                            # nothing measured

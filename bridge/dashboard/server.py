@@ -615,7 +615,7 @@ def _reveal_argv(real: str) -> list[str]:
     from bridge import startup
     if startup._wsl():                 # a Windows bridge runs in WSL: hand Explorer a Windows path
         win = subprocess.run(["wslpath", "-w", real], capture_output=True, text=True,
-                             timeout=10, check=True).stdout.strip()
+                             timeout=10, check=True, env=wsl.windows_env()).stdout.strip()
         # Windows exes aren't on a WSL PATH (startup._POWERSHELL says the same).
         return ["/mnt/c/Windows/explorer.exe", "/select,", win]
     return ["xdg-open", os.path.dirname(real)]

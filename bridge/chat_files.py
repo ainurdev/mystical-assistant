@@ -161,7 +161,8 @@ def _command(real: str) -> "list | None":
         if shutil.which("wslview"):
             return ["wslview", real]
         try:
-            win = subprocess.run(["wslpath", "-w", real], capture_output=True, text=True, timeout=5).stdout.strip()
+            win = subprocess.run(["wslpath", "-w", real], capture_output=True, text=True, timeout=5,
+                                 env=wsl.windows_env()).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return None
         return ["explorer.exe", win] if win else None
