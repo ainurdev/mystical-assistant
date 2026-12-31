@@ -112,14 +112,15 @@ def same_agent(runtime: "str | None") -> tuple:
 
 
 def rungs(session: "dict | None", dead_slot: "int | None" = None,
-          auto_switch: bool = False, model: "str | None" = None) -> list:
+          auto_switch: bool = False, model: "str | None" = None, sure: bool = False) -> list:
     """Alternatives to waiting, first choice first (accounts.pick follows the
     Auto-switch order). Waiting itself is always available and is not listed
     here -- the caller offers it alongside these. With auto_switch, only
-    accounts still in Auto-switch: those it may move to without asking. With model, only accounts with room left for it."""
+    accounts still in Auto-switch: those it may move to without asking. With model, only accounts with room left for it.
+    With sure, only one that reads as having room now."""
     out = []
     slot = accounts.pick(exclude=(dead_slot,) if dead_slot else (),
-                         auto_switch=auto_switch, model=model)
+                         auto_switch=auto_switch, model=model, sure=sure)
     if slot:
         left = accounts.headroom(slot)
         room = f" ({left}% left)" if left is not None else ""
@@ -130,9 +131,13 @@ def rungs(session: "dict | None", dead_slot: "int | None" = None,
 
 def escalate(session: dict, chat_id: int, *, dead_slot: "int | None" = None,
              model=None, effort=None, out_of: "str | None" = None,
-             run=None, notify=None) -> "dict | None":
+             waiting: "dict | None" = None, run=None, notify=None) -> "dict | None":
     """Consulted right after limits.defer() parked the session. Returns the rung
     that took the work (and the park is cancelled), or None when the park stands.
+
+    waiting is the park of a chat looked at again later (limits._fire): it moves
+    only to a login sure to have room, for its own model too, since a refusal there
+    costs a turn and steps it down to a lower model for good. It asks you once.
 
     out_of is the model whose own cap the turn died on (limits.limit_model).
     A login out of it is no rung: handing the work there, on that model, only
@@ -143,23 +148,33 @@ def escalate(session: dict, chat_id: int, *, dead_slot: "int | None" = None,
     policy = policy_for(session)
     if policy == "wait":
         return None
-    available = rungs(session, dead_slot=dead_slot, auto_switch=policy == "auto", model=out_of)
+    sure = waiting is not None
+    runs_on = model or (waiting or {}).get("default_model") or ""
+    needs = out_of or next((m for m in config.MODELS_LOW_TO_HIGH if sure and m in runs_on), None)
+    available = rungs(session, dead_slot=dead_slot, auto_switch=policy == "auto", model=needs, sure=sure)
     if policy == "auto" and not available and out_of in config.MODELS_LOW_TO_HIGH[1:]:
         # Every login in Auto-switch is out of that model: the next model down, on
         # any of them, the one it died on too (only that model ran out there).
         lower = config.MODELS_LOW_TO_HIGH[config.MODELS_LOW_TO_HIGH.index(out_of) - 1]
         available = [{**r, "model": lower, "label": f"{lower.capitalize()}, {r['label']}"}
-                     for r in rungs(session, auto_switch=True, model=lower)]
+                     for r in rungs(session, auto_switch=True, model=lower, sure=sure)]
     why = None
     if policy == "auto" and not available:
         # Only accounts you kept out of Auto-switch may have room: ask instead.
-        available = rungs(session, dead_slot=dead_slot, model=out_of)
+        available = rungs(session, dead_slot=dead_slot, model=needs, sure=sure)
         if available:
             policy = "ask"
             # The label says how much room only when its meter reads (pick's last resort may not).
             why = f"No account in Auto-switch has room, and {available[0]['label']} is kept out of it."
     if not available:
         return None                       # nothing to offer: the park is the answer
+    if waiting:
+        # Reading the meters takes a while, and a chat you went on with by hand stays parked until that turn ends.
+        from bridge import limits, state
+        now = limits.parked_entry(session["id"])
+        if not now or now.get("since") != waiting.get("since") or state.is_running(session["id"]):
+            return None
+        waiting = now
     if run is None:
         from bridge import runner
         run = runner.start_streaming_job
@@ -167,7 +182,8 @@ def escalate(session: dict, chat_id: int, *, dead_slot: "int | None" = None,
         from bridge import telegram
         notify = telegram.send
     if policy == "ask":
-        _offer(session, chat_id, available, notify, why=why, model=model, effort=effort)
+        if not (waiting or {}).get("asked"):
+            _offer(session, chat_id, available, notify, why=why, model=model, effort=effort)
         return None
     return take(session, chat_id, available[0], run=run, notify=notify,
                 model=model, effort=effort)

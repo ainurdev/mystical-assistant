@@ -233,7 +233,7 @@ export const heldWords = (desktop: string): string => `Going on would put it in 
 /** Notice groups by the desktop's keys, in its order. One this app doesn't know shows its key. */
 export const NOTICE_GROUPS: Record<string, string> = {
   ask: "Questions and approvals", account: "Sign-in, limits, credits", done: "Finished", failed: "Failed", parked: "Paused by a limit", resumed: "Resumed, retried, waiting", started: "Started",
-  pr: "Pull requests", tickets: "Tickets", team: "From teammates", bridge: "Mystical itself", updates: "Updates", weekly: "Weekly report",
+  pr: "Pull requests", tickets: "Tickets", team: "From teammates", bridge: "Mystical itself", updates: "Updates", weekly: "Weekly report", calls: "Laggy calls",
   rv_offer: "Rivendell: offers", rv_held: "Rivendell: held", rv_done: "Rivendell: done", rv_brief: "Rivendell: briefs", rv_health: "Rivendell: client health", rv_failed: "Rivendell: failed", rv_link: "Rivendell: link",
 };
 export const ROUTES = { off: "Never", away: "When away", always: "Always" } as const;

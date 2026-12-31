@@ -390,3 +390,6 @@ def test_a_look_reads_only_what_a_transcript_gained(monkeypatch):
     write(main, result("T1"), "w")                   # written anew, and with no line end: read from its start
     rows, _ = look()
     assert (rows["a1"]["status"], rows["a2"]["status"]) == ("done", "running")
+    write(main, (result("T2") + "\n") * 2, "w")      # cut, and already longer than the last look read: from its start too
+    rows, _ = look()
+    assert (rows["a1"]["status"], rows["a2"]["status"]) == ("running", "done")

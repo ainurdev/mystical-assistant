@@ -113,7 +113,10 @@ def root_of(cwd: "str | None") -> "str | None":
     try:
         if os.path.isfile(g):                # a worktree's or a submodule's: it names the git folder
             with open(g, encoding="utf-8") as f:
-                g = os.path.join(os.path.dirname(g), f.read().partition("gitdir:")[2].strip())
+                at = f.read().partition("gitdir:")[2].strip()
+            if not at:                       # empty, or no git file at all
+                return here
+            g = os.path.join(os.path.dirname(g), at)
             common = os.path.join(g, "commondir")
             if os.path.exists(common):       # a worktree's: the main checkout's is this one
                 with open(common, encoding="utf-8") as f:

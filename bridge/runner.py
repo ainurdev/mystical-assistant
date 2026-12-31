@@ -1076,8 +1076,12 @@ def _cancellable_call(cmd, cwd, env, timeout, cancel):
 def _died(rc: "int | None", err: str) -> str:
     """What a claude that ended without a result says of itself: its exit code, then the end of its
     stderr. The start can be warnings it has at every start, which hid both (MYSTICAL-2N). 900,
-    since a crash report keeps 1,000 characters (reports._CAP)."""
-    return f"claude exited {rc}\n{err.strip()[-900:]}".strip()
+    since a crash report keeps 1,000 characters (reports._CAP), and whole lines, or the whole words
+    a longer last one starts with: half a token has no shape left that the report's scrubber knows."""
+    err = err.strip()
+    if len(err) > 900:
+        err = err[-900:].partition("\n")[2] or err.rpartition("\n")[2][:900].rpartition(" ")[0]
+    return f"claude exited {rc}\n{err}".strip()
 
 
 def run_blocking(chat_id: int, prompt: str, resume_id: str | None = None,
@@ -1235,6 +1239,7 @@ class Job:
         self.gateway_token: "str | None" = None   # this run's reach into bridge/gateway.py
         self.runtime: str | None = None   # 'claude:<slot>' or 'acp:<agent>'; None = the default Claude login
         self.model: str | None = None     # what the child runs on; a live switch moves it
+        self.default_model: str | None = None     # with no pick: the one the CLI said it took
         # Our set_model / set_permission_mode requests the CLI hasn't answered
         # yet: request_id -> (subtype, value). See control_answered.
         self._controls: dict[str, tuple[str, str]] = {}
@@ -2589,7 +2594,8 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         if not _resumable(job, sess):
             return False                          # died before init — nothing to resume
         d = limits.defer(sid, job.chat_id, cwd, model, effort,
-                         slot=job.account_slot, reset_at=_refused_reset(job))
+                         slot=job.account_slot, reset_at=_refused_reset(job), out_of=out_of,
+                         default_model=job.default_model)
         if d is None:
             return False                          # kept failing past resets — stay stopped
         when, first = d
@@ -2618,6 +2624,8 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         sess = store.get_session(sid)
         if not _resumable(job, sess):
             return False                          # died before init — nothing to resume
+        if state.is_running(sid):
+            return False                          # a queued prompt has the chat now: no retry would come, so it failed
         d = limits.defer_server(sid, job.chat_id, cwd, model, effort,
                                 slot=job.account_slot)
         if d is None:
@@ -2839,6 +2847,10 @@ def _register(job: Job):
 _summarize_tool = transcript_jsonl._summarize_tool
 
 
+def _named(q: dict) -> str:
+    return q.get("header") or q.get("question") or ""
+
+
 def _format_answers(questions: list, answers: list) -> str:
     """Turn the user's AskUserQuestion selections into a message Claude reads as
     the tool result (we feed it via a `deny` whose message is the answer).
@@ -2846,13 +2858,15 @@ def _format_answers(questions: list, answers: list) -> str:
     the escape hatch for when none of the prepared options fit."""
     # Headers can repeat (one "Task" question per repo), so each question takes
     # the next unused answer under its header; the surfaces send them in order.
+    # So one without a header (ask_user may leave it out) is its place's.
     by_header: dict = {}
-    for a in answers:
+    for i, a in enumerate(answers):
         if isinstance(a, dict):
-            by_header.setdefault(a.get("header"), []).append(a)
+            place = _named(questions[i]) if len(answers) == len(questions) else None
+            by_header.setdefault(a.get("header") or place, []).append(a)
     parts: list[str] = []
     for q in questions:
-        header = q.get("header") or q.get("question") or ""
+        header = _named(q)
         same = by_header.get(header)
         a = same.pop(0) if same else None
         if a is None and len(answers) == 1 and len(questions) == 1:
@@ -3373,6 +3387,8 @@ def _handle_event(job: Job, d: dict):
     if job.resume_state == "waiting":
         _note_resume(job, d)
     job.talking()
+    if t == "system" and d.get("subtype") == "init" and not job.model:
+        job.default_model = d.get("model")
     sid = d.get("session_id")
     if sid and sid != job.session_id:
         job.session_id = sid

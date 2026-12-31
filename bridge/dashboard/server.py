@@ -438,6 +438,7 @@ def _rehome_moved(s: dict) -> bool:
 # a dashboard POST moves _sessions_moved so the user's own change shows on the next poll.
 _SESSIONS_TTL = 2.0
 _sessions_lock = threading.Lock()
+# Times here are time.monotonic(): with the wall clock set back, a list never counted as old.
 _sessions_cache: dict = {}    # (chat, project) -> (build began, payload)
 _sessions_moved = 0.0         # the last change: a build begun before it answers nobody who asks after it
 
@@ -445,7 +446,7 @@ _sessions_moved = 0.0         # the last change: a build begun before it answers
 def _sessions_changed() -> None:
     """A dashboard POST, or a paired node's chats came in (bridge/node_mirror.py)."""
     global _sessions_moved
-    _sessions_moved = time.time()
+    _sessions_moved = time.monotonic()
 
 
 from bridge import node_mirror as _node_mirror  # noqa: E402
@@ -563,11 +564,11 @@ def _sessions_build(key) -> dict:
     # Before the lock: how old an answer may be counts from the ask. Counted from when the lock came,
     # a build slower than the TTL was too old for everyone it kept waiting, and each built the list
     # again in turn: 36 s a list on a busy Mac (2026-12-30). Now the next build answers them all.
-    oldest = max(time.time() - _SESSIONS_TTL, _sessions_moved)
+    oldest = max(time.monotonic() - _SESSIONS_TTL, _sessions_moved)
     with _sessions_lock:
         hit = _sessions_cache.get(key)
         if hit is None or hit[0] < oldest:
-            hit = (time.time(), _sessions_payload(*key))
+            hit = (time.monotonic(), _sessions_payload(*key))
             _sessions_cache[key] = hit
             _sessions_boot.pop(json.dumps(list(key)), None)
             _save_sessions(json.dumps(list(key)), hit[1])
@@ -2113,7 +2114,9 @@ class Handler(BaseHTTPRequestHandler):
             s = store.get_session(sid)
             if not s or s["chat_id"] != chat:
                 return self._json({"error": "not found"}, 404)
+            from bridge import limits
             store.archive(sid)
+            limits.cancel(sid)          # or it goes on by itself, unseen, once its limit resets
             return self._json({"ok": True})
         if path.startswith("/local/sessions/") and path.endswith("/archive-unused"):
             # A path of its own, not a flag on archive: a bridge from before it answers 404 and
@@ -2709,6 +2712,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(
                     {"error": f"lifecycle must be one of {store.LIFECYCLES}"}, 400)
             store.set_lifecycle(sid, lc)
+            if lc:
+                from bridge import limits
+                limits.cancel(sid)      # as archive does
             return self._json({"ok": True, "lifecycle": lc})
         if path.startswith("/local/sessions/") and path.endswith("/retitle"):
             sid = path[len("/local/sessions/"):-len("/retitle")]

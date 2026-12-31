@@ -327,6 +327,9 @@ class Term:
             finally:
                 os._exit(127)
         signal.pthread_sigmask(signal.SIG_SETMASK, was)
+        # The fork leaves it open to every git the bridge starts (git._run), and one that stays up
+        # (core.fsmonitor's daemon) kept the shell and its dev server running past a restart.
+        os.set_inheritable(self.master, False)
         os.close(go_r)
         self._set_winsize(self.cols, self.rows)
         threading.Thread(target=self._read_loop, daemon=True, name=f"term-{self.id}").start()

@@ -983,8 +983,9 @@ def tool_images_since(chat_id: int, t: float) -> list[tuple[str, str, float]]:
     of tool results only the few that name pictures come out to be parsed."""
     pick = "SELECT t.session_id FROM turns t CROSS JOIN sessions s ON s.id=t.session_id WHERE s.chat_id=? AND "
     with closing(_connect()) as c:
-        sids = [r[0] for r in c.execute(f"{pick} t.started>=? UNION {pick} t.status='running'",
-                                        (chat_id, t, chat_id))]
+        # ALL: to drop doubles itself SQLite walks every turn there is, in session order
+        sids = {r[0] for r in c.execute(f"{pick} t.started>=? UNION ALL {pick} t.status='running'",
+                                        (chat_id, t, chat_id))}
         rows = [(sid, r["payload"], r["ts"]) for sid in sids for r in c.execute(
             "SELECT payload, ts FROM events WHERE session_id=? AND type='tool_done' AND ts>=? "
             "AND instr(payload, '\"images\"')", (sid, t))]

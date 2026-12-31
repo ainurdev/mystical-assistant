@@ -28,9 +28,11 @@ runner has one, and reads the meter only when it doesn't.
 Deferred sessions are remembered (persisted next to the DB as
 limit_resume.json, so a bridge restart during the wait loses nothing) and one
 timer is armed for the earliest due entry; when it fires, every session whose
-wait is up resumes with a nudge. A resume that dies the same way lands right
-back here — self-healing, capped per session at MAX_TRIES for a limit and at
-the length of SERVER_BACKOFF for a server error.
+wait is up resumes with a nudge, and it is armed again for the rest. A resume
+that dies the same way lands right back here — self-healing, capped per session
+at MAX_TRIES for a limit and at the length of SERVER_BACKOFF for a server error.
+At least every LOOK, those still waiting for a limit go to the ladder again
+(bridge/ladder.py): another login may have room long before their own does.
 """
 
 import json
@@ -46,6 +48,7 @@ from bridge import accounts, config, state, usage
 RESET_BUFFER = 90.0     # fire a bit after the advertised reset
 RETRY_UNKNOWN = 1800.0  # reset time unknown (stale/absent usage data): probe again
 MAX_TRIES = 12          # consecutive limit-deferred resumes per session before giving up
+LOOK = 1800.0           # the timer's longest sleep: another login may have room by then
 
 # Waits before the 1st…6th retry of a server-error turn; running out = give up.
 SERVER_BACKOFF = (0.0, 60.0, 300.0, 600.0, 900.0, 1800.0)
@@ -113,7 +116,7 @@ _SERVER_RE = re.compile(
 _CONNECTION_RE = re.compile(
     r"api error:\s*(?:can't reach the api server|no internet route|no response from api|request timed out"
     r"|connection (?:error|refused|dropped|lost|closed)|unable to connect to api(?!:)"
-    r"|the response stopped arriving|your computer went to sleep)",
+    r"|the response stopped arriving|part of the response never arrived|your computer went to sleep)",
     re.IGNORECASE)
 
 
@@ -232,10 +235,8 @@ def _save_locked() -> None:
 
 
 def _arm_locked(target: float) -> None:
-    # ponytail: one global timer at the earliest requested target. A session
-    # deferred to a later reset just gets resumed early, fails, and re-defers;
-    # per-session timers if that churn ever matters.
     global _timer, _fire_at
+    target = min(target, time.time() + LOOK)
     if _timer is not None and _fire_at is not None and _fire_at <= target:
         return
     if _timer is not None:
@@ -262,11 +263,13 @@ def parked() -> dict:
     session is alive and coming back, which is neither 'working' nor 'idle' —
     and for the chat's paused card: when it resumes, since when, on which login,
     the other logins the ladder offered (None once answered, or never asked), and
-    whether all of them wait for the network now."""
+    whether its wait is up and only the network keeps it."""
+    now = time.time()
     with _lock:
         return {sid: {"kind": e.get("kind", "limit"), "at": e.get("at", 0.0),
                       "since": e.get("since"), "slot": e.get("slot"),
-                      "offer": e.get("offer"), "why": e.get("why"), "offline": _offline}
+                      "offer": e.get("offer"), "why": e.get("why"),
+                      "offline": _offline and e.get("at", 0.0) <= now + 1}
                 for sid, e in _pending.items()}
 
 
@@ -281,6 +284,7 @@ def offer(session_id: str, rungs: "list | None", why: "str | None" = None) -> bo
             return False
         e["offer"] = rungs or None
         e["why"] = why if rungs else None
+        e["asked"] = True
         _save_locked()
     return True
 
@@ -292,22 +296,25 @@ def _tries_locked(session_id: str) -> int:
 
 def _park_locked(session_id: str, chat_id: int, cwd, model, effort,
                  tries: int, at: float, kind: str,
-                 slot: "int | None" = None) -> None:
+                 slot: "int | None" = None, out_of: "str | None" = None,
+                 default_model: "str | None" = None) -> None:
     _pending[session_id] = {"chat_id": chat_id, "cwd": cwd, "model": model,
                             "effort": effort, "tries": tries, "since": time.time(),
-                            "at": at, "kind": kind, "slot": slot}
+                            "at": at, "kind": kind, "slot": slot, "out_of": out_of,
+                            "default_model": default_model}
     _save_locked()
     _arm_locked(at)
 
 
 def defer(session_id: str, chat_id: int, cwd: "str | None",
           model: "str | None" = None, effort: "str | None" = None,
-          slot: "int | None" = None, reset_at: "float | None" = None):
+          slot: "int | None" = None, reset_at: "float | None" = None,
+          out_of: "str | None" = None, default_model: "str | None" = None):
     """Park a limit-killed session for resume at reset. Returns (fire_at, first)
     — first is True on the episode's first defer (callers notify only then) —
     or None when the session exhausted MAX_TRIES (caller reports a plain error).
     reset_at is the reset Claude Code reported with the refusal (epoch s); the
-    meter is read only without one."""
+    meter is read only without one. out_of, default_model: the ladder's, for a later look."""
     now = time.time()
     with _lock:
         tries = _tries_locked(session_id)
@@ -316,7 +323,7 @@ def defer(session_id: str, chat_id: int, cwd: "str | None",
         reset = reset_at if reset_at and reset_at > now else _reset_epoch(now, slot)
         target = (reset + RESET_BUFFER) if reset else (now + RETRY_UNKNOWN)
         _park_locked(session_id, chat_id, cwd, model, effort, tries, target,
-                     "limit", slot)
+                     "limit", slot, out_of, default_model)
     return target, tries == 1
 
 
@@ -405,18 +412,16 @@ def online() -> bool:
 
 
 def _fire(run=None, notify=None) -> None:
-    """Resume the deferred sessions this tick is for, re-arming for any left.
-
-    Limit waits all go at once — an early one just re-probes and re-defers (see
-    _arm_locked) — but a backoff step is that session's own wait, so a session
-    still inside it stays parked and keeps the timer. run/notify are injectable
-    for tests."""
+    """Resume the deferred sessions whose own wait is up, re-arming for any left.
+    One lost connection used to bring back every session that waited for a limit
+    too: each died on it again, and after MAX_TRIES it was given up before its
+    reset. Those only look for another login. run/notify are injectable for tests."""
     global _timer, _fire_at, _offline
-    if state.shutting_down:
+    _offline = bool(_pending) and not online()      # outside the lock: a lookup can take seconds
+    if state.shutting_down:                         # after it: a stop can come meanwhile
         # The run would be refused and read as "the user moved on", dropping the
         # park. Left pending (and on disk), boot() re-arms it after the restart.
         return
-    _offline = bool(_pending) and not online()      # outside the lock: a lookup can take seconds
     now = time.time()
     if _offline:
         with _lock:
@@ -427,22 +432,21 @@ def _fire(run=None, notify=None) -> None:
     with _lock:
         _timer = None
         _fire_at = None
-        entries = {k: v for k, v in _pending.items()
-                   if v.get("kind") != "server" or v.get("at", 0) <= now + 1}
+        entries = {k: v for k, v in _pending.items() if v.get("at", 0) <= now + 1}
         for k in entries:
             _pending.pop(k, None)
+        waiting = {k: dict(v) for k, v in _pending.items() if v.get("kind", "limit") == "limit"}
         _save_locked()
         if _pending:
             _arm_locked(min(e.get("at", now) for e in _pending.values()))
-    if not entries:
+    if not entries and not waiting:
         return
+    from bridge import ladder, profiles, runner, store, wakes   # lazy: runner imports limits
     if run is None:
-        from bridge import runner  # lazy: runner imports limits
         run = runner.start_streaming_job
     if notify is None:
         from bridge import telegram
         notify = telegram.send
-    from bridge import profiles, store, wakes   # lazy, like runner above
     for sid, e in entries.items():
         if not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
             continue
@@ -451,10 +455,12 @@ def _fire(run=None, notify=None) -> None:
         # The login it was parked on, unless the chat was moved to another meanwhile.
         slot, _ = profiles.resume_login(store.get_session(sid), e.get("slot"))
         try:
-            job = run(e["chat_id"], SERVER_NUDGE if server else NUDGE, [],
-                      project=e.get("cwd"), session_id=sid,
-                      model=e.get("model"), effort=e.get("effort"),
-                      account_slot=slot)
+            # Asked here too: a turn of yours that only waits for its build would give way to this one.
+            job = None if state.is_running(sid) else run(
+                e["chat_id"], SERVER_NUDGE if server else NUDGE, [],
+                project=e.get("cwd"), session_id=sid,
+                model=e.get("model"), effort=e.get("effort"),
+                account_slot=slot)
         except Exception as ex:  # noqa: BLE001
             print(f"[limits] resume failed for {sid}: {ex}", file=sys.stderr)
             continue
@@ -474,12 +480,21 @@ def _fire(run=None, notify=None) -> None:
                     notify(e["chat_id"], "🔄 Usage limit reset — resuming your session.", silent=True)
             except Exception:  # noqa: BLE001
                 pass
+    for sid, e in waiting.items():
+        sess = store.get_session(sid)
+        if not sess or sess.get("archived") or not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
+            continue
+        try:
+            if ladder.escalate(sess, e["chat_id"], dead_slot=e.get("slot"), model=e.get("model"),
+                               effort=e.get("effort"), out_of=e.get("out_of"), waiting=e, run=run, notify=notify):
+                wakes.undo(sid, e.get("since"), job=runner.live_job(sid))     # as above: cancelled while this moved it
+        except Exception as ex:  # noqa: BLE001
+            print(f"[limits] no look at another login for {sid}: {ex}", file=sys.stderr)
 
 
 def boot() -> None:
-    """Re-arm after a bridge restart: persisted deferred sessions get a fresh
-    timer — a limit wait recomputes its reset time (if the limit already reset,
-    fire shortly), a backoff wait keeps the due time it was parked with."""
+    """Re-arm after a bridge restart: each persisted session keeps the due time it
+    was parked with, and one whose time came meanwhile goes shortly."""
     try:
         with open(_path()) as f:
             data = json.load(f)
@@ -489,16 +504,13 @@ def boot() -> None:
         return
     from bridge import wakes
     now = time.time()
-    reset = _reset_epoch(now)
-    limit_at = (reset + RESET_BUFFER) if reset else (now + 60.0)
     with _lock:
         for sid, e in data.items():
             if not isinstance(e, dict) or wakes.cut_since(sid, e.get("since")):
                 continue
-            at = e.get("at") if e.get("kind") == "server" else None
-            e["at"] = max(now + 5.0, at) if at else limit_at
+            e["at"] = max(now + 5.0, e.get("at") or 0.0)
             _pending.setdefault(sid, e)
         if not _pending:
             return
         _save_locked()
-        _arm_locked(min(e.get("at", limit_at) for e in _pending.values()))
+        _arm_locked(min(e["at"] for e in _pending.values()))

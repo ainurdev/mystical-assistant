@@ -285,6 +285,8 @@ assert all(q["surface"] == "wait" for q in queued), "refused, and nothing of it 
 limits._last_tries[one["id"]] = 1                       # not its first time, so no notice of it below
 limits.defer(one["id"], config.DASH_CHAT_ID, tidy, reset_at=real_time.time() + 3600)     # a turn there that a usage limit stopped
 git(shop, "worktree", "remove", "--force", tidy)        # after it was saved and turned on, all in order
+limits.online = lambda: True                            # at the reset the network is there
+limits._pending[one["id"]]["at"] = 0
 limits._fire()
 assert (started[-1]["session_id"], started[-1]["job"].cwd) == (one["id"], shop), "the limit resets: it goes on by itself, in the main checkout"
 started[-1]["job"].status = "done"

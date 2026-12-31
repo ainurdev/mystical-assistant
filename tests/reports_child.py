@@ -202,7 +202,7 @@ out["flushed_on"] = list(FLUSHED_ON)    # before this file's own flush
 if reports.on() and case.get("flush", True):
     reports._sdk.flush(5)
 # counted, not sent yet: by name, without the build
-out["slow"] = {k.split(" @")[0]: v for k, v in store.parse_json(store.get_setting(reports._TALLY)).get("spots", {}).items()}
+out["slow"] = {k.split(" @")[0]: v for k, v in (reports._kept().get("tally") or {}).get("spots", {}).items()}
 out["sentry_imported"] = any(m == "sentry_sdk" or m.startswith("sentry_sdk.") for m in sys.modules)
 out["vendor_on_path"] = reports.VENDOR in sys.path
 out["handler_errors"] = len(ERRORS)

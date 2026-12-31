@@ -929,7 +929,9 @@ class Handler(BaseHTTPRequestHandler):
         s = store.get_session(sid)
         if not s or s["chat_id"] != chat_id:
             return self._json({"error": "not found"}, 404)
+        from bridge import limits
         store.archive(sid)
+        limits.cancel(sid)          # or it goes on by itself, unseen, once its limit resets
         self._json({"ok": True})
 
     def _api_session_policy(self, chat_id: int, sid: str, body: dict):

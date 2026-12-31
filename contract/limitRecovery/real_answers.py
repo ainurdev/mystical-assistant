@@ -246,6 +246,8 @@ def at_reset(sid):
     n = len(started)
     for k in [k for k in limits._pending if k != sid]:
         limits._pending.pop(k)
+    for e in limits._pending.values():
+        e["at"] = 0
     limits._fire(notify=lambda *a, **k: None)
     state.release_run(sid)
     return {"started": started[n:]}
