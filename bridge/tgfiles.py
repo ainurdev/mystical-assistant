@@ -46,6 +46,9 @@ _EXT = {"video/mp4": ".mp4", "video/quicktime": ".mov", "audio/mpeg": ".mp3",
         "audio/ogg": ".ogg", "audio/mp4": ".m4a", "image/jpeg": ".jpg", "image/png": ".png",
         "image/gif": ".gif"}
 
+_WORDS = re.compile(r"(\d+-)*voice-\d+(-caption)?\.txt")    # bridge/tgvoice.py's: known by name, which a turn that
+                                                             # couldn't start leaves a number in front of
+
 _held: "dict[int, list[tuple[float, str]]]" = {}
 _lock = threading.Lock()
 
@@ -164,12 +167,15 @@ def _discard(path: str) -> None:
 
 def hold(chat_id: int, path: str) -> int:
     """Keep a caption-less file for the chat's next message. Returns how many
-    are waiting now, capped at UPLOAD_MAX_COUNT (the oldest goes first)."""
+    are waiting now, capped at UPLOAD_MAX_COUNT (the oldest goes first). The words of
+    forwarded voice messages don't count: each was promised to the next message, and is small."""
     now = time.time()
     with _lock:
         waiting = [(t, p) for t, p in _held.get(chat_id, []) if now - t < HOLD_SECS]
         waiting.append((now, path))
-        _held[chat_id] = waiting[-config.UPLOAD_MAX_COUNT:]
+        counted = [w for w in waiting if not _WORDS.fullmatch(os.path.basename(w[1]))]
+        gone = set(counted[:-config.UPLOAD_MAX_COUNT])
+        _held[chat_id] = [w for w in waiting if w not in gone]
         return len(_held[chat_id])
 
 

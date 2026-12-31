@@ -88,12 +88,12 @@ def forwarded(chat_id: int, session_id: str) -> "list[str]":
     return tgfiles.take(chat_id, only=its)
 
 
-def _wait(v: dict, path: str) -> None:
+def _wait(v: dict, path: str) -> int:
     with _lock:
         for p in [p for p in _forwards if not os.path.exists(p)]:
             del _forwards[p]                    # its turn took it, or it aged out
         _forwards[path] = v["session"]["id"]
-    tgfiles.hold(v["chat"], path)
+    return tgfiles.hold(v["chat"], path)
 
 
 def _caption_file(msg_id: int, caption: str) -> str:
@@ -279,10 +279,11 @@ def _keep_forwarded(v: dict) -> None:
     except ValueError as e:
         telegram.send(v["chat"], str(e), thread=v["thread"])
         return
-    _wait(v, path)
+    n = _wait(v, path)
     if v["caption"]:
-        _wait(v, _caption_file(v["msg"], v["caption"]))
-    telegram.send(v["chat"], f"📎 Got {os.path.basename(path)}. It goes with your next message.", thread=v["thread"])
+        n = _wait(v, _caption_file(v["msg"], v["caption"]))
+    telegram.send(v["chat"], f"📎 Got {os.path.basename(path)}. " + ("It goes" if n == 1 else f"These {n} files go")
+                  + " with your next message.", thread=v["thread"])
 
 
 def _hear(v: dict) -> "tuple[str, str]":

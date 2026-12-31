@@ -266,6 +266,24 @@ def test_forwarded_ones_that_end_together_are_all_kept(bot, tmp_path):
     assert errors == []
 
 
+def test_a_long_run_of_forwarded_ones_is_handed_over_whole(bot, tmp_path):
+    """The cap on waiting files dropped the oldest, though each had been promised to the next message."""
+    pics = [tmp_path / f"{i}.png" for i in range(config.UPLOAD_MAX_COUNT + 1)]
+    for _ in range(config.UPLOAD_MAX_COUNT + 2):
+        bot.voice(**FORWARDED)
+    bot.done()
+    for p in pics:
+        p.write_text("x")
+        tgfiles.hold(CHAT, str(p))
+    for p in runner.adopt_uploads(uuid.uuid4().hex, tgfiles.take(CHAT)):
+        tgfiles.hold(CHAT, p)           # its turn couldn't start (tglive.start): all of it waits again
+    bot.text("summarize these")
+    bot.done()
+    files = bot.runs[-1]["files"]
+    assert sum(f.endswith(".txt") for f in files) == config.UPLOAD_MAX_COUNT + 2
+    assert [f.rsplit("-", 1)[-1] for f in files if f.endswith(".png")] == [p.name for p in pics[1:]]    # files keep their cap
+
+
 def test_a_forwarded_one_answers_nothing_and_waits_for_no_turn(bot, fake, monkeypatch):  # noqa: F811
     d.save({"voice_questions": True}, confirm=["voice_questions"])
     monkeypatch.setattr(tgask, "peek", lambda *a: ("question", "s1"))
