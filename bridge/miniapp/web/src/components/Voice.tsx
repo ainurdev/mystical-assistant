@@ -35,11 +35,11 @@ export function MicButton({ off }: { off: boolean }) {
   const q = useQuery({ queryKey: KEY, queryFn: () => api.dictation(), retry: false, staleTime: 60_000 });
   const state: VoiceState | "old" | null = q.error instanceof ApiError && q.error.status === 404 ? "old" : q.data ?? null;
   const on = voice.phase === "recording", idle = voice.phase === "off";
-  useEffect(() => { void sweep(); }, []);
   // Leaving the chat's page takes the strip along, so the recording stops.
   useEffect(() => () => voice.gone("page"), [voice]);
   // Spent time and what is left of a limit move with each recording.
-  useEffect(() => { if (idle) void qc.invalidateQueries({ queryKey: KEY }); }, [idle, qc]);
+  // sweep: at the start for what a crashed page left, and after each for one that couldn't be ended.
+  useEffect(() => { if (idle) { void qc.invalidateQueries({ queryKey: KEY }); void sweep(); } }, [idle, qc]);
   return (
     <button
       type="button"
