@@ -3,8 +3,9 @@
  *
  * A typed message to a chat that is there already: it runs once where the phone said it would, or nowhere. The app's own
  * clients, put together as App.tsx does, against real_send.py: two invented desktops made of the desktop's own code, whose
- * agents only write down where they were started. Without MYSTICAL_DESKTOP only the older desktop is asked, which is this checkout's
- * own bridge as long as it has no run_target. `d.ran()` is what counts, never an answer alone.
+ * agents only write down where they were started. Without MYSTICAL_DESKTOP that code is this checkout's own bridge, and P00 fails when it
+ * has no half of this: skipped tests are how the app shipped without one (2026-12-29). MYSTICAL_DESKTOP_OLD=<cdd5ba9f>: a desktop from
+ * before the routes. tests/test_phone_send.py runs a few of these with the desktop's own. `d.ran()` is what counts, never an answer alone.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -28,7 +29,7 @@ type Said = Record<string, any>;
 const HELD = new Set<string>();
 after(() => { console.log(`# held back: ${[...HELD].sort().join(", ") || "nothing"}`); });
 const HUB = "a1".repeat(16), FAR = "b2".repeat(16), PHONE = "f0".repeat(16), HERE = fileURLToPath(new URL("../..", import.meta.url));
-const NEW = process.env["MYSTICAL_DESKTOP"] ?? HERE, able = existsSync(`${NEW}/bridge/run_target.py`), OLD = existsSync(`${HERE}/bridge/run_target.py`) ? null : HERE;
+const NEW = process.env["MYSTICAL_DESKTOP"] ?? HERE, able = existsSync(`${NEW}/bridge/run_target.py`), OLDEST = process.env["MYSTICAL_DESKTOP_OLD"] ?? "", OLD = existsSync(`${OLDEST}/bridge/dashboard/server.py`) && !existsSync(`${OLDEST}/bridge/run_target.py`) ? OLDEST : null;
 /** One that holds a message to its place and to nothing else that was reviewed. */
 const BEFORE = process.env["MYSTICAL_DESKTOP_BEFORE"] ?? "", before = { skip: existsSync(`${BEFORE}/bridge/run_target.py`) && !existsSync(`${BEFORE}/bridge/only_if.py`) ? false : "MYSTICAL_DESKTOP_BEFORE names no desktop from before only_if" };
 const reviewed = { skip: existsSync(`${NEW}/bridge/only_if.py`) ? false : "MYSTICAL_DESKTOP names no desktop with only_if" };
@@ -90,6 +91,10 @@ async function desk(t: TestContext, root = NEW) {
 const text = (s: ChatSession) => s.getSnapshot().draft.text, notice = (s: ChatSession) => s.getSnapshot().notice?.text ?? "", place = (s: ChatSession) => s.getSnapshot().place;
 const refused = (s: ChatSession) => { const p = place(s); return p?.state === "refused" ? p.words : ""; };
 
+test("P00 the desktop in this checkout has its half: the app sends to no other", () => {
+  for (const half of ["run_target.py", "only_if.py"]) assert.ok(existsSync(`${HERE}/bridge/${half}`), `bridge/${half} is gone, so the app can't write in a chat that is there already`);
+});
+
 test("P01 it runs once in the place on screen: the checkout, a worktree, a folder inside either, one that came back, another machine", held, async (t) => {
   for (const [what, make, cwd, branch, there] of [
     ["the checkout", {}, "shop", "main", false], ["a worktree", { at: "tidy" }, ".worktrees/shop/tidy", "wt/tidy", false], ["inside it", { at: "till" }, "shop/packages/till", "main", false],
@@ -145,7 +150,7 @@ test("P03 what isn't on screen doesn't go: no place yet, another one by now, or 
   await d.known(s); assert.equal(await d.tap(s), true, notice(s)); assert.deepEqual((await d.ran()).map((r) => r.cwd), ["other"], "looked at again and agreed to, it goes to the new one");
 });
 
-test("P04 a desktop from before the routes: said before anything is typed, and nothing leaves. A new chat's first message, Add and Stop go on", { skip: OLD ? false : "this checkout's bridge has run_target" }, async (t) => {
+test("P04 a desktop from before the routes: said before anything is typed, and nothing leaves. A new chat's first message, Add and Stop go on", { skip: OLD ? false : "MYSTICAL_DESKTOP_OLD names no desktop from before run_target" }, async (t) => {
   for (const make of [{}, { at: "tidy" }, { at: "till" }] as Said[]) {
     const d = await desk(t, OLD!), chat = await d.tell("chat", make), s = await d.open(chat);
     await until("why not", () => refused(s)); assert.match(refused(s), /^Update Mystical on Hub to write in this chat from here\./);
@@ -284,7 +289,7 @@ test("P12c its machine's pairing changed, or it runs elsewhere by then: nothing 
   d.net.before = () => d.change("sent out", { chat }); assert.equal(await s.reply(key, "Yes", at), false); assert.equal((await d.ran()).length, 1, "it ran nowhere"); assert.equal(d.ways().filter((w) => w === "send").length, 2, "and isn't tried again");
 });
 
-test("P12d on a desktop from before the routes a question's card is still answered, by its own route, and a reply to prose isn't sent", { skip: OLD ? false : "this checkout's bridge has run_target" }, async (t) => {
+test("P12d on a desktop from before the routes a question's card is still answered, by its own route, and a reply to prose isn't sent", { skip: OLD ? false : "MYSTICAL_DESKTOP_OLD names no desktop from before run_target" }, async (t) => {
   const d = await desk(t, OLD!), chat = await d.tell("chat"); await d.tell("types", { chat, text: "ASK me" }); await d.ran();
   const s = await d.open(chat) as Replies; await until("the question", () => s.getSnapshot().asked); await until("why not", () => refused(s));
   assert.equal(await s.reply(s.getSnapshot().asked!.key, "Yes", { shown: s.getSnapshot().mode.key, place: null }), false); assert.match(notice(s), /^Not sent\. Update Mystical on Hub/); assert.doesNotMatch(notice(s), /Your text is kept/); assert.deepEqual([d.ways(), text(s)], [[], ""]);

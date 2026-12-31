@@ -802,12 +802,12 @@ def _blocks(c: dict, rnd: dict) -> list:
     return blocking(rnd["findings"], _ran(rnd), c["dismissed"])
 
 
-def _enqueue(sid: str, text: str) -> str:
+def _enqueue(sid: str, text: str, cause: str = "") -> str:
     sess = store.get_session(sid) or {}
     return queue_manager.enqueue(
         sid, text=text, prompt=text, images=[], model=None, effort=None,
         permission_mode=None, width=None, sel=[], surface="council",
-        chat_id=sess.get("chat_id"), project=sess.get("project") or "", sent_by="mystical:council")
+        chat_id=sess.get("chat_id"), project=sess.get("project") or "", sent_by="mystical:council", cause=cause)
 
 
 def _fix(sid: str, c: dict, text: str = "", sent: "list | None" = None) -> None:
@@ -819,14 +819,15 @@ def _fix(sid: str, c: dict, text: str = "", sent: "list | None" = None) -> None:
              sent=[i for i, _ in _todo(c["rounds"][-1], c)] if sent is None else sent)
     store.set_council(sid, c)
     try:
-        c["item"] = _enqueue(sid, text or fix_prompt(c))
+        c["item"] = _enqueue(sid, text or fix_prompt(c), c.get("cause") or "")
     except Exception as e:  # noqa: BLE001 - a fix that never queued can't be waited on
         _stop(c, f"couldn't queue the fix: {e}")
 
 
-def start(session: dict, cwd: str, base: str = "") -> dict:
+def start(session: dict, cwd: str, base: str = "", cause: str = "") -> dict:
     """RUN: review what a push from `cwd` would send, or with `base` (a flow's Base
-    branch) the work since it left that, then loop."""
+    branch) the work since it left that, then loop. `cause`: the held turn whose flow
+    step this is (bridge/run_target.py), for its fixes."""
     sid = session["id"]
     if state.is_running(sid):
         raise ValueError("running")
@@ -841,7 +842,8 @@ def start(session: dict, cwd: str, base: str = "") -> dict:
     c = {"status": "reviewing", "round": 1, "rounds": [], "boot": _BOOT, "cwd": cwd, "base": base,
          "bar": s["bar"], "max_rounds": s["max_rounds"], "stop_early": s["stop_early"],
          "gate": "severity" if s["severity_gate"] else "score", "refute": s["refute"], "post": s["post_review"],
-         "dismissed": [], "item": None, "since": now, "at": now, "seats": _seats(session, s)}
+         "dismissed": [], "item": None, "since": now, "at": now, "seats": _seats(session, s),
+         **({"cause": cause} if cause else {})}
     with _lock:
         if _busy(_settle(sid)):
             raise ValueError("busy")            # a second tap on RUN
@@ -963,10 +965,10 @@ def _round(sid: str) -> None:
         _land(sid, key, stop=str(e) or type(e).__name__)
 
 
-def after_turn(job) -> bool:
+def after_turn(job, gone: str = "") -> bool:
     """A turn ended. If it ran the council's fix prompt, its answers go on the
     last round and the next round starts: True, so that turn's DONE waits for
-    the verdict. Best-effort: never raises into the turn's end."""
+    the verdict. `gone`: why no round may follow. Best-effort: never raises into the turn's end."""
     try:
         sid = job.store_session_id
         c = store.get_council(sid) if sid else None
@@ -982,8 +984,8 @@ def after_turn(job) -> bool:
             if it is None and not any(e.get("type") == "steer" and str(e.get("text") or "").startswith("[council")
                                       for e in list(job.events)):
                 _stop(c, "the fix prompt left the queue")       # removed or moved: this turn isn't the fix
-            elif job.status != "done" or job.interrupted:
-                _stop(c, "the fix turn stopped")
+            elif gone or job.status != "done" or job.interrupted:
+                _stop(c, gone or "the fix turn stopped")
             else:
                 said = answers("\n".join(job.texts) or job.result or "")   # an objection may come mid-turn
                 found = c["rounds"][-1]["findings"]
@@ -1022,6 +1024,8 @@ def _act(sid: str, action: str, key: str) -> tuple:
     c = _settle(sid)
     last = ((c or {}).get("rounds") or [None])[-1]
     then, was = None, (c or {}).get("status")
+    if c and action in ("more", "side", "fix"):
+        c.pop("cause", None)        # you say to go on, from here
     if action == "stop":
         if not _busy(c):
             return c, None          # nothing to stop: a second tap

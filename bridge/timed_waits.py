@@ -62,7 +62,8 @@ def add(s: dict, a: dict) -> str:
     kind, then = str(a.get("kind") or ""), " ".join(str(a.get("then") or "").split())[:500]
     if not then:
         return "Say what you'll do when it happens: `then` is required."
-    w = {"chat_id": s["chat_id"], "kind": kind, "then": then, "since": time.time(), "cwd": s.get("work_cwd") or s.get("cwd")}
+    w = {"chat_id": s["chat_id"], "kind": kind, "then": then, "since": time.time(), "cwd": s.get("work_cwd") or s.get("cwd"),
+         "turn": store.running_turn_id(s["id"]) or ""}       # whose wait it is (bridge/run_target.py)
     if kind == "time":
         secs = int(a.get("seconds") or 0)
         if not 1 <= secs <= MAX_S:
@@ -219,7 +220,7 @@ def _wake(sid: str, w: dict, said: str) -> None:
     item = queue_manager.enqueue(sid, text=text, prompt=text, images=[], model=None, effort=None, permission_mode=None,
                                  width=None, sel=[], surface="wait", chat_id=w["chat_id"],
                                  project=sess.get("cwd") or sess.get("project") or "",
-                                 sent_by="mystical:wait", sent_why=f"Claude asked to wait, then: {w['then']}")
+                                 sent_by="mystical:wait", cause=w.get("turn"), sent_why=f"Claude asked to wait, then: {w['then']}")
     wakes.undo(sid, w["since"], item)
 
 

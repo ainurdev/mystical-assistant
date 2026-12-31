@@ -35,7 +35,8 @@ _NODE = textwrap.dedent("""
     channel._reach = lambda *a: True
     channel._journal = lambda *a: None
     jobs = {}
-    def start(chat, prompt, paths, project, job_id=None, session_id=None, **kw):
+    def start(chat, prompt, paths, project, job_id=None, session_id=None, only_session=None, **kw):
+        if only_session: only_session()
         j = runner.Job(job_id, chat, session_id)
         runner._register(j)
         jobs[session_id] = j

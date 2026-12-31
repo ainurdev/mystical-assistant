@@ -3,12 +3,12 @@
  *
  * `GET send-target?session_id=` says where, with a `target` to send back as it came. `POST send` with it runs the message
  * there, once, or refuses: the desktop compares again up to the moment the turn's child starts, and so does the machine
- * that really runs it (bridge/run_target.py at 5d0e1c4c, a candidate that no desktop has yet). Only an answer from `send-target` for that very chat
+ * that really runs it (bridge/run_target.py). Only an answer from `send-target` for that very chat
  * says that it can: `run_target` among a desktop's features is about that machine alone. An older one has neither route.
  * Nothing here ever tries `run` instead.
  *
  * What a person reviewed is more than a place: one finished turn, one mode and login, a design's pages. A desktop with `send_only_if`
- * (bridge/only_if.py at 60aacdac, a candidate too) gives a word for the first two with `&only_if=1`. Ask for it, read what the page
+ * (bridge/only_if.py) gives a word for the first two with `&only_if=1`. Ask for it, read what the page
  * shows after, and send that first word back: then a change in between is a refusal there, never a page that shows one thing and a yes
  * to another. That holds up to the turn's first start: one that the desktop resumes by itself later isn't asked again, and a comment
  * or a picture that a page points to is in none of it. Every other answer, one without the word too, says that nobody checks, and then nothing goes.

@@ -1159,12 +1159,16 @@ def _message_chat(s: dict, job, a: dict) -> dict:
             if r["id"].startswith(want) and r["id"] != s["id"]]
     if not rows:
         return _text("No other open chat has that id.", error=True)
-    from bridge import queue_manager  # local import: heavy module
+    from bridge import queue_manager, run_target  # local import: heavy module
     o = rows[0]
+    try:        # from a paired device's held message: that chat's turn is held too, or it doesn't leave
+        cause = run_target.pass_on(run_target.held_by(store.running_turn_id(s["id"])), o)
+    except run_target.Refused as e:
+        return _text(str(e), error=True)
     msg = f"[from the chat \"{s.get('title') or s['id'][:8]}\"] {body}"
     queue_manager.enqueue(o["id"], text=msg, prompt=msg, images=[], model=None, effort=None,
                           permission_mode=None, width=None, sel=[], surface="carry-on",
-                          chat_id=s["chat_id"], project=o.get("project") or "", sent_by="mystical:chat",
+                          chat_id=s["chat_id"], project=o.get("project") or "", sent_by="mystical:chat", cause=cause,
                           sent_why=f"the chat \"{s.get('title') or s['id'][:8]}\" sent it with send_message")
     return _text(f"Queued in \"{o.get('title')}\": it runs as that chat's next turn.")
 

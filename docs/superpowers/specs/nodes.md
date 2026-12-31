@@ -73,6 +73,34 @@ Example setup this was built for:
   (origin `node:<device id>`), never the node owner's own chats
   (`dashboard/server.py` `_via_owns`). The other way too: the owner's bot, or a run
   sent with no session, never lands in one of those chats (`store.latest_session`).
+  Only this dashboard's own chats, at admin too: `/local/run` for another owner's chat is refused as one
+  that isn't there, before its login, git level or anything else is written, and a chat that goes in
+  between is refused too, never swapped for the project's latest. The login and git level are written in the
+  step that lets the start in (`_Paired`), unless somebody picked another since the request came in.
+  When the chat runs on another machine and that one lost or refuses its session, a paired device's message
+  ends there: no new session, and none of the chat's history sent. This machine's own page still makes one.
+- **Where a message runs**: `/local/run` starts a turn wherever the chat points by then. A device
+  that shows a chat's machine, folder and branch asks `GET /local/send-target?session_id=` and sends
+  the `target` back with `POST /local/send`: it runs there or is refused, on each machine by what that
+  machine knows, up to the moment its child starts (`bridge/run_target.py`). No path or machine a
+  device names counts. Same chats and levels as `run`. An older Mystical has neither route (403 or
+  404), and one between them says `unsupported`; `/node/info` lists `run_target` in `features`.
+  A refused message changes no setting, a device names no sender, and one at `run` gets no `folder`
+  (null). What the message sets going by itself later (a goal's nudge, a check's verdict, a resume)
+  keeps that cause whatever runs in between, and is refused once the folder, its branch or the device's
+  access changed. The machine at the far end starts nothing by itself for it, as it can't ask about the
+  device. A refused one ends no background command or wait of another turn, enters no other turn at work,
+  and isn't called received: the reason is in the chat, on its queue row and on that machine's bell.
+  Work it gives to other chats is held the same way, to that chat's place too: a helper, what is said
+  to one and what it reports, a message to another chat. What can't be held (work for a chat on another machine,
+  or for another chat when nobody here can ask about the device) is refused in the tool's answer.
+  What a person starts afterwards is theirs and held to nothing.
+  An offered review and design feedback can also ask to run only if the chat still is as it was read
+  (`send_only_if` in `features`, `bridge/only_if.py`): ask `send-target` with `only_if=1` first, read the
+  page after, and send that `only_if` back with the mode shown and, for feedback, the pages' versions. A
+  later turn, another mode, model, profile or login, or an edited page is refused. Chats that run on that
+  machine only. What such a turn sets going by itself in its chat, a resume above all, keeps those settings
+  too: other ones by then are refused with the reason, and a usage limit moves it to no other login.
 - **Body before auth**: only a request naming a paired device with a fresh
   timestamp may send a large body; anything else is capped at 16 KB before the
   signature is checked.

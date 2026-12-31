@@ -18,7 +18,10 @@ Two things are kept here, and they are not the same:
           on beside it, or end its turn with something to say. Its words are never read for it.
 
 The verdict always goes to the chat itself, as before: into its running turn, else as its next
-turn. A turn that starts there ends the wait (the rule of waits.py and timed_waits.py), with one
+turn. One of a turn that a paired device's message started goes into that turn only, or is its own next
+one, compared again first (bridge/run_target.py). Refused then, no agent has read it: the record is
+`unheard`, with why, and not `delivered`. No restart sends it again; a person's Retry on the queue may.
+A turn that starts there ends the wait (the rule of waits.py and timed_waits.py), with one
 exception: the turn of a check that passed. A chat that waits on two checks hears the first and still
 waits for the second when that turn ends, without saying it again. A check that failed or was lost
 ends the whole wait (finish()), and so does anything a person writes, a new turn or into a running one.
@@ -112,7 +115,7 @@ def _load() -> None:
 
 def _save() -> None:
     old = time.time() - KEEP_S
-    for cid in [c for c, r in _d["checks"].items() if r.get("delivered") and (r.get("finished") or 0) < old]:
+    for cid in [c for c, r in _d["checks"].items() if (r.get("delivered") or r.get("unheard")) and (r.get("finished") or 0) < old]:
         _d["checks"].pop(cid)
     old = time.time() - CUT_KEEP_S
     for part in ("cuts", "far"):
@@ -134,7 +137,7 @@ def start(s: dict, command: str, turn: "str | None" = None) -> str:
     cid = "chk-" + uuid.uuid4().hex[:8]
     with _lock:
         _load()
-        r = {"session": s["id"], "command": command, "state": "queued", "started": time.time()}
+        r = {"session": s["id"], "command": command, "state": "queued", "started": time.time(), "turn": turn or ""}
         if turn and turn in (_d["cuts"].get(s["id"]) or {}).get("turns", ()):
             _hush(r)        # its task was cancelled, and this turn hasn't stopped yet
         _d["checks"][cid] = r
@@ -265,31 +268,51 @@ def _open(sid: str) -> list:
 
 def _deliver(cid: str) -> None:
     """The verdict into the chat's running turn, else onto its queue (persisted there)."""
-    from bridge import channel, queue_manager, runner
+    from bridge import channel, queue_manager, run_target, runner
     with _sending:
         with _lock:
             r = dict(_d["checks"].get(cid) or {})
             rest = [(c, x) for c, x in _open(r.get("session") or "") if x.get("deferred")]
             awaited = (_d["waits"].get(r.get("session")) or {}).get("ids", ())
-        if not r or r.get("delivered") or r["state"] not in ("passed", "failed", "lost"):
+        if not r or r.get("delivered") or r.get("unheard") or r["state"] not in ("passed", "failed", "lost"):
             return
         try:
             chat, item = store.get_session(r["session"]), None
             if chat and not chat.get("archived"):
-                text, by = r["text"] + _others(rest, awaited), SENT_BY + r["state"]
+                text, by, cause = r["text"] + _others(rest, awaited), SENT_BY + r["state"], r.get("turn") or ""
+                live = runner.live_job(chat["id"])
                 # A turn that ended between the look and the write takes nothing: then it is the next turn's.
-                if runner.live_job(chat["id"]) is None or not channel._reach(chat, chat, text, by):  # noqa: SLF001
+                if live is None or not run_target.enters(cause, live) or not channel._reach(chat, chat, text, by):  # noqa: SLF001
+                    run = uuid.uuid4().hex
+                    with _lock:
+                        _d["checks"][cid]["run"] = run      # heard() may come before enqueue answers
                     item = queue_manager.enqueue(
                         chat["id"], text=text, prompt=text, images=[], model=None, effort=None, permission_mode=None,
                         width=None, sel=[], surface="wait", chat_id=chat["chat_id"],
-                        project=chat.get("cwd") or chat.get("project") or "", sent_by=by,
+                        project=chat.get("cwd") or chat.get("project") or "", sent_by=by, cause=cause,
+                        run_job_id=run,
                         sent_why=f"the checks it started {'gave no verdict' if r['state'] == 'lost' else r['state']}")
             with _lock:
                 if cid in _d["checks"]:
-                    _d["checks"][cid].update(delivered=True, item=item)     # how a cancel finds it on the queue
+                    now = _d["checks"][cid]
+                    now.update(delivered=not now.get("unheard"), item=item)     # how a cancel finds it on the queue
                     _save()
         except Exception as e:  # noqa: BLE001 — kept undelivered: the next boot sends it
             print(f"[check_waits] deliver {cid}: {e!r}", file=sys.stderr)
+
+
+def heard(item: str, run: str, why: str) -> None:
+    """The queue's turn for a verdict is over. `why`: it was refused before any agent read it."""
+    with _lock:
+        _load()
+        r = next((x for x in _d["checks"].values() if item == x.get("item") or run == x.get("run")), None)
+        if r is None or r.get("silent"):
+            return
+        r["delivered"] = not why
+        r.pop("unheard", None)
+        if why:
+            r["unheard"] = why
+        _save()
 
 
 def _others(rest: list, awaited) -> str:
@@ -647,7 +670,7 @@ def resume() -> None:
     with _lock:
         _load()
         lost = [(c, r["command"], r["state"]) for c, r in _d["checks"].items() if r["state"] in OPEN]
-        unsent = [c for c, r in _d["checks"].items() if r["state"] in OVER and not r.get("delivered")]
+        unsent = [c for c, r in _d["checks"].items() if r["state"] in OVER and not r.get("delivered") and not r.get("unheard")]
         owed = any(r["state"] != "confirmed" for r in _d["far"].values())
     if owed:
         threading.Thread(target=_round, daemon=True, name="checks-cancel").start()
@@ -677,6 +700,9 @@ def add(s: dict, a: dict) -> str:
         bad = [i for i, r in known.items() if not r or r["session"] != s["id"]]
         if bad:
             return f"No check of this chat has the id {', '.join(bad)}. Use the ids run_checks gave you here."
+        if lost := [i for i in ids if known[i].get("unheard")]:
+            return (f"Not waiting. The result of {', '.join(lost)} wasn't passed on to you: {known[lost[0]]['unheard']} "
+                    "Run it again if you need the result.")
         left = [i for i in ids if known[i]["state"] in OPEN]
         over = [f"{i} {known[i]['state']}" for i in ids if i not in left]
         if any(known[i]["state"] in ("failed", "lost") for i in ids) or not left:

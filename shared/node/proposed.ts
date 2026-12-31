@@ -11,7 +11,7 @@
  */
 import type { NodeInfo } from "./wire.ts";
 
-/** "run_key" is C4, "run_wait" C6, "gzip" C8. "run_target", "send_only_if" and "queue_rows" are no guess: a desktop candidate has them (target.ts, controls.ts `line`). */
+/** "run_key" is C4, "run_wait" C6, "gzip" C8. "run_target" and "send_only_if" are no guess: a desktop has them (target.ts). "queue_rows" only a candidate has (controls.ts `line`). */
 export type Feature = "run_key" | "run_wait" | "gzip" | "run_target" | "send_only_if" | "queue_rows";
 const FEATURES: readonly Feature[] = ["run_key", "run_wait", "gzip", "run_target", "send_only_if", "queue_rows"];
 

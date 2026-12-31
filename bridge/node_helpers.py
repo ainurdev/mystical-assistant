@@ -54,7 +54,7 @@ import time
 import uuid
 from urllib.parse import unquote, urlsplit
 
-from bridge import channel, node_client, node_sync, node_trust, store
+from bridge import channel, node_client, node_sync, node_trust, run_target, store
 
 LOAD_S = 6          # how long list_agents waits for a machine's load
 STATS_TTL = 15.0
@@ -278,6 +278,8 @@ def plan(chat: dict, a: dict) -> "tuple[dict | None, str | None]":
     why = refusal(chat) or _stray(a)
     if why:
         return None, why
+    if run_target.held_by(store.running_turn_id(chat["id"])):
+        return None, run_target.THERE       # that machine starts what a helper leaves for later by itself
     r = find(str(a.get("node") or ""))
     if r is None:
         return None, not_found(str(a.get("node") or ""))
