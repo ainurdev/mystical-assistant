@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,6 +35,8 @@ import { spendingSlot } from "./accounts";
 import { useExperimental, withHelperFields } from "./multi";
 import { withName } from "../components/ImageLightbox";
 import { sameChat, type OpenChat } from "./pasted";
+import { Voice, unlanded, type Spoken } from "./voice";
+import { phoneDeps } from "./voicedeps";
 
 export interface Attachment {
   id: string;
@@ -222,6 +225,9 @@ export interface ChatContextValue {
   stillOpen: (chat: OpenChat) => boolean;
   /** The draft as it is now, for the same reason. */
   readDraft: () => string;
+  /** The microphone (lib/voice). Here and not in the Composer, which unmounts on another page
+   *  while words may still be on their way. */
+  voice: Voice;
   /** The message box, whichever Composer has it. */
   boxRef: RefObject<HTMLTextAreaElement | null>;
   /** Why an image didn't make it into the draft. */
@@ -325,6 +331,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  // Spoken words that aren't in a draft yet, each with the chat it was said in.
+  const [spoken, setSpoken] = useState<Spoken[]>([]);
+  const [voice] = useState(() => new Voice({ ...phoneDeps, land: (session, text) => setSpoken((all) => [...all, { session, text }]) }));
   const [imgErr, setImgErr] = useState<string | null>(null);
   const [draftAttachments, setDraftAttachments] = useState<Attachment[]>([]);
   const [sendError, setSendError] = useState<ApiError | null>(null);
@@ -961,6 +970,27 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     else openSession(id);
   }
 
+  useLayoutEffect(() => voice.moved(sessionId), [voice, sessionId]);
+  useEffect(() => {
+    const hidden = () => { if (document.hidden) voice.gone("app"); };
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", voice.close);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", voice.close);
+    };
+  }, [voice]);
+  // Into the box once their chat is the open one, and not under a prompt that is going out or held
+  // back: the draft is emptied when that one is sent, and they would go with it.
+  const settled = !checking && !held && !heldBusy;
+  useEffect(() => {
+    const got = settled ? unlanded(spoken, sessionId, draftRef.current) : null;
+    if (!got) return;
+    setSpoken(got.rest);
+    setDraft(got.draft);
+    requestAnimationFrame(() => { if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight; });
+  }, [spoken, sessionId, settled]);
+
   const value: ChatContextValue = {
     turns,
     hasOlder: older.has,
@@ -978,6 +1008,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     openChat,
     stillOpen: (chat) => sameChat(chat, openChat()),
     readDraft: () => draftRef.current,
+    voice,
     boxRef,
     imgErr,
     setImgErr,

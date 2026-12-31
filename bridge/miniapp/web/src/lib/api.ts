@@ -11,6 +11,7 @@ import type { GitLevel, GitLevelState } from "./gitlevel";
 import type { ButlerBoard } from "./butler";
 import type { RetroEdit, RetroItem, RetroView } from "./retro";
 import { getInitData } from "./telegram";
+import type { LetIn, VoiceState, Written } from "./voice";
 import {
   scopeBody, scopeQuery,
   type AgentToolsGrid, type DirListing, type HooksListing, type Level, type McpTool, type Rule, type RuleFields,
@@ -821,7 +822,8 @@ const logoCache = new Map<string, Promise<string>>();
 
 export async function request<T>(
   path: string,
-  options: { method?: string; body?: unknown } = {},
+  // `bytes` is a body that isn't JSON. `keepalive`: it goes out even as the page closes.
+  options: { method?: string; body?: unknown; bytes?: BodyInit; signal?: AbortSignal; keepalive?: boolean } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     "X-Telegram-Init-Data": getInitData(),
@@ -833,7 +835,9 @@ export async function request<T>(
     res = await fetch(path, {
       method: options.method ?? "GET",
       headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      body: options.body !== undefined ? JSON.stringify(options.body) : options.bytes,
+      signal: options.signal,
+      keepalive: options.keepalive,
     });
   } catch {
     throw new ApiError(0, "Network error");
@@ -1173,6 +1177,16 @@ export const api = {
     request<GitLevelState>(`/api/git-level?session=${encodeURIComponent(sessionId)}`),
   setGitLevel: (sessionId: string, scope: "chat" | "project", level: GitLevel | null) =>
     request<GitLevelState>("/api/git-level", { method: "POST", body: { session: sessionId, scope, level } }),
+  // Voice input (bridge/dictation.py): on the bridge's own computer's key, and always written out after you stop.
+  dictation: () => request<VoiceState>("/api/dictation"),
+  /** `id`: 32 hex digits, picked here, so that a recording whose answer got lost can still be ended. */
+  dictationStart: (id: string) =>
+    request<LetIn>("/api/dictation/start", { method: "POST", body: { id, clean: true, edit: true } }),
+  dictationFinish: (id: string) =>
+    request<unknown>("/api/dictation/finish", { method: "POST", body: { id, seconds: 0 }, keepalive: true }),
+  /** 16 kHz mono PCM. Its length is counted from the bytes there. */
+  dictationTranscribe: (id: string, pcm: Int16Array<ArrayBuffer>, signal: AbortSignal) =>
+    request<Written>(`/api/dictation/transcribe?id=${id}&clean=1`, { method: "POST", bytes: pcm, signal }),
   setChatConfig: (sessionId: string, config: Partial<HelpersConfig>) =>
     request<{ ok: boolean; config: HelpersConfig }>("/api/chat/config", {
       method: "POST", body: { session_id: sessionId, config },
