@@ -83,7 +83,8 @@ export function NodeScopeRow({ scope, selfName, nodes, onPick }: {
       onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) show(id); }} onBlur={() => { if (!card.current?.matches(":hover")) soon(null); }}
       onClick={() => { onPick(id); show(id); }}>
       {m && <NodeRing got={m.got} />}
-      <span className="nsname"><bdi>{name}</bdi></span>
+      {/* Its own direction, so a Persian name is cut at its end, not its start. */}
+      <span className="nsname" dir="auto">{name}</span>
       {m && <span style={HIDDEN}>, {words(m.got)}</span>}
     </button>
   );

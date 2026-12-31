@@ -37,6 +37,9 @@ same(reading("online", { ...mac, available: false, cpu: 0, mem_total: 0 }, false
 const at = (name: string, cpu: number, mem_pct: number) => ({ name, got: reading("online", { ...mac, cpu, mem_pct }, false) });
 same(roomiest([at("a", 38, 78), at("b", 6, 12), at("c", 91, 61)]), { name: "b", free: 88 }, "the one with the most room");
 same(roomiest([at("a", 38, 78), { name: "b", got: reading("offline", mac, false) }]), null, "one machine with numbers: nothing to compare");
+same(roomiest([at("a", 20, 25), at("b", 30, 40), { name: "old", got: reading("online", { ...mac, cpu: 0, mem_pct: 19, temp: undefined }, false) }]), { name: "a", free: 75 },
+  "an older Mystical's unmeasured CPU may be full: it is never the one with the most room");
+same(roomiest([at("a", 20, 25), at("b", 30, 40), { name: "c", got: reading("online", { ...mac, cpu: 5, mem_total: 0 }, false) }]), { name: "a", free: 75 }, "nor one with no memory reading");
 same(roomiest([at("a", 20, 20), at("b", 20, 20)]), null, "a tie names nobody");
 
 same([amount(23), amount(14.06), amount(1536), amount(0.4)], ["23 GB", "14.1 GB", "1.5 TB", "0.4 GB"], "sizes");

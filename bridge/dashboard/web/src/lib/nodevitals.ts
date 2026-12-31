@@ -53,9 +53,10 @@ export function reading(state: NodeState, v: Vitals | undefined, failed: boolean
   return b == null ? { kind: "none" } : { kind: "vitals", v, busy: b };
 }
 
-/** The machine with the most room, when there are two to compare and one is ahead. */
+/** The machine with the most room, when there are two to compare and one is ahead. One with only
+ *  its CPU or its memory measured is left out: the other may be full. */
 export function roomiest(all: { name: string; got: Reading }[]): { name: string; free: number } | null {
-  const by = all.flatMap(({ name, got }) => (got.kind === "vitals" ? [{ name, free: 100 - got.busy }] : [])).sort((a, b) => b.free - a.free);
+  const by = all.flatMap(({ name, got }) => (got.kind === "vitals" && cpu(got.v) != null && memory(got.v) != null ? [{ name, free: 100 - got.busy }] : [])).sort((a, b) => b.free - a.free);
   return by.length > 1 && by[0].free > by[1].free ? by[0] : null;
 }
 
