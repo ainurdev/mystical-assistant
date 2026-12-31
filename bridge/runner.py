@@ -4232,6 +4232,9 @@ def _stops_moved(job: Job) -> bool:
     else:
         if job.target.settle:
             job.target.settle()
+        # What it was read as was about this start: the turn may change the very page, and another can follow it.
+        # Its place, its device and (run_target.Kept) its settings go on counting for what it sets going.
+        job.target.only_if, job.target.cut = None, ""
     job.placed.set()
     return job.refused is not None
 

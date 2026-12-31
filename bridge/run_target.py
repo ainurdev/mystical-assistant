@@ -397,6 +397,7 @@ class Bound:
     own, turn = None, ""        # Kept's, for work passed on to another chat
     only_if = None              # what else it depends on (bridge/only_if.py)
     began = ""                  # its own turn, once that is written
+    cut = ""                    # Kept's: the very turn a resume carries on
 
     def __init__(self, chat: int, sid: str, target, via: "str | None", owns, relayed: bool = False):
         t = target if isinstance(target, dict) else {}
@@ -493,7 +494,7 @@ class Kept(Bound):
         self.asker, self.own, self.turn = hold.get("asker"), hold.get("own"), hold.get("turn") or ""
         self.elsewhere = sid != (self.own[0] if self.own else hold["sid"]) or hold.get("v") != V
         self.runs = hold.get("runs")        # the settings that were approved with it (only_if.pin)
-        self.now, self.cut = None, ""       # them as last compared; the very turn a resume carries on
+        self.now = None                     # them as last compared
 
     def check(self, cwd: "str | None" = None) -> _Look:
         try:
