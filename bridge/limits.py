@@ -447,12 +447,14 @@ def _fire(run=None, notify=None) -> None:
         notify = telegram.send
     from bridge import ladder, profiles, store, wakes   # lazy, like runner above
     for sid, e in entries.items():
-        if not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
+        sess = store.get_session(sid)
+        # Put away while it waited: it stays put, as with a timed wait (bridge/timed_waits.py).
+        if (sess or {}).get("archived") or not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
             continue
         _last_tries[sid] = e.get("tries", 1)
         server = e.get("kind") == "server"
         # The login it was parked on, unless the chat was moved to another meanwhile.
-        slot, _ = profiles.resume_login(store.get_session(sid), e.get("slot"))
+        slot, _ = profiles.resume_login(sess, e.get("slot"))
         try:
             job = run(e["chat_id"], SERVER_NUDGE if server else NUDGE, [],
                       project=e.get("cwd"), session_id=sid,
@@ -479,7 +481,7 @@ def _fire(run=None, notify=None) -> None:
                 pass
     for sid, e in waiting.items():
         sess = store.get_session(sid)
-        if not sess or not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
+        if not sess or sess.get("archived") or not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
             continue
         try:
             if ladder.escalate(sess, e["chat_id"], dead_slot=e.get("slot"), model=e.get("model"),
