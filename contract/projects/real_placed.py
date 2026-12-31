@@ -416,6 +416,7 @@ for name, named in (("its folder named", True), ("no folder named", False)):
 from bridge import limits, wakes  # noqa: E402
 
 waited, limits._arm_locked = {}, lambda target: None   # no timer: the reset is played below
+limits.online = lambda: True                           # and the network is there then
 wakes.cut_since = lambda *a, **k: False
 
 
@@ -434,6 +435,8 @@ def reset(name, sid, op=None, change=None):
         change()
     sent.clear()
     ran_in.clear()
+    for e in limits._pending.values():
+        e["at"] = 0
     limits._fire(notify=lambda *a, **k: None)     # its real start; a turn here ends at the folder, as above
     if ran_in:
         state.release_run(sid)
