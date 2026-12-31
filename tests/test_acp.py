@@ -379,8 +379,9 @@ def test_stop_lands_when_a_setsid_child_keeps_stdout_open(tmp_path):
     job, _, t = _run(tmp_path, {"turn": [{"helper": 30, "keep_stdout": True, "setsid": True},
                                          {"sleep": 30}], "ignore_cancel": True},
                      background=True)
-    assert _wait(lambda: (tmp_path / "log.jsonl.helper").exists() and job.turn and job.turn.sid)
-    helper = int((tmp_path / "log.jsonl.helper").read_text())
+    pidfile = tmp_path / "log.jsonl.helper"     # there before the pid is in it
+    assert _wait(lambda: pidfile.exists() and pidfile.read_text() and job.turn and job.turn.sid)
+    helper = int(pidfile.read_text())
     try:
         assert acp.cancel(job, grace=0.3)
         t.join(8)
