@@ -37,7 +37,7 @@ export function VoiceSettings() {
     try { put(await api.setDictation(set, confirm)); return true; }
     catch (e) { setError((e as Error).message); return false; }
   };
-  const flip = (k: "enabled" | "live" | "auto_send") => <Switch on={d.settings[k]} onClick={() => void save({ [k]: !d.settings[k] })} label={LABEL[k]} />;
+  const flip = (k: "enabled" | "live" | "leave_out_fillers" | "auto_send") => <Switch on={d.settings[k]} onClick={() => void save({ [k]: !d.settings[k] })} label={LABEL[k]} />;
   const risky = (k: "voice_questions" | "voice_permissions") => (
     <Switch on={d.settings[k]} label={LABEL[k]} onClick={() => {
       if (d.settings[k]) { void save({ [k]: false }); return; }
@@ -60,6 +60,8 @@ export function VoiceSettings() {
               {d.languages.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
             </select>
           </Row>
+          <Row label="LEAVE OUT FILLER WORDS" desc="Sounds like “uh”, “um” and “hmm” stay out of the message box. Words with a meaning, like “so” or “you know”, always stay."
+            info={<>With live transcription on, Mystical takes the sounds out itself. With it off, ElevenLabs does it too and also drops false starts. “Um” and “er” are real words in other languages, so they go from English only. A voice that gives permission is always matched on every word it said.</>}>{flip("leave_out_fillers")}</Row>
           <TalkKeys keys={s.push_to_talk} save={save} />
           <Words d={d} save={save} />
           <p className="ma-set-note">What you say goes to ElevenLabs to be written out, on your account and under its terms. Mystical keeps no sound and no text of it, only how long you spoke. The words stay in your draft.</p>
@@ -93,7 +95,7 @@ export function VoiceSettings() {
 }
 
 const LABEL = {
-  enabled: "Voice input", live: "Live transcription", auto_send: "Auto-send",
+  enabled: "Voice input", live: "Live transcription", leave_out_fillers: "Leave out filler words", auto_send: "Auto-send",
   voice_questions: "Use voice to answer questions", voice_permissions: "Use voice to give permission",
 };
 const Warn = ({ children }: { children: ReactNode }) => <div className="vs-warn"><ShieldAlert size={14} strokeWidth={1.8} aria-hidden /><span>{children}</span></div>;

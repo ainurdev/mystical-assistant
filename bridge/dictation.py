@@ -44,6 +44,16 @@ start off, and the last two need `confirm`. They are not a wall against an agent
 program running as you can read the dashboard's token and this file. See the settings
 page's own words, and lib/voiceanswer.ts for what a voice can and can't say.
 
+**Hesitation sounds** (`leave_out_fillers`, on by default) go only from a recording whose
+client asks for it with `clean`. Batch asks ElevenLabs (`no_verbatim`: fillers, false starts,
+sounds that aren't speech), and bridge/fillers.py goes over what comes back. Live is
+bridge/fillers.py's rules alone, in the client: ElevenLabs' reference takes no_verbatim on any
+live socket, but no page of theirs names Scribe v3 Live among the models that have it (read
+2026-12-31), and what it does with an option it lacks isn't written down. Asking could cost the
+recording; Scribe v2 Realtime, which has it, would cost accuracy. `clean` is asked for and
+never assumed, so that a voice giving permission, or a page from before this, gets every word:
+dropping a false start could turn "don't… allow it" into "allow it".
+
 Nothing spoken is kept: no audio and no text in the DB or on disk, only seconds.
 Stdlib only.
 """
@@ -63,7 +73,7 @@ import urllib.request
 import uuid
 from contextlib import closing
 
-from bridge import config, store, wsutil
+from bridge import config, fillers, store, wsutil
 
 LIVE_MODEL = "scribe_v3_live"
 BATCH_MODEL = "scribe_v3"
@@ -83,6 +93,7 @@ DEFAULTS = {
     "enabled": True, "live": True, "language": "auto", "vocabulary": [],
     # Under the free plan's 2.5 hours a month.
     "monthly_minutes": 120, "daily_minutes": 30, "max_seconds": 300,
+    "leave_out_fillers": True,
     "auto_send": False, "voice_questions": False, "voice_permissions": False,
     # In the dashboard's own notation (lib/shortcuts.ts); null is no key. The page knows what else is
     # taken (lib/holdgesture.ts talkConflict); here only its shape is checked.
@@ -166,7 +177,7 @@ def secrets() -> list:
 
 def _clean(name: str, v):
     """One setting as it is stored, or ValueError in words for the user."""
-    if name in ("enabled", "live", "auto_send", *CONFIRM):
+    if name in ("enabled", "live", "leave_out_fillers", "auto_send", *CONFIRM):
         if type(v) is not bool:
             raise ValueError(f"{name} is on or off")
         return v
@@ -511,14 +522,17 @@ def _socket_url(token: str, s: dict) -> str:
     return "ws" + _base()[4:] + "/v1/speech-to-text/realtime?" + urllib.parse.urlencode(q)
 
 
-def start() -> dict:
+def start(clean: bool = False) -> dict:
     """Let a recording in. Live: with the address its audio goes to. Batch: record up to
-    max_seconds, then transcribe()."""
+    max_seconds, then transcribe(). `clean`: its words may be tidied by the settings; live
+    then says so with `leave_out`, the language the client's own copy of the rules needs."""
     s, key = _ready()
     mode = "live" if s["live"] else "batch"
     rid, seconds, why = _hold(mode, bool(s["vocabulary"]), s)
     out = {"id": rid, "mode": mode, "max_seconds": seconds, "bound_by": why, "sample_rate": RATE}
     if mode == "live":
+        if clean and s["leave_out_fillers"]:
+            out["leave_out"] = s["language"]
         try:
             out["url"] = _socket_url(_mint(key, seconds), s)
         except BaseException:
@@ -531,10 +545,11 @@ def seconds_of(n_bytes: int) -> float:
     return n_bytes / BYTES_PER_S
 
 
-def transcribe(rid, pcm: bytes) -> dict:
+def transcribe(rid, pcm: bytes, clean: bool = False) -> dict:
     """Write out a finished recording (PCM16 mono at RATE). Held to the length it was let in for,
-    by counting its bytes. After a failure the same recording may be sent again."""
+    by counting its bytes. After a failure the same recording may be sent again. `clean` as in start()."""
     s, key = _ready()
+    clean = clean and s["leave_out_fillers"]
     r = _row(rid)
     if not r or r["mode"] != "batch":
         raise DictationError("gone", "No such recording", 404)
@@ -559,7 +574,7 @@ def transcribe(rid, pcm: bytes) -> dict:
                 cap = s[f"{name}_minutes"]
                 if cap is not None and spent + r["used"] + n > cap * 60 + 1:
                     raise _capped(name, s)
-        body, ctype = _form(pcm, s)
+        body, ctype = _form(pcm, s, clean)
         try:
             got = _call("POST", "/v1/speech-to-text", key, body, ctype, timeout=60 + n)
         except _Lost:
@@ -567,7 +582,11 @@ def transcribe(rid, pcm: bytes) -> dict:
             raise DictationError("lost", "The connection to ElevenLabs broke before the text came back.", 502) from None
         add, held, done = n, 0.0, True
         text = got.get("text")
-        return {"text": text.strip() if isinstance(text, str) else "", "seconds": round(n, 1)}
+        text = text.strip() if isinstance(text, str) else ""
+        if clean:
+            heard = got.get("language_code")
+            text = fillers.leave_out(text, s["language"], heard if isinstance(heard, str) else None)
+        return {"text": text, "seconds": round(n, 1)}
     finally:
         with _book:
             _running.discard(rid)
@@ -578,10 +597,12 @@ def transcribe(rid, pcm: bytes) -> dict:
             _settle(rid, add, held)
 
 
-def _form(pcm: bytes, s: dict) -> "tuple[bytes, str]":
+def _form(pcm: bytes, s: dict, clean: bool = False) -> "tuple[bytes, str]":
     fields = [("model_id", BATCH_MODEL), ("file_format", "pcm_s16le_16"), ("tag_audio_events", "false")]
     if s["language"] not in ("auto", "mixed"):  # this model finds and mixes languages by itself
         fields.append(("language_code", s["language"]))
+    if clean:
+        fields.append(("no_verbatim", "true"))
     fields += [("keyterms", w) for w in s["vocabulary"]]
     b = uuid.uuid4().hex
     head = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields)

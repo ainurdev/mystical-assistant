@@ -989,7 +989,7 @@ export function Composer({
         setSending(next);
       }
     },
-  });
+  }, { clean: true });
   const micStage = useMicStage(mic);
   usePushToTalk(mic, secondary || !voiceSet?.enabled ? null : voiceSet.push_to_talk);
   // The box is about to hold another chat's draft, or a card's answer: listening stops, what is on

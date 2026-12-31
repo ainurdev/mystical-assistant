@@ -34,6 +34,8 @@ export class Mic {
   to: MicTarget;
   /** Stop when the window loses the focus, instead of recording on (the cards). */
   stopsAway = false;
+  /** Its words may be tidied (lib/voicerec). Off where what was really said decides. */
+  clean = false;
   private deps: Deps;
   private timer = 0;
   private noteTimer = 0;
@@ -128,7 +130,7 @@ export class Mic {
       settled: (t) => { if (this.sink) this.late = this.late ? `${this.late} ${t}` : t; else this.to.settled(t); },
       changed: () => { if (this.rec === rec) this.changed(); },
       ended: (e) => { if (this.rec === rec) this.ended(e); },
-    });
+    }, this.clean);
     this.rec = rec;
     void rec.arm();
   }
@@ -150,7 +152,7 @@ export class Mic {
     if (e.message) this.say(e.text ? e.message : e.message.replace(/ (The words so far are kept|Its words are in the box)\.$/, ""), e.why === "limit" || e.why === "interrupted" ? "info" : "err", ["limit", "no_key", "bad_key", "no_permission", "off"].includes(e.code ?? "") || e.why === "limit");
     // A refusal stays on show till you've read it.
     if (e.message) window.clearTimeout(this.noteTimer);
-    if (e.why === "finished" && !e.text) this.say("Nothing was heard.");
+    if (e.why === "finished" && !e.text) this.say("No words were heard.");
     this.to.ended(e);
     this.changed();
   }

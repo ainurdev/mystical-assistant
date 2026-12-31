@@ -38,7 +38,7 @@ class Fake(ThreadingHTTPServer):
 
     def __init__(self, port=0, says=("Hello there.",)):
         super().__init__(("127.0.0.1", port), _H)
-        self.says, self.fail = list(says), {}
+        self.says, self.fail, self.language = list(says), {}, "en"
         self.tokens, self.asked, self.batches, self.sockets = {}, [], [], []
         self.pace = 0.35           # seconds of audio per partial word
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
@@ -99,7 +99,7 @@ class _H(BaseHTTPRequestHandler):
             time.sleep(float(s.fail.get("batch_wait") or 0))
             if self._refused("batch"):
                 return None
-            return self._out(200, {"language_code": "en", "text": " ".join(s.says), "words": []})
+            return self._out(200, {"language_code": s.language, "text": " ".join(s.says), "words": []})
         return self._out(404, {})
 
     def do_GET(self):

@@ -5,6 +5,7 @@ export interface ButlerUpdates {
 }
 
 import type { RowOp } from "./lib/queuerow";
+import type { StartAnswer } from "./lib/voicerec.ts";
 import type { Origin, RecCards } from "./lib/recs.ts";
 import type { DataEv } from "./lib/dataview";
 import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
@@ -1641,6 +1642,7 @@ export interface DictationSettings {
   enabled: boolean; live: boolean; language: string; vocabulary: string[];
   /** null is no limit. */
   monthly_minutes: number | null; daily_minutes: number | null; max_seconds: number | null;
+  leave_out_fillers: boolean;
   auto_send: boolean; voice_questions: boolean; voice_permissions: boolean;
   push_to_talk: string | null;
 }
@@ -2644,8 +2646,9 @@ export const api = {
     req<DictationState>("/local/dictation", { method: "POST", body: { set, confirm } }),
   setDictationKey: (key: string | null) => req<DictationState>("/local/dictation/key", { method: "POST", body: { key } }),
   testDictation: () => req<{ ok: true; account: DictationAccount | null }>("/local/dictation/test", { method: "POST", body: {} }),
-  dictationStart: () =>
-    req<{ id: string; mode: "live" | "batch"; max_seconds: number; bound_by: string; url?: string }>("/local/dictation/start", { method: "POST", body: {} }),
+  /** `clean`: the words may be tidied as the settings say. Without it every word comes as it was said. */
+  dictationStart: (clean: boolean) =>
+    req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean } }),
   /** keepalive: also as the page goes away. */
   dictationFinish: async (id: string, seconds: number) => {
     const r = await fetch("/local/dictation/finish", { method: "POST", keepalive: true, body: JSON.stringify({ id, seconds }),
@@ -2654,10 +2657,10 @@ export const api = {
     if (!r.ok && r.status !== 404) throw new Error(`HTTP ${r.status}`);
   },
   /** A finished recording, PCM16 at 16 kHz, to be written out. */
-  dictationTranscribe: async (id: string, pcm: Int16Array, signal?: AbortSignal): Promise<{ text: string; seconds: number }> => {
+  dictationTranscribe: async (id: string, pcm: Int16Array, clean: boolean, signal?: AbortSignal): Promise<{ text: string; seconds: number }> => {
     let r: Response;
     try {
-      r = await fetch(`/local/dictation/transcribe?id=${encodeURIComponent(id)}`, { method: "POST", signal, body: pcm as Int16Array<ArrayBuffer>,
+      r = await fetch(`/local/dictation/transcribe?id=${encodeURIComponent(id)}${clean ? "&clean=1" : ""}`, { method: "POST", signal, body: pcm as Int16Array<ArrayBuffer>,
         headers: { "Content-Type": "application/octet-stream", "X-Dash-Token": TOKEN } });
     } catch {
       throw new Error("Couldn't reach Mystical on this computer.");

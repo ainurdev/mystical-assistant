@@ -12,7 +12,7 @@ import { permissionAnswer } from "../lib/voiceanswer";
 
 const GONE = "The card changed while you spoke, so nothing was answered.";
 
-function useCardMic(id: string, heard: (text: string) => string) {
+function useCardMic(id: string, heard: (text: string) => string, clean: boolean) {
   const [words, setWords] = useState("");
   const [said, setSaid] = useState("");
   const now = useRef(id);
@@ -34,7 +34,7 @@ function useCardMic(id: string, heard: (text: string) => string) {
       if (e.why !== "finished") { setSaid("The recording was cut off, so nothing was answered."); return; }
       if (e.text) setSaid(`Heard “${e.text}”. ${heard(e.text)}`);
     },
-  }, true);     // away from the window you can't see the card, so there it stops
+  }, { stopsAway: true, clean });     // away from the window you can't see the card, so there it stops
   return { mic, words, said, setSaid, now };
 }
 
@@ -44,7 +44,7 @@ export function QuestionVoice({ id, onHeard, off }: { id: string; onHeard: (text
   return on?.enabled && on.voice_questions ? <QuestionMic id={id} onHeard={onHeard} off={off} /> : null;
 }
 function QuestionMic({ id, onHeard, off }: { id: string; onHeard: (text: string) => string; off?: boolean }) {
-  const { mic, words, said } = useCardMic(id, onHeard);
+  const { mic, words, said } = useCardMic(id, onHeard, true);
   return <CardStrip mic={mic} words={words} said={said} off={off} what="your answer" ask="Say an option, or your own answer. You still press the button." warn="Any voice it hears can answer." />;
 }
 
@@ -60,7 +60,7 @@ function PermissionMic({ id, act, off }: { id: string; act: (which: "allow" | "d
     if (!which) return "Only “allow” or “deny” on its own counts, so nothing was answered.";
     setDue({ which, id: now.current });
     return which === "allow" ? "Allowing this once…" : "Denying…";
-  });
+  }, false);     // every word as it was said: a tidied phrase could allow what an unclear one didn't
   const go = useRef(act);
   go.current = act;
   const stage = useMicStage(mic);

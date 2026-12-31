@@ -21,10 +21,11 @@ export function useDictation() {
 let once = false;
 
 /** One microphone for `to`. It lives as long as the component, and lets go with it. */
-export function useMic(to: MicTarget, stopsAway = false): Mic {
+export function useMic(to: MicTarget, { stopsAway = false, clean = false } = {}): Mic {
   const mic = useMemo(() => new Mic(to, browserDeps), []);   // eslint-disable-line react-hooks/exhaustive-deps
   mic.to = to;
   mic.stopsAway = stopsAway;
+  mic.clean = clean;
   mic.state = useDictation() ?? null;
   useEffect(() => {
     if (!once) { once = true; void watchPermission(); void sweep(); }

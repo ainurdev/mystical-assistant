@@ -10,7 +10,13 @@
    The microphone opens before anything is asked of anyone (`arm`), and what it hears is kept until
    there is somewhere to send it, so the first words aren't lost to a slow connection.
 
+   `clean` lets hesitation sounds be left out: by the bridge in batch, and here (lib/fillers) in
+   live, partials too, so a sound is never on show and a stretch keeps the same words when it
+   settles. Without it nothing said is dropped: a voice that gives permission needs that.
+
    Everything it touches comes in as `deps`, so voicerec.check.ts runs it without a browser. */
+
+import { english, leaveOut } from "./fillers.ts";
 
 export const RATE = 16000;
 
@@ -21,7 +27,8 @@ export type EndWhy = "finished" | "cancelled" | "interrupted" | "limit" | "lost"
 export type Phase = "off" | "armed" | "recording" | "settling" | "writing" | "stuck";
 export interface End { why: EndWhy; text: string; mode: "live" | "batch" | null; code?: string; message?: string }
 
-export interface StartAnswer { id: string; mode: "live" | "batch"; max_seconds: number; bound_by: string; url?: string }
+export interface StartAnswer { id: string; mode: "live" | "batch"; max_seconds: number; bound_by: string; url?: string;
+  /** Live: leave hesitation sounds out, in this language (a setting's value). */ leave_out?: string }
 export interface Mic { close(): void }
 export interface SocketLike {
   send(s: string): void; close(): void;
@@ -29,9 +36,9 @@ export interface SocketLike {
 }
 export interface Deps {
   mic(hear: (pcm: Int16Array, level: number) => void, gone: () => void): Promise<Mic>;
-  start(): Promise<StartAnswer>;
+  start(clean: boolean): Promise<StartAnswer>;
   finish(id: string, seconds: number): Promise<unknown>;
-  transcribe(id: string, pcm: Int16Array, signal: AbortSignal): Promise<{ text: string }>;
+  transcribe(id: string, pcm: Int16Array, clean: boolean, signal: AbortSignal): Promise<{ text: string }>;
   socket(url: string): SocketLike;
   /** Which recordings are open and how far they are, for a page that never came back (sweep). */
   note(id: string, seconds: number | null): void;
@@ -108,7 +115,9 @@ export class Recorder {
   level = 0;
   message = "";
   text = "";               // settled words of this recording
-  private partial = "";
+  private raw = "";        // the same, as they came
+  private partial = "";    // as it came
+  private leaveOut: string | undefined;
   private chunks: Int16Array[] = [];
   private sent = 0;        // seconds
   private mic: Mic | null = null;
@@ -126,7 +135,8 @@ export class Recorder {
 
   private deps: Deps;
   private to: Hears;
-  constructor(deps: Deps, to: Hears) { this.deps = deps; this.to = to; }
+  private clean: boolean;
+  constructor(deps: Deps, to: Hears, clean = false) { this.deps = deps; this.to = to; this.clean = clean; }
 
   /** Open the microphone and keep what it hears. Nothing is asked of the bridge yet. */
   async arm(): Promise<void> {
@@ -150,7 +160,7 @@ export class Recorder {
     this.to.changed();
     let r: StartAnswer;
     try {
-      r = await this.deps.start();
+      r = await this.deps.start(this.clean);
     } catch (e) {
       const d = (e as { data?: { code?: string } }).data;
       this.fail(d?.code === "limit" ? "limit" : "failed", (e as Error).message, d?.code);
@@ -159,6 +169,7 @@ export class Recorder {
     if (this.over) { void this.deps.finish(r.id, 0).catch(() => {}); return; }
     this.id = r.id;
     this.mode = r.mode;
+    this.leaveOut = this.clean ? r.leave_out : undefined;
     this.max = r.max_seconds;
     this.boundBy = r.bound_by;
     this.deps.note(r.id, 0);
@@ -222,7 +233,7 @@ export class Recorder {
         if (this.closing) this.settle();
       } else if (kind === "partial_transcript") {
         // With keepalives off an empty one says nothing: it never wipes words already on show.
-        if (m.text) { this.partial = m.text; this.to.partial(m.text); if (this.closing) this.quiet?.(); }
+        if (m.text) { this.partial = m.text; this.to.partial(this.tidy(m.text)); if (this.closing) this.quiet?.(); }
       } else if (kind === "committed_transcript") {
         this.partial = "";
         this.take(m.text ?? "");
@@ -240,9 +251,16 @@ export class Recorder {
     ws.onclose = ws.onerror = () => { if (!this.over) this.fail("lost", WORDS.lost, "lost"); };
   }
 
+  /** A short stretch may not show its language; what was said before it can. */
+  private tidy(text: string): string {
+    if (this.leaveOut === undefined) return text;
+    return leaveOut(text, this.leaveOut, this.raw && english(this.raw, this.leaveOut) ? "en" : null);
+  }
+
   /** Words settled for good; an empty text settles the partial away. */
   private take(text: string) {
-    const t = text.trim();
+    const t = this.tidy(text.trim());
+    this.raw = `${this.raw} ${text.trim()}`.trim();
     this.to.settled(t);
     if (t) this.text = this.text ? `${this.text} ${t}` : t;
   }
@@ -312,7 +330,7 @@ export class Recorder {
     const alive = () => { this.wait(20_000, () => { this.deps.note(id, this.seconds); alive(); }); };
     if (!this.timers.size) alive();
     try {
-      const r = await this.deps.transcribe(id, pcm, this.abort.signal);
+      const r = await this.deps.transcribe(id, pcm, this.clean, this.abort.signal);
       if (this.over) return;
       this.take(r.text);
       this.end(this.closing!);

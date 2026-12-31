@@ -70,9 +70,9 @@ const mic: Deps["mic"] = async (hear, gone) => {
 
 export const browserDeps: Deps = {
   mic, note,
-  start: () => api.dictationStart(),
+  start: (clean) => api.dictationStart(clean),
   finish: (id, s) => api.dictationFinish(id, s),
-  transcribe: (id, pcm, signal) => api.dictationTranscribe(id, pcm, signal),
+  transcribe: (id, pcm, clean, signal) => api.dictationTranscribe(id, pcm, clean, signal),
   socket: (url) => new WebSocket(url) as SocketLike,
   after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
 };

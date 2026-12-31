@@ -968,12 +968,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 < n <= (d.CEILING_S + 1) * d.BYTES_PER_S:
                     self.close_connection = True
                     raise d.DictationError("too_long", "That recording is empty or too long.", 413)
-                rid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
-                return self._json({**d.transcribe(rid, self.rfile.read(n)), "usage": d.usage()})
+                q = parse_qs(urlparse(self.path).query)
+                rid, clean = (q.get("id") or [""])[0], q.get("clean") == ["1"]
+                return self._json({**d.transcribe(rid, self.rfile.read(n), clean), "usage": d.usage()})
             if not isinstance(body, dict):
                 raise d.DictationError("bad", "Expected an object", 400)
             if verb == "start":
-                return self._json(d.start())
+                return self._json(d.start(body.get("clean") is True))
             if verb == "finish":
                 return self._json({"usage": d.finish(body.get("id"), body.get("seconds"))})
             if verb == "test":

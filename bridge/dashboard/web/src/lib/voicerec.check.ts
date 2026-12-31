@@ -5,17 +5,18 @@
 // and only a recording you finished yourself may be sent.
 import assert from "node:assert";
 import { test } from "node:test";
+import { permissionAnswer } from "./voiceanswer.ts";
 import { RATE, Recorder, TAIL_MS, downsampler, leftOpen, mayAutoSend, micWords, type Deps, type End, type StartAnswer } from "./voicerec.ts";
 
 const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const sound = (s: number) => new Int16Array(RATE * s).fill(7);
 
-function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: object }; denied?: string } = {}) {
+function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: object }; denied?: string; clean?: boolean } = {}) {
   const w = {
     hear: (_: Int16Array, _l: number) => {}, gone: () => {}, micOpen: 0, started: 0, finished: [] as [string, number][],
     out: [] as { audio_base_64: string; commit: boolean }[], closed: false, notes: {} as Record<string, number>,
     timers: new Map<number, [number, () => void]>(), n: 0, partial: [] as string[], settled: [] as string[], ends: [] as End[],
-    batches: [] as number[], batch: async (): Promise<{ text: string }> => ({ text: "Whole thing." }),
+    batches: [] as number[], asked: [] as boolean[], batch: async (): Promise<{ text: string }> => ({ text: "Whole thing." }),
     ws: null as null | { onmessage: ((e: { data: unknown }) => void) | null; onclose: ((e?: unknown) => void) | null },
     say(kind: string, more: object = {}) { this.ws!.onmessage?.({ data: JSON.stringify({ message_type: kind, ...more }) }); },
     pass(ms: number) { for (const [k, [t, fn]] of [...w.timers]) if (t <= ms) { w.timers.delete(k); fn(); } },
@@ -26,13 +27,13 @@ function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: o
       w.hear = hear; w.gone = gone; w.micOpen++;
       return { close() { w.micOpen--; } };
     },
-    async start() {
-      w.started++;
+    async start(clean) {
+      w.started++; w.asked.push(clean);
       if (over.refuse) throw Object.assign(new Error(over.refuse.message), { data: over.refuse.data });
       return { id: "r1", mode: "live", max_seconds: 60, bound_by: "recording", url: "ws://x", ...over };
     },
     async finish(id, s) { w.finished.push([id, s]); },
-    async transcribe(_id, pcm) { w.batches.push(pcm.length / RATE); return w.batch(); },
+    async transcribe(_id, pcm, clean) { w.asked.push(clean); w.batches.push(pcm.length / RATE); return w.batch(); },
     socket() {
       const ws = { send(s: string) { w.out.push(JSON.parse(s)); }, close() { w.closed = true; }, onmessage: null, onclose: null, onerror: null };
       w.ws = ws;
@@ -41,7 +42,7 @@ function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: o
     note(id, s) { if (s === null) delete w.notes[id]; else w.notes[id] = s; },
     after(ms, fn) { const k = w.n++; w.timers.set(k, [ms, fn]); return () => { w.timers.delete(k); }; },
   };
-  const rec = new Recorder(deps, { partial: (t) => w.partial.push(t), settled: (t) => w.settled.push(t), ended: (e) => w.ends.push(e), changed() {} });
+  const rec = new Recorder(deps, { partial: (t) => w.partial.push(t), settled: (t) => w.settled.push(t), ended: (e) => w.ends.push(e), changed() {} }, over.clean);
   return { w, rec };
 }
 /** Let go, and the last syllable's moment with it. */
@@ -220,6 +221,7 @@ test("batch: written out after the end, all of it", async () => {
   assert.equal(rec.phase, "writing");
   await tick();
   assert.deepEqual(w.batches, [3]);
+  assert.deepEqual(w.asked, [false, false]);
   assert.deepEqual([w.ends[0].why, w.ends[0].text], ["finished", "Whole thing."]);
 });
 
@@ -248,6 +250,51 @@ test("batch: cancelled while it is written out, its late words are dropped", asy
   await tick();
   assert.deepEqual(w.settled, []);
   assert.equal(w.ends.length, 1);
+});
+
+test("live: hesitation sounds are left out of partials and settled words, on this recording's own text", async () => {
+  const { w, rec } = await speaking({ clean: true, leave_out: "auto" });
+  assert.deepEqual(w.asked, [true]);
+  w.hear(sound(3), 0.2);
+  w.say("partial_transcript", { text: "Please implement for, uh" });
+  w.say("committed_transcript", { text: "Please implement for, uh, Telegram voice message." });
+  w.say("partial_transcript", { text: "Um, fast" });          // no English word in it: the last stretch had some
+  letGo({ rec, w });
+  w.say("committed_transcript", { text: "Um, fast." });
+  w.pass(250);
+  assert.deepEqual(w.partial, ["Please implement for", "Fast"]);
+  assert.deepEqual(w.settled, ["Please implement for Telegram voice message.", "Fast."]);
+  assert.equal(w.ends[0].text, "Please implement for Telegram voice message. Fast.");
+});
+
+test("live: words that never settled are tidied too, and another language keeps its own", async () => {
+  const { w } = await speaking({ clean: true, leave_out: "de" });
+  w.say("partial_transcript", { text: "er kommt, uh, um vier" });
+  w.ws!.onclose!();
+  assert.deepEqual([w.ends[0].why, w.ends[0].text], ["lost", "er kommt, um vier"]);
+});
+
+test("a recording of nothing but sounds adds nothing and never sends itself", async () => {
+  const { w, rec } = await speaking({ clean: true, leave_out: "auto" });
+  w.hear(sound(2), 0.2);
+  w.say("partial_transcript", { text: "Um" });
+  letGo({ rec, w });
+  w.say("committed_transcript", { text: "Um, uh... hmm." });
+  w.pass(250);
+  assert.deepEqual([w.settled, w.ends[0].why, w.ends[0].text], [[""], "finished", ""]);
+  assert.ok(!mayAutoSend(w.ends[0], true, { asked: false, sameChat: true }));
+});
+
+test("every word stays when the setting is off, and when the place didn't ask, whatever the bridge says", async () => {
+  for (const over of [{ clean: true }, { leave_out: "en" }]) {
+    const { w, rec } = await speaking(over);
+    w.say("partial_transcript", { text: "uh, allow" });
+    w.say("committed_transcript", { text: "Uh, allow." });
+    letGo({ rec, w });
+    w.pass(250);
+    assert.deepEqual([w.partial, w.ends[0].text], [["uh, allow"], "Uh, allow."]);
+    assert.equal(permissionAnswer(w.ends[0].text), null, "an unclear phrase isn't tidied into an allowed one");
+  }
 });
 
 test("only a recording you finished, whole, here, with nothing asked, sends itself", () => {

@@ -171,6 +171,41 @@ def test_a_live_start_asks_for_what_the_settings_say(fake):
     assert "multilang_mode=true" in url and "language_code" not in url
 
 
+# --- hesitation sounds ------------------------------------------------------------------
+
+def test_fillers_are_left_out_by_default_only_where_asked(fake):
+    fake.says = ["Please implement for, uh, Telegram.", "Er, done."]
+    d.save({"live": False})
+    assert d.settings()["leave_out_fillers"] is True
+
+    def said(**kw):
+        return d.transcribe(d.start(**kw)["id"], pcm(2), **kw)["text"]
+    assert said(clean=True) == "Please implement for Telegram. Done."
+    assert b'name="no_verbatim"\r\n\r\ntrue\r\n' in fake.batches[-1]
+    assert said() == "Please implement for, uh, Telegram. Er, done."     # a permission's, or an older page's
+    d.save({"leave_out_fillers": False})
+    assert said(clean=True) == "Please implement for, uh, Telegram. Er, done."
+    assert b"no_verbatim" not in fake.batches[-1] and b"no_verbatim" not in fake.batches[-2]
+
+
+def test_fillers_alone_leave_nothing_and_another_language_keeps_its_words(fake):
+    fake.says = ["Um, uh.", "Hmm."]
+    d.save({"live": False})
+    assert d.transcribe(d.start(True)["id"], pcm(1), True)["text"] == ""
+    fake.says, fake.language = ["Er kommt, uh, um vier."], "deu"
+    assert d.transcribe(d.start(True)["id"], pcm(1), True)["text"] == "Er kommt, um vier."
+
+
+def test_live_tells_the_client_and_never_asks_v3_live_for_what_it_may_lack(fake):
+    got = d.start(True)
+    assert got["leave_out"] == "auto" and "no_verbatim" not in got["url"]
+    d.save({"language": "nl"})
+    assert d.start(True)["leave_out"] == "nl"
+    assert "leave_out" not in d.start()
+    d.save({"leave_out_fillers": False})
+    assert "leave_out" not in d.start(True)
+
+
 # --- the caps ---------------------------------------------------------------------------
 
 def test_two_tabs_at_once_cant_pass_a_cap(fake):
