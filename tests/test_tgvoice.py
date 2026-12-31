@@ -146,6 +146,77 @@ def kept(tmp_path):
     return [f for _, _, files in os.walk(tmp_path / "uploads") for f in files]
 
 
+FORWARDED = {"forward_origin": {"type": "user", "sender_user": {"id": 9}, "date": 1}, "forward_date": 1}
+
+
+def test_a_forwarded_one_waits_as_text_and_goes_with_the_next_message(bot, fake, tmp_path):  # noqa: F811
+    d.save({"clean_up": True})
+    fake.says = ["Delete the, the staging database."]
+    fake.edits = {"Delete the, the staging database.": "Delete it."}
+    p = tmp_path / "shot.png"
+    p.write_text("x")
+    tgfiles.hold(CHAT, str(p))
+    bot.voice(caption="do this", **FORWARDED)
+    bot.done()
+    assert bot.runs == [] and "Delete the, the staging database." in bot.said[-1] and "next message" in bot.said[-1]
+    [name] = kept(tmp_path)
+    assert name.endswith(".txt")                    # its words, not its sound
+    bot.text("summarize this")
+    bot.done()
+    [run] = bot.runs
+    assert run["prompt"] == "summarize this" and run["files"][0] == str(p) and len(run["files"]) == 2
+    got = open(run["files"][1], encoding="utf-8").read()
+    assert "Delete the, the staging database." in got and "do this" in got
+    bot.text("and again")
+    assert bot.runs[1]["files"] == []
+
+
+@pytest.mark.parametrize("by_voice", [False, True])
+def test_what_follows_a_forwarded_one_at_once_has_its_text(bot, monkeypatch, tmp_path, by_voice):
+    go, hear = threading.Event(), tgvoice._hear
+
+    def slow(v):
+        if v["forwarded"]:
+            go.wait(10)
+        return hear(v)
+    monkeypatch.setattr(tgvoice, "_hear", slow)
+    bot.voice(**FORWARDED)
+    bot.voice() if by_voice else bot.text("summarize this")
+    p = tmp_path / "later.png"
+    p.write_text("x")
+    tgfiles.hold(CHAT, str(p))          # sent after it: goes with the one after that
+    go.set()
+    bot.done()
+    [run] = bot.runs
+    assert [f.endswith(".txt") for f in run["files"]] == [True] and tgfiles.take(CHAT) == [str(p)]
+
+
+def test_a_forwarded_one_answers_nothing_and_waits_for_no_turn(bot, fake, monkeypatch):  # noqa: F811
+    d.save({"voice_questions": True}, confirm=["voice_questions"])
+    monkeypatch.setattr(tgask, "peek", lambda *a: ("question", "s1"))
+    monkeypatch.setattr(tgask, "reply", lambda *a: pytest.fail("somebody else's words answered"))
+    bot.busy = True
+    bot.voice(reply_to_message={"message_id": 50}, **FORWARDED)
+    bot.done()
+    assert bot.runs == [] and "Hello there." in bot.said[-1] and not tgvoice._answers
+
+
+def test_a_forwarded_one_that_cant_be_written_out_is_kept_as_sound(bot, fake, tmp_path):  # noqa: F811
+    d.set_key(None)
+    bot.voice(caption="do this", **FORWARDED)
+    bot.done()
+    assert bot.runs == [] and any("Not written out" in s for s in bot.said)
+    [name] = kept(tmp_path)
+    assert not name.endswith(".txt")
+    d.save({"telegram": False})
+    bot.voice(caption="do this", **FORWARDED)
+    for _ in range(300):
+        if len(kept(tmp_path)) == 2:
+            break
+        time.sleep(0.01)
+    assert bot.runs == [] and len(kept(tmp_path)) == 2
+
+
 # --- the way it goes ---------------------------------------------------------------------
 
 def test_a_voice_message_is_written_out_shown_and_run(bot, fake, tmp_path):  # noqa: F811

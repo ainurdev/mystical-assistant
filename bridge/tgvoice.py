@@ -27,12 +27,16 @@ goes, or Claude Code would run it as one of its own. A reply to an approval is r
 to a question needs "Use voice to answer questions" and then a tap on what was heard: a voice can be
 anyone's, a tap here is checked. A question of a Rivendell run takes typed or tapped answers only.
 
+**A forwarded one is somebody else's words**, so it starts nothing and answers nothing, not even as a reply.
+It is written out as it was said (no paid edit), shown, and waits as a text file for your next message,
+like any file sent without words. The name of who said it isn't kept.
+
 **When it can't be written out**, nothing starts from it. Where that is a setting's doing (off, no key, a
 limit) the voice message is kept as a file, as it was before this; a fault says so and the message is
 still there in Telegram to send again.
 
 No sound is kept after it was written out: it is downloaded to memory and never saved. The words stay
-where any prompt's do, in the chat.
+where any prompt's do, in the chat; a forwarded one's also in its text file, with the other uploads.
 
 shortcut: a node that goes away between letting a recording in and its end keeps that time held until
 the month is over, as with a crashed tab (dictation.py); tell it again later if that is ever seen.
@@ -52,6 +56,7 @@ TYPE_IT = "Type your answer as a reply to that message, or tap a button on it."
 
 _lines: "dict[str, deque]" = {}         # session id -> what waits for its turn; here while its thread runs
 _mine: "set[tuple[int, int]]" = set()   # taken by this process and not done yet
+_texts: "set[str]" = set()              # what forwarded ones said, as files that wait
 _answers: "dict[str, dict]" = {}        # button token -> an answer heard, waiting for its tap
 _lock = threading.Lock()
 
@@ -70,6 +75,14 @@ def after(session_id: str, fn, open_it: bool = False) -> bool:
         _lines[session_id] = deque([fn])
     threading.Thread(target=_drain, args=(session_id,), name="tgvoice", daemon=True).start()
     return True
+
+
+def forwarded(chat_id: int) -> "list[str]":
+    """The texts of forwarded messages that came to wait while something stood in line behind them:
+    it was sent after them, so they are its. Other files that came meanwhile are for the next message."""
+    got = tgfiles.take(chat_id, only=_texts)
+    _texts.difference_update(got)
+    return got
 
 
 def _drain(session_id: str) -> None:
@@ -115,18 +128,19 @@ def on_voice(msg: dict, sent: dict, thread: "int | None") -> None:
     """On the poll thread, for a chat that is allowed here: only looks and lines it up."""
     from bridge import dispatch
     chat_id, msg_id = msg["chat"]["id"], msg.get("message_id") or 0
+    forwarded = any(msg.get(k) for k in ("forward_origin", "forward_date", "via_bot"))
     caption = (msg.get("caption") or "").strip()
     s = dictation.settings()
     if not (s["enabled"] and s["telegram"]):
         what = "voice messages are" if s["enabled"] else "voice input is"
         telegram.send(chat_id, f"🎙 Not written out: {what} off in Settings ▸ Voice on the dashboard.", thread=thread)
-        dispatch._on_file(chat_id, sent, caption, thread=thread, msg_id=msg_id)     # noqa: SLF001
+        dispatch._on_file(chat_id, sent, "" if forwarded else caption, thread=thread, msg_id=msg_id)     # noqa: SLF001
         return
     why = tgfiles.too_big(sent)
     if why:
         telegram.send(chat_id, why, thread=thread)
         return
-    kind, sid, asked = _asked(chat_id, msg)
+    kind, sid, asked = (None, None, 0) if forwarded else _asked(chat_id, msg)
     if kind:
         no = _no_answer(kind)
         if no:
@@ -142,7 +156,7 @@ def on_voice(msg: dict, sent: dict, thread: "int | None") -> None:
     secs = (msg.get("voice") or {}).get("duration")
     v = {"chat": chat_id, "msg": msg_id, "thread": thread, "sent": sent, "caption": caption, "session": session,
          "seconds": min(secs, 999_999) if type(secs) is int and secs > 0 else 1,
-         "asked": asked if kind else 0, "files": [] if kind else tgfiles.take(chat_id)}
+         "asked": asked if kind else 0, "forwarded": forwarded, "files": [] if kind or forwarded else tgfiles.take(chat_id)}
     after(session["id"], lambda: _work(v), open_it=True)
 
 
@@ -183,7 +197,8 @@ def _work(v: dict) -> None:
         return                                  # not marked done: given again, it says it was cut off
     shown = None
     try:
-        if not v["asked"]:
+        if not v["asked"] and not v["forwarded"]:
+            files += forwarded(chat_id)
             why = tglive.blocked(store.get_session(v["session"]["id"]) or v["session"])
             if why:
                 telegram.send(chat_id, f"{why} Then send your voice message again." if why == tglive.BUSY else why, thread=thread)
@@ -196,7 +211,7 @@ def _work(v: dict) -> None:
                 _show(v, shown, f"🎙 Not written out. {e}")
                 held, files = files, []
                 from bridge import dispatch
-                dispatch._take_file(chat_id, v["sent"], v["caption"], thread=thread, msg_id=v["msg"],       # noqa: SLF001
+                dispatch._take_file(chat_id, v["sent"], "" if v["forwarded"] else v["caption"], thread=thread, msg_id=v["msg"],       # noqa: SLF001
                                     session=v["session"], files=held)
             else:
                 _show(v, shown, f"⚠️ {e} " + (TYPE_IT if v["asked"] else "Nothing was started. Send the voice message again, or type it."))
@@ -206,6 +221,14 @@ def _work(v: dict) -> None:
             return
         if v["asked"]:
             _offer(v, shown, text, note)
+            return
+        if v["forwarded"]:
+            path = tgfiles.save_text(f"voice-{v['msg']}.txt", "\n\n".join(
+                p for p in ("A voice message somebody else recorded, forwarded and written out:", text,
+                            v["caption"] and f"Its caption: {v['caption']}") if p))
+            _texts.add(path)
+            tgfiles.hold(chat_id, path)
+            _show(v, shown, f"🎙 Forwarded, so nothing was started. It says:\n{text}{note}\n\nThe text goes with your next message.")
             return
         _show(v, shown, f"🎙 Heard:\n{text}{note}")
         session = store.get_session(v["session"]["id"])
@@ -228,7 +251,7 @@ def _work(v: dict) -> None:
 
 def _hear(v: dict) -> "tuple[str, str]":
     """Its words as they will be sent, and a line on whose key when that isn't the expected one."""
-    r = dictation_node.start(v["session"]["id"], True, not v["asked"], need=v["seconds"])
+    r = dictation_node.start(v["session"]["id"], True, not (v["asked"] or v["forwarded"]), need=v["seconds"])
     ok = False
     try:
         try:

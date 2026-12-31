@@ -109,6 +109,16 @@ def save(info: dict) -> str:
     return dest
 
 
+def save_text(name: str, text: str) -> str:
+    """Words that came as something else, as a file to hold."""
+    d = os.path.join(config.UPLOAD_DIR, f"tg-{int(time.time() * 1000)}")
+    os.makedirs(d, exist_ok=True)
+    dest = os.path.join(d, _safe(name))
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(text)
+    return dest
+
+
 def read(info: dict) -> bytes:
     """The file's bytes, never on disk. Raises as save()."""
     f = io.BytesIO()
@@ -163,9 +173,12 @@ def hold(chat_id: int, path: str) -> int:
         return len(_held[chat_id])
 
 
-def take(chat_id: int) -> "list[str]":
-    """The files waiting for this chat's next message, now handed over."""
+def take(chat_id: int, only: "set[str] | None" = None) -> "list[str]":
+    """The files waiting for this chat's next message, now handed over. `only`: just these of them."""
     now = time.time()
     with _lock:
         waiting = _held.pop(chat_id, [])
+        if only is not None:
+            _held[chat_id] = [w for w in waiting if w[1] not in only]
+            waiting = [w for w in waiting if w[1] in only]
     return [p for t, p in waiting if now - t < HOLD_SECS and os.path.isfile(p)]
