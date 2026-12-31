@@ -1,0 +1,38 @@
+/* The microphone in the message box (components/Voice.tsx) and the strip above the text. The
+   dashboard's voice.css, sized for a thumb. */
+.vc-box { position: relative; }
+.vc-box textarea { padding-right: 50px; }
+.vc-btn { position: absolute; right: 4px; bottom: 4px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
+          border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--txd);
+          touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.vc-btn::after { content: ""; position: absolute; inset: -5px; }     /* a thumb's worth */
+.vc-btn:active { opacity: .7; }
+.vc-btn:disabled { opacity: .4; }
+.vc-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.vc-btn[data-at="recording"] { color: var(--acc-on); background: var(--err); border-color: var(--err); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) 22%, transparent); }
+
+.vc-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 48px; margin-bottom: 8px; padding: 4px 6px 4px 12px; box-sizing: border-box;
+            border: 1px solid var(--border); border-radius: var(--f-rad-s, 0); background: var(--panel2);
+            font-family: var(--ui-font, inherit); font-size: 13px; line-height: 1.4; color: var(--txm); }
+.vc-strip[data-voice="recording"] { border-color: color-mix(in srgb, var(--err) 45%, transparent); }
+.vc-say { flex: 1 1 150px; min-width: 0; padding: 4px 0; }
+.vc-strip[data-voice="stuck"] { justify-content: flex-end; padding-bottom: 6px; }
+.vc-strip[data-voice="stuck"] .vc-say { flex-basis: 100%; }
+.vc-say.err { color: var(--err); }
+.vc-say.warn, .vc-near { color: var(--warn); }
+.vc-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--err); animation: vc-blink 1.2s ease-in-out infinite; }
+.vc-dot.wait { background: var(--acc); }
+.vc-clock { flex: none; min-width: 34px; font-variant-numeric: tabular-nums; color: var(--txb); }
+.vc-level { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 16px; }
+.vc-level i { width: 2px; border-radius: 1px; background: var(--acc); height: calc(3px + var(--level) * 13px); transition: height .1s linear; }
+.vc-level i:nth-child(2n+1) { height: calc(3px + var(--level) * 7px); }
+.vc-act { flex: none; min-height: 40px; padding: 0 12px; font: inherit; color: var(--txb); background: transparent;
+          border: 1px solid var(--border-bright); border-radius: var(--f-rad-s, 0); touch-action: manipulation; }
+.vc-act:active { opacity: .7; }
+.vc-act:focus-visible, .vc-x:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.vc-x { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; background: transparent; color: var(--txd); }
+@keyframes vc-blink { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .vc-dot { animation: none; }
+  .vc-level i { transition: none; }
+}
