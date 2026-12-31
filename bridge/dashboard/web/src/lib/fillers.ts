@@ -22,6 +22,16 @@ export function english(text: string, chosen = "auto", heard?: string | null): b
   return !!heard || ENGLISH.test(text) || !text.replace(SOUND, "").replace(/[\s,.;:!…—–]/g, "");
 }
 
+/** Whether an edited transcript is still what was said (follows() in bridge/fillers.py). */
+export function follows(said: string, edited: string): boolean {
+  const [a, b] = [said, edited].map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""));
+  if (!b || b.length > a.length * 1.3 + 10 || (a.length > 40 && b.length < a.length * 0.25)) return false;
+  if (b.length < 4) return true;
+  let same = 0;
+  for (let i = 0; i < b.length - 1; i++) if (a.includes(b.slice(i, i + 2))) same++;
+  return same / (b.length - 1) >= 0.65;
+}
+
 const isUpper = (c: string) => c !== c.toLowerCase();
 
 function keep(before: string, word: string, marks: string, after: string, en: boolean): boolean {

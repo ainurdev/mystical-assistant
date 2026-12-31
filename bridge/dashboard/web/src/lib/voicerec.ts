@@ -7,6 +7,12 @@
    batch  the sound stays in this page's memory until Stop, goes to the bridge once, and is let go
           when its words are back, when you cancel, or with the page. A failure keeps it for Try again.
 
+   Cleaned up after recording (its own switch, `edit`): the words come as above, and once the
+   recording is over ElevenLabs' edited version of each stretch takes their place, all at once
+   (`End.cleaned`). In live mode an edit follows its stretch by a moment, in any order, and nothing
+   says which is the last, so the end waits for them, CLEAN_MS at most. A stretch whose edit never
+   came, or isn't what was said, keeps its words, and then nothing is sent by itself.
+
    The microphone opens before anything is asked of anyone (`arm`), and what it hears is kept until
    there is somewhere to send it, so the first words aren't lost to a slow connection.
 
@@ -17,24 +23,37 @@
    Everything it touches comes in as `deps`, so voicerec.check.ts runs it without a browser. */
 
 import type { DictationState } from "../api.ts";
-import { english, leaveOut } from "./fillers.ts";
+import { english, follows, leaveOut } from "./fillers.ts";
 
 export const RATE = 16000;
 
 export const TAIL_MS = 200;
+export const CLEAN_MS = 8000;
 
 /** Why it ended. Only "finished" may ever be sent by itself (mayAutoSend). */
 export type EndWhy = "finished" | "cancelled" | "interrupted" | "limit" | "lost" | "failed" | "moved";
-export type Phase = "off" | "armed" | "recording" | "settling" | "writing" | "stuck";
-export interface End { why: EndWhy; text: string; mode: "live" | "batch" | null; code?: string; message?: string }
+export type Phase = "off" | "armed" | "recording" | "settling" | "writing" | "cleaning" | "stuck";
+export interface End {
+  why: EndWhy;
+  /** Its words as they were said: what an answer is matched on. */
+  text: string;
+  mode: "live" | "batch" | null; code?: string; message?: string;
+  /** The edited version of each stretch that was settled with words, in that order; null keeps its own. */
+  cleaned?: (string | null)[];
+  /** Clean-up was on and not all of it came, or you didn't wait for it. */
+  uncleaned?: "failed" | "skipped";
+}
+/** A batch recording's words. `edited`: null when the edit failed, absent when none was asked for. */
+export interface Written { text: string; edited?: string | null }
 
 export interface StartAnswer { id: string; mode: "live" | "batch"; max_seconds: number; bound_by: string; url?: string;
   /** Live: leave hesitation sounds out, in this language (a setting's value). */ leave_out?: string;
   /** Another machine's key is used, because the chat runs there (bridge/dictation_node.py), and its spent time. */
   where?: { id: string; name: string }; usage?: DictationState["usage"];
+  /** Edited versions will follow. */ clean_up?: boolean;
   /** Why it is this machine's key all the same. */ note?: string }
-/** What a recording is for: the chat it is made in, and whether its words may be tidied. */
-export interface RecordingFor { clean: boolean; session: string | null }
+/** What a recording is for: the chat it is made in, and whether its words may be tidied, and edited afterwards. */
+export interface RecordingFor { clean: boolean; edit: boolean; session: string | null }
 export interface Mic { close(): void }
 export interface SocketLike {
   send(s: string): void; close(): void;
@@ -44,7 +63,7 @@ export interface Deps {
   mic(hear: (pcm: Int16Array, level: number) => void, gone: () => void): Promise<Mic>;
   start(of: RecordingFor): Promise<StartAnswer>;
   finish(id: string, seconds: number): Promise<unknown>;
-  transcribe(id: string, pcm: Int16Array, clean: boolean, signal: AbortSignal): Promise<{ text: string }>;
+  transcribe(id: string, pcm: Int16Array, clean: boolean, signal: AbortSignal): Promise<Written>;
   socket(url: string): SocketLike;
   /** Which recordings are open and how far they are, for a page that never came back (sweep). */
   note(id: string, seconds: number | null): void;
@@ -128,6 +147,11 @@ export class Recorder {
   private raw = "";        // the same, as they came
   private partial = "";    // as it came
   private leaveOut: string | undefined;
+  cleanUp = false;
+  /** Each stretch with words, as it came, and its edit once there is one. */
+  private parts: { raw: string; edited?: string | null }[] = [];
+  private uncleaned: End["uncleaned"];
+  private slow: (() => void) | null = null;
   private chunks: Int16Array[] = [];
   private sent = 0;        // seconds
   private mic: Mic | null = null;
@@ -146,7 +170,7 @@ export class Recorder {
   private deps: Deps;
   private to: Hears;
   private of: RecordingFor;
-  constructor(deps: Deps, to: Hears, of: RecordingFor = { clean: false, session: null }) { this.deps = deps; this.to = to; this.of = of; }
+  constructor(deps: Deps, to: Hears, of: RecordingFor = { clean: false, edit: false, session: null }) { this.deps = deps; this.to = to; this.of = of; }
 
   /** Open the microphone and keep what it hears. Nothing is asked of the bridge yet. */
   async arm(): Promise<void> {
@@ -168,6 +192,10 @@ export class Recorder {
     this.begun = true;
     if (this.phase === "armed") this.phase = "recording";
     this.to.changed();
+    await this.ask();
+  }
+
+  private async ask(): Promise<void> {
     let r: StartAnswer;
     try {
       r = await this.deps.start(this.of);
@@ -182,6 +210,7 @@ export class Recorder {
     this.where = r.where?.name ?? "";
     this.usage = r.usage;
     this.note = r.note ?? "";
+    this.cleanUp = !!r.clean_up && this.of.edit;
     this.leaveOut = this.of.clean ? r.leave_out : undefined;
     this.max = r.max_seconds;
     this.boundBy = r.bound_by;
@@ -233,10 +262,10 @@ export class Recorder {
   private connect(url: string) {
     const ws = this.deps.socket(url);
     this.ws = ws;
-    const slow = this.wait(10_000, () => this.fail("lost", WORDS.lost, "lost"));
+    const slow = this.slow = this.wait(10_000, () => this.fail("lost", WORDS.lost, "lost"));
     ws.onmessage = (e) => {
       if (this.over) return;
-      let m: { message_type?: string; text?: string; error?: string };
+      let m: { message_type?: string; text?: string; edited_text?: string; error?: string };
       try { m = JSON.parse(String(e.data)); } catch { return; }
       const kind = m.message_type ?? "";
       if (kind === "session_started") {
@@ -250,18 +279,68 @@ export class Recorder {
       } else if (kind === "committed_transcript") {
         this.partial = "";
         this.take(m.text ?? "");
-        if (this.closing && this.committed) this.quietly();
+        if (this.phase === "cleaning") { if (this.allEdited()) this.end(this.closing!); }
+        else if (this.closing && this.committed) this.quietly();
+      } else if (kind === "edited_transcript") {
+        const raw = m.text?.trim() ?? "", p = this.parts.find((x) => x.raw === raw && x.edited === undefined);
+        if (!p) return;
+        const edited = m.edited_text?.trim() ?? "";
+        p.edited = (follows(raw, edited) && this.tidy(edited)) || null;
+        if (this.phase === "cleaning" && this.allEdited()) this.end(this.closing!);
+      } else if (this.phase === "cleaning" && (kind === "session_time_limit_exceeded" || m.error !== undefined)) {
+        if (kind !== "warning") this.end(this.closing!);       // the words are in: only edits are lost
       } else if (kind === "session_time_limit_exceeded") {
         this.message = WORDS.limit;
         this.end("limit");
       } else if (this.closing && !this.partial && ["commit_throttled", "insufficient_audio_activity"].includes(kind)) {
-        this.end(this.closing);               // nothing was left to settle
+        this.wrap();                          // nothing was left to settle
+      } else if (["invalid_request", "input_error"].includes(kind) && this.withoutEdit()) {
+        // asked again
       } else if (m.error !== undefined && !["warning", "commit_throttled", "insufficient_audio_activity"].includes(kind)) {
         const code = OF[kind] ?? "lost";
         this.fail("lost", WORDS[code], code);
       }
     };
-    ws.onclose = ws.onerror = () => { if (!this.over) this.fail("lost", WORDS.lost, "lost"); };
+    ws.onclose = ws.onerror = () => {
+      if (this.over) return;
+      if (this.phase === "cleaning") this.end(this.closing!); else this.fail("lost", WORDS.lost, "lost");
+    };
+  }
+
+  /** ElevenLabs refused before it took a sound. The edit is what it may refuse (experimental, and
+   *  not everywhere): let in again without it. The sound is all still here. */
+  private withoutEdit(): boolean {
+    if (this.open || !this.cleanUp || !this.ws || !this.id) return false;
+    this.ws.onmessage = this.ws.onclose = this.ws.onerror = null;
+    try { this.ws.close(); } catch { /* closed */ }
+    this.ws = null;
+    this.slow?.();
+    if (this.slow) this.timers.delete(this.slow);
+    const id = this.id;
+    void this.deps.finish(id, 0).then(() => this.deps.note(id, null), () => {});
+    this.id = this.mode = null;
+    this.of = { ...this.of, edit: false };
+    this.uncleaned = "failed";
+    void this.ask();
+    return true;
+  }
+
+  private allEdited = () => !this.partial && this.parts.every((p) => p.edited !== undefined);
+
+  /** Its words are all in: over, once their edits are too. */
+  private wrap() {
+    if (!this.cleanUp) { this.end(this.closing!); return; }
+    this.phase = "cleaning";
+    if (this.allEdited()) { this.end(this.closing!); return; }
+    this.wait(CLEAN_MS, () => this.end(this.closing!));
+    this.to.changed();
+  }
+
+  /** Don't wait for the edits: the words stay as they were said. */
+  skip() {
+    if (this.phase !== "cleaning") return;
+    this.uncleaned = "skipped";
+    this.end(this.closing!);
   }
 
   /** A short stretch may not show its language; what was said before it can. */
@@ -275,14 +354,16 @@ export class Recorder {
     const t = this.tidy(text.trim());
     this.raw = `${this.raw} ${text.trim()}`.trim();
     this.to.settled(t);
-    if (t) this.text = this.text ? `${this.text} ${t}` : t;
+    if (!t) return;
+    this.text = this.text ? `${this.text} ${t}` : t;
+    if (this.cleanUp) this.parts.push({ raw: text.trim() });
   }
 
   private quiet: (() => void) | null = null;
   /** A breath after the last settled words: an earlier piece can settle just before the last one. */
   private quietly() {
     this.quiet?.();
-    const off = this.wait(250, () => this.end(this.closing!));
+    const off = this.wait(250, () => this.wrap());
     this.quiet = () => { off(); this.timers.delete(off); this.quiet = null; };
   }
 
@@ -296,9 +377,10 @@ export class Recorder {
       for (let i = 0; i < 4; i++) this.say(new Int16Array(RATE / 2));
     });
     this.wait(5000, () => {
+      if (this.phase === "cleaning") return;
       // Words still on show were never settled: they stay, but nobody may send them unread.
       if (this.partial) { this.message = "The last words may be wrong: they never settled."; this.end("lost"); }
-      else this.end(this.closing!);
+      else this.wrap();
     });
   }
 
@@ -346,6 +428,7 @@ export class Recorder {
       const r = await this.deps.transcribe(id, pcm, this.of.clean, this.abort.signal);
       if (this.over) return;
       this.take(r.text);
+      if (r.edited !== undefined && this.parts.length) this.parts[0].edited = r.edited;
       this.end(this.closing!);
     } catch (e) {
       if (this.over) return;
@@ -385,6 +468,10 @@ export class Recorder {
     this.over = true;
     // Unsettled words stay as they are: better a rough end than a missing one.
     if (this.partial && why !== "moved") this.take(this.partial);
+    // Edits count once every word was in: in batch they come together, live after wrap().
+    const whole = this.parts.length > 0 && why !== "cancelled" && (this.mode === "batch" || (this.phase === "cleaning" && why !== "moved"));
+    const cleaned = whole && this.uncleaned !== "skipped" ? this.parts.map((p) => p.edited ?? null) : undefined;
+    if (whole && this.parts.some((p) => !p.edited)) this.uncleaned ??= "failed";
     this.phase = "off";
     this.level = 0;
     this.mic?.close();
@@ -400,7 +487,8 @@ export class Recorder {
       this.deps.note(id, this.sent);
       void this.deps.finish(id, this.sent).then(() => this.deps.note(id, null), () => {});
     }
-    this.to.ended({ why, text: this.text, mode: this.mode, code: this.code, message: this.message || undefined });
+    this.to.ended({ why, text: this.text, mode: this.mode, code: this.code, message: this.message || undefined,
+      ...(cleaned && { cleaned }), ...(this.uncleaned && { uncleaned: this.uncleaned }) });
     this.to.changed();
   }
 }
@@ -411,9 +499,9 @@ export class Recorder {
 export const SEND_PAUSE_MS = 1000;
 
 /** Whether the box sends by itself after a recording. Only one you finished yourself, whose words
- *  all came, into the chat you spoke in, with nothing docked that the box would answer instead. */
+ *  all came (and their edits, with clean-up on), into the chat you spoke in, with nothing docked that the box would answer instead. */
 export function mayAutoSend(e: End, on: boolean, now: { asked: boolean; sameChat: boolean }): boolean {
-  return on && e.why === "finished" && e.text.trim() !== "" && !now.asked && now.sameChat;
+  return on && e.why === "finished" && !e.uncleaned && e.text.trim() !== "" && !now.asked && now.sameChat;
 }
 
 /** Recordings another page left open, given how each was last seen: what to report for them.

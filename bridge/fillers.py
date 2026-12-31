@@ -35,6 +35,19 @@ _NAME = re.compile(r"^\s+(?:[A-Z](?![\s'’])|[ae]l-)")
 _PLAIN = re.compile(r"[^\W\d_]+(?=$|[\s,;:!?]|'|’|\.(?:\s|$))")
 
 
+def follows(said: str, edited: str) -> bool:
+    """Whether an edited transcript is still what was said: not empty, not much longer, not cut to
+    a stub, and mostly made of the same letters in the same pairs. It catches an answer or another
+    text, not a changed word: the way back to the original is for that."""
+    a, b = (re.sub(r"[\W_]+", "", t.lower()) for t in (said, edited))
+    if not b or len(b) > len(a) * 1.3 + 10 or len(a) > 40 and len(b) < len(a) * 0.25:
+        return False
+    if len(b) < 4:
+        return True
+    pairs = {a[i:i + 2] for i in range(len(a) - 1)}
+    return sum(b[i:i + 2] in pairs for i in range(len(b) - 1)) / (len(b) - 1) >= 0.65
+
+
 def english(text: str, chosen: str = "auto", heard: "str | None" = None) -> bool:
     """`chosen` is the language setting, `heard` what the service detected."""
     if chosen not in ("auto", "mixed", "", None):

@@ -11,12 +11,12 @@ import { RATE, Recorder, TAIL_MS, downsampler, leftOpen, mayAutoSend, micWords, 
 const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const sound = (s: number) => new Int16Array(RATE * s).fill(7);
 
-function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: object }; denied?: string; clean?: boolean } = {}) {
+function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: object }; denied?: string; clean?: boolean; edit?: boolean } = {}) {
   const w = {
     hear: (_: Int16Array, _l: number) => {}, gone: () => {}, micOpen: 0, started: 0, finished: [] as [string, number][],
     out: [] as { audio_base_64: string; commit: boolean }[], closed: false, notes: {} as Record<string, number>,
     timers: new Map<number, [number, () => void]>(), n: 0, partial: [] as string[], settled: [] as string[], ends: [] as End[],
-    batches: [] as number[], asked: [] as boolean[], batch: async (): Promise<{ text: string }> => ({ text: "Whole thing." }),
+    batches: [] as number[], asked: [] as boolean[], edits: [] as boolean[], batch: async (): Promise<{ text: string; edited?: string | null }> => ({ text: "Whole thing." }),
     ws: null as null | { onmessage: ((e: { data: unknown }) => void) | null; onclose: ((e?: unknown) => void) | null },
     say(kind: string, more: object = {}) { this.ws!.onmessage?.({ data: JSON.stringify({ message_type: kind, ...more }) }); },
     pass(ms: number) { for (const [k, [t, fn]] of [...w.timers]) if (t <= ms) { w.timers.delete(k); fn(); } },
@@ -28,7 +28,7 @@ function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: o
       return { close() { w.micOpen--; } };
     },
     async start(of) {
-      w.started++; w.asked.push(of.clean);
+      w.started++; w.asked.push(of.clean); w.edits.push(of.edit);
       if (over.refuse) throw Object.assign(new Error(over.refuse.message), { data: over.refuse.data });
       return { id: "r1", mode: "live", max_seconds: 60, bound_by: "recording", url: "ws://x", ...over };
     },
@@ -42,7 +42,7 @@ function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: o
     note(id, s) { if (s === null) delete w.notes[id]; else w.notes[id] = s; },
     after(ms, fn) { const k = w.n++; w.timers.set(k, [ms, fn]); return () => { w.timers.delete(k); }; },
   };
-  const rec = new Recorder(deps, { partial: (t) => w.partial.push(t), settled: (t) => w.settled.push(t), ended: (e) => w.ends.push(e), changed() {} }, { clean: !!over.clean, session: "s1" });
+  const rec = new Recorder(deps, { partial: (t) => w.partial.push(t), settled: (t) => w.settled.push(t), ended: (e) => w.ends.push(e), changed() {} }, { clean: !!over.clean, edit: !!over.edit, session: "s1" });
   return { w, rec };
 }
 /** Let go, and the last syllable's moment with it. */
@@ -326,4 +326,112 @@ test("it says which chat it is for, and whose key and time it runs on", async ()
   const { rec } = await speaking({ where: { id: "n1", name: "Arda" }, usage });
   assert.deepEqual([rec.where, rec.usage, rec.note], ["Arda", usage, ""]);
   assert.equal((await speaking({ note: "Arda doesn't answer." })).rec.note, "Arda doesn't answer.");
+});
+
+// ---- clean-up after recording ----
+
+const EDIT = { clean: true, edit: true, leave_out: "en", clean_up: true };
+const yes = { asked: false, sameChat: true };
+async function said(...lines: string[]) {
+  const r = await speaking(EDIT);
+  r.w.hear(sound(3), 0.2);
+  for (const t of lines) r.w.say("committed_transcript", { text: t });
+  letGo(r);
+  r.w.say("committed_transcript", { text: "" });
+  r.w.pass(250);
+  return r;
+}
+
+test("clean-up, live: the end waits for every edit, whatever order they come in", async () => {
+  const { w, rec } = await said("So, uh, fix the the page.", "Um, I mean, then test it.");
+  assert.deepEqual([rec.phase, w.ends.length, w.micOpen, w.closed], ["cleaning", 0, 0, false]);
+  w.pass(5000 - 1);                                          // the last words' own fallbacks change nothing
+  w.say("edited_transcript", { text: "Um, I mean, then test it.", edited_text: "Then test it." });
+  w.say("edited_transcript", { text: "Never said.", edited_text: "Never said." });
+  assert.equal(w.ends.length, 0);
+  w.say("edited_transcript", { text: "So, uh, fix the the page.", edited_text: "Fix the page, uh." });
+  const e = w.ends[0];
+  assert.deepEqual(w.settled, ["So, fix the the page.", "I mean, then test it.", ""], "the words came first as they were said");
+  assert.deepEqual([e.why, e.text, e.cleaned, "uncleaned" in e], ["finished", "So, fix the the page. I mean, then test it.", ["Fix the page.", "Then test it."], false]);
+  assert.ok(mayAutoSend(e, true, yes));
+});
+
+test("clean-up: an edit that never comes, is empty or is another text keeps the words, and nothing sends itself", async () => {
+  const a = await said("Fix the login page.", "Then run the tests.");
+  a.w.say("edited_transcript", { text: "Fix the login page.", edited_text: "Fix the login page now." });
+  a.w.pass(8000);
+  assert.deepEqual([a.w.ends[0].cleaned, a.w.ends[0].uncleaned], [["Fix the login page now.", null], "failed"]);
+  for (const edited_text of ["", "I'm sorry, but I can't help with that request."]) {
+    const { w } = await said("Fix the login page.");
+    w.say("edited_transcript", { text: "Fix the login page.", edited_text });
+    assert.deepEqual([w.ends[0].cleaned, w.ends[0].uncleaned, w.ends[0].text], [[null], "failed", "Fix the login page."]);
+    assert.ok(!mayAutoSend(w.ends[0], true, yes));
+  }
+  const lost = await said("Fix the login page.");
+  lost.w.ws!.onclose!();
+  assert.deepEqual([lost.w.ends[0].why, lost.w.ends[0].uncleaned, lost.w.ends[0].message], ["finished", "failed", undefined]);
+  assert.ok(!mayAutoSend(lost.w.ends[0], true, yes));
+});
+
+test("clean-up: not waited for, the words stay as said and aren't sent; thrown away, nothing stays", async () => {
+  const a = await said("Fix it.");
+  a.rec.skip();
+  assert.deepEqual([a.w.ends[0].text, "cleaned" in a.w.ends[0], a.w.ends[0].uncleaned], ["Fix it.", false, "skipped"]);
+  assert.ok(!mayAutoSend(a.w.ends[0], true, yes));
+  const b = await said("Fix it.");
+  b.rec.cancel();
+  assert.deepEqual([b.w.ends[0].why, b.w.ends[0].text, "cleaned" in b.w.ends[0]], ["cancelled", "", false]);
+});
+
+test("clean-up: words that still come while it waits are waited for too", async () => {
+  const { w } = await said("One one.");
+  w.say("partial_transcript", { text: "two" });
+  w.say("edited_transcript", { text: "One one.", edited_text: "One." });
+  assert.equal(w.ends.length, 0);
+  w.say("committed_transcript", { text: "Two two." });
+  w.say("edited_transcript", { text: "Two two.", edited_text: "Two." });
+  assert.deepEqual([w.ends[0].cleaned, "uncleaned" in w.ends[0]], [["One.", "Two."], false]);
+});
+
+test("clean-up refused before it began: the same sound goes again without it", async () => {
+  const { w, rec } = rig(EDIT);
+  await rec.arm();
+  w.hear(sound(1), 0.2);
+  void rec.begin();
+  await tick();
+  w.say("invalid_request", { error: "transcript_edit" });
+  await tick();
+  assert.deepEqual([w.edits, w.finished, w.ends.length], [[true, false], [["r1", 0]], 0]);
+  w.say("session_started");
+  assert.equal(w.out.length, 1);
+  letGo({ rec, w });
+  w.say("committed_transcript", { text: "Uh, fix it." });
+  w.pass(250);
+  assert.deepEqual([w.ends[0].text, w.ends[0].uncleaned, "cleaned" in w.ends[0]], ["Fix it.", "failed", false]);
+  assert.ok(!mayAutoSend(w.ends[0], true, yes));
+});
+
+test("clean-up of nothing but sounds waits for nothing", async () => {
+  const { w } = await said("Um, uh.");
+  assert.deepEqual([w.ends[0].text, "cleaned" in w.ends[0], "uncleaned" in w.ends[0]], ["", false, false]);
+});
+
+test("clean-up, batch: both texts come at once, or the edit failed", async () => {
+  for (const [edited, uncleaned] of [["Fix it.", undefined], [null, "failed"]] as const) {
+    const { w, rec } = await speaking({ ...EDIT, mode: "batch", url: undefined });
+    w.hear(sound(1), 0.2);
+    w.batch = async () => ({ text: "So fix fix it.", edited });
+    letGo({ rec, w });
+    await tick();
+    assert.deepEqual([w.ends[0].text, w.ends[0].cleaned, w.ends[0].uncleaned], ["So fix fix it.", [edited], uncleaned]);
+  }
+});
+
+test("a card's recording has nothing cleaned up, whatever the bridge says", async () => {
+  const { w, rec } = await speaking({ clean_up: true });
+  w.say("committed_transcript", { text: "Don't, uh, allow it." });
+  w.say("edited_transcript", { text: "Don't, uh, allow it.", edited_text: "Allow it." });
+  letGo({ rec, w });
+  w.pass(250);
+  assert.deepEqual([w.edits, w.ends[0].text, "cleaned" in w.ends[0]], [[false], "Don't, uh, allow it.", false]);
 });

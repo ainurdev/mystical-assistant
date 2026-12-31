@@ -18,7 +18,7 @@ and a recording made for that chat runs on the key of the machine its turns run 
 (the browser then talks to ElevenLabs itself). A batch recording's sound goes to the node, which
 sends it on. Its words come back here and are kept nowhere.
 
-**How it records stays this machine's** (dictation.HOW: live or not, language, words, fillers): it
+**How it records stays this machine's** (dictation.HOW: live or not, language, words, fillers, clean-up): it
 is the same microphone, the same message box and the same person, whichever chat is open, and the
 node gets those settings with the request. What a voice may do (auto-send, questions,
 permissions) never leaves or enters: those are read from this machine's file only, so no other
@@ -131,7 +131,7 @@ def _how() -> dict:
     return {k: s[k] for k in d.HOW}
 
 
-def start(session_id=None, clean: bool = False) -> dict:
+def start(session_id=None, clean: bool = False, edit: bool = False) -> dict:
     """Let a recording for this chat in: dictation.start(), on the key that whose() picks. With
     `where` ({id, name}) and that machine's `usage` when it isn't this one's, or a `note`."""
     if not d.settings()["enabled"]:
@@ -139,9 +139,9 @@ def start(session_id=None, clean: bool = False) -> dict:
     at = whose(session_id)
     if at.node:
         rid = uuid.uuid4().hex
-        status, got = _ask(at.node, "POST", "start", {"clean": clean, "as": _how(), "id": rid})
+        status, got = _ask(at.node, "POST", "start", {"clean": clean, "edit": edit, "as": _how(), "id": rid})
         if status == 200 and got.get("id") == rid:
-            out = {k: got[k] for k in ("mode", "max_seconds", "bound_by", "sample_rate", "url", "leave_out") if k in got}
+            out = {k: got[k] for k in ("mode", "max_seconds", "bound_by", "sample_rate", "url", "leave_out", "clean_up") if k in got}
             return {**out, "id": f"{at.node}.{rid}", "where": {"id": at.node, "name": at.name}, "usage": at.usage}
         if status == 0:
             # It may have let it in and be holding the time.
@@ -152,7 +152,7 @@ def start(session_id=None, clean: bool = False) -> dict:
         else:
             raise _refused(at.name, got)
     try:
-        out = d.start(clean)
+        out = d.start(clean, edit=edit)
     except d.DictationError as e:
         node = node_of(session_id)
         if e.code != "no_key" or not node_trust.remote(node):

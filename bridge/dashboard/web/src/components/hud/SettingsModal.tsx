@@ -313,7 +313,7 @@ const INDEX: { tab: Tab; sec: string; terms: string }[] = [
   { tab: "integrations", sec: "CLAUDE DESIGN", terms: "claude design system link pull sync skill tokens components" },
   { tab: "integrations", sec: "AVAILABLE", terms: "install integration plugin add rivendell claude design" },
   { tab: "voice", sec: "ELEVENLABS KEY", terms: "voice elevenlabs api key microphone speech to text transcription scribe quota" },
-  { tab: "voice", sec: "RECORDING", terms: "voice input dictation microphone mic live transcription filler words uh um language push to talk hold keys words vocabulary privacy" },
+  { tab: "voice", sec: "RECORDING", terms: "voice input dictation microphone mic live transcription filler words uh um clean up edit rewrite language push to talk hold keys words vocabulary privacy" },
   { tab: "voice", sec: "YOUR OTHER MACHINES", terms: "voice key node machine whose elevenlabs paired computer" },
   { tab: "voice", sec: "LIMITS", terms: "voice usage minutes cap limit month day recording cost price" },
   { tab: "voice", sec: "WHAT A VOICE MAY DO", terms: "auto send voice answer questions give permission allow deny" },

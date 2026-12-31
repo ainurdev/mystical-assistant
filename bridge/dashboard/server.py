@@ -984,10 +984,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise d.DictationError("bad", "Expected an object", 400)
             if verb == "start":
-                clean = body.get("clean") is True
+                clean, edit = body.get("clean") is True, body.get("edit") is True
                 if not via:
-                    return self._json(dictation_node.start(body.get("session"), clean))
-                return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True))
+                    return self._json(dictation_node.start(body.get("session"), clean, edit))
+                return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True, edit=edit))
             if verb == "finish":
                 return self._json({"usage": (d if via else dictation_node).finish(body.get("id"), body.get("seconds"))})
             if verb == "test":

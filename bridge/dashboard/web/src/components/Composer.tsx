@@ -982,14 +982,23 @@ export function Composer({
     partial: (t) => taRef.current?.voice.partial(t),
     settled: (t) => taRef.current?.voice.settle(t),
     ended: (e) => {
-      if (e.why === "cancelled") taRef.current?.voice.cancel(); else taRef.current?.voice.end();
+      const box = taRef.current?.voice;
+      if (e.why === "cancelled") box?.cancel();
+      else if (e.cleaned) {
+        const got = box?.clean(e.cleaned);
+        if (got === "changed") mic.offer((e.message ? `${e.message} ` : "") + (e.uncleaned ? "Cleaned up, except for a part that didn't work." : "Cleaned up."), "Use my original words", () => {
+          setSending(null);
+          if (!taRef.current?.voice.original()) mic.say("You've changed those words since, so they stay as they are.");
+        });
+        else if (got === "yours") mic.say("You changed these words meanwhile, so they weren't cleaned up.");
+      } else box?.end();
       if (mayAutoSend(e, !!voiceSet?.auto_send, { asked: !!ask || !!dock, sameChat: true })) {
         const next = { text: taRef.current?.text() ?? "", more: hadText.current };
         sendingRef.current = next;
         setSending(next);
       }
     },
-  }, { clean: true, session: sessionId });
+  }, { clean: true, edit: true, session: sessionId });
   const micStage = useMicStage(mic);
   usePushToTalk(mic, secondary || !voiceSet?.enabled ? null : voiceSet.push_to_talk);
   // The box is about to hold another chat's draft, or a card's answer: listening stops, what is on
@@ -1009,6 +1018,7 @@ export function Composer({
       }
     };
   }, [sessionId, carded, mic]);
+  useEffect(() => { if (!draft) mic.unoffer(); }, [!draft, mic]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sendNow = useRef(() => {});
   useEffect(() => {
     if (!sending) return;

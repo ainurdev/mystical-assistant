@@ -232,3 +232,17 @@ def test_a_chat_that_runs_here_asks_nobody(arda, fake, monkeypatch):  # noqa: F8
         assert "where" not in dn.start(sid)
     d.save({"enabled": False})
     assert refused(dn.start, chat(arda.id)).code == "off"       # off here is off, whatever the node says
+
+
+def test_clean_up_goes_along_and_is_paid_there(arda, fake):  # noqa: F811
+    _join(arda, "lan", manage=True)
+    sid = chat(arda.id)
+    d.save({"clean_up": True})
+    r = dn.start(sid, True, True)
+    assert r["clean_up"] is True and "transcript_edit=" in r["url"]
+    assert "clean_up" not in dn.start(sid, True)
+    d.save({"live": False})
+    arda.el.edits = {"From Arda, uh, here.": "From Arda."}
+    got = dn.transcribe(dn.start(sid, True, True)["id"], pcm(1), True)
+    assert (got["text"], got["edited"]) == ("From Arda, here.", "From Arda.")
+    assert not fake.asked
