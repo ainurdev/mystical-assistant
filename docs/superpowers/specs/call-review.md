@@ -64,9 +64,11 @@ Seven days of calls of a minute or more, to 2026-12-31, by participant session:
 
 How the log shows the backup route: `setting ICE config` with `ICT_TLS`, then `ice reconnected or switched pair`
 with `newPair.remoteCandidateType` `relay` (its `remoteProtocol` still says `udp`). A call that starts on UDP can
-log no pair line, so the route before the move comes from that line's `existingPair`. A call that starts on the relay
+log no pair line, so the route before the move comes from that line's `existingPair`, or from
+`participant active` when there is no such line. A call that starts on the relay
 logs `participant active` with `connectionType` `turn` and no pair. `ICT_TLS` within 5 seconds of joining is a route left
-over, not a cut, and so is one before the call is up (`turn` comes after it). The relay's address is the call server's own: never learned, and never "VPN" or "direct".
+over, not a cut, and so is any fallback or reconnect before `turn`, yours or
+someone else's: the call wasn't up yet. The relay's address is the call server's own: never learned, and never "VPN" or "direct".
 
 VPN or direct is learned from the log. Comparing with this machine's own exit address doesn't work: the
 VPN leaves from another address for the call server than for the lookup services (tried 2026-12-31, over

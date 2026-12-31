@@ -135,9 +135,13 @@ def _events(lines: list) -> list:
         elif kind == "pair":
             e.update(_way(p.get("newPair")), was=_way(p.get("existingPair")))
         elif kind == "active":
-            if p.get("connectionType") != "turn":     # the only line that names the route of a call starting on the relay
+            how = p.get("connectionType")             # a call can start on UDP or the relay with no pair in the log
+            if how == "turn":
+                e.update(kind="pair", proto="relay", addr="", first=True)
+            elif how in ("udp", "tcp"):
+                e["proto"] = how
+            else:
                 continue
-            e.update(kind="pair", proto="relay", addr="", first=True)
         elif kind == "late":
             if not str(p.get("mime") or "").startswith("audio/"):
                 continue
@@ -270,17 +274,33 @@ _VIA = {"vpn": "through the VPN", "direct": "direct"}
 def _hops(mine: list, known: dict) -> list:
     """The route, one (UDP|TCP|RELAY, vpn|direct|"") per change."""
     out: list = []
-    paired = set()
+    pairs: dict = {}
     for e in mine:
         if e["kind"] == "pair":
-            # A call that starts on UDP can log no pair: the line for its move to the relay then names what came before.
-            ways = [e["was"], e] if e["proto"] == "relay" and e["pid"] not in paired and (e.get("was") or {}).get("proto") else [e]
-            paired.add(e["pid"])
-            for way in ways:
-                hop = (way["proto"].upper(), known.get(way["addr"], ""))
-                if not out or out[-1] != hop:
-                    out.append(hop)
+            pairs.setdefault(e["pid"], e)
+    relayed = any(e["proto"] == "relay" for e in mine if e["kind"] == "pair")
+    for e in mine:
+        ways, pair = [], pairs.get(e["pid"])
+        # What a stay began on: its first move to the relay names it with the address, else the line that says it is up.
+        began = pair["was"] if pair and pair["proto"] == "relay" and (pair.get("was") or {}).get("proto") else pair
+        if e["kind"] == "pair":
+            ways = [began, e] if e is pair and began is not e else [e]
+        elif e["kind"] == "active" and relayed and (not began or began["proto"] != e["proto"]):
+            ways = [{"proto": e["proto"], "addr": ""}]
+        for way in ways:
+            hop = (way["proto"].upper(), known.get(way["addr"], ""))
+            if not out or out[-1] != hop:
+                out.append(hop)
     return out
+
+
+def _once_up(events: list) -> list:
+    """Without the tries of a stay before it came up on the backup route: a network with no UDP cut nothing."""
+    up: dict = {}
+    for e in events:
+        if e["kind"] == "active" or e.get("first"):       # a stay is up from its first such line, whatever it says later
+            up.setdefault(e["pid"], e["at"] if e.get("first") else 0)
+    return [e for e in events if e["kind"] not in ("tcp", "tls", "resume") or e["at"] >= up.get(e["pid"], 0)]
 
 
 def _backup(mine: list) -> tuple:
@@ -290,13 +310,10 @@ def _backup(mine: list) -> tuple:
     spans, moves, on = [], [], {}
     for e in mine:
         pid = e["pid"]
-        if e.get("first"):                           # the call is up only now, so nothing before this was a cut
-            moves = [m for m in moves if m["pid"] != pid]
-            on.setdefault(pid, e["at"])
-        elif e["kind"] == "tls" or (e["kind"] == "pair" and e["proto"] == "relay"):
+        if e["kind"] == "tls" or (e["kind"] == "pair" and e["proto"] == "relay"):
             if pid not in on:
                 on[pid] = e["at"]
-                if e["at"] - joined.get(pid, 0) >= JOIN_S:
+                if not e.get("first") and e["at"] - joined.get(pid, 0) >= JOIN_S:
                     moves.append(e)
         elif e["kind"] in ("pair", "tcp") and pid in on:
             spans.append((pid, on.pop(pid), e["at"]))
@@ -387,6 +404,8 @@ def _saved(mine: list, moves: list) -> bool:
 
 def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
     """The call's review, or None for a good call: {title, text, body, prompt, dig}."""
+    whole = [e for e in events if e["pid"] in call["pids"]]
+    events = _once_up(events)
     mine = [e for e in events if e["pid"] in call["pids"]]
     resumes = [e for e in mine if e["kind"] == "resume"]
     late = [e for e in mine if e["kind"] == "late" and e["s"] > LATE_S]
@@ -428,13 +447,15 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
         f"Likely cause: {what}", "",
         f"What to do: {do}"])
     return {"title": title, "text": text, "body": f"{what[:1].upper()}{what[1:]} {do}",
-            "dig": dig, "prompt": _prompt(text, mine, known)}
+            "dig": dig, "prompt": _prompt(text, whole, known)}
 
 
 def _prompt(text: str, mine: list, known: dict) -> str:
     """What an investigation starts with: the review and the call's timeline, no address in either."""
     lines, worst = [], 0.0
     for e in mine:
+        if e["kind"] == "active":
+            continue
         if e["kind"] == "late":
             if e["s"] < worst + 1:
                 continue
@@ -498,7 +519,7 @@ def _look(cfg: dict, state: dict, now: float) -> None:
             mine = [e for e in ask(me, back) if e["who"] == me]
             # Someone who joins on a slow route has dropped from nothing.
             joined = {e["pid"]: e["at"] for e in seen if e["kind"] == "join"}
-            rest = [e for q in ("setting ICE config", "resuming RTC session") for e in ask(q, call["start"])
+            rest = [e for q in ("setting ICE config", "resuming RTC session", "participant active") for e in ask(q, call["start"])
                     if e["who"] != me and not (e["kind"] in ("tcp", "tls") and e["at"] - joined.get(e["pid"], 0) < JOIN_S)]
             _learn(known, mine)
             got = _review(call, mine + rest, me, known)

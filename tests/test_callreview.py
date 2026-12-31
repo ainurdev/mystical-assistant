@@ -862,6 +862,45 @@ def test_a_network_that_never_let_udp_through_cut_nothing(world):
     """The first try fails, the server picks the relay, and only then is the call up."""
     known(world)
     assert later(world, FAR, (12, "tls"), (12, "resume"), (14, "active", "turn"), leave=900) is None
+    assert later(world, FAR + 9000, (10, "fall_back"), (10, "resume"), (20, "tls"), (20, "resume"), (22, "active", "turn"), leave=900, pid="PA_3") is None
+    # Nor is it a drop when someone else joins that way as your call is cut.
+    t = FAR + 18000
+    world.join(t + 20, who=HER, pid="PA_9")
+    world.tls(t + 32, who=HER, pid="PA_9")
+    world.resume(t + 32, who=HER, pid="PA_9")
+    world.active(t + 34, "turn", who=HER, pid="PA_9")
+    assert "was cut once" in later(world, t, (1, "pair", "udp", VPN), (52, "to_backup"), pid="PA_4")
+
+
+def test_a_call_already_up_that_comes_up_again_on_the_backup_route_was_cut(world):
+    known(world)
+    assert "was cut once" in later(world, FAR, (1, "active", "udp"), (52, "to_backup"), (55, "active", "turn"))
+    assert on_backup(world, FAR + 9000, (30, "resume"), (60, "resume"), (61, "active", "turn"), pid="PA_3")
+
+
+def test_the_route_before_a_rejoin_on_the_backup_route_is_named(world):
+    """A stay that starts on UDP can log no pair at all, and nor does one that starts on the relay."""
+    known(world)
+    for i, (first, second, said) in enumerate([
+            ([("late", 600, 5)], [], "No known cause"),
+            ([], [(200, "late", 5)], "the call came back on the backup route"),
+            ([("tls", 899), ("resume", 899)], [(200, "late", 5)], USUAL_CUT)]):
+        t, pid = FAR + 9000 * i, f"PA_{i}a"
+        world.join(t, pid=pid)
+        world.active(t + 1, "udp", pid=pid)
+        for what, after, *args in first:
+            getattr(world, what)(t + after, *args, pid=pid)
+        world.leave(t + 900, 899, pid=pid)
+        text = on_backup(world, t + 960, *second, pid=f"PA_{i}b")
+        assert "Route: UDP, then the backup route. I can't tell" in text and said in text
+
+
+def test_a_route_named_by_its_pair_is_not_named_twice(world):
+    known(world)
+    text = later(world, FAR, (0.5, "active", "udp"), (1, "pair", "udp", VPN), (52, "to_backup", ("udp", VPN)), (200, "late", 5))
+    assert "Route: UDP, through the VPN, then the backup route\n" in text
+    text = later(world, FAR + 9000, (0.5, "active", "udp"), (300, "pair", "tcp", VPN), (400, "resume"), (410, "resume"), pid="PA_3")
+    assert "Route: TCP, through the VPN\n" in text         # without the backup route, as it always was
 
 
 def test_trouble_that_would_be_laggy_without_the_backup_route_is_not_blamed_on_it(world):
