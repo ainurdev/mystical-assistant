@@ -134,6 +134,16 @@ public sealed class DashboardForm : Form
             if (UrlPolicy.Decide(uri, bridge.Status?.Origin, mainFrame: true, newWindow: true) == NavigationTarget.Browser)
                 OpenInBrowser(e.Uri);
         };
+        // The microphone for the dashboard, a camera for nobody. Not saved in the
+        // profile: the rule answers each time, so it can't be out of date.
+        core.PermissionRequested += (_, e) =>
+        {
+            if (e.PermissionKind is not (CoreWebView2PermissionKind.Microphone or CoreWebView2PermissionKind.Camera)) return;
+            Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri);
+            e.State = e.PermissionKind == CoreWebView2PermissionKind.Microphone && UrlPolicy.MayHear(uri, bridge.Status?.Origin)
+                ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            e.SavesInProfile = false;
+        };
         core.ProcessFailed += (_, e) =>
         {
             App.Log($"webview process failed: {e.ProcessFailedKind} ({e.Reason})");

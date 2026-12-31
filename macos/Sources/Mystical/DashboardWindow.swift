@@ -292,6 +292,18 @@ final class DashboardWindow: NSWindowController, NSWindowDelegate, WKNavigationD
 
     // MARK: WKUIDelegate
 
+    /// The microphone for the dashboard (URLPolicy.mayHear), nothing else. macOS
+    /// asks for the app itself once, with build.sh's NSMicrophoneUsageDescription.
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        var asked = URLComponents()
+        asked.scheme = origin.`protocol`
+        asked.host = origin.host
+        asked.port = origin.port
+        return URLPolicy.mayHear(asked.url, origin: bridge.status?.origin, mainFrame: frame.isMainFrame,
+                                 soundOnly: type == .microphone) ? .grant : .deny
+    }
+
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if URLPolicy.decide(action.request.url, origin: bridge.status?.origin,

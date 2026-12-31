@@ -195,6 +195,12 @@ public sealed class BrowserViews
             core.Settings.AreDevToolsEnabled = true;
             core.Settings.IsStatusBarEnabled = false;
             core.NewWindowRequested += (_, e) => { e.Handled = true; core.Navigate(e.Uri); };
+            // Mystical's microphone is for the dashboard, not for the pages it shows.
+            core.PermissionRequested += (_, e) =>
+            {
+                if (e.PermissionKind is CoreWebView2PermissionKind.Microphone or CoreWebView2PermissionKind.Camera)
+                    e.State = CoreWebView2PermissionState.Deny;
+            };
             core.NavigationStarting += (_, _) => { made.Loading = true; State(made); };
             core.NavigationCompleted += (_, _) => { made.Loading = false; State(made); };
             core.SourceChanged += (_, _) => State(made);

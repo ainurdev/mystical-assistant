@@ -14,7 +14,7 @@ import {
   SlidersHorizontal, Sparkles, SquareTerminal, TriangleAlert, Type,
   Upload, Waypoints, RotateCw, Send, RadioTower, type LucideIcon,
   ChevronDown, ChevronRight, FileArchive, FolderGit2, Layers, HardDrive, HardDriveDownload, HardDriveUpload, 
-  ListChecks, Package, PackageOpen, Truck, AppWindow, AppWindowMac, Pin, Clock3, GitFork, Plus, GripVertical,
+  ListChecks, Mic, Package, PackageOpen, Truck, AppWindow, AppWindowMac, Pin, Clock3, GitFork, Plus, GripVertical,
 } from "lucide-react";
 import { CHAT_BGS, type ChatBg } from "../../lib/toolwidget";
 import { toolAccent } from "../../lib/tools";
@@ -32,6 +32,7 @@ import { DeviceRunsPanel } from "./DeviceRunsPanel";
 import { UsageSharingSection } from "./UsageSharing";
 import { StorageSection } from "./StorageSection";
 import { ExperimentalSection } from "./ExperimentalSection";
+import { VoiceSettings } from "./VoiceSettings";
 import { AgentToolsPage, type ChatInfo } from "./AgentToolsPage";
 import { useMultiOn } from "../../lib/multistore";
 import { openMysticalPanel } from "../../lib/mysticaldir";
@@ -240,6 +241,9 @@ const TABS: { key: Tab; label: string; hint: string; lede: string; about: string
     about: "What each agent can reach and who said so: MCP servers, skills, built-in and Mystical tools, at the machine, a project or a chat. Rules and hooks for what should happen when they run." },
   { key: "integrations", label: "INTEGRATIONS", hint: "installed · available", lede: "Other systems the bridge does work for.", icon: Waypoints, group: "THE WORK",
     about: "Other systems the bridge does work for. Each one ships with Mystical but stays silent until you install it: no tab, no card, no rows, no worker." },
+  // This machine's key and limits, whichever machine a chat runs on: not a page of a node's settings.
+  { key: "voice", label: "VOICE", hint: "microphone · limits · key", lede: "Speak into the message box, on your own ElevenLabs key.", icon: Mic, group: "THE WORK",
+    about: "Voice input for the message box: the ElevenLabs key it runs on, how you record, how much it may use, and whether a voice may send, answer or allow anything. It is this machine's own, also for chats that run on another one." },
   // Other machines running Mystical: this one as a node, the nodes it paired with, and
   // the way to the settings of one with no screen (bridge/node_api.py).
   { key: "nodes", label: "NODES", hint: "devices · pairing · access", lede: "Run chats on your other machines, and let them run here.", icon: Network, group: "THE WORK",
@@ -308,6 +312,10 @@ const INDEX: { tab: Tab; sec: string; terms: string }[] = [
   { tab: "integrations", sec: "ADD AN INSTANCE", terms: "rivendell add new instance connection production local staging api url token" },
   { tab: "integrations", sec: "CLAUDE DESIGN", terms: "claude design system link pull sync skill tokens components" },
   { tab: "integrations", sec: "AVAILABLE", terms: "install integration plugin add rivendell claude design" },
+  { tab: "voice", sec: "ELEVENLABS KEY", terms: "voice elevenlabs api key microphone speech to text transcription scribe quota" },
+  { tab: "voice", sec: "RECORDING", terms: "voice input dictation microphone mic live transcription language push to talk hold keys words vocabulary privacy" },
+  { tab: "voice", sec: "LIMITS", terms: "voice usage minutes cap limit month day recording cost price" },
+  { tab: "voice", sec: "WHAT A VOICE MAY DO", terms: "auto send voice answer questions give permission allow deny" },
   { tab: "system", sec: "BOT ON THIS MACHINE", terms: "telegram bot mini app on off node this machine tunnel" },
   { tab: "system", sec: "STORAGE", terms: "storage disk space cache caches clear delete clean up free files mystical screenshots pictures uploads drafts scratch" },
   { tab: "system", sec: "IMAGES", terms: "send images image picture screenshot paste attachment attach in the chat inline mystical" },
@@ -5600,6 +5608,7 @@ export function SettingsModal(props: SettingsModalProps) {
                 openSec={jump?.sec ?? startSec} projects={projects} />
             )}
             {shown === "integrations" && <IntegrationsPanel />}
+            {shown === "voice" && <VoiceSettings />}
             {shown === "nodes" && <NodesPanel onOpenNode={pickNode} />}
             {shown === "move" && <MovePanel />}
             {shown === "mac" && <MacPanel />}

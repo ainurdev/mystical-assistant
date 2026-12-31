@@ -1,0 +1,331 @@
+"""bridge/dictation.py against a fake ElevenLabs (tests/fake_elevenlabs.py): the key stays in,
+the caps hold for two tabs and for ones that never came back, and refusals read as what they are."""
+import json
+import os
+import stat
+import threading
+
+import pytest
+
+from bridge import config, dictation as d, reports, store
+from tests.fake_elevenlabs import GOOD, Fake
+
+
+@pytest.fixture
+def fake(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "BRIDGE_DB", str(tmp_path / "bridge.db"))
+    d._account.clear()
+    store.init()
+    f = Fake().run()
+    monkeypatch.setattr(config, "ELEVENLABS_API", f.url)
+    d.set_key(GOOD)
+    yield f
+    f.shutdown()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    t = [1_797_300_000.0]
+    monkeypatch.setattr(d, "_now", lambda: t[0])
+    return t
+
+
+def refused(fn, *a):
+    with pytest.raises(d.DictationError) as e:
+        fn(*a)
+    assert GOOD not in str(e.value) and GOOD not in json.dumps(e.value.body())
+    return e.value.code
+
+
+def pcm(seconds):
+    return b"\0\1" * int(d.RATE * seconds)
+
+
+# --- settings ---------------------------------------------------------------------------
+
+def test_defaults_live_is_on_and_every_voice_switch_is_off(fake):
+    s = d.settings()
+    assert s["enabled"] and s["live"]
+    assert not (s["auto_send"] or s["voice_questions"] or s["voice_permissions"])
+    assert (s["monthly_minutes"], s["daily_minutes"], s["max_seconds"]) == (120, 30, 300)
+
+
+def test_the_push_to_talk_keys_are_a_chord_or_none(fake):
+    assert d.settings()["push_to_talk"] == "Control+Alt+V"
+    for ok in ("Ctrl+Shift+Alt+M", "Alt+Q", "F9", "Control+;", None):
+        d.save({"push_to_talk": ok})
+        assert d.settings()["push_to_talk"] == ok
+    for bad in ("V", "Shift+V", "Control+Alt+", "<b>", "Control+Alt+V V", 5, True, ""):
+        assert refused(d.save, {"push_to_talk": bad}) == "bad"
+
+
+def test_each_switch_moves_alone_and_the_two_that_answer_need_their_own_yes(fake):
+    d.save({"auto_send": True})
+    assert refused(d.save, {"voice_questions": True}) == "confirm"
+    assert refused(d.save, {"voice_permissions": True}, ["voice_questions"]) == "confirm"
+    d.save({"voice_questions": True}, ["voice_questions"])
+    s = d.settings()
+    assert s["voice_questions"] and not s["voice_permissions"]
+    # one change of the two is no way round, and nothing of a refused change is kept
+    assert refused(d.save, {"live": False, "voice_permissions": True}) == "confirm"
+    assert d.settings()["live"]
+    d.save({"voice_questions": False})                  # off needs no yes
+    d.save({"voice_permissions": True}, ["voice_permissions"])
+    s = d.settings()
+    assert s["voice_permissions"] and not s["voice_questions"] and s["auto_send"]
+
+
+def test_a_damaged_file_neither_lifts_a_cap_nor_turns_a_switch_on(fake):
+    d._write({"settings": {"monthly_minutes": "lots", "daily_minutes": -4, "max_seconds": True, "voice_permissions": 1}})
+    s = d.settings()
+    assert (s["monthly_minutes"], s["daily_minutes"], s["max_seconds"]) == (120, 30, 300)
+    assert s["voice_permissions"] is False
+
+
+def test_words_are_cleaned_and_held_to_what_elevenlabs_takes(fake):
+    d.save({"vocabulary": [" Mystical ", "mystical", "", "Rivendell\nAPI"]})
+    assert d.settings()["vocabulary"] == ["Mystical", "Rivendell API"]
+    for bad in (["x" * 51], [f"w{i}" for i in range(101)], ["a b c d e f"], ["a<b"], ["y" * 49 + str(i) for i in range(25)], "word"):
+        assert refused(d.save, {"vocabulary": bad}) == "bad"
+
+
+# --- the key ----------------------------------------------------------------------------
+
+def test_the_key_never_leaves(fake, capfd):
+    path = d._path()
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    d.save({"vocabulary": ["Mystical"]})
+    seen = [d.state(), d.state(private=False), d.start(), d.test(), d.account()]
+    for f in ("bad_key", "no_permission", "odd"):
+        fake.fail = {"token": f, "account": f}
+        refused(d.start)
+    out = json.dumps(seen)
+    assert GOOD not in out and GOOD not in "".join(capfd.readouterr())
+    assert d.state()["key_hint"] == "…" + GOOD[-4:] and "key_hint" not in d.state(private=False)
+    assert GOOD not in json.dumps(reports._scrub({"m": f"boom {GOOD}"}, reports._secrets()))
+    d.set_key(None)
+    assert not d.state()["key_set"] and GOOD not in open(path).read()
+    assert refused(d.start) == "no_key"
+
+
+def test_a_redirect_doesnt_carry_the_key_off(fake):
+    other = Fake().run()
+    fake.fail = {"token": f"redirect:{other.url}/v1/single-use-token/realtime_scribe"}
+    refused(d.start)
+    assert other.asked == []
+    other.shutdown()
+
+
+def test_the_key_goes_over_https_only(fake, monkeypatch):
+    monkeypatch.setattr(config, "ELEVENLABS_API", "http://api.elevenlabs.io")
+    assert refused(d.start) == "address"
+
+
+def test_a_snapshot_and_move_leave_the_key_behind():
+    from bridge import move
+    assert "dictation.json" not in move._STATE_FILES
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assert '"dictation.json"' in open(os.path.join(root, "bin", "bridge-snapshot")).read()
+
+
+@pytest.mark.parametrize("where, how, code", [
+    ("token", "bad_key", "bad_key"), ("token", "no_permission", "no_permission"),
+    ("token", "no_permission_403", "no_permission"), ("token", "no_credit", "no_credit"),
+    ("token", "busy", "busy"), ("token", "odd", "refused"), ("token", "hang_up", "network"),
+    ("ws", "quota_exceeded", "no_credit"), ("ws", "unaccepted_terms", "terms"), ("ws", "auth_error", "bad_key"),
+])
+def test_the_test_says_what_is_wrong(fake, where, how, code):
+    fake.fail = {where: how}
+    assert refused(d.test) == code
+    assert d.usage()["month"]["seconds"] == 0
+
+
+def test_the_test_passes_costs_nothing_and_needs_no_wider_key(fake):
+    fake.fail = {"account": "no_permission"}
+    assert d.test() == {"ok": True, "account": None}
+    assert fake.sockets[0]["seconds"] == 0 and d.usage()["month"]["seconds"] == 0
+    fake.fail = {}
+    assert d.test()["account"]["used"] == 1200
+
+
+def test_no_network(fake, monkeypatch):
+    monkeypatch.setattr(config, "ELEVENLABS_API", "http://127.0.0.1:9")
+    assert refused(d.test) == "network"
+    assert refused(d.start) == "network"
+    assert d.usage()["month"]["seconds"] == 0           # nothing held for what never began
+
+
+# --- live -------------------------------------------------------------------------------
+
+def test_a_live_start_asks_for_what_the_settings_say(fake):
+    d.save({"language": "nl", "vocabulary": ["Mystical", "Rivendell API"]})
+    got = d.start()
+    assert got["mode"] == "live" and got["max_seconds"] == 300
+    path, q, _ = fake.asked[-1]
+    assert q["max_session_duration_seconds"] == ["300"]
+    assert "model_id=scribe_v3_live" in got["url"] and "audio_format=pcm_16000" in got["url"]
+    assert "language_code=nl" in got["url"] and "keyterms=Mystical&keyterms=Rivendell+API" in got["url"]
+    d.save({"language": "mixed"})
+    d.finish(got["id"], 0)
+    url = d.start()["url"]
+    assert "multilang_mode=true" in url and "language_code" not in url
+
+
+# --- the caps ---------------------------------------------------------------------------
+
+def test_two_tabs_at_once_cant_pass_a_cap(fake):
+    d.save({"daily_minutes": 6, "max_seconds": 300})
+    got, errs = [], []
+
+    def go():
+        try:
+            got.append(d.start()["max_seconds"])
+        except d.DictationError as e:
+            errs.append(e.code)
+    ts = [threading.Thread(target=go) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(got) == [60, 300] and errs == ["limit"] * 6
+
+
+def test_one_that_never_reports_keeps_its_time_and_a_late_report_gives_it_back(fake, clock):
+    d.save({"daily_minutes": 5, "max_seconds": 300})
+    rid = d.start()["id"]
+    clock[0] += 3600                                    # the tab is long gone
+    assert refused(d.start) == "limit"
+    assert d.usage()["today"]["held"] == 300
+    d.finish(rid, 12)
+    u = d.usage()
+    assert u["today"]["seconds"] == 12 and u["today"]["held"] == 0
+    d.finish(rid, 250)                                  # said twice: counted once
+    assert d.usage()["today"]["seconds"] == 12
+    assert d.start()["max_seconds"] == 288
+
+
+def test_a_report_is_held_to_what_was_granted_and_to_the_clock(fake, clock):
+    a = d.start()["id"]
+    clock[0] += 10
+    d.finish(a, 9000)
+    assert d.usage()["today"]["seconds"] == 12          # ten seconds went by, and two of slack
+    for bad in (-1, "5", None, True, float("nan")):
+        assert refused(d.finish, d.start()["id"], bad) == "bad"
+    assert refused(d.finish, "nope", 1) == "gone"
+
+
+def test_day_and_month_run_out_apart_and_no_limit_is_a_choice(fake, clock):
+    d.save({"daily_minutes": 1, "monthly_minutes": 2, "max_seconds": None})
+    for day in range(2):
+        r = d.start()
+        assert (r["max_seconds"], r["bound_by"]) == (60, "daily")
+        clock[0] += 60
+        d.finish(r["id"], 60)
+        with pytest.raises(d.DictationError) as e:
+            d.start()
+        assert e.value.extra["limit"] == ("daily" if day == 0 else "monthly") or day == 1
+        clock[0] += 86400
+    with pytest.raises(d.DictationError) as e:
+        d.start()
+    assert e.value.extra["limit"] == "monthly" and "Raise the limit in Settings" in str(e.value)
+    d.save({"daily_minutes": None, "monthly_minutes": None})
+    assert d.start()["max_seconds"] == d.CEILING_S
+    assert d.usage()["month"]["cap_seconds"] is None
+
+
+def test_near_a_cap_it_warns(fake, clock):
+    d.save({"daily_minutes": 1})
+    r = d.start()
+    clock[0] += 50
+    d.finish(r["id"], 47)
+    assert not d.usage()["today"]["warn"]
+    r = d.start()
+    clock[0] += 50
+    d.finish(r["id"], 2)
+    assert d.usage()["today"]["warn"] and not d.usage()["month"]["warn"]
+
+
+# --- batch ------------------------------------------------------------------------------
+
+def test_a_finished_recording_is_written_out_and_counted_by_its_bytes(fake):
+    d.save({"live": False, "language": "nl", "vocabulary": ["Mystical", "Rivendell"]})
+    r = d.start()
+    assert r["mode"] == "batch" and "url" not in r and not fake.asked
+    assert d.usage()["today"]["held"] == 300
+    got = d.transcribe(r["id"], pcm(3))
+    assert got == {"text": "Hello there.", "seconds": 3.0}
+    sent = fake.batches[0]
+    for part in (b'name="model_id"\r\n\r\nscribe_v3\r\n', b'name="file_format"\r\n\r\npcm_s16le_16\r\n',
+                 b'name="language_code"\r\n\r\nnl\r\n', b'name="keyterms"\r\n\r\nMystical\r\n',
+                 b'name="keyterms"\r\n\r\nRivendell\r\n', pcm(3)):
+        assert part in sent
+    u = d.usage()["today"]
+    assert u["seconds"] == 3 and u["held"] == 0
+    assert refused(d.transcribe, r["id"], pcm(3)) == "done"
+    assert GOOD.encode() not in open(config.BRIDGE_DB, "rb").read()
+
+
+def test_a_recording_longer_than_it_was_let_in_for_isnt_sent(fake):
+    d.save({"live": False, "max_seconds": 10})
+    r = d.start()
+    assert refused(d.transcribe, r["id"], pcm(12)) == "too_long"
+    assert refused(d.transcribe, r["id"], b"") == "bad"
+    assert refused(d.transcribe, "nope", pcm(1)) == "gone"
+    assert fake.batches == []
+    d.save({"live": True})
+    assert refused(d.transcribe, d.start()["id"], pcm(1)) == "gone"     # a live one has no upload
+
+
+def test_a_refused_one_costs_nothing_and_can_be_sent_again(fake):
+    d.save({"live": False})
+    r = d.start()
+    fake.fail = {"batch": "busy"}
+    assert refused(d.transcribe, r["id"], pcm(4)) == "busy"
+    assert d.usage()["today"]["held"] == 300            # still its own
+    fake.fail = {}
+    assert d.transcribe(r["id"], pcm(4))["text"] == "Hello there."
+    assert d.usage()["today"]["seconds"] == 4
+
+
+def test_a_lost_answer_counts_and_sending_again_has_to_fit(fake):
+    d.save({"live": False, "daily_minutes": 1, "max_seconds": 60})
+    r = d.start()
+    fake.fail = {"batch": "hang_up"}
+    assert refused(d.transcribe, r["id"], pcm(40)) == "lost"
+    fake.fail = {}
+    assert refused(d.transcribe, r["id"], pcm(40)) == "limit"
+    assert len(fake.batches) == 1
+    d.finish(r["id"], 0)                                # dropped: what was sent stays counted
+    assert d.usage()["today"]["seconds"] == 40
+
+
+def test_cancelled_while_it_is_written_out(fake):
+    d.save({"live": False})
+    r = d.start()
+    fake.fail = {"batch_wait": 0.6, "batch": "busy"}
+    codes = []
+    t = threading.Thread(target=lambda: codes.append(refused(d.transcribe, r["id"], pcm(2))))
+    t.start()
+    while not fake.batches:
+        pass
+    assert refused(d.transcribe, r["id"], pcm(2)) == "running"
+    d.finish(r["id"], 0)
+    t.join()
+    assert codes == ["busy"] and d.usage()["today"]["seconds"] == 0      # it let go of its time
+
+
+def test_both_ways_count_into_one_total_each_at_its_own_price(fake, clock):
+    d.save({"daily_minutes": None, "monthly_minutes": None, "max_seconds": None})
+    r = d.start()
+    clock[0] += 1800
+    d.finish(r["id"], 1800)
+    d.save({"live": False, "vocabulary": ["Mystical"]})
+    d.transcribe(d.start()["id"], pcm(1800))
+    u = d.usage()["month"]
+    assert u["seconds"] == 3600
+    assert u["cost"] == pytest.approx(0.5 * 0.22 + 0.5 * (0.20 + 0.05))
+    d.save({"monthly_minutes": 60})
+    assert refused(d.start) == "limit"
+
+
+def test_off_is_off(fake):
+    d.save({"enabled": False})
+    assert refused(d.start) == "off"

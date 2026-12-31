@@ -4,6 +4,7 @@ import { Keys } from "./ui/Keys";
 import { isNativeApp } from "../lib/mac";
 import { SHORTCUTS, WHERE, type Shortcut } from "../lib/shortcuts";
 import type { SendKey } from "../lib/theme";
+import { useDictation } from "./Voice";
 
 /* ⌘/ — every shortcut, grouped by where it works (lib/shortcuts' table), in the
    ⌘K palette's box with a filter on top: type "stop" and ⌘. is the one row left.
@@ -11,11 +12,14 @@ import type { SendKey } from "../lib/theme";
 export function ShortcutSheet({ open, sendKey, onClose }: { open: boolean; sendKey: SendKey; onClose: () => void }) {
   const [query, setQuery] = useState("");
   useEffect(() => { if (open) setQuery(""); }, [open]);
+  const voice = useDictation()?.settings;
   if (!open) return null;
 
-  // The message box sends the way Settings says; the sheet says the same.
-  const rows: Shortcut[] = Object.values(SHORTCUTS).map((s) =>
-    sendKey !== "ctrl-enter" ? s
+  // The message box sends, and listens, the way Settings says; the sheet says the same.
+  const talk = voice?.enabled ? voice.push_to_talk : null;
+  const rows: Shortcut[] = Object.values(SHORTCUTS).filter((s) => s !== SHORTCUTS.talk || talk).map((s) =>
+    s === SHORTCUTS.talk ? { ...s, keys: talk! }
+      : sendKey !== "ctrl-enter" ? s
       : s === SHORTCUTS.send ? { ...s, keys: "Ctrl+Enter" }
       : s === SHORTCUTS.newline ? { ...s, keys: "Enter" } : s);
   const q = query.trim().toLowerCase();

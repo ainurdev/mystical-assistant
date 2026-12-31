@@ -70,7 +70,9 @@ def start(dist: str | None, port: int, node: int = 0, pair_with: int = 0) -> Non
     p = subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), "serve", root, dist, str(port),
          str(node), _pair_info(pair_with)],
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+        # ELEVENLABS_API: a stand-in for voice input (tests/fake_elevenlabs.py), never the real one.
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+             "ELEVENLABS_API": os.environ.get("ELEVENLABS_API", "http://127.0.0.1:9")},
         stdout=log,
         stderr=subprocess.STDOUT,
         cwd=root,

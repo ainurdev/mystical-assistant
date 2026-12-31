@@ -36,6 +36,14 @@ public enum URLPolicy {
         return ["127.0.0.1", "localhost", "::1", "[::1]"].contains(url.host ?? "")
     }
 
+    /// Whether a page may use the microphone (talking into the message box): the
+    /// dashboard itself, not a page framed in it, and sound alone. A camera, also
+    /// one asked for together with the microphone, is always a no.
+    public static func mayHear(_ url: URL?, origin: URL?, mainFrame: Bool, soundOnly: Bool) -> Bool {
+        guard let url else { return false }
+        return mainFrame && soundOnly && sameOrigin(url, origin)
+    }
+
     /// The dashboard opened on one session: `?s=` is the dashboard's own deep
     /// link (router.tsx turns it into `#/s/<id>`), `skipboot` skips the intro a reload would replay.
     public static func session(_ base: URL, _ sessionId: String) -> URL {

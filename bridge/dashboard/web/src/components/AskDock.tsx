@@ -17,6 +17,9 @@ import { CommandView, UnclearNote } from "./CommandView";
 import { explainOf } from "./CommandExplain";
 import { ImageLightbox } from "./ImageLightbox";
 import { Markdown } from "./Markdown";
+import { PermissionVoice, QuestionVoice } from "./CardVoice";
+import { asksPermission, questionAnswer } from "../lib/voiceanswer";
+import { behind } from "../lib/spokenspace";
 import { REC, TaskQuestion, TextPreview, isTask, taskLabel, taskVerb } from "./QuestionCard";
 import { Spinner } from "./ui";
 import { Keys, useAskKeys } from "./ui/Keys";
@@ -292,6 +295,19 @@ function QuestionDock({ d, draft, setDraft, files, onRespond, bind }: {
     return true;
   });
 
+  /** What was said on this page: an option, or the box's text. The button stays yours to press. */
+  function spoken(heard: string): string {
+    const a = questionAnswer(heard, q);
+    if ("unclear" in a) return a.unclear;
+    if ("text" in a) {
+      setDraft(behind(draft, a.text));
+      return picked.length ? `It's in the box as a note; ${picked.length > 1 ? "your picks stay" : `${optionKey(picked[0], 0).name} stays picked`}.` : "It's in the box as your own answer.";
+    }
+    setFailed(false);
+    setSel((prev) => ({ ...prev, [page]: q.multiSelect ? [...new Set([...(prev[page] ?? []), ...a.pick])] : a.pick }));
+    return `Picked ${a.pick.map((l) => optionKey(l, 0).name).join(", ")}. Press the button to answer.`;
+  }
+
   const folded = !!useContext(Fold)?.folded;
   const pics = staged(q);
   const texts = previewTexts(q);
@@ -348,6 +364,7 @@ function QuestionDock({ d, draft, setDraft, files, onRespond, bind }: {
           )}
         {texts && <TextPreview q={q} texts={texts} picked={picked[0]} />}
         {q.multiSelect && <p className="ad-hint">Pick any — they all go back together.</p>}
+        {!qs.some(asksPermission) && <QuestionVoice id={JSON.stringify([rid, page, qs])} onHeard={spoken} off={sending} />}
         {failed && <p ref={err} className="ad-err">That didn't reach the bridge. Try again.</p>}
       </div>
     </>
@@ -666,6 +683,8 @@ function PermissionDock({ d, session, draft, setDraft, files, onRespond, onSteer
           </button>
           <span className="ad-aside">{plan ? "nothing has changed yet" : "or type below to deny it and say what to do instead"}</span>
         </div>
+        {/* A plan's approval starts a whole build, so that stays a click. */}
+        {!plan && <PermissionVoice id={JSON.stringify([d.requestId, d.tool, d.summary, d.detail, d.target, d.command])} off={!!sending} act={(w) => void answer(w)} />}
         {failed && <p className="ad-err">That didn't reach the bridge. Try again.</p>}
       </div>
     </>

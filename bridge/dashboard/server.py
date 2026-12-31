@@ -936,6 +936,8 @@ class Handler(BaseHTTPRequestHandler):
                                                 self.headers.get("X-Run-Token")))
             if not _tok_ok(self.headers.get("X-Dash-Token", "")):
                 return self._json({"error": "unauthorized"}, 401)
+            if path == "/local/dictation/transcribe":
+                return self._dictation(path, None)      # a recording's bytes, not JSON
             body = self._read_json()
             if body is None:
                 return self._json({"error": "bad json"}, 400)
@@ -946,6 +948,45 @@ class Handler(BaseHTTPRequestHandler):
                 _sessions_boot.clear()     # ... and never the last run's list again
         except Exception as e:  # noqa: BLE001
             self._safe500(e)
+
+    def _dictation(self, path, body):
+        """Voice input (bridge/dictation.py). GET is `body` False; the recording to write out is
+        read here. Through the node port: one of the owner's own devices at admin may read the
+        limits and record on this machine's key, and nothing else, whatever its level."""
+        from bridge import dictation as d
+        verb, via = path[len("/local/dictation"):].strip("/"), _via(self)
+        if via and not (_owner_admin(via) and (body is False and not verb or verb in ("start", "finish", "transcribe"))):
+            self.close_connection = True                # its body may still be unread
+            return self._json({"error": "only on that machine itself"}, 403)
+        try:
+            if body is False:
+                if verb == "account":
+                    return self._json({"account": d.account()})
+                return self._json(d.state(private=not via)) if not verb else self._json({"error": "not found"}, 404)
+            if verb == "transcribe":
+                n = int(self.headers.get("Content-Length") or 0)
+                if not 0 < n <= (d.CEILING_S + 1) * d.BYTES_PER_S:
+                    self.close_connection = True
+                    raise d.DictationError("too_long", "That recording is empty or too long.", 413)
+                rid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+                return self._json({**d.transcribe(rid, self.rfile.read(n)), "usage": d.usage()})
+            if not isinstance(body, dict):
+                raise d.DictationError("bad", "Expected an object", 400)
+            if verb == "start":
+                return self._json(d.start())
+            if verb == "finish":
+                return self._json({"usage": d.finish(body.get("id"), body.get("seconds"))})
+            if verb == "test":
+                return self._json(d.test())
+            if verb == "key":
+                d.set_key(body.get("key"))
+            elif not verb:
+                d.save(body.get("set"), body.get("confirm") or ())
+            else:
+                return self._json({"error": "not found"}, 404)
+            return self._json(d.state())
+        except d.DictationError as e:
+            return self._json(e.body(), e.status)
 
     def _safe500(self, e):
         if not isinstance(e, (BrokenPipeError, ConnectionResetError)):   # a page that hung up isn't a fault
@@ -1253,6 +1294,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/local/savers":
             from bridge import savers
             return self._json({"savers": savers.state()})
+        if path in ("/local/dictation", "/local/dictation/account"):
+            return self._dictation(path, False)
         if path == "/local/integrations":
             return self._json({"plugins": integrations.state()})
         if path == "/local/envsettings":
@@ -2285,6 +2328,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
             return self._json({"ok": True, "savers": savers.state()})
+        if path in ("/local/dictation", "/local/dictation/key", "/local/dictation/test", "/local/dictation/start", "/local/dictation/finish"):
+            return self._dictation(path, body)
         if path == "/local/integrations":
             action = body.get("action")
             if action not in ("install", "remove"):

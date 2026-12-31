@@ -170,6 +170,12 @@ SETTINGS = (
      "about": "Download once per machine from huggingface.co/ggerganov/whisper.cpp "
               "(large-v3-turbo, 1.6 GB, good on Dutch and English). The transcript's "
               "language is set per file in Rivendell, never detected."},
+    {"key": "ELEVENLABS_API", "type": "str", "live": True,
+     "group": "RUNS", "label": "ELEVENLABS ADDRESS", "hint": "where voice input sends its key and its sound",
+     "placeholder": "https://api.elevenlabs.io",
+     "about": "Only for an ElevenLabs plan with data residency, which has an address of "
+              "its own, like https://api.eu.residency.elevenlabs.io. The key and the "
+              "limits are in Settings, Voice."},
     {"key": "MCP_SERVERS", "type": "str", "live": True,
      "group": "RUNS", "label": "MCP SEED", "hint": "servers a new session starts with, comma-separated",
      "placeholder": "playwright,chrome-devtools",

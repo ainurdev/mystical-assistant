@@ -6,6 +6,7 @@ import { explainOf } from "./CommandExplain";
 import type { Command, CommandOf } from "../lib/shellview";
 import type { Explain } from "../lib/cmdexplain";
 import { Keys, useAskKeys } from "./ui/Keys";
+import { PermissionVoice } from "./CardVoice";
 import { SpawnTarget } from "./SpawnTarget";
 import { scopeWord, type AllowScope, type SpawnTargetInfo } from "../api";
 
@@ -99,6 +100,10 @@ export function PermissionCard({
           {sending === "deny" ? <Spinner className="h-3 w-3 border" /> : <>Deny <Keys k="Ctrl+2" hover /></>}
         </Button>
       </div>
+      {toolName !== "ExitPlanMode" && (
+        <PermissionVoice id={JSON.stringify([of, toolName, summary, detail, target, command])} off={!!sending}
+          act={(w) => void (w === "allow" ? answer("allow", onAllow) : answer("deny", onDeny))} />
+      )}
     </Card>
   );
 }

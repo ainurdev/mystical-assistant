@@ -1,6 +1,6 @@
 # What each surface can do
 
-[`parity.json`](parity.json) has one line for each of Mystical's 225 capabilities: what the dashboard, the Mini App, the Telegram bot and the phone app offer of it. [`check.py`](check.py) holds it to the source, in about three seconds, with Python alone. **Development only: no release build may import this folder.**
+[`parity.json`](parity.json) has one line for each of Mystical's 226 capabilities: what the dashboard, the Mini App, the Telegram bot and the phone app offer of it. [`check.py`](check.py) holds it to the source, in about three seconds, with Python alone. **Development only: no release build may import this folder.**
 
 ```sh
 python3 -B contract/parity/check.py [a checkout, default this one]     # check; exit 1 names what drifted

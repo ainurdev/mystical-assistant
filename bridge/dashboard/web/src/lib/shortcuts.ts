@@ -96,6 +96,8 @@ export const SHORTCUTS = {
   type: { keys: "A…Z", label: "Typing anywhere writes here", where: "Message box" },
   send: { keys: "Enter", label: "Send", where: "Message box" },
   newline: { keys: "Shift+Enter", label: "New line", where: "Message box" },
+  // The default: Settings ▸ Voice can change it (lib/holdgesture talkConflict says what's free).
+  talk: { keys: "Control+Alt+V", label: "Hold to talk, let go to finish (Arrow up keeps it recording)", where: "Message box" },
   history: { keys: "Control+R", label: "Past prompts", where: "Message box" },
   mention: { keys: "@", label: "Mention a file", where: "Message box" },
   commands: { keys: "/", label: "Commands and skills", where: "Message box" },

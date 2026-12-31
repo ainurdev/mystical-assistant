@@ -8,6 +8,7 @@ copy is a read-only .backup() (consistent even mid-write, WAL included).
 
 Left out on purpose:
   rivendell_instances.json  live Rivendell tokens
+  dictation.json            the ElevenLabs key
   run-api.json              the live bridge's run-API token and port: a probe would drive it
   sessions_list.json        the saved list the dashboard answers its first ask from
 
@@ -19,7 +20,7 @@ import shutil
 import sqlite3
 import sys
 
-SKIP = {"rivendell_instances.json", "run-api.json", "sessions_list.json"}
+SKIP = {"dictation.json", "rivendell_instances.json", "run-api.json", "sessions_list.json"}
 
 if len(sys.argv) != 2:
     sys.exit(__doc__.split("usage: ")[1])

@@ -14,6 +14,8 @@ import { loginName, otherLogin } from "../lib/limit";
 import { freshness, lowWindow, meterTone, readAgo, windowWord } from "../lib/clisignals";
 import { Spinner } from "./ui";
 import { openSettings } from "../lib/opensettings";
+import { MicButton, VoiceStrip, useDictation, useMic, useMicStage, usePushToTalk } from "./Voice";
+import { SEND_PAUSE_MS, mayAutoSend } from "../lib/voicerec";
 import { useIntegrations } from "../lib/integrations";
 import { ImageLightbox, MediaThumb, ZoomButton, isFileUrl, withName, type Shown } from "./ImageLightbox";
 import { FileIcon } from "../lib/fileicon";
@@ -745,8 +747,13 @@ export function Composer({
   draft, onDraft, images, onImages, contextTokens, contextWindow, onModel, onEffort, onSend, onSteer, onStop, onCompact, autocompact, onAutocompact,
   queued, onCancelQueued, onEjectQueued, onSteerQueued, queueEdit, queueReady = false, project, onOpenMap, paused, onTogglePause, pills, fileSink, placeholder,
   dock, ask, bg = 0, onAccounts, routing, routeCtx, helper, onRouteFresh, flowQueued, smartZone, flowChip, runningFlow = null, designPack, onFlow, multi, git, lastCheck, words,
-  node = "", nodes, onNode, secondary = false, provider,
+  node = "", nodes, onNode, secondary = false, provider, carded = false, onLateWords,
 }: {
+  /** A card waits on you in the dock: the box answers it, so nothing is spoken into it
+   *  (the card has its own microphone, when that is on). */
+  carded?: boolean;
+  /** Spoken words that came after the box moved on to something else: for `session`'s own draft. */
+  onLateWords?: (session: string, text: string) => void;
   /** The chat's provider and the pick (lib/providers): a row in PRESET. `lock` is why it
    *  can't change now (a turn running, say); absent: no row (an older bridge, a node chat). */
   provider?: { rows: ProviderRow[]; current: string; lock: string | null; onPick: (id: string) => void };
@@ -960,6 +967,69 @@ export function Composer({
   const uploadOrder = useRef<Promise<unknown>>(Promise.resolve());
   const sessionRef = useRef(sessionId);
   sessionRef.current = sessionId;
+
+  // Voice (components/Voice, lib/mic): spoken words go behind what is in the box and stay yours to edit.
+  const dictation = useDictation();
+  const voiceSet = dictation?.settings;
+  const [sending, setSending] = useState<{ text: string; more: boolean } | null>(null);   // the moment before auto-send
+  const sendingRef = useRef(sending);
+  sendingRef.current = sending;
+  const hadText = useRef(false);
+  const micOff = !sessionId ? "Open a chat first" : carded ? "The box answers the card above now" : undefined;
+  const mic = useMic({
+    refuses: () => micOff ?? null,
+    began: () => { hadText.current = !!taRef.current?.text().trim(); setSending(null); taRef.current?.voice.begin(); },
+    partial: (t) => taRef.current?.voice.partial(t),
+    settled: (t) => taRef.current?.voice.settle(t),
+    ended: (e) => {
+      if (e.why === "cancelled") taRef.current?.voice.cancel(); else taRef.current?.voice.end();
+      if (mayAutoSend(e, !!voiceSet?.auto_send, { asked: !!ask || !!dock, sameChat: true })) {
+        const next = { text: taRef.current?.text() ?? "", more: hadText.current };
+        sendingRef.current = next;
+        setSending(next);
+      }
+    },
+  });
+  const micStage = useMicStage(mic);
+  usePushToTalk(mic, secondary || !voiceSet?.enabled ? null : voiceSet.push_to_talk);
+  // The box is about to hold another chat's draft, or a card's answer: listening stops, what is on
+  // show stays in this chat's draft, and words still being written out follow it there.
+  const lateWords = useRef(onLateWords);
+  lateWords.current = onLateWords;
+  const cardedNow = useRef(carded);
+  cardedNow.current = carded;
+  useLayoutEffect(() => {
+    const was = sessionId;
+    return () => {
+      setSending(null);
+      const live = mic.stage() === "on";
+      if (mic.leave((t) => { if (was) lateWords.current?.(was, t); })) {
+        taRef.current?.voice.end();
+        if (live) mic.say(cardedNow.current ? "Recording stopped. The box answers the card above now." : "Recording stopped, because the box changed. Its words are in that chat's draft.");
+      }
+    };
+  }, [sessionId, carded, mic]);
+  const sendNow = useRef(() => {});
+  useEffect(() => {
+    if (!sending) return;
+    const t = window.setTimeout(() => { setSending(null); sendNow.current(); }, SEND_PAUSE_MS);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setSending(null);
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => { window.clearTimeout(t); window.removeEventListener("keydown", esc, true); };
+  }, [sending]);
+  // Something that waits on you came up in that second: what you said may not be its answer.
+  useEffect(() => { if (ask || dock) setSending(null); }, [!!ask, !!dock]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** Sending while you speak finishes the recording instead (auto-send then decides); words still
+   *  being written out are waited for. */
+  function speaking() {
+    if (micStage === "on") mic.finish();
+    return micStage === "on" || (micStage === "after" && !mic.away);
+  }
 
   useEffect(() => {
     if (injectNonce) {
@@ -1223,7 +1293,8 @@ export function Composer({
       }).then(({ route }) => {
         if (stale()) return;
         setHeld(route && { r: route, for: text, ctx: ctxKey });
-        if (route && !shelled && shouldAutoApply(text, route, now.current.dropped)) {
+        // Not in front of words still being spoken or about to go: that would be an edit of yours.
+        if (route && !shelled && mic.stage() === "off" && !sendingRef.current && shouldAutoApply(text, route, now.current.dropped)) {
           taRef.current?.prepend(`/${route.name} `);
           setApplied(route);
           landed.current = `/${route.name} ${text}`;
@@ -1498,7 +1569,7 @@ export function Composer({
       .filter((f): f is File => f !== null);
   }
   function submit() {
-    if (stillSaving()) return;
+    if (speaking() || stillSaving()) return;
     const t = text.trim();
     if (ask?.send) {
       // The ask clears the box itself: a stepper hands it the next page's note. It reads
@@ -1523,7 +1594,7 @@ export function Composer({
   // Land the text — and anything in the attachment tray — in the turn that's
   // already running.
   function steer() {
-    if (stillSaving()) return;
+    if (speaking() || stillSaving()) return;
     const t = text.trim();
     if (!t || !onSteer) return;
     onSteer(t, images);
@@ -1536,7 +1607,7 @@ export function Composer({
   // turn. It sits with them rather than in the verb tier because it *is* the
   // send gesture — the verbs are commands that stand on their own.
   function design() {
-    if (stillSaving()) return;
+    if (speaking() || stillSaving()) return;
     const t = typed.trim();
     if (!t) return;
     onSend(`/design-first ${t}`, images);
@@ -1901,7 +1972,11 @@ export function Composer({
         {kind ? K(kind).verb : "Send"} <ChevronRight size={13} strokeWidth={1.8} aria-hidden /></button>
     </>
   );
-  const actionCluster = (<>{fileInput}{paperclip}{actions(true)}</>);
+  const micKey = voiceSet?.enabled && (
+    <MicButton mic={mic} sends={voiceSet.auto_send && !ask && !dock} off={micOff} keys={secondary ? null : voiceSet.push_to_talk} />
+  );
+  const voiceStrip = <VoiceStrip mic={mic} sending={sending} onStopSending={() => setSending(null)} />;
+  const actionCluster = (<>{fileInput}{paperclip}{micKey}{actions(true)}</>);
   const helpersRow = multi?.helpers && multi.onHelpers
     ? <HelpersRow config={multi.helpers} onChange={multi.onHelpers} /> : null;
   // DEFAULT has no PRESET to hold that row, so it gets a chip of its own.
@@ -2015,6 +2090,7 @@ export function Composer({
       )}
     </>
   );
+  sendNow.current = () => { if (deckRun && steers) steer(); else submit(); };
   const deck = shelled && (nq > 0 || queueEditor) && (() => {
     const { shown, more: past } = deckView(queued ?? [], 3);
     const strips: { q: QueueRow | null; i: number }[] = shown.map((q, i) => ({ q, i }));
@@ -2188,11 +2264,13 @@ export function Composer({
       files={tree}
       symbols={symbols}
       diskPaths={diskPaths}
-      onChange={(t, c) => { setText(t); setCaret(c); if (typedIn !== project) setTypedIn(project ?? null); }}
+      onChange={(t, c) => { if (sendingRef.current && t !== sendingRef.current.text) setSending(null); setText(t); setCaret(c); if (typedIn !== project) setTypedIn(project ?? null); }}
       onCaret={setCaret}
       ghost={ghost}
       onCmdClick={shown ? openFits : undefined}
       onKeyDown={(e) => {
+        // While you speak, Enter ends the recording, whatever list the words opened.
+        if (e.key === "Enter" && !e.shiftKey && micStage === "on") { e.preventDefault(); mic.finish(); return; }
         if (mentionKey(e) || slashKey(e) || routeKey(e) || kindKey(e)) return;
         // Ctrl+R is the browser's reload; in the command line it's the shell's
         // history search, which is what the hands in this box expect.
@@ -2486,13 +2564,14 @@ export function Composer({
         </div>
         {dock}
         {embedNote}
+        {voiceStrip}
         {deck}
         <div {...boxProps} className="cmdbox pb-card pb-railed" data-deck={deck ? "" : undefined}>
           {ledger("")}
           <div className="pb-line">
             {plusBtn}{pfx}{popovers}{presetPop}{flowPop}{flowsPop}
             <div className="pb-body">{attachRow}{editor}</div>
-            <div className="pb-keys">{deckKeys || actions(false)}</div>
+            <div className="pb-keys">{micKey}{deckKeys || actions(false)}</div>
           </div>
           {rail}
         </div>
@@ -2502,7 +2581,7 @@ export function Composer({
     // Its own surface, at the island's strength: header and footer are the two
     // pieces of chrome bracketing the transcript, and a ground running under
     // them makes the chat look like it has no edges.
-    <div className="composer" data-pb={shelled ? "tabs" : undefined} data-docked={dock ? "" : undefined} data-drag={shelled && dragging ? "" : undefined} style={{ flex: "none", borderTop: "1px solid color-mix(in srgb, var(--acc) 14%, transparent)", padding: "11px 16px", background: "color-mix(in srgb, var(--panel) 88%, transparent)" }}>
+    <div className="composer" data-voice-home="" data-pb={shelled ? "tabs" : undefined} data-docked={dock ? "" : undefined} data-drag={shelled && dragging ? "" : undefined} style={{ flex: "none", borderTop: "1px solid color-mix(in srgb, var(--acc) 14%, transparent)", padding: "11px 16px", background: "color-mix(in srgb, var(--panel) 88%, transparent)" }}>
       {zoom && <ImageLightbox src={zoom.all[zoom.at].src} all={zoom.all} at={zoom.at} onClose={closePic} />}
       {openDrop && <div onClick={() => setOpenDrop("")}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setOpenDrop(""); }}
@@ -2623,6 +2702,7 @@ export function Composer({
 
       {/* command line */}
       {dock}
+      {voiceStrip}
       <div {...boxProps} className="cmdbox">
         {pfx}
         {popovers}

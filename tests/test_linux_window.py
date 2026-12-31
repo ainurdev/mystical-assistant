@@ -39,6 +39,22 @@ def test_decide():
         assert W.decide(url, 8790, new_window, gesture) == where, (url, new_window, gesture)
 
 
+def test_only_the_dashboard_may_use_the_microphone_and_never_a_camera():
+    for url, audio, video, ok in [
+        ("http://localhost:8790/?skipboot#/s/abc", True, False, True),
+        ("http://127.0.0.1:8790/", True, False, True),
+        ("http://localhost:8790/", True, True, False),
+        ("http://localhost:8790/", False, True, False),
+        ("http://localhost:8790/", False, False, False),
+        ("http://localhost:5173/", True, False, False),
+        ("https://localhost:8790/", True, False, False),
+        ("https://example.com/", True, False, False),
+        ("about:blank", True, False, False),
+        (None, True, False, False),
+    ]:
+        assert W.may_hear(url, 8790, audio, video) is ok, (url, audio, video)
+
+
 def test_page_url_carries_the_token_and_a_session():
     assert W.page_url(8790, "/?token=abc") == "http://localhost:8790/?token=abc"
     assert W.page_url(8790, None) == "http://localhost:8790/"

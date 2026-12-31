@@ -43,6 +43,12 @@ Why it is shaped like this:
 - **Its own storage** under ~/.local/share/mystical/webkit: localStorage and
   cookies are this window's, apart from any browser's. What has to agree
   across them (the workspaces, the last one picked) is the bridge's already.
+- **The microphone** (talking into the message box) is the dashboard's alone:
+  may_hear() is the rule. WebKitGTK names no frame in the request, but a frame
+  from elsewhere can't ask at all without an allow="microphone", which the
+  dashboard gives none. The design browser's views have no handler, and
+  WebKitGTK's answer is then no. WebKit asks the desktop nothing itself, so the
+  page is told "granted" up front and its first press isn't spent on a question.
 - **The design browser's native view** (docs/superpowers/specs/design-browser.md,
   "Page ↔ shell"). The page asks over a second handler, `mysticalView`, for a
   second WebKitWebView laid over the design pane; the window answers through
@@ -175,6 +181,12 @@ VIEW_PROTOCOL = 1
 # script calls to talk to the dashboard ({view, ev:"frame", m}).
 VIEW_PRELUDE = ("window.__mysticalPost = (m) => window.webkit.messageHandlers.%s"
                 ".postMessage(JSON.stringify(m));" % VIEW_PAGE_HANDLER)
+
+
+def may_hear(page: str | None, port: int, audio: bool, video: bool) -> bool:
+    """Whether a page may use the microphone: only the dashboard itself, and only
+    for sound. Asking for a camera (or the screen) as well is a no to all of it."""
+    return bool(page) and same_origin(page, port) and audio and not video
 
 
 def profile_id(raw) -> str:
@@ -631,6 +643,7 @@ def run(argv) -> int:
             s.set_enable_back_forward_navigation_gestures(False)
             # The page's console into the log: a script error explains a silence.
             s.set_enable_write_console_messages_to_stdout(True)
+            s.set_enable_media_stream(True)     # the microphone (may_hear)
             ground = Gdk.RGBA()
             ground.parse("#060a0a")
             self.web.set_background_color(ground)
@@ -639,9 +652,12 @@ def run(argv) -> int:
             self.web.connect("decide-policy", self.on_policy)
             self.web.connect("create", self.on_create)
             self.web.connect("permission-request", self.on_permission)
+            self.web.connect("query-permission-state", self.on_permission_state)
             self.web.connect("show-notification", self.on_notification)
             self.web.connect("load-failed", self.on_load_failed)
             self.web.connect("load-changed", self.on_load_changed)
+            # The window list says which chat is open, and that a recording is on.
+            self.web.connect("notify::title", lambda web, _p: self.win.set_title(web.get_title() or "mystical//assistant"))
             ctx.connect("download-started", self.on_download)
 
             self.win = Gtk.ApplicationWindow(application=app, title="mystical//assistant")
@@ -789,10 +805,23 @@ def run(argv) -> int:
 
         def on_permission(self, _web, req):
             log(f"permission request: {type(req).__name__}")
-            if isinstance(req, WebKit2.NotificationPermissionRequest):
+            if isinstance(req, WebKit2.NotificationPermissionRequest) or (
+                    isinstance(req, WebKit2.UserMediaPermissionRequest)
+                    and may_hear(self.web.get_uri(), self.port,
+                                 WebKit2.user_media_permission_is_for_audio_device(req),
+                                 WebKit2.user_media_permission_is_for_video_device(req)
+                                 or WebKit2.user_media_permission_is_for_display_device(req))):
                 req.allow()
             else:
                 req.deny()
+            return True
+
+        def on_permission_state(self, _web, query):
+            o = query.get_security_origin()
+            if query.get_name() != "microphone" or not may_hear(
+                    f"{o.get_protocol()}://{o.get_host()}:{o.get_port()}/", self.port, True, False):
+                return False
+            query.finish(WebKit2.PermissionState.GRANTED)
             return True
 
         def on_notification(self, _web, note):

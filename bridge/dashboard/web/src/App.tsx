@@ -223,6 +223,7 @@ import { useStableFn } from "./lib/stablefn";
 import { boardIn, chatIn, closeAll, closeOthers, closeRight, closeTab, dropPlace, forward, hasTab, isDriven, landing, lastTab, neighbour, noteClosed, notePlace, noteShown, moveBefore, openShown, pinTab, prune, putBack, reopen, tabOf, unpinTab, isLive, type Tab, type TabOp } from "./lib/maintabs";
 import { changeTabs, closedTabs, seenTabs, setClosedTabs, setSeenTabs, setTabPlaces, tabPlaces, tabsNow, useMainTabs, useTabBriefs, useTabPlaces } from "./lib/maintabsstore";
 import { rowView } from "./lib/lanes";
+import { behind } from "./lib/spokenspace";
 import { TabStrip } from "./components/hud/TabStrip";
 
 
@@ -1574,7 +1575,7 @@ export function App() {
     const pick = agentPickers(b?.agent, b?.account, acp, b?.model);
     const say = (t: string, i: string[]) => void send(t, i, { sessionId: c.id, picks: c.picks, force: true }).then(c.kick);
     return (
-      <Composer secondary sessionId={c.id} running={c.running} disabled={false}
+      <Composer secondary onLateWords={lateWords} sessionId={c.id} running={c.running} disabled={false}
         model={c.picks.model as ModelId} models={composerModels} usage={spentUsage} meter={agentMeter} effort={c.picks.effort as EffortLevel | ""}
         perm={c.picks.perm} accounts={accounts} agentPick={pick} profile={b?.profile_id ?? ""} overrides={b?.overrides}
         onModel={(m) => c.pick("model", m)} onEffort={(e) => c.pick("effort", e)} onPerm={(p) => c.pick("permission_mode", p)}
@@ -2998,6 +2999,16 @@ export function App() {
     const sid = sessionIdRef.current;
     if (!sid) return;
     setDrafts((d) => (text ? { ...d, [sid]: text } : omit(d, sid)));
+  }
+  /** Words spoken for `sid` that were written out after its box moved on. While a card is docked
+   *  there the box is the card's, so they wait with the draft that was set aside for it. */
+  function lateWords(sid: string, text: string) {
+    const aside = stashedDrafts.current[sid];
+    if (aside || (sid === sessionIdRef.current && seenAsk.current[sid])) {
+      stashedDrafts.current[sid] = { text: behind(aside?.text ?? "", text), files: aside?.files ?? [] };
+      return;
+    }
+    setDrafts((d) => ({ ...d, [sid]: behind(d[sid] ?? "", text) }));
   }
   /** Session `sid`'s tray: the chat a file was pasted in, whichever is open when it's read. */
   function setTray(sid: string, next: (files: string[]) => string[]) {
@@ -5118,6 +5129,7 @@ export function App() {
                           .then((r) => openSession(r.session.id), (e: Error) => notify("error", e.message))} />
                     )}
                     <Composer
+                      carded={dockLive} onLateWords={lateWords}
                       words={chatWords}
                       pills={
                         // Inside the composer's box, not on the bare panel above

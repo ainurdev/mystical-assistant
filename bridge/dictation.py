@@ -1,0 +1,663 @@
+"""Voice to text for the message box, on the user's own ElevenLabs key.
+
+Two ways, one switch (`live`, on by default):
+  live   words appear while you speak. The bridge mints a single-use token and the
+         browser opens the socket to ElevenLabs itself; the audio never passes here.
+  batch  the recording is written out after Stop. The browser hands the finished
+         recording to this bridge, which measures it and sends it on.
+
+Why batch goes through the bridge although ElevenLabs has a `batch_scribe` token too:
+that token carries no length, so a browser holding one could send an hour against a
+five-minute cap and only its own word would say so. Here the length is counted from the
+bytes. A live token does carry one (max_session_duration_seconds: ElevenLabs closes the
+session itself). Either way the key stays in this process.
+
+**The key.** In dictation.json beside the DB, 0600 from its first byte, and never in an
+answer, a log line or an error: what ElevenLabs says about a refusal is mapped to our own
+words, never repeated, and a redirect is refused rather than followed with the key on it.
+Not a `secret` row of bridge/envsettings.py, though that is where the bot token is: MOVE
+exports env_settings.json, so the key would travel to another machine; its row falls back
+to an environment variable, which every agent's shell would inherit; and it is written
+before it is locked down. Not a plugin of bridge/integrations.py either: one that isn't
+installed is invisible, and this one has to be found, by the microphone in the box.
+
+**The limits** hold here, when a recording is let in, not in the page. A recording first
+holds all the time it may use (`held`), against the day and the month together with what
+is spent and what others hold, in one write transaction: two tabs can't both take the
+last minutes. Reporting its end turns that into what it used. One that never reports keeps
+holding all of it, for good: a crashed tab costs too much rather than too little. (A page
+that comes back reports the ones it left; lib/voicerec.ts.) Both ways count into one
+total. A cap is time, the money beside it an estimate from PRICES below.
+
+A live recording's length is the browser's word, held to what it was granted and to the
+clock here. A client that lies could spend a granted length twice over at most, on its
+own user's key.
+
+**Whose key and caps:** this machine's, for whoever sits at this dashboard, also while the
+chat itself runs on a paired desktop: speech becomes words here and only words go there.
+One of the owner's own devices at admin (the phone app, later) may record against this
+machine's key and caps through the node port; it can't read or change the key or a setting
+(dashboard/server.py _dictation). No key ever goes from one machine to another.
+
+**The switches that let a voice answer** (auto_send, voice_questions, voice_permissions)
+start off, and the last two need `confirm`. They are not a wall against an agent: any
+program running as you can read the dashboard's token and this file. See the settings
+page's own words, and lib/voiceanswer.ts for what a voice can and can't say.
+
+Nothing spoken is kept: no audio and no text in the DB or on disk, only seconds.
+Stdlib only.
+"""
+
+import base64
+import json
+import os
+import re
+import socket
+import ssl
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from contextlib import closing
+
+from bridge import config, store, wsutil
+
+LIVE_MODEL = "scribe_v3_live"
+BATCH_MODEL = "scribe_v3"
+RATE = 16000                    # PCM16 mono, what ElevenLabs recommends for speech
+BYTES_PER_S = RATE * 2
+
+# USD per hour, the only place they stand. From https://elevenlabs.io/pricing/api.
+PRICES = {"live": 0.22, "batch": 0.20, "keyterms": 0.05, "as_of": "2026-12-31"}
+
+# "No limit" on one recording still ends here: a microphone left on, or a crashed tab's hold,
+# has to end somewhere, and nobody dictates one message for an hour.
+CEILING_S = 3600
+MIN_S = 5                       # less than this left is a cap reached
+WARN_AT = 0.8
+
+DEFAULTS = {
+    "enabled": True, "live": True, "language": "auto", "vocabulary": [],
+    # Under the free plan's 2.5 hours a month.
+    "monthly_minutes": 120, "daily_minutes": 30, "max_seconds": 300,
+    "auto_send": False, "voice_questions": False, "voice_permissions": False,
+    # In the dashboard's own notation (lib/shortcuts.ts); null is no key. The page knows what else is
+    # taken (lib/holdgesture.ts talkConflict); here only its shape is checked.
+    "push_to_talk": "Control+Alt+V",
+}
+CONFIRM = ("voice_questions", "voice_permissions")
+_BOUNDS = {"monthly_minutes": (1, 60000), "daily_minutes": (1, 1440), "max_seconds": (10, CEILING_S)}
+
+_KEYS = re.compile(r"(?:(?:Control|Ctrl)\+(?:Shift\+)?(?:Alt\+)?|(?:Shift\+)?Alt\+)(?:[!-~]|[A-Z][A-Za-z]{1,15}|F\d{1,2})|(?:Shift\+)?F\d{1,2}")
+
+MAX_TERMS, MAX_TERM_CHARS, MAX_ALL_CHARS = 100, 50, 1000
+
+# What the picker offers; ElevenLabs takes 90+, by ISO 639-1 code.
+LANGUAGES = {
+    "auto": "Detect it", "mixed": "Several languages at once",
+    "ar": "Arabic", "zh": "Chinese", "cs": "Czech", "da": "Danish", "nl": "Dutch", "en": "English",
+    "fi": "Finnish", "fr": "French", "de": "German", "el": "Greek", "he": "Hebrew", "hi": "Hindi",
+    "hu": "Hungarian", "id": "Indonesian", "it": "Italian", "ja": "Japanese", "ko": "Korean",
+    "no": "Norwegian", "fa": "Persian", "pl": "Polish", "pt": "Portuguese", "ro": "Romanian",
+    "ru": "Russian", "es": "Spanish", "sv": "Swedish", "tr": "Turkish", "uk": "Ukrainian", "vi": "Vietnamese",
+}
+
+_lock = threading.RLock()       # the settings file
+_book = threading.Lock()        # which uploads run now, and which were cancelled meanwhile
+_running: "set[str]" = set()
+_dropped: "set[str]" = set()
+
+
+class DictationError(Exception):
+    """A refusal, in words for the user. `code` is what a client acts on."""
+
+    def __init__(self, code: str, message: str, status: int = 409, **extra):
+        super().__init__(message)
+        self.code, self.status, self.extra = code, status, extra
+
+    def body(self) -> dict:
+        return {"error": str(self), "code": self.code, **self.extra}
+
+
+# --- the settings and the key --------------------------------------------------------
+
+def _path() -> str:
+    return os.path.join(os.path.dirname(config.BRIDGE_DB), "dictation.json")
+
+
+def _read() -> dict:
+    try:
+        with open(_path(), encoding="utf-8") as f:
+            raw = json.load(f)
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(d: dict) -> None:
+    path = _path()
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=1)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise DictationError("not_saved", "Couldn't save that on this computer.", 500) from None
+
+
+def _key() -> str:
+    k = _read().get("key")
+    return k if isinstance(k, str) else ""
+
+
+def secrets() -> list:
+    """For what scrubs a report (bridge/reports.py)."""
+    k = _key()
+    return [k] if k else []
+
+
+def _clean(name: str, v):
+    """One setting as it is stored, or ValueError in words for the user."""
+    if name in ("enabled", "live", "auto_send", *CONFIRM):
+        if type(v) is not bool:
+            raise ValueError(f"{name} is on or off")
+        return v
+    if name == "language":
+        if v not in LANGUAGES:
+            raise ValueError("Pick a language from the list")
+        return v
+    if name == "push_to_talk":
+        if v is not None and not (isinstance(v, str) and _KEYS.fullmatch(v)):
+            raise ValueError("Pick keys that start with Ctrl or Alt, or a function key")
+        return v
+    if name in _BOUNDS:
+        if v is None:                       # no limit, said out loud
+            return None
+        lo, hi = _BOUNDS[name]
+        if type(v) is not int or not lo <= v <= hi:
+            raise ValueError(f"Give a whole number from {lo} to {hi}, or pick no limit")
+        return v
+    if name == "vocabulary":
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise ValueError("The word list is a list of words")
+        out: "list[str]" = []
+        for x in v:
+            w = " ".join("".join(c if unicodedata.category(c)[0] != "C" else " " for c in x).split())
+            if w and w.lower() not in (o.lower() for o in out):
+                out.append(w)
+        if any(len(w) > MAX_TERM_CHARS or len(w.split()) > 5 for w in out):
+            raise ValueError(f"A word or name can be {MAX_TERM_CHARS} characters and five words at most")
+        if any(re.search(r"[<>{}\[\]\\]", w) for w in out):
+            raise ValueError("ElevenLabs doesn't take < > { } [ ] or \\ in a word")
+        if len(out) > MAX_TERMS or sum(map(len, out)) > MAX_ALL_CHARS:
+            raise ValueError(f"ElevenLabs takes {MAX_TERMS} words and {MAX_ALL_CHARS} characters at most")
+        return out
+    raise ValueError(f"unknown setting {name!r}")
+
+
+def settings() -> dict:
+    """Every setting; one the file lacks or holds badly is its default, so a damaged file can
+    neither lift a cap nor turn a voice switch on."""
+    raw = _read().get("settings")
+    raw = raw if isinstance(raw, dict) else {}
+    out = {}
+    for name, d in DEFAULTS.items():
+        try:
+            out[name] = _clean(name, raw[name]) if name in raw else d
+        except ValueError:
+            out[name] = d
+    return out
+
+
+def save(patch, confirm=()) -> None:
+    """Change settings, all of `patch` or none. Turning on a switch that lets a voice answer
+    needs its name in `confirm` too, which the page sends once its warning was accepted."""
+    if not isinstance(patch, dict) or not patch:
+        raise DictationError("bad", "Nothing to change", 400)
+    try:
+        new = {k: _clean(k, v) for k, v in patch.items()}
+    except ValueError as e:
+        raise DictationError("bad", str(e), 400) from None
+    ok = confirm if isinstance(confirm, (list, tuple)) else ()
+    with _lock:
+        cur = settings()
+        for k in CONFIRM:
+            if new.get(k) and not cur[k] and k not in ok:
+                raise DictationError("confirm", "Turning this on needs its warning accepted", 409, setting=k)
+        d = _read()
+        d["settings"] = {**cur, **new}
+        _write(d)
+
+
+def set_key(key) -> None:
+    """Store the key, or None to remove it."""
+    with _lock:
+        d = _read()
+        if key is None:
+            d.pop("key", None)
+        else:
+            k = key.strip() if isinstance(key, str) else ""
+            # It goes into a header: printable ASCII without spaces, or it isn't a key.
+            if not re.fullmatch(r"[!-~]{16,256}", k):
+                raise DictationError("bad_key", "That doesn't look like an ElevenLabs API key.", 400)
+            d["key"] = k
+        _write(d)
+        _account.clear()
+
+
+# --- the ledger ----------------------------------------------------------------------
+
+def _now() -> float:
+    return time.time()
+
+
+def _day() -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(_now()))
+
+
+def _sums(c, day: str, but: str = "") -> dict:
+    """Seconds spent and held, today and this month, leaving out one recording."""
+    r = c.execute(
+        "SELECT COALESCE(SUM(used),0) mu, COALESCE(SUM(held),0) mh,"
+        " COALESCE(SUM(CASE WHEN day=? THEN used END),0) du, COALESCE(SUM(CASE WHEN day=? THEN held END),0) dh"
+        " FROM dictation WHERE substr(day,1,7)=? AND id<>?", (day, day, day[:7], but)).fetchone()
+    return {"month": r["mu"] + r["mh"], "today": r["du"] + r["dh"], "month_held": r["mh"], "today_held": r["dh"]}
+
+
+def _room(sums: dict, s: dict) -> "tuple[float, str]":
+    """The most a recording may still take, and which limit says so."""
+    room, why = float(CEILING_S), "ceiling"
+    if s["max_seconds"] is not None and s["max_seconds"] < room:
+        room, why = float(s["max_seconds"]), "recording"
+    for name, spent in (("daily", sums["today"]), ("monthly", sums["month"])):
+        cap = s[f"{name}_minutes"]
+        if cap is not None and cap * 60 - spent < room:
+            room, why = cap * 60 - spent, name
+    return max(0.0, room), why
+
+
+def _capped(why: str, s: dict) -> DictationError:
+    n, when = (s["daily_minutes"], "today") if why == "daily" else (s["monthly_minutes"], "this month")
+    return DictationError("limit", f"You've used your {n} minute{'' if n == 1 else 's'} of voice input for {when}. "
+                          "Raise the limit in Settings ▸ Voice.", 429, limit=why)
+
+
+def _hold(mode: str, keyterms: bool, s: dict) -> "tuple[str, int, str]":
+    """Let one recording in: its id, how many seconds it may take, which limit set that."""
+    rid, day = uuid.uuid4().hex, _day()
+    with closing(store._connect()) as c:                     # noqa: SLF001 - its table is in store's schema
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            room, why = _room(_sums(c, day), s)
+            if room < MIN_S:
+                raise _capped(why, s)
+            c.execute("INSERT INTO dictation(id, started, day, mode, keyterms, granted, held, used)"
+                      " VALUES(?,?,?,?,?,?,?,0)", (rid, _now(), day, mode, int(keyterms), int(room), int(room)))
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+    return rid, int(room), why
+
+
+def _row(rid) -> "dict | None":
+    if not isinstance(rid, str):
+        return None
+    with closing(store._connect()) as c:                     # noqa: SLF001
+        r = c.execute("SELECT * FROM dictation WHERE id=?", (rid,)).fetchone()
+    return dict(r) if r else None
+
+
+def _settle(rid: str, add: float = 0.0, held: float = 0.0) -> None:
+    with closing(store._connect()) as c:                     # noqa: SLF001
+        c.execute("UPDATE dictation SET used=used+?, held=? WHERE id=?", (add, held, rid))
+
+
+def finish(rid, seconds) -> dict:
+    """A recording ended after `seconds` of audio sent; 0 for one cancelled before any went.
+    Safe to repeat: only one that still holds time is changed."""
+    r = _row(rid)
+    if not r:
+        raise DictationError("gone", "No such recording", 404)
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds < 1e6:
+        raise DictationError("bad", "Give the seconds recorded", 400)
+    with _book:
+        if rid in _running:         # its upload is out: that settles it, whatever it costs
+            _dropped.add(rid)
+            return usage()
+    if r["held"] > 0:
+        # A batch recording costs only what is sent, and transcribe() counted that already.
+        add = 0.0 if r["mode"] == "batch" else min(float(seconds), r["granted"], max(0.0, _now() - r["started"]) + 2)
+        with closing(store._connect()) as c:                 # noqa: SLF001
+            c.execute("UPDATE dictation SET used=used+?, held=0 WHERE id=? AND held>0", (add, rid))
+    return usage()
+
+
+def usage(s: "dict | None" = None) -> dict:
+    """Today's and this month's time against the caps, with what it cost by PRICES. `held` is
+    time set aside for recordings running now or never reported finished; it counts."""
+    s = s or settings()
+    day = _day()
+    with closing(store._connect()) as c:                     # noqa: SLF001
+        sums = _sums(c, day)
+        rows = c.execute("SELECT mode, keyterms, day=? AS today, SUM(used+held) AS n FROM dictation"
+                         " WHERE substr(day,1,7)=? GROUP BY 1,2,3", (day, day[:7])).fetchall()
+    cost = {"today": 0.0, "month": 0.0}
+    for r in rows:
+        usd = r["n"] / 3600 * rate(r["mode"], bool(r["keyterms"]))
+        cost["month"] += usd
+        if r["today"]:
+            cost["today"] += usd
+    room, why = _room(sums, s)
+    out = {"room_seconds": int(room), "bound_by": why, "blocked": why if room < MIN_S else None}
+    for name, k in (("today", "daily_minutes"), ("month", "monthly_minutes")):
+        cap = s[k]
+        out[name] = {"seconds": round(sums[name], 1), "held": round(sums[name + "_held"], 1),
+                     "cap_seconds": None if cap is None else cap * 60, "cost": round(cost[name], 4),
+                     "warn": cap is not None and sums[name] >= cap * 60 * WARN_AT}
+    return out
+
+
+def rate(mode: str, keyterms: bool) -> float:
+    """USD per hour."""
+    return PRICES[mode] + (PRICES["keyterms"] if keyterms else 0)
+
+
+def state(private: bool = True) -> dict:
+    """What a client shows. `private`: this dashboard itself, which also gets the key's last
+    four characters, as Settings shows for the bot token."""
+    s, k = settings(), _key()
+    out = {"settings": s, "defaults": DEFAULTS, "key_set": bool(k), "usage": usage(s),
+           "languages": [{"id": i, "label": n} for i, n in LANGUAGES.items()],
+           "prices": PRICES, "rate": rate("live" if s["live"] else "batch", bool(s["vocabulary"])),
+           "ceiling_seconds": CEILING_S,
+           "vocabulary_max": {"terms": MAX_TERMS, "term_chars": MAX_TERM_CHARS, "all_chars": MAX_ALL_CHARS}}
+    if private and k:
+        out["key_hint"] = "…" + k[-4:]
+    return out
+
+
+# --- ElevenLabs ------------------------------------------------------------------------
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):        # urllib would carry the key along
+        return None
+
+
+_open = urllib.request.build_opener(_NoRedirect).open
+
+
+def _base() -> str:
+    """ElevenLabs' address (config ELEVENLABS_API: its data-residency hosts). The key goes there,
+    so plain http only to this machine."""
+    u = urllib.parse.urlsplit(config.ELEVENLABS_API)
+    if u.scheme == "https" and u.hostname or u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"):
+        return config.ELEVENLABS_API.rstrip("/")
+    raise DictationError("address", "ELEVENLABS_API has to be an https address.", 500)
+
+
+WORDS = {
+    "no_key": "Add your ElevenLabs API key first, in Settings ▸ Voice.",
+    "bad_key": "ElevenLabs doesn't accept this key. Copy it again, or make a new one.",
+    "no_permission": "This key isn't allowed to use Speech to Text. In ElevenLabs, edit the key and give it that access.",
+    "no_credit": "There is no ElevenLabs credit left for this, on the key's own quota or on the account.",
+    "terms": "ElevenLabs asks you to accept its terms first. Sign in there once, then try again.",
+    "busy": "ElevenLabs is busy or has too many recordings from you at once. Try again in a moment.",
+    "network": "Couldn't reach ElevenLabs. Check this computer's internet connection.",
+    "refused": "ElevenLabs refused this. Try again, and check its status page if it goes on.",
+}
+_STATUS = {"no_key": 409, "bad_key": 409, "no_permission": 409, "no_credit": 402, "busy": 503}
+
+
+def _fail(code: str) -> DictationError:
+    return DictationError(code, WORDS[code], _STATUS.get(code, 502))
+
+
+def _why(status: int, raw: bytes) -> str:
+    """Which of WORDS an answer means. Its own text is only matched, never passed on: a refusal
+    can repeat the key it refused."""
+    try:
+        d = json.loads(raw or b"{}")
+        d = d.get("detail", d) if isinstance(d, dict) else {}
+        d = d if isinstance(d, dict) else {}
+        said = {str(d.get(k) or "").lower() for k in ("code", "status", "type", "message_type")}
+    except (ValueError, AttributeError):
+        said = set()
+    if said & {"quota_exceeded", "insufficient_credits", "payment_required"} or status == 402:
+        return "no_credit"
+    if "unaccepted_terms" in said:
+        return "terms"
+    if said & {"missing_permissions", "insufficient_permissions", "feature_not_available", "model_access_denied",
+               "subscription_required", "forbidden", "authorization_error"} or status == 403:
+        return "no_permission"
+    if status == 401 or said & {"auth_error", "invalid_api_key", "authentication_error"}:
+        return "bad_key"
+    if status in (429, 503) or said & {"rate_limited", "resource_exhausted", "queue_overflow", "commit_throttled"}:
+        return "busy"
+    return "refused"
+
+
+class _Lost(Exception):
+    """The request may have been served, and the answer never came."""
+
+
+def _call(method: str, path: str, key: str, data: "bytes | None" = None, ctype: str = "", timeout: float = 15) -> dict:
+    # Capitalised once by urllib and unredirected, so not even a followed redirect would carry it.
+    req = urllib.request.Request(_base() + path, data=data, method=method)
+    req.add_unredirected_header("xi-api-key", key)
+    if ctype:
+        req.add_header("Content-Type", ctype)
+    try:
+        with _open(req, timeout=timeout) as r:
+            out = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read(8192)
+        except OSError:
+            raw = b""
+        raise _fail(_why(e.code, raw)) from None
+    except urllib.error.URLError as e:
+        # URLError is a connection that was never made, except a write that timed out half-way.
+        if isinstance(e.reason, (TimeoutError, socket.timeout)) and data:
+            raise _Lost from None
+        raise _fail("network") from None
+    except (OSError, ValueError, urllib.error.ContentTooShortError):
+        raise _Lost from None
+    except Exception:                           # noqa: BLE001 - http.client's own; none may carry the request on
+        raise _Lost from None
+    if not isinstance(out, dict):
+        raise _fail("refused")
+    return out
+
+
+def _ready() -> "tuple[dict, str]":
+    s, k = settings(), _key()
+    if not s["enabled"]:
+        raise DictationError("off", "Voice input is off. Turn it on in Settings ▸ Voice.")
+    if not k:
+        raise _fail("no_key")
+    return s, k
+
+
+def _mint(key: str, seconds: int) -> str:
+    try:
+        got = _call("POST", f"/v1/single-use-token/realtime_scribe?max_session_duration_seconds={int(seconds)}", key, b"")
+    except _Lost:
+        raise _fail("network") from None        # a token nobody has is spent on nothing
+    t = got.get("token")
+    if not isinstance(t, str) or not t:
+        raise _fail("refused")
+    return t
+
+
+def _socket_url(token: str, s: dict) -> str:
+    """The live socket's whole address, so what is asked for stands in one place for every client."""
+    q = [("model_id", LIVE_MODEL), ("audio_format", f"pcm_{RATE}"), ("token", token),
+         # Their advice for a microphone. A second and a half of quiet settles the words so far.
+         ("commit_strategy", "vad"), ("vad_silence_threshold_secs", "1.5")]
+    if s["language"] == "mixed":
+        q.append(("multilang_mode", "true"))
+    elif s["language"] != "auto":
+        q.append(("language_code", s["language"]))
+    q += [("keyterms", w) for w in s["vocabulary"]]
+    return "ws" + _base()[4:] + "/v1/speech-to-text/realtime?" + urllib.parse.urlencode(q)
+
+
+def start() -> dict:
+    """Let a recording in. Live: with the address its audio goes to. Batch: record up to
+    max_seconds, then transcribe()."""
+    s, key = _ready()
+    mode = "live" if s["live"] else "batch"
+    rid, seconds, why = _hold(mode, bool(s["vocabulary"]), s)
+    out = {"id": rid, "mode": mode, "max_seconds": seconds, "bound_by": why, "sample_rate": RATE}
+    if mode == "live":
+        try:
+            out["url"] = _socket_url(_mint(key, seconds), s)
+        except BaseException:
+            _settle(rid)                        # no recording came of it
+            raise
+    return out
+
+
+def seconds_of(n_bytes: int) -> float:
+    return n_bytes / BYTES_PER_S
+
+
+def transcribe(rid, pcm: bytes) -> dict:
+    """Write out a finished recording (PCM16 mono at RATE). Held to the length it was let in for,
+    by counting its bytes. After a failure the same recording may be sent again."""
+    s, key = _ready()
+    r = _row(rid)
+    if not r or r["mode"] != "batch":
+        raise DictationError("gone", "No such recording", 404)
+    if r["held"] <= 0:
+        raise DictationError("done", "That recording was already written out.")
+    n = seconds_of(len(pcm))
+    if n < 0.1 or len(pcm) % 2:                 # ElevenLabs takes nothing shorter
+        raise DictationError("bad", "That recording is empty", 400)
+    if n > r["granted"] + 1:                    # a last chunk may run over
+        raise DictationError("too_long", "That recording is longer than it was allowed to be.", 413)
+    with _book:
+        if rid in _running:
+            raise DictationError("running", "That recording is being written out already.")
+        _running.add(rid)
+    add, held, done = 0.0, float(r["granted"]), False
+    try:
+        # A reply that got lost was counted: sending the same words again has to fit the caps too.
+        if r["used"] > 0:
+            with closing(store._connect()) as c:             # noqa: SLF001
+                sums = _sums(c, r["day"], but=rid)
+            for name, spent in (("daily", sums["today"]), ("monthly", sums["month"])):
+                cap = s[f"{name}_minutes"]
+                if cap is not None and spent + r["used"] + n > cap * 60 + 1:
+                    raise _capped(name, s)
+        body, ctype = _form(pcm, s)
+        try:
+            got = _call("POST", "/v1/speech-to-text", key, body, ctype, timeout=60 + n)
+        except _Lost:
+            add = n                             # it may have been billed
+            raise DictationError("lost", "The connection to ElevenLabs broke before the text came back.", 502) from None
+        add, held, done = n, 0.0, True
+        text = got.get("text")
+        return {"text": text.strip() if isinstance(text, str) else "", "seconds": round(n, 1)}
+    finally:
+        with _book:
+            _running.discard(rid)
+            if rid in _dropped:                 # cancelled while it was out: nobody sends it again
+                _dropped.discard(rid)
+                held = 0.0
+        if add or done or held != r["held"]:
+            _settle(rid, add, held)
+
+
+def _form(pcm: bytes, s: dict) -> "tuple[bytes, str]":
+    fields = [("model_id", BATCH_MODEL), ("file_format", "pcm_s16le_16"), ("tag_audio_events", "false")]
+    if s["language"] not in ("auto", "mixed"):  # this model finds and mixes languages by itself
+        fields.append(("language_code", s["language"]))
+    fields += [("keyterms", w) for w in s["vocabulary"]]
+    b = uuid.uuid4().hex
+    head = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields)
+    head += f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="recording.pcm"\r\nContent-Type: application/octet-stream\r\n\r\n'
+    return head.encode() + pcm + f"\r\n--{b}--\r\n".encode(), f"multipart/form-data; boundary={b}"
+
+
+# --- the key's test, and the account's own numbers ------------------------------------------
+
+def test() -> dict:
+    """Try the key as a recording would, without sending a sound: mint a token, open the socket,
+    wait for ElevenLabs to say it is ready. Nothing is recorded, so nothing is billed or counted."""
+    key = _key()
+    if not key:
+        raise _fail("no_key")
+    url = _socket_url(_mint(key, 10), {**settings(), "language": "auto", "vocabulary": []})
+    first = _first_message(url)
+    kind = str(first.get("message_type") or "")
+    if kind != "session_started":
+        raise _fail(_why(0, json.dumps({"message_type": kind}).encode()))
+    _account.clear()
+    return {"ok": True, "account": account()}
+
+
+def _first_message(url: str) -> dict:
+    u = urllib.parse.urlsplit(url)
+    tls = u.scheme == "wss"
+    try:
+        with socket.create_connection((u.hostname, u.port or (443 if tls else 80)), timeout=10) as raw:
+            sock = ssl.create_default_context().wrap_socket(raw, server_hostname=u.hostname) if tls else raw
+            sock.settimeout(10)
+            nonce = base64.b64encode(os.urandom(16)).decode()
+            sock.sendall((f"GET {u.path}?{u.query} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\n"
+                          f"Connection: Upgrade\r\nSec-WebSocket-Key: {nonce}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+            with sock.makefile("rb") as f:
+                status = f.readline(4096).split()
+                while f.readline(8192).strip():
+                    pass
+                code = int(status[1]) if len(status) > 1 and status[1].isdigit() else 0
+                if code != 101:
+                    raise _fail(_why(code, b"{}"))
+                while (frame := wsutil.decode_frame(f)) is not None:
+                    op, data = frame
+                    if op == wsutil.OP_CLOSE:
+                        break
+                    if op == wsutil.OP_TEXT:
+                        sock.sendall(wsutil.encode_frame(b"", wsutil.OP_CLOSE, masked=True))
+                        got = json.loads(data)
+                        return got if isinstance(got, dict) else {}
+    except DictationError:
+        raise
+    except (OSError, ValueError):
+        pass
+    raise _fail("network")
+
+
+_account: dict = {}
+
+
+def account() -> "dict | None":
+    """The account's own credit count, when this key may read it; None when it may not. Never
+    asked for as a permission: the key needs Speech to Text and nothing else."""
+    key = _key()
+    if not key:
+        return None
+    hit = _account.get("v")
+    if hit and _now() - hit[0] < 300:
+        return hit[1]
+    out = None
+    try:
+        got = _call("GET", "/v1/user/subscription", key, timeout=6)
+        used, cap = got.get("character_count"), got.get("character_limit")
+        if type(used) is int and type(cap) is int:
+            out = {"used": used, "limit": cap, "resets": got.get("next_character_count_reset_unix"),
+                   "tier": str(got.get("tier") or "")[:40]}
+    except (DictationError, _Lost):
+        pass
+    _account["v"] = (_now(), out)
+    return out

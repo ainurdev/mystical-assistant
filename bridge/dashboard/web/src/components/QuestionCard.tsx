@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Check, Maximize2 } from "lucide-react";
+import { QuestionVoice } from "./CardVoice";
+import { asksPermission, questionAnswer } from "../lib/voiceanswer";
+import { behind } from "../lib/spokenspace";
 import { QuestionShort } from "./QuestionShort";
 import { Button, Card, Spinner } from "./ui";
 import { api, type AnswerSelection, type Question } from "../api";
@@ -290,6 +293,20 @@ export function QuestionCard({
   const soloIx = solo ? questions[0].options.findIndex((o) => o.label === solo) : -1;
   const soloKey = soloIx >= 0 ? optionKey(questions[0].options[soloIx].label, soloIx) : null;
 
+  /** Said on the card's microphone: for the question the keys are on. */
+  const voiceAt = at < 0 ? questions.length - 1 : at;
+  function spoken(heard: string): string {
+    const q = questions[voiceAt], a = questionAnswer(heard, q);
+    if ("unclear" in a) return a.unclear;
+    if ("text" in a) {
+      setNotes((prev) => ({ ...prev, [voiceAt]: behind(prev[voiceAt] ?? "", a.text) }));
+      setOpenNotes((prev) => ({ ...prev, [voiceAt]: true }));
+      return "It's in the box as your own words.";
+    }
+    setSel((prev) => ({ ...prev, [voiceAt]: q.multiSelect ? [...new Set([...(prev[voiceAt] ?? []), ...a.pick])] : a.pick }));
+    return `Picked ${a.pick.map((l) => optionKey(l, 0).name).join(", ")}. Press the button to answer.`;
+  }
+
   async function submit() {
     if (sending) return;
     setSending(true);
@@ -406,6 +423,7 @@ export function QuestionCard({
         );
       })}
       <span ref={mark} data-ask-keys hidden />
+      {!questions.some(asksPermission) && <QuestionVoice id={JSON.stringify([requestId, voiceAt, questions])} onHeard={spoken} off={sending} />}
       <Button className="w-full" disabled={!ready || sending} onClick={() => void submit()}>
         {sending ? (
           <span className="inline-flex items-center gap-1.5">

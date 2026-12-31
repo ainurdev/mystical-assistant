@@ -294,6 +294,12 @@ private final class Child: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     // MARK: WKUIDelegate
 
+    /// Mystical's microphone is for the dashboard, not for the pages it shows.
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        .deny
+    }
+
     /// `window.open` and `target=_blank` load here: one view, one tab.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
