@@ -146,19 +146,29 @@ actor NodeLinkClient {
     return try await send(id, method, path, data, .any)
   }
 
+  /// A POST of a recording's sound, as it is. The desktop writes it out before it answers, which can
+  /// take longer than the sound itself does, so the time to wait grows with it.
+  func upload(_ id: String, path: String, data: Data) async throws -> Reply {
+    if data.count > NodeProtocol.maxBody { throw NodeLinkError(.notSent, "That is too large to send.") }
+    let sound = Double(data.count) / 32_000 // seconds of PCM16 at 16 kHz
+    return try await send(id, "POST", path, data, .any, seconds: limits.write + sound * 2)
+  }
+
   /// A GET for a file, a picture in a chat. One longer than `maxBytes` is a 413, and isn't read.
   func bytes(_ id: String, path: String, maxBytes: Int) async throws -> Reply {
     try await send(id, "GET", path, Data(), Most(bytes: min(max(maxBytes, 0), NodeProtocol.maxBody), quietly: true))
   }
 
-  private func send(_ id: String, _ method: String, _ path: String, _ data: Data, _ most: Most) async throws -> Reply {
+  private func send(
+    _ id: String, _ method: String, _ path: String, _ data: Data, _ most: Most, seconds: Double? = nil
+  ) async throws -> Reply {
     try NodeProtocol.check(method: method, path: path)
     _ = try record(id)
     let line = lines[id] ?? Line(free: Self.maxConnections)
     lines[id] = line
     try await slot(on: line)
     defer { line.release() }
-    let time = method == "GET" ? limits.read : limits.write
+    let time = seconds ?? (method == "GET" ? limits.read : limits.write)
     // Read after waiting: a move saves first and then ends the line, so this is either the new
     // address or a line that is already over.
     let r = try record(id)

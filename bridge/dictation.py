@@ -26,7 +26,7 @@ holds all the time it may use (`held`), against the day and the month together w
 is spent and what others hold, in one write transaction: two tabs can't both take the
 last minutes. Reporting its end turns that into what it used. One that never reports keeps
 holding all of it, for good: a crashed tab costs too much rather than too little. (A page
-that comes back reports the ones it left; lib/voicerec.ts.) Both ways count into one
+that comes back reports the ones it left; shared/dictation/recorder.ts.) Both ways count into one
 total. A cap is time, the money beside it an estimate from PRICES below.
 
 A live recording's length is the browser's word, held to what it was granted and to the
@@ -44,7 +44,7 @@ machine to another; a single-use token, a batch recording's sound and its words 
 **The switches that let a voice answer** (auto_send, voice_questions, voice_permissions)
 start off, and the last two need `confirm`. They are not a wall against an agent: any
 program running as you can read the dashboard's token and this file. See the settings
-page's own words, and lib/voiceanswer.ts for what a voice can and can't say.
+page's own words, and shared/dictation/answers.ts for what a voice can and can't say.
 
 **Hesitation sounds** (`leave_out_fillers`, on by default) go only from a recording whose
 client asks for it with `clean`. Batch asks ElevenLabs (`no_verbatim`: fillers, false starts,
@@ -60,7 +60,7 @@ dropping a false start could turn "don't… allow it" into "allow it".
 experimental, and it rewrites words) is their `transcript_edit` with INSTRUCTION, for a client that
 asks with `edit`: the message box, never a card. Both modes have it. Live edits each settled stretch
 and sends it back beside the original with no sign of the last one, so the client waits a moment
-after the end (lib/voicerec.ts). Batch answers with both texts. What comes back must still be what
+after the end (shared/dictation/recorder.ts). Batch answers with both texts. What comes back must still be what
 was said (fillers.follows); else, and whenever none comes, the original stays. The two switches
 go together at no double cost: leaving out fillers is free, and the original needs it too, since
 it is what stays when an edit fails. Prices have a floor the estimate leaves out: ElevenLabs counts
@@ -451,7 +451,7 @@ def state(private: bool = True) -> dict:
     from bridge import node_trust
     # `lends`: it can record for another machine (dictation_node); `nodes`: a chat may run on one, whose key counts.
     # `files`: it also takes a sound file with its length told first.
-    out = {"lends": True, "files": True, "nodes": bool(private and node_trust.remotes()), "settings": s, "defaults": DEFAULTS, "key_set": bool(k), "usage": usage(s),
+    out = {"lends": True, "files": True, "nodes": bool(node_trust.remotes()), "settings": s, "defaults": DEFAULTS, "key_set": bool(k), "usage": usage(s),
            "languages": [{"id": i, "label": n} for i, n in LANGUAGES.items()],
            "prices": PRICES, "rate": rate("live" if s["live"] else "batch", bool(s["vocabulary"]), s["clean_up"]),
            "ceiling_seconds": CEILING_S,

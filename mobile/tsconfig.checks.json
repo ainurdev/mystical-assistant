@@ -5,6 +5,6 @@
     "types": ["node"],
     "typeRoots": ["./node_modules/@types"]
   },
-  "include": ["src/**/*.check.ts", "modules/**/*.check.ts", "../shared/**/*.check.ts", "../contract/**/*.check.ts"],
+  "include": ["src/**/*.check.ts", "modules/**/*.check.ts", "../shared/**/*.check.ts", "../contract/**/*.check.ts", "../contract/dictation/real.ts"],
   "exclude": ["node_modules"]
 }

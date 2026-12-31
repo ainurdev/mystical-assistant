@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import { history, undo } from "@codemirror/commands";
 import { begin, cancel, clean, dictation, end, original, partial, settle, swaps } from "./cmdictation.ts";
-import { behind, spaced } from "./spokenspace.ts";
+import { behind, spaced } from "../../../../../shared/dictation/spacing.ts";
 
 function box(doc: string, caret = doc.length) {
   const v = {

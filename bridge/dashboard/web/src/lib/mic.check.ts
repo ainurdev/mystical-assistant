@@ -4,7 +4,7 @@
 // ends by its limit at the latest, and what it may send afterwards.
 import assert from "node:assert";
 import { test } from "node:test";
-import type { End } from "./voicerec.ts";
+import type { End } from "../../../../../shared/dictation/recorder.ts";
 
 Object.assign(globalThis, { window: globalThis, location: { search: "", hash: "" } });
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices: { getUserMedia() {} }, userAgent: "" } });
@@ -12,7 +12,7 @@ const store: Record<string, string> = { "hud-mic-ok": "1" };
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; }, removeItem: (k: string) => { delete store[k]; } } });
 const { Mic } = await import("./mic.ts");
 const { HOLD_MS } = await import("./holdgesture.ts");
-const { RATE, TAIL_MS, mayAutoSend } = await import("./voicerec.ts");
+const { RATE, TAIL_MS, mayAutoSend } = await import("../../../../../shared/dictation/recorder.ts");
 
 const real = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function rig(max = 60) {

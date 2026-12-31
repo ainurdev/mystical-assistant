@@ -234,6 +234,8 @@ class Desktop:
                     self.end_headers()
                     self.wfile.write(b"{}")
                     return None
+                if what == "sound":  # as it came, and slower to answer than a small write may be
+                    return self.say({"sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)})
                 if what == "text":
                     return self.say(b"<p>hello</p>", ctype="text/html")
                 if what == "attachment":
@@ -510,6 +512,7 @@ def main() -> int:
             "good": good,
             "other": Desktop(tmp, "other"),
             "album": Desktop(tmp, "album"),
+            "sound": Desktop(tmp, "sound"),
             # says it is `good`, with a certificate of its own
             "impostor": Desktop(tmp, "impostor", node_id=good.id),
             "lost": Desktop(tmp, "lost", faults=["lost_finish"]),
@@ -518,7 +521,7 @@ def main() -> int:
         Control.desks = desks
         edge = Control.edge = Edge(tmp)
         routes = {k: (secrets.token_urlsafe(32), to) for k, to in
-                  {"good": good.port, "kotlin": good.port, "swift": good.port, "album": desks["album"].port, "impostor": desks["impostor"].port, "gone": 404, "login": 301, "full": 503}.items()}
+                  {"good": good.port, "kotlin": good.port, "swift": good.port, "album": desks["album"].port, "sound": desks["sound"].port, "impostor": desks["impostor"].port, "gone": 404, "login": 301, "full": 503}.items()}
         edge.routes = dict(routes.values())
         control = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Control)
         threading.Thread(target=control.serve_forever, daemon=True).start()

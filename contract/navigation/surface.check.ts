@@ -122,6 +122,6 @@ test("a Stop that has to be looked at first keeps links out, stops nothing by it
 test("in the background everything is cut alike, also while the app itself can't be drawn", () => {
   const app = readFileSync(new URL("../../mobile/src/shell/App.tsx", import.meta.url), "utf8"), root = app.slice(app.indexOf("return function Root"));
   const cuts = [...app.matchAll(/if \(state === "background"\) (?:void )?([\w.]+)\??\.?\(/g)].map((m) => m[1]!.replace(/\?$/, ""));
-  assert.ok(cuts.length >= 5, cuts.join());
+  assert.ok(cuts.length >= 4 && cuts.includes("hangUp"), cuts.join());      // hangUp ends the reads and the connection in one
   for (const cut of cuts) assert.ok(root.includes(`${cut}(`) || root.includes(`${cut}?.(`), `${cut} isn't cut by Root`);
 });

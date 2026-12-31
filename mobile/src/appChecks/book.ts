@@ -126,6 +126,7 @@ export function createAppChecks(now: () => number = Date.now): AppChecks {
         },
       };
       if (to.bytes) made.bytes = (r) => to.bytes!(r);
+      if (to.upload) made.upload = (r) => to.upload!(r);
       return made;
     },
     async check(id, desktop) {
