@@ -38,6 +38,16 @@ test("unavailable, unknown and 0 are three things", () => {
   assert.match(unsupported("Studio").title, /can't measure/);
 });
 
+test("disk and temperature: a number, not measured, no sensor, or an older Mystical that says nothing of them", () => {
+  const more = { disk_free: 23.4, disk_total: 460.4, disk_pct: 95, temp: 51 };
+  assert.deepEqual(values({ ...SAMPLE, ...more }), ["42% in use", "30% in use", "95% in use, almost full", "51 °C"]);
+  assert.equal(lines(readLoad({ ...SAMPLE, ...more }) as Measured, "Studio")[2]!.sub, "23.4 of 460.4 GB free");
+  assert.deepEqual(values({ ...SAMPLE, ...more, temp: 84 }).at(-1), "84 °C, high");
+  assert.deepEqual(values({ ...SAMPLE, disk_free: null, disk_total: null, disk_pct: null, temp: null }), ["42% in use", "30% in use", "Not known", "No sensor"]);
+  assert.deepEqual(values(SAMPLE), ["42% in use", "30% in use"], "an older one: no line for what it never sends");
+  for (const bad of ["51", NaN, -300, 900]) assert.equal(values({ ...SAMPLE, temp: bad }).at(-1), "Not known", String(bad));
+});
+
 test("a malformed answer shows nothing, a partial one what it has", () => {
   for (const b of [null, undefined, "", [], {}, { ...SAMPLE, available: "yes" }, { ...SAMPLE, available: undefined }, { available: true }, { available: true, cpu: "42", mem_pct: 30 }]) assert.equal(readLoad(b), null, JSON.stringify(b));
   for (const cpu of [null, "42", NaN, Infinity, -1, 101]) assert.deepEqual(values({ ...SAMPLE, cpu }), ["Not known", "30% in use"], String(cpu));

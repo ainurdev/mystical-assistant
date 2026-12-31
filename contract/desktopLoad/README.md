@@ -16,6 +16,8 @@ other time.** Opening the sheet sends nothing, there is no polling, and no other
 | `cpu` 0 | **"0%, or not measured"** |
 | `mem_pct` with a `mem_total` | "30% in use, of 31.2 GB". 0% here is a real one |
 | `mem_total` 0, or a value that isn't a usable number | "Not known", for that line only |
+| `disk_pct`, `disk_free`, `disk_total` | "95% in use, almost full, 23.4 of 460.4 GB free". `null` is "Not known". An older Mystical doesn't send them: no line |
+| `temp` | "51 °C", from 80 also "high". `null` is "No sensor". An older Mystical doesn't send it: no line |
 | `available` missing or not a boolean, or no usable number at all | "This app can't read it" |
 | `host`, `procs`, `net_up`, `net_down`, `load`, `mem_used`, `state` | Nothing, and none is kept |
 
@@ -34,8 +36,8 @@ GB is 1024³ bytes, as `list_agents` on the desktop has it. The load average nee
 
 So another number is an average over an unknown stretch too, and the screen says so. Point 3 is read in the source of both and wasn't measured.
 
-**The desktop's side of a fix,** not made here: compare with one kept sample for the whole process, and send `null` for what wasn't measured. This app reads
-`null` as "Not known" already. Then 0 can be shown as 0. The same numbers go to agents in `list_agents` (`bridge/node_helpers.py`).
+**The desktop's side of a fix is made since** (`bridge/sysinfo.py`): it compares with one kept sample for the whole process, and sends `null` for what wasn't
+measured, which this app reads as "Not known". An older desktop still sends 0 for all three, and a 0 doesn't say which desktop sent it. The same numbers go to agents in `list_agents` (`bridge/node_helpers.py`).
 
 ## State
 

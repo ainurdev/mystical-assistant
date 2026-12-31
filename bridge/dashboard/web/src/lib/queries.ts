@@ -296,6 +296,8 @@ export const code = {
 export const rail = {
   notices: read<NoticesAnswer>("/local/notices", { ms: 4000, hidden: true }),
   sysinfo: read<HostStats>("/local/sysinfo", { ms: 5000 }),
+  // A paired machine's own, while it answers (NodeScopeRow): the pace the machine row asks who does.
+  nodeSysinfo: read<HostStats, { id: string }>("/local/nodes/:id/api/sysinfo", { ms: 10000 }),
   update: read<UpdateInfo>("/local/update", { ms: 5 * 60_000 }),
   // -- rail A: Rivendell, TEAM, device runs
   // 1 s only while a share is coming in, else 30 s (App).

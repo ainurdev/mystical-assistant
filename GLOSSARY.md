@@ -333,3 +333,7 @@ _Avoid_: QA, cleanup, final pass
 **Screen audit**:
 A review of one existing screen, asked for outside any **Flow**: a ranked list of what is wrong with it, each problem marked on a screenshot, after which you pick what gets fixed. Its problems are not **Findings**, which come from watches and retros.
 _Avoid_: design review, UI audit, critique
+
+**Busy**:
+How full a machine is right now, as one percentage: the fuller of its processor and its memory. What is left is its room. A full disk or a hot processor doesn't count towards it; each is shown on its own.
+_Avoid_: load, usage, utilization

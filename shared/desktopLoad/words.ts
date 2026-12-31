@@ -7,21 +7,29 @@ export interface Words { title: string; body: string; steps?: string[] }
 
 /** The desktop's own mark for busy (bridge/sysinfo.py `state`). */
 const HIGH = 85;
+/** Where the dashboard's machine row turns the disk red and the temperature yellow (web lib/nodevitals). */
+const FULL = 95, HOT = 80;
 
-export function lines({ cpu, memory }: Measured, desktop: string): Line[] {
+export function lines({ cpu, memory, disk, temperature: t }: Measured, desktop: string): Line[] {
+  const unknown = { value: "Not known", sub: `${desktop} sent no usable number` };
   return [
     { name: "Processor", ...(cpu === null ? { value: "Not known", sub: `${desktop} sent no usable number` }
       : cpu === 0 ? { value: "0%, or not measured", sub: `${desktop} sends 0 for both. Checking again may tell` }
         : { value: `${cpu}% in use${cpu > HIGH ? ", high" : ""}`, sub: `All cores together. An average, and ${desktop} doesn't say over how long` }) },
     { name: "Memory", ...(memory === null ? { value: "Not known", sub: `${desktop} sent no usable number` }
       : { value: `${memory.percent}% in use`, sub: `Of ${memory.total} GB` }) },
+    ...(disk === undefined ? [] : [{ name: "Disk", ...(disk === null ? unknown
+      : { value: `${disk.percent}% in use${disk.percent >= FULL ? ", almost full" : ""}`, sub: `${disk.free} of ${disk.total} GB free` }) }]),
+    ...(t === undefined ? [] : [{ name: "Temperature", ...(t === null ? unknown
+      : t === "none" ? { value: "No sensor", sub: `${desktop} has none that Mystical can read` }
+        : { value: `${t} °C${t >= HOT ? ", high" : ""}`, sub: "Its processor's hottest sensor" }) }]),
   ];
 }
 
 export const unsupported = (desktop: string): Words => ({
   title: `${desktop} can't measure its load`,
-  body: "Mystical there doesn't have psutil, the part that measures it. That says nothing about how busy the desktop is.",
-  steps: [`On ${desktop}, install psutil for the Python that runs Mystical.`, "Restart Mystical there, then check again."],
+  body: "Mystical there may be older than this, and without psutil, the part that measured it then. That says nothing about how busy the desktop is.",
+  steps: [`On ${desktop}, update Mystical, or install psutil for the Python that runs it.`, "Restart Mystical there, then check again."],
 });
 
 /** Null: trouble with the connection itself, which the pairing screens have words for. */

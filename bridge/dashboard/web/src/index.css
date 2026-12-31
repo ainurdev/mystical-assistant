@@ -8233,25 +8233,70 @@ mark.clg-m { padding: 0; border-radius: 2px; background: color-mix(in oklab, var
 
 /* ── the machine row (NodeScopeRow): above Brand's cap while a node is paired ──
    ALL, this machine, then each node, as a row of text buttons; the one the sidebar is on
-   wears the accent the way a ringed workspace does. A dot says what each machine is:
-   this one in the accent, a node green while it answers, hollow while it doesn't. */
+   wears the accent the way a ringed workspace does. A ring says how busy each one is; a
+   red one with a cross, that it doesn't answer. */
 .nodescope { flex: none; display: flex; align-items: center; gap: 3px; min-height: 31px; padding: 4px 8px; box-sizing: border-box; overflow-x: auto;
   scrollbar-width: none; border-bottom: 1px solid color-mix(in srgb, var(--acc) 14%, transparent); }
 .nodescope::-webkit-scrollbar { display: none; }
-.nsbtn { appearance: none; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 2px 9px; box-sizing: border-box;
+.nsbtn { appearance: none; position: relative; flex: 0 1 auto; display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 2px 6px; box-sizing: border-box;
   cursor: pointer; font: inherit; font-size: var(--t11); letter-spacing: .3px; white-space: nowrap; color: var(--txd);
   background: transparent; border: 1px solid transparent; border-radius: 3px; transition: color .12s ease, background .12s ease; }
-.nsbtn:hover { color: var(--txb); background: var(--ac-06, color-mix(in srgb, var(--acc) 8%, transparent)); }
+/* A long name gives way down to its ring and 52px of text; then the row scrolls. */
+.nsbtn:not([data-short]) { min-width: 96px; }
+.nsbtn[data-short] { flex: none; }
+.nsbtn:hover, .nsbtn[data-open] { color: var(--txb); background: var(--ac-06, color-mix(in srgb, var(--acc) 8%, transparent)); }
 .nsbtn[aria-checked="true"] { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 42%, transparent);
   background: color-mix(in srgb, var(--acc) 9%, transparent); }
 .nsbtn:focus-visible { outline: 1px solid var(--acc); outline-offset: 1px; }
-.nsdot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
-.nsbtn[data-kind="here"] .nsdot { background: var(--acc); }
-.nsbtn[data-state="online"] .nsdot { box-shadow: 0 0 5px color-mix(in srgb, var(--ok) 70%, transparent); }
-.nsbtn[data-state="unknown"] .nsdot { background: var(--txl, var(--txd)); }
-.nsbtn[data-state="offline"] .nsdot, .nsbtn[data-state="removed"] .nsdot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--err); }
-.nsbtn[data-state="offline"] .nsname, .nsbtn[data-state="removed"] .nsname { color: var(--txl, var(--txd)); }
-.nsstate { flex: none; font-size: var(--t9); letter-spacing: .6px; color: var(--err); }
+.nsname { min-width: 52px; overflow: hidden; text-overflow: ellipsis; }
+.nsbtn[data-short] .nsname { min-width: 0; }
+.nsring { flex: none; display: block; }
+.nsring circle { fill: none; }
+.nsring .t { stroke: var(--border-bright); }
+.nsring .f { stroke: var(--txm); stroke-linecap: round; transition: stroke-dasharray .3s; }
+.nsring .f[data-level="warn"] { stroke: var(--warn); }
+.nsring .f[data-level="err"] { stroke: var(--err); }
+.nsring text { fill: var(--txb); font-family: var(--mono); font-weight: 650; text-anchor: middle; dominant-baseline: central; }
+.nsring[data-kind="wait"] .t { stroke: var(--txd); stroke-dasharray: 3 3; }
+.nsring[data-kind="none"] text { fill: var(--txd); }
+.nsring[data-kind="offline"] .t, .nsring[data-kind="removed"] .t { stroke: var(--err); }
+.nsring[data-kind="offline"] text, .nsring[data-kind="removed"] text { fill: var(--err); }
+@media (prefers-reduced-motion: reduce) { .nsring .f { transition: none; } }
+@media (pointer: coarse) { .nsbtn { min-height: 44px; } .nsbtn[data-short] { min-width: 44px; justify-content: center; } }
+/* Its card (NodeVitals), hung from the page. */
+.nodecard { position: fixed; z-index: 80; width: 304px; max-width: calc(100vw - 16px); padding: 14px; box-sizing: border-box; font-family: var(--ui-font); font-size: var(--t13); line-height: 1.4; color: var(--tx);
+  background: var(--panel); border: 1px solid var(--line2, var(--border-bright)); border-radius: var(--f-rad, 0); box-shadow: var(--f-pop-shadow, 0 16px 44px var(--shadow-pop)); }
+.nodecard[data-wide] { width: 520px; }
+.nodecard p { margin: 0; }
+.nc-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.nc-head strong { color: var(--txb); font-size: var(--t14); overflow-wrap: anywhere; }
+.nc-head em { flex: none; margin-left: auto; font-style: normal; font-size: var(--t12); color: var(--txd); }
+.nc-top { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+.nc-top p { font-size: var(--t12); color: var(--txd); }
+.nc-top b { display: block; font-size: var(--t15); font-weight: 650; color: var(--txb); }
+.nc-line { display: grid; grid-template-columns: 84px 1fr 104px; align-items: center; gap: 10px; padding: 5px 0; }
+.nc-line > span { color: var(--txm); }
+.nc-line > b { font: 500 var(--t12) var(--mono); color: var(--tx); text-align: right; white-space: nowrap; }
+.nc-bar { display: block; height: 5px; border-radius: 3px; overflow: hidden; background: var(--border-bright); }
+.nc-bar > i { display: block; height: 100%; border-radius: 3px; background: var(--txm); }
+.nc-bar > i[data-level="warn"] { background: var(--warn); }
+.nc-bar > i[data-level="err"] { background: var(--err); }
+.nodecard b[data-level="warn"] { color: var(--warn); }
+.nodecard b[data-level="err"] { color: var(--err); }
+.nc-wait { display: block; height: 1.2em; border-radius: 4px; background: var(--border-bright); }
+.nodecard .nc-why { font-size: var(--t12); color: var(--txd); }
+.nodecard table { width: 100%; border-collapse: collapse; }
+.nodecard table + .nc-why { margin-top: 10px; }
+.nodecard thead th { padding: 0 0 6px 10px; font-size: var(--t12); font-weight: 500; text-align: right; white-space: nowrap; color: var(--txd); }
+.nodecard tbody th { padding: 8px 0; font-weight: 650; text-align: left; overflow-wrap: anywhere; color: var(--txb); border-top: 1px solid var(--border); }
+.nodecard thead th:first-child { padding-left: 0; text-align: left; }
+.nodecard td { padding: 8px 0 8px 10px; font: 500 var(--t12) var(--mono); text-align: right; white-space: nowrap; color: var(--tx); border-top: 1px solid var(--border); }
+.nodecard td.nc-says { font-family: var(--ui-font); color: var(--txd); }
+.nc-busy { display: inline-flex; vertical-align: middle; align-items: center; justify-content: flex-end; gap: 7px; }
+.nc-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 760px) { .nodecard td, .nodecard thead th { padding-left: 6px; font-size: var(--t11); } }
+/* Busy already covers these two. */
+@media (max-width: 360px) { .nodecard tr > :nth-child(3), .nodecard tr > :nth-child(4) { display: none; } }
 [data-fam] .nodescope { border-bottom-color: var(--line); }
 [data-fam] .nsbtn { border-radius: var(--f-rad-s, 6px); font-family: var(--ui-font); letter-spacing: 0; }
 /* A terminal drawer for a project on another machine: its streams never cross (lib/machine). */

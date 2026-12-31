@@ -1047,14 +1047,18 @@ export type QueueOp =
   | "pause" | "resume" | "cancel" | "retry" | "clear-done"
   | "steer";   // folds text into the running turn; with item_id, a queued prompt (it leaves the queue)
 
-// Host vitals (psutil) for the WORKSPACE panel.
+// A machine's vitals (bridge/sysinfo.py). null: not measured. No disk or temp from an older bridge.
 export interface HostStats {
   available: boolean;
   host: string;
-  cpu: number;
+  cpu: number | null;
   mem_used: number;
   mem_total: number;
   mem_pct: number;
+  disk_free?: number | null; // GB
+  disk_total?: number | null;
+  disk_pct?: number | null; // used
+  temp?: number | null; // °C; null: no sensor
   net_up: number; // KB/s
   net_down: number; // KB/s
   load: number;
