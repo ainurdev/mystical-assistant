@@ -41,6 +41,7 @@ QUIET_S = 60
 # When we last knew, whether it's online, and when it last answered (0: not since it was offline).
 _online: "dict[str, tuple[float, bool, float]]" = {}
 _told: "dict[str, float]" = {}      # when each last said its name and level (learn)
+_asking: "set[str]" = set()         # those ready() is asking now
 _online_lock = threading.Lock()
 # Nodes that answered but don't let this device in, as (why, what they said): "unpaired"
 # (removed there) or "network" (not over the one this machine uses). What Settings ▸ Nodes
@@ -459,7 +460,7 @@ def online(node: str, max_age: float = 20, told: bool = False) -> bool:
     """Whether the node answered lately; asks it when we don't know (REACH_S to
     take the connection, then ANSWER_S for its TLS and again for its answer). One late answer
     isn't offline (_mark), except to a caller with max_age=0, which asks whether it answers
-    right now. Before a wait on it in someone's way, ask late() too.
+    right now. A page that can't wait asks ready() instead.
 
     `told`: also ask one that answered other calls all along but hasn't said its name and
     level in that time. The machine row's own reads keep a node "answering", so without this
@@ -493,12 +494,26 @@ def online(node: str, max_age: float = 20, told: bool = False) -> bool:
     return True
 
 
-def late(node: str) -> bool:
-    """Its last answer didn't come in time, though it still counts as online: another call may
-    wait just as long for nothing."""
+def ready(node: str, max_age: float = 20) -> bool:
+    """Whether to ask the node something while a page waits: its last answer came, and in time.
+    Never waits itself: what we know may be old, or nothing yet, and then online() asks again on
+    a thread, for the page's next read."""
     with _online_lock:
         when, up, heard = _online.get(node, (0.0, False, 0.0))
-    return up and heard < when
+        ask = time.time() - when >= max_age and node not in _asking
+        if ask:
+            _asking.add(node)
+
+    def look():
+        try:
+            online(node, max_age)
+        finally:
+            with _online_lock:
+                _asking.discard(node)
+
+    if ask:
+        threading.Thread(target=look, daemon=True, name="node-look").start()
+    return up and heard == when
 
 
 def learn(node: str, info: dict) -> None:

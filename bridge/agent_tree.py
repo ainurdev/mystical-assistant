@@ -198,7 +198,7 @@ def _node_trees(node: str, pairs: list) -> dict:
     """{local id: rows} for these (local id, id there) chats on `node`, or {} when it won't say."""
     from bridge import node_client
     try:
-        if not node_client.online(node):
+        if not node_client.ready(node):
             return {}
         got = node_client.api(node, "GET", "/local/tree", timeout=_NODE_TIMEOUT,
                               query="ids=" + ",".join(there for _, there in pairs)).get("trees") or {}

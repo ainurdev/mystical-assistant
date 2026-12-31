@@ -30,6 +30,7 @@ def paired(monkeypatch, tmp_path):
     monkeypatch.setattr(node_trust, "remote", lambda n: next((dict(r) for r in remotes if r["id"] == n), None))
     monkeypatch.setattr(node_trust, "prefs", lambda: {})
     monkeypatch.setattr(node_client, "online", lambda n, max_age=20: True)
+    monkeypatch.setattr(node_client, "ready", lambda n, max_age=20: True)
     monkeypatch.setattr(runner, "notify_awaiting", lambda *a, **k: None)
     monkeypatch.setattr(runner, "_jobs", {})
     # Every folder exists there: what one that doesn't comes to is test_node_helper_folder.py's.

@@ -785,7 +785,6 @@ def test_one_answer_that_comes_too_late_leaves_a_node_online_until_it_stays_quie
     assert node_client.online(gondor.id)
     now[0] += 25
     assert node_client.online(gondor.id)
-    assert node_client.late(gondor.id), "a chat's page doesn't wait on it"
     # Asked whether it answers right now, it says no, and nobody else is told it's offline.
     assert node_client.online(gondor.id, max_age=0) is False
     assert node_client.online(gondor.id)
@@ -796,7 +795,7 @@ def test_one_answer_that_comes_too_late_leaves_a_node_online_until_it_stays_quie
     monkeypatch.setattr(node_client, "call_json", lambda *a, **k: looks.append(1) or real(*a, **k))
     assert [node_api.overview(None)["remotes"][0]["online"] for _ in range(3)] == [True] * 3 and len(looks) == 1
     line.late = 0.0
-    assert node_client.online(gondor.id, max_age=0) and not node_client.late(gondor.id)
+    assert node_client.online(gondor.id, max_age=0)
     line.late = None
     now[0] += node_client.QUIET_S + 1
     assert node_client.online(gondor.id) is False, "quiet this long is offline"
@@ -817,22 +816,44 @@ def test_a_node_that_cant_be_reached_is_offline_at_once(gondor, line):
     assert node_client.online(gondor.id) is False
 
 
-def test_opening_a_nodes_chat_doesnt_wait_on_a_late_node(monkeypatch):
+def test_a_page_never_waits_on_a_silent_node(gondor, line, monkeypatch):
     from unittest.mock import MagicMock
 
-    from bridge import node_mirror
+    from bridge import agent_tree, node_mirror
     from bridge.dashboard import server
 
-    s = store.create_session(CHAT, "@gondor/x", origin="mirror:gondor")
-    synced = []
+    nid = gondor.id
+    s = store.create_session(CHAT, "@gondor/x", origin=f"mirror:{nid}")
+    synced, told = [], []
     monkeypatch.setattr(node_mirror, "sync", lambda s: synced.append(1))
+    monkeypatch.setattr(node_client, "api", lambda *a, **k: told.append(1) or {"trees": {}})
     monkeypatch.setattr(server, "_via", lambda h: None)
 
-    def opened():
+    def read():
+        """The chat opened and the sidebar's tree read: how often each asked the node, and the time."""
+        synced.clear(), told.clear()
+        at = time.monotonic()
         server.Handler._get_api(MagicMock(), f"/local/sessions/{s['id']}", {})  # noqa: SLF001
-        return len(synced)
+        agent_tree._node_trees(nid, [(s["id"], "there")])  # noqa: SLF001
+        return len(synced), len(told), time.monotonic() - at
 
-    node_client._mark("gondor", True)
-    assert opened() == 1
-    node_client._mark("gondor", False, slow=True)
-    assert node_client.online("gondor") and opened() == 1
+    def settled():
+        end = time.time() + 10
+        while node_client._asking and time.time() < end:  # noqa: SLF001
+            time.sleep(0.02)
+
+    # Not asked yet: this read goes without it, and the next one has it.
+    assert read()[:2] == (0, 0)
+    settled()
+    assert read()[:2] == (1, 1)
+    # Its last answer was late: not asked again while someone waits.
+    node_client._mark(nid, False, slow=True)  # noqa: SLF001
+    assert node_client.online(nid) and read()[:2] == (0, 0)
+    # What we know is old and the node takes the connection and says nothing: no wait for that.
+    line.late = None
+    with node_client._online_lock:  # noqa: SLF001
+        when, up, heard = node_client._online[nid]  # noqa: SLF001
+        node_client._online[nid] = (when - 30, up, heard - 30)  # noqa: SLF001
+    assert read()[2] < 5, "a look at a silent node takes 10 s"
+    line.late = 0.0
+    settled()
