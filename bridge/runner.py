@@ -1076,8 +1076,12 @@ def _cancellable_call(cmd, cwd, env, timeout, cancel):
 def _died(rc: "int | None", err: str) -> str:
     """What a claude that ended without a result says of itself: its exit code, then the end of its
     stderr. The start can be warnings it has at every start, which hid both (MYSTICAL-2N). 900,
-    since a crash report keeps 1,000 characters (reports._CAP)."""
-    return f"claude exited {rc}\n{err.strip()[-900:]}".strip()
+    since a crash report keeps 1,000 characters (reports._CAP), and whole lines: half a token has
+    no shape left that the report's scrubber knows."""
+    err = err.strip()
+    if len(err) > 900:
+        err = err[-900:].partition("\n")[2]
+    return f"claude exited {rc}\n{err}".strip()
 
 
 def run_blocking(chat_id: int, prompt: str, resume_id: str | None = None,
