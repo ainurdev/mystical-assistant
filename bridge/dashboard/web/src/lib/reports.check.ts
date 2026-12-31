@@ -67,8 +67,11 @@ assert.ok(!isMissingChunk(new Error("Cannot read properties of undefined")));
 {
   const crashAt = (lineno: number, value = "x") =>
     ({ exception: { values: [{ type: "TypeError", value, stacktrace: { frames: [{ filename: "/assets/a.js", lineno, colno: 9 }] } }] } });
-  const { beforeSend } = options({ on: true, dsn: "http://k@127.0.0.1:1/1" }, "", "", ORIGIN);
-  const goes = (e: Partial<ErrorEvent>) => beforeSend!({ type: undefined, ...e } as ErrorEvent, {}) !== null;
+  const load = () => {
+    const { beforeSend } = options({ on: true, dsn: "http://k@127.0.0.1:1/1" }, "", "", ORIGIN);
+    return (e: Partial<ErrorEvent>) => beforeSend!({ type: undefined, ...e } as ErrorEvent, {}) !== null;
+  };
+  const goes = load();
   const realNow = Date.now;
   let now = 1_000_000_000;
   Date.now = () => now;
@@ -84,6 +87,13 @@ assert.ok(!isMissingChunk(new Error("Cannot read properties of undefined")));
     assert.ok(goes(crashAt(1)));                  // a day after its first
     now += 24 * 3_600_000;
     assert.ok(goes(crashAt(500)));
+    // one count for every window and the next load: a crash at each reload would go each time
+    const kept = new Map<string, string>();
+    Object.assign(globalThis, { localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); } } });
+    const window1 = load(), window2 = load();
+    assert.ok(window1(crashAt(1)) && !window2(crashAt(1)) && window2(crashAt(2)) && !window1(crashAt(2)) && !load()(crashAt(2)));
+    now += 24 * 3_600_000;
+    assert.ok(load()(crashAt(1)));
   } finally { Date.now = realNow; }
 }
 

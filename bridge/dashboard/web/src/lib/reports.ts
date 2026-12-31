@@ -28,6 +28,7 @@ import type { Breadcrumb, BreadcrumbHint, BrowserOptions, ErrorEvent, EventHint 
 const FILTERED = "[Filtered]";
 const DAY = 86_400_000;    // in which the same crash goes once
 const DAY_CAP = 20;        // different crashes a day from the page
+const CRASHES = "hud-crashes";   // the last day's, in the storage every window and the next load share
 const CAP = 1000;          // every string, a message included
 const PROMPT_CAP = 120;    // a prompt keeps its first line, this long at most
 const SHAPES: [RegExp, string][] = [
@@ -150,9 +151,11 @@ export function options(s: ReportsStatus, token: string, ua: string, origin: str
     const words = String(x ? x.value : e.message).replace(VARIES, "#");
     const key = x ? `${x.type}: ${words}@${top?.filename}:${top?.lineno}:${top?.colno}` : words;
     const now = Date.now();
-    for (const [k, at] of sent) if (now - at >= DAY) sent.delete(k);
+    try { for (const [k, at] of JSON.parse(localStorage.getItem(CRASHES) ?? "[]")) sent.set(k, at); } catch { /* no storage: this load's own count */ }
+    for (const [k, at] of sent) if (Math.abs(now - at) >= DAY) sent.delete(k);   // abs: a clock set back would hold it for good
     if (sent.size >= DAY_CAP || sent.has(key)) return false;
     sent.set(key, now);
+    try { localStorage.setItem(CRASHES, JSON.stringify([...sent])); } catch { /* likewise */ }
     return true;
   };
   return {
@@ -185,7 +188,8 @@ export async function startReports(settle: (sink: ((err: unknown) => void) | nul
     const token = new URLSearchParams(location.search).get("token") ?? "";
     Sentry.init({
       ...options(s, token, navigator.userAgent, location.origin),
-      transport: Sentry.makeBrowserOfflineTransport(),   // a report made with no network waits for it
+      // a report made with no network waits for it, over a reload too
+      transport: (o) => Sentry.makeBrowserOfflineTransport()({ ...o, flushAtStartup: true }),
       integrations: [
         Sentry.globalHandlersIntegration(),
         Sentry.breadcrumbsIntegration({ dom: true, fetch: true, history: true, xhr: false, sentry: false }),
