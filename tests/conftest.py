@@ -245,8 +245,12 @@ from bridge import runner  # noqa: E402
 _TURN_HUNG_S = 60       # only for a turn that never ends: a real one here ends at once, there is no CLI
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "resumes: its turns run an invented agent, and one that crashes is meant to be carried on")
+
+
 @pytest.fixture(autouse=True)
-def _turn_ends_stay_in_their_test(monkeypatch):
+def _turn_ends_stay_in_their_test(monkeypatch, request):
     """A turn sets `exited`, which tests wait for, and then tells its Butler, its channel and you
     from threads of their own. Waited for here, before the test's stubs are undone: one that
     outlived its test ran the real ping, and on a worker's last test it did so against a database
@@ -255,7 +259,8 @@ def _turn_ends_stay_in_their_test(monkeypatch):
     The turns themselves are waited for too, and one that resumed itself fails this test. With no CLI
     a turn started by accident dies and resumes itself, six turns in all, and those used to run into
     later tests' fakes: test_limits failed for a goal test_acp_runner had set (2026-12-27). The resume
-    is the sign, not a turn still running when the test ends: that one depends on how busy the machine is."""
+    is the sign, not a turn still running when the test ends: that one depends on how busy the machine is.
+    `@pytest.mark.resumes` is for a test of the resume itself: it may, and still may leave nothing running."""
     before = set(threading.enumerate())
     resumed = []
     start = runner.start_streaming_job
@@ -280,7 +285,8 @@ def _turn_ends_stay_in_their_test(monkeypatch):
         time.sleep(0.005)
     how = ("Stub what starts it (goals.kick, queue_manager.enqueue, runner.start_streaming_job), "
            "or runner._run_streaming if the test needs the start")
-    assert not resumed, (f"this test started a real turn, which died and resumed itself {len(resumed)} times "
+    assert not resumed or request.node.get_closest_marker("resumes"), (
+                         f"this test started a real turn, which died and resumed itself {len(resumed)} times "
                          f"(session {resumed[0]}); left alone it runs into later tests. {how}.")
     assert not turns, (f"this test left a turn running that did not end in {_TURN_HUNG_S} s "
                        f"({', '.join(t.name for t in turns)}). End it in the test. {how}.")

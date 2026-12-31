@@ -41,6 +41,8 @@ reworded commit pushes at once. Delete that folder to run its checks again.
 
 They are separate from pytest and the two web apps' `npm run check`, and no hook or CI job runs them:
 a push that changes `mobile/` is held to the desktop's checks only.
+One exception: `tests/test_phone_send.py` runs the phone's own client against this checkout's node port and
+runner (writing in an existing chat), so a desktop without its half of that is red. It skips without Node 22.18.
 Run what your change touches, once it's finished:
 
 | You changed | Run | Needs |

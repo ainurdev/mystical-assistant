@@ -32,6 +32,9 @@ on loopback, behind its token): Settings ▸ Nodes uses it to undo an access cha
 made from another device unless that device confirms it within a minute
 (bridge/node_api.py).
 
+`send` is `run` for a message held to where its person saw it would run, and `send-target` says
+where that is (bridge/run_target.py): at every level, for the same chats as `run`.
+
 Which chats: the dashboard lets a request that came this way run and follow
 turns only in sessions that same device created here (dashboard/server.py
 _via_owns), so a guest at "run" can't continue the owner's own chats. One of the
@@ -65,10 +68,10 @@ SMALL_BODY = 16 * 1024  # pairing's nonce and proof, or an unsigned request
 _RUN = [
     (
         "GET",
-        r"projects|state|run/[0-9a-f]{8,64}|attachment|profiles|acp/agents|sysinfo",
+        r"projects|state|run/[0-9a-f]{8,64}|send-target|attachment|profiles|acp/agents|sysinfo",
     ),
     ("GET", r"butler(/(retro|updates|recs|locks|followups|overlap))?|locks/calls"),
-    ("POST", r"run|run/[0-9a-f]{8,64}/(respond|interrupt|steer)|sessions|session/settings|git-level|chat-images/upload|locks/answer|checks/cancel"
+    ("POST", r"run|send|run/[0-9a-f]{8,64}/(respond|interrupt|steer)|sessions|session/settings|git-level|chat-images/upload|locks/answer|checks/cancel"
      r"|butler/(elevate|step-down|respond|reply|tell|task|attempt|add|clear|pin|read|locks|recs/(start|dismiss|note)|followup/(save|defer|resolve|reopen)"
      r"|retro/(start|stop|item|submit|dismiss|send|drop))"),
 ]
@@ -212,12 +215,16 @@ class _Handler(BaseHTTPRequestHandler):
             )
         node_trust.touch_peer(peer["id"], self.route)
         if bare == "/node/info" and method == "GET":
+            from bridge import only_if, run_target
+
             return self._json(
                 {
                     "id": node_trust.node_id(),
                     "name": node_trust.node_name(),
                     "level": peer["level"],
                     "network": peer["network"],
+                    # What this version can do that an older one would get wrong without a word.
+                    "features": [run_target.FEATURE, only_if.FEATURE],
                     "addresses": {
                         k: v
                         for k, v in node_trust.own_addresses().items()

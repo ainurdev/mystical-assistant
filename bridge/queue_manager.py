@@ -61,7 +61,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 
-from bridge import cardbind, retro_hold, sender
+from bridge import cardbind, retro_hold, run_target, sender
 
 _TERMINAL = ("done", "failed")
 FOLDED = "folded into the running turn"     # a done item's result: that turn was given it
@@ -142,6 +142,7 @@ class QueueItem:
     link: "str | None" = None
     ref: "str | None" = None
     task: "dict | None" = None      # a Butler's message: the attempt, place and sender it is for (butler.may_go)
+    cause: str = ""     # the held turn that set it going, "" for none (bridge/run_target.py)
 
     @property
     def automatic(self) -> bool:
@@ -263,6 +264,8 @@ class PreviewQueue:
             self._follow_up(sid, nxt, running)
             if nxt.status == "failed":
                 self._advance(sid, b)       # what is behind it doesn't wait for that
+            else:
+                self._pass_held(sid, nxt, ready, running)
             return
         if self._stopped(nxt):
             self._advance(sid, b)
@@ -279,6 +282,8 @@ class PreviewQueue:
             self._follow_up(sid, nxt, running)
             if nxt.status == "failed":
                 self._advance(sid, b)
+            else:
+                self._pass_held(sid, nxt, ready, running)
             return
         nxt.status = "running"
         nxt.job_id = job_id
@@ -308,6 +313,14 @@ class PreviewQueue:
         it.status, it.error = "failed", why
         self._cut = {t: i for t, i in self._cut.items() if i != it.id}      # RETRY starts afresh
         butler_activity.refused(it, why, action)
+
+    def _pass_held(self, sid: str, nxt: QueueItem, ready: list, running: list) -> None:
+        """`nxt` came from a held message and can't go into the answered turn that is up (run_target.joins).
+        What else is queued behind it can, and doesn't wait for that turn's process to end."""
+        if nxt.status == "queued" and nxt.cause:
+            free = next((it for it in ready if not it.cause and it.sent_by != _FOLLOW_LAST), None)
+            if free is not None:
+                self._follow_up(sid, free, running)
 
     def _went(self, it: QueueItem) -> None:
         """A Butler's message left the queue: its card in the Butler's chat says so
@@ -375,6 +388,8 @@ class PreviewQueue:
             jid = self._idle_job_fn(sid)
             if not jid or any(it.job_id != jid for it in running):
                 return
+            if nxt.cause and not run_target.joins(nxt.cause, jid):
+                return                  # it waits for a start of its own, which is checked
             if not self._steer_item(sid, nxt):
                 return
         except Exception:  # noqa: BLE001 — it stays queued, as for a busy session
@@ -388,7 +403,10 @@ class PreviewQueue:
     def enqueue(self, sid: str, *, text, prompt, images, model, effort,
                 permission_mode, width, sel, surface, chat_id, project,
                 run_job_id=None, agent=None, label=None, link=None, ref=None,
-                flow=None, flow_by=None, sent_by=None, sent_why=None, style=None, bold=False, task=None) -> str:
+                flow=None, flow_by=None, sent_by=None, sent_why=None, style=None, bold=False, task=None,
+                cause=None) -> str:
+        if cause is None:
+            cause = run_target.cause_now(sid, sent_by, prompt)
         with self._lock:
             b = self._bucket(sid)
             item = QueueItem(
@@ -397,7 +415,8 @@ class PreviewQueue:
                 effort=effort, permission_mode=permission_mode, width=width,
                 sel=list(sel or []), surface=surface, run_job_id=run_job_id,
                 agent=agent, label=label, link=link, ref=ref, created=time.time(),
-                flow=flow, flow_by=flow_by, sent_by=sent_by, sent_why=sent_why, style=style, bold=bold, task=task)
+                flow=flow, flow_by=flow_by, sent_by=sent_by, sent_why=sent_why, style=style, bold=bold, task=task,
+                cause=run_target.held_by(cause))
             b["items"].append(item)
             if sent_by in (None, "", "dashboard") and self._steer_fn is not None and self._prefer_steer_fn is not None \
                     and not b["paused"] and self._prefer_steer_fn(sid):
@@ -423,14 +442,16 @@ class PreviewQueue:
             return item.id
 
     def notify_job_done(self, sid: str, job_id: str, status: str, result,
-                        cost, elapsed, error=None) -> None:
+                        cost, elapsed, error=None, unsent: str = "") -> None:
         """Called when ANY run in this session finishes (queue item or not). Marks
-        the matching item terminal, then starts the next queued one."""
+        the matching item terminal, then starts the next queued one. `unsent`: why it
+        never reached the agent (run_target.no_start)."""
         with self._lock:
             retro_hold.ended(job_id)
             b = self._bucket(sid)
             # More than one when prompts went into the same child as follow-ups.
-            for it in [x for x in b["items"] if x.job_id == job_id and x.status == "running"]:
+            over = [x for x in b["items"] if x.job_id == job_id and x.status == "running"]
+            for it in over:
                 if status == "done":
                     it.status = "done"
                     it.result = result
@@ -441,6 +462,13 @@ class PreviewQueue:
                 it.elapsed = elapsed
             self._advance(sid, b)
             self._touch(sid, b)
+        for it in over:
+            if str(it.sent_by or "").startswith("mystical:checks-"):
+                from bridge import check_waits
+                check_waits.heard(it.id, job_id, unsent)
+            elif unsent and it.surface == "channel":
+                from bridge import channel
+                channel.unread(job_id)
 
     def adopt(self, sid: str, turn_id: str, job_id: str) -> bool:
         """Boot recovery carried on `turn_id`, the turn a restart cut, as `job_id`.
@@ -875,7 +903,7 @@ def _default_run_fn(item: QueueItem):
         session_id=item.session_id, origin="preview-queue",
         account_slot=slot, runtime=runtime, flow=item.flow, flow_by=item.flow_by, bold=item.bold,
         sent_by=item.sent_by, sent_why=item.sent_why, style=item.style, said_at=item.created or None,
-        **({"hold": hold} if (hold := retro_hold.of(item)) else {}))
+        cause=item.cause, **({"hold": hold} if (hold := retro_hold.of(item)) else {}))
     return job.id if job else None
 
 
@@ -928,8 +956,8 @@ def enqueue(sid, **kw):
     return get().enqueue(sid, **kw)
 
 
-def notify_job_done(sid, job_id, status, result, cost, elapsed, error=None):
-    return get().notify_job_done(sid, job_id, status, result, cost, elapsed, error=error)
+def notify_job_done(sid, job_id, status, result, cost, elapsed, error=None, unsent=""):
+    return get().notify_job_done(sid, job_id, status, result, cost, elapsed, error=error, unsent=unsent)
 
 
 def snapshot(sid):

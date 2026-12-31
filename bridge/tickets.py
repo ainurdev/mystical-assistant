@@ -993,7 +993,7 @@ def start_review(flow_session_id: str) -> bool:
     return True
 
 
-def review_here(sid: str) -> bool:
+def review_here(sid: str, cause: str = "") -> bool:
     """REVIEW on the here paths and FIX (ADR 0008): the council reads this session's own
     checkout since its Base branch (git.base_branch, the flow's recorded base first), and
     the session fixes what it finds. True once it runs, or once the step is passed over,
@@ -1008,7 +1008,7 @@ def review_here(sid: str) -> bool:
     else:
         base = git.base_branch(co, (paths.get(sid) or {}).get("base") or "")[0]
         try:
-            council.start(sess, co, base)
+            council.start(sess, co, base, **({"cause": cause} if cause else {}))
             return True
         except ValueError as e:
             if str(e) != "nothing":

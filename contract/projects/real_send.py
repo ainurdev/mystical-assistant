@@ -191,7 +191,7 @@ def _ask(who, method, path, body=None):
     return got[-1]
 
 
-def call(node, method, path, body=None, timeout=0, query="", at=None):
+def call(node, method, path, body=None, timeout=0, query="", at=None, reach=None):
     """HUB's signed request to FAR."""
     if not node_trust.remote(node):
         raise node_client.NodeError("no such node", 404)

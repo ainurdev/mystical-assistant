@@ -25,7 +25,7 @@ def _sid() -> str:
 
 
 def _job(sid, **kw):
-    return SimpleNamespace(store_session_id=sid, status=kw.get("status", "done"),
+    return SimpleNamespace(id="t1", store_session_id=sid, status=kw.get("status", "done"),
                            interrupted=kw.get("interrupted", False), chat_id=556,
                            bg_ended=kw.get("bg_ended", []))
 

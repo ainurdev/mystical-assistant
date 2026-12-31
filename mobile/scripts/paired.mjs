@@ -1330,7 +1330,7 @@ const cases = {
     shot("moved");
     const left = await starts(n);
     must(!left.length, `it was sent into a folder nobody agreed to: ${JSON.stringify(left.map((r) => r.body))}`);
-    must(on(/another folder/), "it doesn't say that the chat moved");
+    must(on(/another folder|This chat moved/), "it doesn't say that the chat moved");
   },
   async approval() {
     start(/^pantry/, "askbash now");
@@ -1376,6 +1376,25 @@ const cases = {
     must(!(await cellarRuns(m)), "it reached Cellar");
     must(turns.at(-1)?.text.includes(`in ${folder}. Counted on Pantry`), `it ran elsewhere: ${turns.at(-1)?.text}`);
     console.log(`     ${line} -> ${turns.at(-1).text}`);
+  },
+  /** Spoken into a chat that is there already: the words land in its box, leave once, and run where the line says. The stand-in "hears" SAID. */
+  async voice() {
+    const SAID = "Count the jars that I said out loud.", { session } = await desk("/local/sessions", { project: "/pantry", title: "Spoken errand" });
+    await desk("/local/run", { session_id: session.id, project: "/pantry", prompt: "count the jars at the desk" }); pause(5000);
+    openRecent("Spoken errand"); see(/^Message to Pantry$/); see(/^Runs on /);
+    const finger = (k, x, y) => adb("shell", "input", "motionevent", k, `${x}`, `${y}`), MIC = /by voice$/;
+    /** Held, then slid up to its lock. */
+    const hold = () => { const m = see(MIC); finger("DOWN", m.x, m.y); pause(700); finger("MOVE", m.x, m.y - 60); pause(100); finger("MOVE", m.x, m.y - 230); pause(150); finger("UP", m.x, m.y - 230); };
+    hold(); pause(1500);
+    if (on(/^Continue$/)) { shot("voice-asks"); tap(/^Continue$/); tap(/While using the app/i); pause(2000); if (on(/send you notifications/)) { tap(/^Allow$/); pause(1500); } if (on(MIC)) hold(); }
+    see(/^Finish$/); pause(4000); shot("voice-recording");
+    const n = await count(); tap(/^Finish$/); see(new RegExp(SAID)); shot("voice-words");
+    must(!(await since(n, RUN)).length, "it left before anybody pressed Send");
+    tap(/^Send to Pantry$/); pause(9000); shot("voice-sent");
+    const sent = await since(n, RUN), [one] = sent, turns = (await desk(`/local/sessions/${session.id}`)).events.filter((e) => e.type === "text");
+    must(sent.length === 1 && one.status === 200 && /\/send$/.test(one.path) && one.body.session_id === session.id && one.body.target?.v === 1 && one.body.prompt === SAID, `left: ${JSON.stringify(sent.map((x) => [x.path, x.status, x.body.prompt, x.said]))}`);
+    must(turns.length > 2 && turns.at(-1).text.includes("in pantry. Counted on Pantry"), `it ran elsewhere, or not: ${turns.at(-1)?.text}`);
+    console.log(`     spoken: ${one.body.prompt} -> ${turns.at(-1).text}`);
   },
   /** A task's own buttons name the attempt that was read. One waits for you and is cancelled. Another ended, and is woken at the desktop between the first tap and the second: the second does nothing. */
   async attempts() {

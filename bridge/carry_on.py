@@ -102,7 +102,7 @@ def after_turn(job, resumed: bool) -> bool:
             permission_mode=None, width=None, sel=[], surface="carry-on",
             chat_id=job.chat_id if job.chat_id is not None else sess.get("chat_id"),
             project=sess.get("project") or "",
-            sent_by="mystical:mcp" if raw is not None else "mystical:nudge",
+            sent_by="mystical:mcp" if raw is not None else "mystical:nudge", cause=job.id,
             sent_why="; ".join(filter(None, (
                 raw is not None and f"you turned {mcps} on while Claude was working",
                 lost and "the turn ended with a background command still running"))))

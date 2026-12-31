@@ -26,7 +26,7 @@ never woke (2026-12-27).
 import sys
 import threading
 
-from bridge import config, ladder, node_run, notices, profiles, queue_manager, runner, store, telegram
+from bridge import config, ladder, node_run, notices, profiles, queue_manager, run_target, runner, store, telegram
 
 NUDGE = (
     "⏮ You were interrupted mid-task by a bridge restart — not by the user. "
@@ -134,8 +134,10 @@ def recover(*, run=None, notify=None) -> int:
             job = run(t["chat_id"], _stopped(cut) if cut else NUDGE if agent else CONTINUED, [], project=t["cwd"],
                       session_id=sid, model=None,
                       account_slot=slot, runtime=runtime,
-                      **({"sent_by": "mystical:wait", "sent_why": "a restart stopped its background work"} if cut
-                         else {} if agent else {"native_resume": True}))
+                      **({"sent_by": "mystical:wait", "sent_why": "a restart stopped its background work",
+                          # not a resume by its words, so it says itself whose turn it goes on from
+                          **({"cause": t["turn_id"]} if run_target.held_by(t["turn_id"]) else {})} if cut
+                         else {**({} if agent else {"native_resume": True}), **run_target.exact(t["turn_id"])}))
         except Exception as e:  # noqa: BLE001
             print(f"[recovery] resume failed for {sid}: {e}", file=sys.stderr)
             continue
@@ -143,6 +145,8 @@ def recover(*, run=None, notify=None) -> int:
             continue                                  # session busy (shouldn't happen at boot)
         # A queued prompt sent the cut turn: it follows this run, or the queue would send it again.
         queue_manager.adopt(sid, t["turn_id"], getattr(job, "id", job))
+        if run_target.not_resumed(job):
+            continue                                  # refused: its turn says why
         count += 1
         notices.emit("resumed", sid, body="A restart stopped what it waited on. It has been told." if cut
                      else "A restart interrupted it. Resuming where it left off.")

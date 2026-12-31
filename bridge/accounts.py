@@ -236,6 +236,17 @@ def _registered_slot_for(email: "str | None", reg: dict) -> "int | None":
     return None
 
 
+def identity(slot: "int | None") -> dict:
+    """Who that login is now, by its own files: no token is read. None is the ambient one."""
+    slot = slot or DEFAULT_SLOT
+    with _lock:
+        e = _load().get(str(slot))
+    if slot == DEFAULT_SLOT:
+        return {"slot": slot, "email": _email_at(IDENTITY), "usable": True}
+    return {"slot": slot, "email": e and (_email_at(os.path.join(profile_dir(slot), ".claude.json")) or e.get("email")),
+            "usable": bool(e) and not e.get("disabled")}
+
+
 def list_accounts() -> list:
     """Every known slot, lowest first. Slot 1 is the ambient login."""
     with _lock:

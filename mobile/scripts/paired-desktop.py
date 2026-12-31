@@ -16,7 +16,10 @@ Not real, and only this:
                picked by a word in the prompt: "askone", "asktwo", "askplain", "askprose",
                "askbash", "slowly", "longrun", "midrun", "holdrun".
                It never files a Butler's tasks: the checks do, over the board's own route.
-  the way out  a connection to anywhere but these two desktops raises, Telegram's included.
+  the way out  a connection to anywhere but these two desktops and the stand-in below raises, Telegram's included.
+  the ear      ElevenLabs is tests/fake_elevenlabs.py on loopback, which "hears" SAID whatever the sound. Pantry has a
+               key for it and writes out after the end: live words go from the phone itself to an address that has to
+               be encrypted, which a stand-in on loopback isn't.
 Home, state, projects and logins are an empty temp folder, and PATH has git and openssl alone:
 git for the invented projects, without hooks, signing or a remote, and openssl once for each
 desktop's own throwaway certificate.
@@ -60,6 +63,11 @@ import sys
 import tempfile
 import threading
 from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests"))
+from fake_elevenlabs import GOOD, Fake  # noqa: E402
+
+SAID = "Count the jars that I said out loud."
 
 AGENT = r'''
 import json, os, sys, time, uuid
@@ -147,7 +155,7 @@ for line in sys.stdin:
 # Runs in the desktop's own process, with only what `main` puts in its environment.
 DESKTOP = r'''
 import json, os, socket, sys, threading, time
-host, dash_port, port = os.environ["FIXTURE_HOST"], int(os.environ["DASH_PORT"]), 8792
+host, dash_port, port, ear = os.environ["FIXTURE_HOST"], int(os.environ["DASH_PORT"]), 8792, int(os.environ["ELEVENLABS_API"].rsplit(":", 1)[1])
 from contained import contain        # contract/contained.py
 # What a case needs: the servers' own, a turn and its end, a turn on the other desktop, a Butler hearing of its tasks, a Retro.
 box = contain([os.path.join(os.environ["PATH"], n) for n in ("git", "openssl")] + [os.environ["CLAUDE_BIN"]], {"bridge.runner": None,
@@ -157,7 +165,7 @@ real = socket.socket.connect
 def nowhere(*a, **k): raise OSError("this desktop goes nowhere")
 socket.socket.sendto = nowhere                  # discovery's
 def connect(self, to):
-    if isinstance(to, tuple) and to[:2] in (("127.0.0.1", dash_port), ("192.168.77.2", port), ("192.168.77.3", port)):
+    if isinstance(to, tuple) and to[:2] in (("127.0.0.1", dash_port), ("127.0.0.1", ear), ("192.168.77.2", port), ("192.168.77.3", port)):
         return real(self, to)
     raise OSError("this desktop goes nowhere")
 socket.socket.connect = socket.socket.connect_ex = connect
@@ -178,7 +186,7 @@ def lowered(to):
     return [node_trust.set_peer_access(p["id"], level=to) for p in node_trust.peers() if p.get("name") != "Pantry"]   # the phones', never one desktop's on the other
 forward = node_peer._Handler._forward
 def noted(self, method, path, body, peer):
-    send, row = self._send, {"method": method, "path": path, "body": json.loads(body) if body else None}
+    send, row = self._send, {"method": method, "path": path, "body": None if not body else f"{len(body)} bytes of sound" if "/transcribe" in path else json.loads(body)}
     def _send(code, data, ctype="application/json"):
         row["status"] = code
         if code >= 400: row["said"] = data[:300].decode("utf-8", "replace")
@@ -276,7 +284,7 @@ def repo(folder: str, env: dict) -> None:
 
 
 class Desktop:
-    def __init__(self, source: str, home: str, name: str, host: str, dash: int):
+    def __init__(self, source: str, home: str, name: str, host: str, dash: int, ear: str):
         bin_, work = os.path.join(home, "bin"), os.path.join(home, "work")
         for d in (bin_, work, os.path.join(home, "state"), os.path.join(home, "tmp")):
             os.makedirs(d)
@@ -297,7 +305,7 @@ class Desktop:
                    for k, v in ((f"GIT_CONFIG_KEY_{n}", a), (f"GIT_CONFIG_VALUE_{n}", b))}, "GIT_CONFIG_COUNT": "5", "PYTHONPATH": source + os.pathsep + os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "contract"), "PYTHONDONTWRITEBYTECODE": "1", "BASE_PATH": work, "CLAUDE_BIN": agent,
                "BRIDGE_DB": os.path.join(home, "state", "bridge.db"), "ACCOUNTS_DIR": os.path.join(home, "accounts"), "CODEX_HOME": os.path.join(home, "codex"),
                "MYSTICAL_UX_DIR": os.path.join(home, "ux"), "TELEGRAM_BOT_TOKEN": "12345:MADEUP", "ALLOWED_CHAT_IDS": "555", "MCP_SERVERS": "",
-               "DASH_HOST": "127.0.0.1", "DASH_PORT": str(dash), "DASH_TOKEN": "made-up", "FIXTURE_NAME": name, "FIXTURE_HOST": host}
+               "DASH_HOST": "127.0.0.1", "DASH_PORT": str(dash), "DASH_TOKEN": "made-up", "FIXTURE_NAME": name, "FIXTURE_HOST": host, "ELEVENLABS_API": ear}
         # Cellar has Pantry's project too, so a task of Pantry's Butler can run there.
         for folder in dict.fromkeys((name.lower(), "pantry")):
             repo(os.path.join(work, folder), env)
@@ -350,14 +358,19 @@ def main() -> int:
     ap.add_argument("--control", type=int, default=18793)
     a = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="paired-desktop-") as home:
+        ear = Fake(says=(SAID,)).run()
         desks = {}
         for i, name in enumerate(("Pantry", "Cellar")):
             os.makedirs(own := os.path.join(home, name.lower()))
-            desks[name.lower()] = Desktop(os.path.abspath(a.source), own, name, f"192.168.77.{i + 2}", a.control + 1 + i)
+            desks[name.lower()] = Desktop(os.path.abspath(a.source), own, name, f"192.168.77.{i + 2}", a.control + 1 + i, ear.url)
         code = desks["cellar"].do("node_trust.open_pairing('lan', None, manage=True)")["code"]
         got = desks["pantry"].page("/local/nodes", json.dumps({"action": "pair", "host": "192.168.77.3", "port": 8792, "code": code}))
         if got["status"] != 200:
             raise RuntimeError(f"the two desktops didn't pair: {got}")
+        for path, body in (("key", {"key": GOOD}), ("", {"set": {"live": False}})):
+            got = desks["pantry"].page("/local/dictation" + (path and "/" + path), json.dumps(body))
+            if got["status"] != 200:
+                raise RuntimeError(f"no voice input: {got}")
 
         class Control(http.server.BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -420,6 +433,8 @@ def main() -> int:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)       # asked once is enough: this takes a moment
             clean = [d.close() for d in desks.values()]
             control.server_close()
+            ear.shutdown()
+            ear.server_close()
     return 0 if all(clean) else 1
 
 

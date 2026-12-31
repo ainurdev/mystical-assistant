@@ -667,7 +667,7 @@ def _call(s: dict, name: str, a: dict) -> dict:
             return _text(f'No agent is called "{to}". {_roster(chat)}', error=True)
         m = channel.post(chat, me, to, "message", text)
         if m["state"] == "dropped":
-            return _text("Dropped: you just sent them the same thing.")
+            return _text((m.get("meta") or {}).get("why") or "Dropped: you just sent them the same thing.")
         if m["state"] == "held":
             return _text("The channel is on hold. The user will see this and may release it.")
         return _text(f"Sent to {to}.")
