@@ -60,7 +60,8 @@ Seven days of calls of a minute or more, to 2026-12-31, by participant session:
 4. **Slow VPN:** stayed on UDP through the VPN with audio over 2 s late.
 5. **Backup route:** the call moved to the relay, or started on it, and the trouble came there or in the minute
    before, on the same device. Trouble away from it that would be laggy by itself is not explained by it. The advice is to change the VPN or the network, and to stay out for a few
-   minutes: the server puts a quick rejoin on the backup route too. If the log never shows the relay taking over, the message says that.
+   minutes: the server puts a quick rejoin on the backup route too. If only a later rejoin, or one on another device, shows the relay, the message says
+   the call was lost and you came back on it. If the log never shows the relay taking over, it says that.
 6. None: say so, with the button.
 
 How the log shows the backup route: `setting ICE config` with `ICT_TLS`, then `ice reconnected or switched pair`

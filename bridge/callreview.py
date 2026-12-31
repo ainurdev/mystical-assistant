@@ -278,7 +278,7 @@ def _hops(mine: list, known: dict) -> list:
     for e in mine:
         if e["kind"] == "pair":
             pairs.setdefault(e["pid"], e)
-    relayed = any(e["proto"] == "relay" for e in mine if e["kind"] == "pair")
+    relayed = any(e["kind"] == "tls" or e.get("proto") == "relay" for e in mine)
     for e in mine:
         ways, pair = [], pairs.get(e["pid"])
         # What a stay began on: its first move to the relay names it with the address, else the line that says it is up.
@@ -398,6 +398,8 @@ def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset
             what = f"the call {began} on the backup route, which is slower, because its usual route had been cut or blocked."
         elif _saved(mine, moves) < math.inf:
             what = "the call's usual route was cut, so it moved to the backup route, which is slower."
+        elif any(e.get("proto") == "relay" and e["at"] >= moves[-1]["at"] for e in mine):
+            what = "the call's usual route was cut and the call was lost. You came back on the backup route, which is slower."
         else:
             what = "the call's usual route was cut, and the log doesn't show the backup route taking over."
         return (what, "Before your next call, turn the VPN on or off, or use another network. Then stay out for a few minutes "
@@ -444,7 +446,7 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
     if fell:
         numbers.append(f"fell back to TCP {_count(len(fell), 'time')}")
     if moves:
-        numbers.append(f"moved to the backup route {_count(len(moves), 'time')}")
+        numbers.append(f"sent to the backup route {_count(len(moves), 'time')}")
     head = f"{call['room']} · {_day(call['start'])}, {_clock(call['start'])} to {_clock(call['end'])} ({long})" + (f" · {on}" if on else "")
     title = f"{call['room']} · {_day(call['start'])} · {long}"
     if len(moves) == 1 and not (fell or late or len(resumes) >= RESUMES) and _saved(mine, moves) <= NEAR_S and found is not _SERVER:

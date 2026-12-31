@@ -795,7 +795,7 @@ def test_lag_after_moving_to_the_backup_route(world):
     text = later(world, FAR, (1, "active", "udp"), (52, "to_backup", ("udp", WIFI)), (200, "late", 5))
     assert "📞 Your Osanwe call lagged\n" in text and "52 s in" in text
     assert "Route: UDP, direct, then the backup route\n" in text
-    assert "Numbers: 1 reconnect · sound up to 5 s late · moved to the backup route 1 time\n" in text
+    assert "Numbers: 1 reconnect · sound up to 5 s late · sent to the backup route 1 time\n" in text
     assert text.endswith(f"{USUAL_CUT}\n\n{BACKUP_DO}")
     assert world.sent[-1][1] is None
 
@@ -811,7 +811,7 @@ def test_lag_on_a_call_that_starts_on_the_backup_route(world):
 def test_two_moves_to_the_backup_route_get_the_full_review(world):
     known(world)
     text = later(world, FAR, (1, "pair", "udp", VPN), (52, "to_backup"), (300, "pair", "udp", VPN), (400, "to_backup"))
-    assert "moved to the backup route 2 times" in text and USUAL_CUT in text
+    assert "sent to the backup route 2 times" in text and USUAL_CUT in text
     assert "Route: UDP, through the VPN, then the backup route, then UDP, through the VPN, and 1 more switch\n" in text
 
 
@@ -819,6 +819,12 @@ def test_a_cut_the_backup_route_did_not_save_is_not_called_saved(world):
     known(world)
     text = later(world, FAR, (1, "pair", "udp", VPN), (52, "tls"), (52, "resume"), leave=80)
     assert "saved" not in text and "Likely cause: the call's usual route was cut, and the log doesn't show the backup route taking over." in text
+
+
+def test_a_cut_right_after_a_start_with_no_pair_still_names_the_route(world):
+    known(world)
+    text = later(world, FAR, (1, "active", "udp"), (52, "tls"), (52, "resume"), leave=80)
+    assert "Route: UDP. I can't tell" in text and "the log doesn't show the backup route taking over" in text
 
 
 @pytest.mark.parametrize("back,device,saved", [
@@ -837,7 +843,7 @@ def test_only_a_quick_rejoin_on_the_same_device_was_saved(world, back, device, s
     world.leave(t + 600, 599, pid="PA_3")
     tick(world, t + 1000)
     text = only(world)[0]
-    assert ("saved" in text) == saved and ("the log doesn't show the backup route taking over" in text) != saved
+    assert ("saved" in text) == saved and ("the call's usual route was cut and the call was lost. You came back on the backup route, which is slower." in text) != saved
 
 
 def test_a_move_that_took_longer_than_a_minute_is_not_said_to_take_one(world):
