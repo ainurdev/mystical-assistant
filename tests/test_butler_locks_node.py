@@ -3,7 +3,6 @@ another process with its own DB, over the real TLS node port, and node_run's rea
 agent there is a stand-in: a job that stays up until told to end."""
 import json
 import os
-import socket
 import subprocess
 import sys
 import textwrap
@@ -23,8 +22,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _NODE = textwrap.dedent("""
     import json, subprocess, sys, threading, uuid
     answers, sys.stdout = sys.stdout, sys.stderr   # the bridge logs from its threads: never into an answer's line
+    from tests import held_dash; held_dash.take()
     from bridge import butler_locks, butler_locks_node, check_waits, channel, experimental, gateway, gateway_tools, node_peer, node_trust, runner, store
-    from bridge.dashboard import server
     node_trust.classify = lambda addr: "lan"   # the test is on loopback
     node_trust._address_toward = lambda target: None
     store.init()
@@ -41,7 +40,7 @@ _NODE = textwrap.dedent("""
         jobs[session_id] = j
         return j
     runner.start_streaming_job = start
-    server.start()
+    held_dash.start()
     node_trust.set_name("homelab")
     code = node_trust.open_pairing("lan")["code"]
     srv = node_peer._Server(("::", 0), node_trust.server_context())
@@ -98,11 +97,8 @@ _NODE = textwrap.dedent("""
 
 class Node:
     def __init__(self, tmp):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
         os.makedirs(tmp / "node")
-        env = {**os.environ, "BRIDGE_DB": str(tmp / "node" / "bridge.db"), "DASH_PORT": str(port), "PYTHONPATH": REPO,
+        env = {**os.environ, "BRIDGE_DB": str(tmp / "node" / "bridge.db"), "PYTHONPATH": REPO,
                "DASH_TOKEN": "node-dash-token"}
         self.err = open(tmp / "node" / "err", "w+")
         self.p = subprocess.Popen([sys.executable, "-c", _NODE, str(tmp / "node" / "experimental.json")], env=env, text=True,
@@ -287,7 +283,7 @@ def test_an_older_node_is_named_as_not_enforced(w, n, monkeypatch):  # noqa: F81
 def test_a_node_gone_silent_or_unpaired_gives_its_checks_up_in_the_end(w, n, monkeypatch):  # noqa: F811
     there = n.task()
     locks.set_limit(w.b["id"], "tests", 1)
-    n.ask("check", there.there, key="c1")
+    assert n.ask("check", there.there, key="c1") is True
     n.p.kill()
     locks.sweep()
     assert _held() == [there.sid]                       # it may still run
