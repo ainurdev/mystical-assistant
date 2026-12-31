@@ -355,8 +355,9 @@ def _load() -> dict:
     """The last sync of each (node, project), without the ones whose worktree may be another's.
 
     Before _tag was in its name, a worktree was told by the node's name alone, so syncs from two
-    nodes of one name (or two clones on one) replaced each other's. Such a one is only kept by the
-    newest record that could have made it: a lost record leaves a folder, a wrong one loses work."""
+    nodes of one name (or two clones on one) replaced each other's. Names change, so none says
+    today who had which then: any newer sync of the same repo here may have taken it over. Its
+    record goes and the folder stays: a lost record leaves a folder, a wrong one loses work."""
     try:
         with open(_state_path()) as f:
             d = json.load(f)
@@ -365,15 +366,11 @@ def _load() -> dict:
     if not isinstance(d, dict):
         return {}
 
-    def made_as(k, r):      # the name in front of its branch, else the one its node has now
-        parts = str(r.get("branch") or "").split("/")
-        return parts[1] if r.get("action") == "worktree" and len(parts) == 3 else _node_slug(k.split("\n")[0])
-
     def doubtful(k, r):
-        if r.get("action") != "worktree" or made_as(k, r).endswith(f"-{_tag(k)}"):
+        if r.get("action") != "worktree" or f"-{_tag(k)}/" in str(r.get("branch")):
             return False
         return any(o != k and (x.get("at") or 0) > (r.get("at") or 0) and r.get("repo") in (x.get("repo"), x.get("path"))
-                   and made_as(o, x) == made_as(k, r) for o, x in d.items())
+                   for o, x in d.items())
 
     return {k: r for k, r in d.items() if not doubtful(k, r)}
 

@@ -258,6 +258,7 @@ def test_two_nodes_of_one_name_keep_a_worktree_each(machines, monkeypatch):
     there, here = machines
     app = _repo_there(there)
     git(here, "clone", "-q", str(app), str(here / "app"))
+    _work(app)
     names = {"a" * 32: "homelab", "b" * 32: "homelab"}
     _named(monkeypatch, names)
     one = _synced("a" * 32)
@@ -265,6 +266,8 @@ def test_two_nodes_of_one_name_keep_a_worktree_each(machines, monkeypatch):
     two = _synced("b" * 32)
     assert one["path"] != two["path"] and one["branch"] != two["branch"]
     assert os.path.exists(os.path.join(one["path"], "mine.txt"))
+    refs = git(here / "app", "for-each-ref", "--format=%(refname)", "refs/mystical/from").split()
+    assert refs == [f"refs/mystical/from/{n * 32}" for n in "ab"], "one's commits don't take the other's place"
 
 
 def test_a_renamed_nodes_next_sync_uses_the_same_worktree_and_remove_finds_it(machines, monkeypatch):
@@ -344,7 +347,7 @@ def test_a_worktree_a_turn_runs_in_isnt_replaced(machines, monkeypatch):
     _synced(NODE)
 
 
-@pytest.mark.parametrize("since", [{"branch": "sync/homelab/other", "path": "/elsewhere"}, {"action": "match", "branch": "main"}])
+@pytest.mark.parametrize("since", [{"branch": "sync/homelab/other", "path": "/elsewhere"}, {"branch": "sync/attic/main", "path": "/elsewhere"}, {"action": "match", "branch": "main"}])
 def test_an_old_worktree_a_same_named_node_may_have_replaced_is_left_alone(machines, monkeypatch, since):
     # Both synced to sync/homelab/main, then the newer one moved on: nothing says whose it is.
     there, here = machines
@@ -363,7 +366,11 @@ def test_an_old_worktree_a_same_named_node_may_have_replaced_is_left_alone(machi
     node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): newer})
     write(__import__("pathlib").Path(path) / "theirs.txt", "x\n")
     assert _synced("a" * 32)["path"] != path and os.path.exists(os.path.join(path, "theirs.txt"))
-    # Another name can't have made it: then it stays this one's.
+    # It was renamed since: its name now says nothing of then.
     names["b" * 32] = "attic"
-    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): {**newer, "branch": "sync/attic/main"}})
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): newer})
+    assert "synced" not in node_sync.plan("a" * 32, "/app")
+    # No newer sync of this repo: nobody can have taken it, and it stays this one's.
+    node_sync._save({node_sync._key("a" * 32, "/app"): one, node_sync._key("b" * 32, "/app"): {**newer, "at": one["at"] - 9},
+                     node_sync._key("b" * 32, "/web"): {**newer, "repo": "/web", "path": "/web/x"}})
     assert _synced("a" * 32)["path"] == path
