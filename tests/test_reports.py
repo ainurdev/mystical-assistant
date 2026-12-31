@@ -191,14 +191,24 @@ def test_a_crash_goes_once_a_day_and_leaves_room_for_the_others(monkeypatch, tmp
     clock = types.SimpleNamespace(time=lambda: 1_000_000.0)
     monkeypatch.setattr(reports, "time", clock)
 
-    def crash(value="port in use"):
-        return reports._before_send({"message": value}, None) is not None
+    def crash(value="port in use", arrives=True):
+        ev = reports._before_send({"message": value}, None)
+        if ev and arrives:
+            reports._arrived(ev)
+        return ev is not None
 
-    sent = []
-    for hour in range(72):                                   # nothing is kept in memory: each is a new start
-        clock.time = lambda: 1_000_000.0 + hour * 3600
-        sent += [hour] if crash() else []
-    assert sent == [0, 24, 48]
+    def hours(arrives):
+        sent = []
+        for quarter in range(72 * 4):                        # nothing is kept in memory: each is a new start
+            clock.time = lambda: clock.start + quarter * 900
+            sent += [quarter / 4] if crash(arrives=arrives) else []
+        clock.start = clock.time() + 86400
+        return sent
+    clock.start = 1_000_000.0
+    assert hours(arrives=True) == [0, 24, 48]
+    # No network, a refusal, an answer that came too late, a bridge that ended first: nobody has confirmed
+    # it, so it isn't lost for the day, and it isn't sent at every start either.
+    assert hours(arrives=False) == list(range(72))
     refused = "claude exited 1\nAPI Error: 400 {request_id: req_011CXaaaa%d}"
     assert crash(refused % 1) and not crash(refused % 2)     # the same words under another id
     assert crash("claude exited 137") and crash("claude exited 143")
@@ -254,6 +264,7 @@ def test_slow_spots_go_as_one_report_every_six_hours(tally):
     """One report per slow spot used up the month's 5,000 in three days (2026-12-24 to 27: 5,032
     of 5,039), and Sentry dropped every crash after that. The tally waits in a file, so a
     restart neither loses it nor sends it early."""
+    from bridge import reports
     _call(700)
     _call(400)                                          # under the limit
     tally.at(5.9)
@@ -271,9 +282,14 @@ def test_slow_spots_go_as_one_report_every_six_hours(tally):
     tally.at(12)
     _call(650)
     assert len(tally.sent) == 1                         # and it starts the next six
+    reports._arrived(ev)
     tally.at(12.2)
     _call(650)
     assert _spots(tally.sent[1]) == ["GET /local/sessions @0123456", "GET /local/live @0123456"]
+    tally.at(18.4)                                      # that one never arrived: it goes along with the next, no sooner
+    _call(650, "/local/later")
+    assert _spots(tally.sent[2]) == ["GET /local/sessions @0123456", "GET /local/live @0123456"]
+    assert "2 times" in tally.sent[2]["contexts"]["slow"]["spots"][0] and len(tally.sent) == 3
 
 
 def _spots(ev):

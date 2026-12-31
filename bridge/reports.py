@@ -28,7 +28,8 @@ once a day: one that comes back every minute leaves room for the others. Both
 counts are kept in a file beside the database, so a restart sends nothing early
 and a bridge that crashes at every start says so once. Not in the database: that
 can be what crashed, and one that is locked held up every request that had a
-crash to report. A report the network didn't take is counted back (_unsent).
+crash to report. Only Sentry's own yes makes a count final (_arrived): without
+one a crash may go again after _AGAIN, and slow spots go along with the next.
 
 A bridge call's time is the bridge's own. A read of GitHub through gh, of
 Rivendell, of the weather service or of a login's meter through the CLI is as
@@ -49,6 +50,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from urllib.parse import urlparse
 
@@ -61,6 +63,7 @@ VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vendor")
 
 _SEND_TIMEOUT = 5          # seconds, per send, on the SDK's own thread
 _DAY = 86400               # seconds in which the same crash goes once
+_AGAIN = 3600              # and once in this many while Sentry hasn't said it has it
 _DAY_CAP = 20              # different crashes a day from this side
 _CALL_LIMIT = 0.5          # a dashboard request, seconds
 _TURN_LIMIT = 2.0          # a turn's start to the CLI's first line, seconds
@@ -72,7 +75,6 @@ _PROMPT_CAP = 120          # a prompt keeps its first line, this long at most
 _sdk = None                # sentry_sdk, once the gate said yes
 _team: "dict | None" = None
 _lock = threading.Lock()
-_due: dict = {}            # the slow spots on their way, for _unsent
 STARTED: "float | None" = None   # time.monotonic() at the main script's first line
 _phases: dict = {}         # start-up phase -> seconds since STARTED
 
@@ -164,12 +166,10 @@ def boot() -> bool:
         class Transport(HttpTransport):
             TIMEOUT = _SEND_TIMEOUT
 
-            def _send_envelope(self, envelope):
-                try:
-                    super()._send_envelope(envelope)
-                except Exception:      # no network: an answer that refuses the report raises nothing
-                    _unsent(envelope.get_event())
-                    raise
+            def _handle_response(self, response, envelope):
+                super()._handle_response(response, envelope)
+                if response.status < 300:
+                    _arrived(envelope.get_event())
 
         sentry_sdk.init(
             dsn=DSN,
@@ -271,7 +271,8 @@ def _path() -> str:
 
 
 def _kept() -> dict:
-    """`tally`: the slow spots since the last report. `crashes`: [when, _key] of the last day's."""
+    """`tally`: the slow spots since the last report. `due`: that report, until it arrived.
+    `crashes`: [when, _key, whether it arrived] of the last day's."""
     try:
         with open(_path(), encoding="utf-8") as f:
             return json.load(f)
@@ -286,17 +287,15 @@ def _keep(kept: dict) -> None:
     os.replace(tmp, _path())
 
 
-def _unsent(event: dict) -> None:
-    """The network wasn't there (a laptop waking up), so what this report says is still to be said."""
+def _arrived(event: dict) -> None:
+    """Sentry has this report. Not told so (no network, a refusal, an answer after _SEND_TIMEOUT, a
+    bridge that ended first), it can't be taken as sent, nor as unsent: Sentry may have it."""
+    key = _key(event)
     with _lock:
         kept = _kept()
-        if (event.get("tags") or {}).get("kind") == "slow spot":
-            tally = kept.get("tally") or {"spots": {}}
-            for name, spot in _due["spots"].items():
-                _add(tally["spots"], name, *spot)
-            kept["tally"] = {**tally, "since": _due["since"]}
-        else:
-            kept["crashes"] = [s for s in kept.get("crashes") or [] if s[1] != _key(event)]
+        if (kept.get("due") or {}).get("id") == event.get("event_id"):
+            kept["due"] = None
+        kept["crashes"] = [[at, k, there or k == key] for at, k, there in kept.get("crashes") or []]
         _keep(kept)
 
 
@@ -312,7 +311,6 @@ def _add(spots: dict, name: str, n: int, worst: int, total: int, detail: dict) -
 def _slow(name: str, secs: float, **detail) -> None:
     """Count one, by name and build: how many, the worst and the sum in ms, the worst one's
     detail. The first once the count is old enough sends what came before it."""
-    global _due
     from bridge import selfupdate
     name, ms, now, due = f"{name} @{selfupdate.BOOT_HEAD[:7]}", round(secs * 1000), time.time(), None
     try:
@@ -320,8 +318,13 @@ def _slow(name: str, secs: float, **detail) -> None:
             kept = _kept()
             tally = kept.get("tally")
             if tally and abs(now - tally["since"]) >= _TALLY_EVERY:      # abs: or a clock set back holds it up
-                due, tally = tally, None
-                _due = due
+                since, spots, tally = tally["since"], tally["spots"], None
+                if late := kept.get("due"):      # the last one never arrived: it goes along
+                    since = late["since"]
+                    for n, spot in late["spots"].items():
+                        _add(spots, n, *spot)
+                top = sorted(spots.items(), key=lambda s: -s[1][2])[:_TALLY_TOP]
+                kept["due"] = due = {"id": uuid.uuid4().hex, "since": since, "names": len(spots), "spots": dict(top)}
             tally = tally or {"since": now, "spots": {}}
             _add(tally["spots"], name, 1, ms, ms, detail)
             _keep({**kept, "tally": tally})      # before the send: one that can't be saved isn't sent again and again
@@ -332,14 +335,13 @@ def _slow(name: str, secs: float, **detail) -> None:
 
 
 def _send_tally(due: dict, now: float) -> None:
-    top = sorted(due["spots"].items(), key=lambda s: -s[1][2])[:_TALLY_TOP]
     _sdk.capture_event({
-        "message": "slow spots: bridge", "fingerprint": ["slow spots: bridge"], "level": "warning",
+        "event_id": due["id"], "message": "slow spots: bridge", "fingerprint": ["slow spots: bridge"], "level": "warning",
         "tags": {"kind": "slow spot"},
         # one line each: Sentry cuts a context's objects off three levels down
-        "contexts": {"slow": {"hours": round((now - due["since"]) / 3600, 1), "names": len(due["spots"]), "spots": [
+        "contexts": {"slow": {"hours": round((now - due["since"]) / 3600, 1), "names": due["names"], "spots": [
             f"{name}: {n} time{'s' * (n > 1)}, worst {worst} ms, average {round(total / n)} ms {json.dumps(detail)[:150]}"
-            for name, (n, worst, total, detail) in top]}},
+            for name, (n, worst, total, detail) in due["spots"].items()]}},
     })
 
 
@@ -442,18 +444,18 @@ def _allowed(key: str) -> bool:
     now = time.time()
     with _lock:
         kept = _kept()
-        sent = [s for s in kept.get("crashes") or [] if abs(now - s[0]) < _DAY]
-        if len(sent) >= _DAY_CAP or any(k == key for _, k in sent):
+        sent = [s for s in kept.get("crashes") or [] if abs(now - s[0]) < (_DAY if s[2] else _AGAIN)]
+        if len(sent) >= _DAY_CAP or any(s[1] == key for s in sent):
             return False
         try:
-            _keep({**kept, "crashes": [*sent, [now, key]]})
+            _keep({**kept, "crashes": [*sent, [now, key, False]]})
         except OSError:
             return False
         return True
 
 
 def _before_send(event: dict, hint) -> "dict | None":
-    event = _scrub(event, _secrets())      # first: _key is read off what leaves, here and in _unsent
+    event = _scrub(event, _secrets())      # first: _key is read off what leaves, here and in _arrived
     if (event.get("tags") or {}).get("kind") != "slow spot" and not _allowed(_key(event)):
         return None
     event["tags"] = {**(event.get("tags") or {}), "side": "bridge", "os": _os()}
