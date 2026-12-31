@@ -58,7 +58,7 @@ Seven days of calls of a minute or more, to 2026-12-31, by participant session:
 3. **Slow route left over:** the call began on TCP with no UDP first, within an hour of leaving a call that fell back.
 4. **Slow VPN:** stayed on UDP through the VPN with audio over 2 s late.
 5. **Backup route:** the call moved to the relay, or started on it, and the trouble came there or in the minute
-   before. Late sound away from it is not explained by it. The advice is to change the VPN or the network, and to stay out for a few
+   before, on the same device. Trouble away from it that would be laggy by itself is not explained by it. The advice is to change the VPN or the network, and to stay out for a few
    minutes: the server puts a quick rejoin on the backup route too. If the log never shows the relay taking over, the message says that.
 6. None: say so, with the button.
 
@@ -66,7 +66,7 @@ How the log shows the backup route: `setting ICE config` with `ICT_TLS`, then `i
 with `newPair.remoteCandidateType` `relay` (its `remoteProtocol` still says `udp`). A call that starts on UDP can
 log no pair line, so the route before the move comes from that line's `existingPair`. A call that starts on the relay
 logs `participant active` with `connectionType` `turn` and no pair. `ICT_TLS` within 5 seconds of joining is a route left
-over, not a cut. The relay's address is the call server's own: never learned, and never "VPN" or "direct".
+over, not a cut, and so is one before the call is up (`turn` comes after it). The relay's address is the call server's own: never learned, and never "VPN" or "direct".
 
 VPN or direct is learned from the log. Comparing with this machine's own exit address doesn't work: the
 VPN leaves from another address for the call server than for the lookup services (tried 2026-12-31, over

@@ -290,10 +290,13 @@ def _backup(mine: list) -> tuple:
     spans, moves, on = [], [], {}
     for e in mine:
         pid = e["pid"]
-        if e["kind"] == "tls" or (e["kind"] == "pair" and e["proto"] == "relay"):
+        if e.get("first"):                           # the call is up only now, so nothing before this was a cut
+            moves = [m for m in moves if m["pid"] != pid]
+            on.setdefault(pid, e["at"])
+        elif e["kind"] == "tls" or (e["kind"] == "pair" and e["proto"] == "relay"):
             if pid not in on:
                 on[pid] = e["at"]
-                if not e.get("first") and e["at"] - joined.get(pid, 0) >= JOIN_S:
+                if e["at"] - joined.get(pid, 0) >= JOIN_S:
                     moves.append(e)
         elif e["kind"] in ("pair", "tcp") and pid in on:
             spans.append((pid, on.pop(pid), e["at"]))
@@ -336,7 +339,8 @@ _SERVER = ("trouble on the server's side: someone else in the room dropped in th
 def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset: float, cut: list, cut_at, device) -> "tuple | None":
     """(what, what to do, worth investigating) by the first signature that fits, or None."""
     # Your drops that count: where it began, and where the Wi-Fi was cut or, with no such cut, each one.
-    drops = [e["at"] for e in mine if e["kind"] in ("tcp", "tls", "resume")]
+    spans, moves = _backup(mine)
+    drops = [e["at"] for e in moves + [e for e in mine if e["kind"] in ("tcp", "resume")]]
     drops = [onset, *([cut_at] if cut else drops)]
     if any(e["room"] == call["room"] and abs(e["at"] - at) <= NEAR_S for e in others for at in drops):
         return _SERVER
@@ -351,22 +355,26 @@ def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset
     if first[0] == "TCP" and any(e["kind"] == "tcp" for e in before):
         return ("the slow route was left over from your call before this one.",
                 "Stay out for a few minutes before you join again, so the server forgets it.", False)
-    spans, moves = _backup(mine)
     if hops and not fell and not moves and all(h == ("UDP", "vpn") for h in hops) and any(e["kind"] == "late" and e["s"] > LATE_S for e in mine):
         return ("the VPN was slow: the call kept its good route, but the sound came late.",
                 "Try another VPN server before your next call.", False)
 
-    def explained(e: dict) -> bool:                  # the old route goes bad shortly before the browser gives up on it
-        return any(e["pid"] == pid and start - NEAR_S <= e["at"] <= end for pid, start, end in spans)
-    late = [e for e in mine if e["kind"] == "late" and e["s"] > LATE_S]
-    signs = late + moves + [e for e in mine if e["kind"] in ("resume", "tcp")]
-    if all(map(explained, late)) and any(map(explained, signs)):
+    devices = {e["pid"]: (e["browser"], e["os"]) for e in mine if e.get("browser") or e.get("os")}
+
+    def explained(e: dict) -> bool:                  # the old route goes bad shortly before you are off it
+        return any(e["pid"] == pid and start <= e["at"] <= end for pid, start, end in spans) or any(
+            start - NEAR_S <= e["at"] <= start and devices.get(e["pid"]) == devices.get(pid) for pid, start, _ in spans)
+    signs = [e for e in mine if e in moves or e["kind"] in ("resume", "tcp") or (e["kind"] == "late" and e["s"] > LATE_S)]
+    stray = [e["kind"] for e in signs if not explained(e)]
+    # What the backup route doesn't explain must be no more than a good call has.
+    if len(stray) < len(signs) and set(stray) <= {"resume"} and len(stray) < RESUMES:
         if not moves:
-            what = "the call started on the backup route, which is slower, because its usual route (UDP) had been cut or blocked."
+            began = "started" if first[0] == "RELAY" else "came back"
+            what = f"the call {began} on the backup route, which is slower, because its usual route had been cut or blocked."
         elif _saved(mine, moves):
-            what = "the call's usual route (UDP) was cut, so it moved to the backup route, which is slower."
+            what = "the call's usual route was cut, so it moved to the backup route, which is slower."
         else:
-            what = "the call's usual route (UDP) was cut, and the log doesn't show the backup route taking over."
+            what = "the call's usual route was cut, and the log doesn't show the backup route taking over."
         return (what, "Before your next call, turn the VPN on or off, or use another network. Then stay out for a few minutes "
                 "before you join again, so the server forgets the backup route.", False)
     return None
@@ -409,7 +417,7 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
     head = f"{call['room']} · {_day(call['start'])}, {_clock(call['start'])} to {_clock(call['end'])} ({long})" + (f" · {on}" if on else "")
     title = f"{call['room']} · {_day(call['start'])} · {long}"
     if len(moves) == 1 and not (fell or late or len(resumes) >= RESUMES) and _saved(mine, moves) and found is not _SERVER:
-        said = (f"The usual route (UDP) was cut at {_clock(onset)}, {_long(max(0, onset - call['start']))} in, and the backup route "
+        said = (f"The usual route was cut at {_clock(onset)}, {_long(max(0, onset - call['start']))} in, and the backup route "
                 "saved the call. It may have frozen for up to a minute.")
         return {"title": title, "text": f"📞 Your Osanwe call was cut once\n{head}\n\n{said}", "body": said, "dig": False, "prompt": ""}
     text = "\n".join([

@@ -751,7 +751,7 @@ def test_a_late_closing_of_an_old_stay_does_not_shorten_the_call(world):
 
 # --- the backup route (TURN over TLS) ---------------------------------------------------
 
-USUAL_CUT = "Likely cause: the call's usual route (UDP) was cut, so it moved to the backup route, which is slower."
+USUAL_CUT = "Likely cause: the call's usual route was cut, so it moved to the backup route, which is slower."
 BACKUP_DO = ("What to do: Before your next call, turn the VPN on or off, or use another network. Then stay out for a few minutes "
              "before you join again, so the server forgets the backup route.")
 
@@ -779,7 +779,7 @@ def test_one_cut_the_backup_route_saved_sends_a_short_review(world):
     assert on_backup(world, FAR + 70, pid="PA_3", leave=570) == only(world)[0]
     day = datetime.fromtimestamp(FAR)
     begin, cut_at, end = (datetime.fromtimestamp(FAR + s).strftime("%H:%M") for s in (0, 52, 640))
-    said = f"The usual route (UDP) was cut at {cut_at}, 52 s in, and the backup route saved the call. It may have frozen for up to a minute."
+    said = f"The usual route was cut at {cut_at}, 52 s in, and the backup route saved the call. It may have frozen for up to a minute."
     text, kb = only(world)
     assert text == f"📞 Your Osanwe call was cut once\nden · {day:%a} {day.day} {day:%b}, {begin} to {end} (11 min) · Firefox on Mac\n\n{said}"
     assert kb is None and notices.feed()[0]["body"] == said
@@ -804,7 +804,7 @@ def test_lag_on_a_call_that_starts_on_the_backup_route(world):
     known(world)
     text = on_backup(world, FAR, (200, "late", 5))
     assert "Route: the backup route\n" in text and "Numbers: 0 reconnects · sound up to 5 s late\n" in text
-    assert text.endswith("Likely cause: the call started on the backup route, which is slower, because its usual route (UDP) had been cut or blocked."
+    assert text.endswith("Likely cause: the call started on the backup route, which is slower, because its usual route had been cut or blocked."
                          f"\n\n{BACKUP_DO}")
 
 
@@ -818,7 +818,7 @@ def test_two_moves_to_the_backup_route_get_the_full_review(world):
 def test_a_cut_the_backup_route_did_not_save_is_not_called_saved(world):
     known(world)
     text = later(world, FAR, (1, "pair", "udp", VPN), (52, "tls"), (52, "resume"), leave=80)
-    assert "saved" not in text and "Likely cause: the call's usual route (UDP) was cut, and the log doesn't show the backup route taking over." in text
+    assert "saved" not in text and "Likely cause: the call's usual route was cut, and the log doesn't show the backup route taking over." in text
 
 
 def test_a_move_the_browser_made_by_itself_is_a_move_too(world):
@@ -843,6 +843,56 @@ def test_lag_away_from_the_backup_route_is_not_blamed_on_it(world):
     assert "No known cause" in on_backup(world, FAR + 9000, (100, "pair", "udp", CAFE), (300, "resume"), (330, "resume"), pid="PA_3")
     # The sound goes late as the cut begins, before the browser gives up on the old route.
     assert USUAL_CUT in later(world, FAR + 18000, (1, "pair", "udp", VPN), (380, "late", 5), (400, "to_backup"), pid="PA_4")
+
+
+def test_joining_on_the_backup_route_is_not_your_drop(world):
+    known(world)
+    world.resume(FAR + 30, who=HER, pid="PA_9")
+    assert "the call started on the backup route" in on_backup(world, FAR, (2000, "late", 5), leave=2600)
+    t = FAR + 9000                                          # cut and saved, and much later back on the relay
+    world.join(t, pid="PA_3")
+    world.pair(t + 1, "udp", VPN, pid="PA_3")
+    world.to_backup(t + 52, pid="PA_3")
+    world.leave(t + 600, 599, pid="PA_3")
+    world.resume(t + 680, who=HER, pid="PA_9")
+    assert "was cut once" in on_backup(world, t + 640, pid="PA_4")
+
+
+def test_a_network_that_never_let_udp_through_cut_nothing(world):
+    """The first try fails, the server picks the relay, and only then is the call up."""
+    known(world)
+    assert later(world, FAR, (12, "tls"), (12, "resume"), (14, "active", "turn"), leave=900) is None
+
+
+def test_trouble_that_would_be_laggy_without_the_backup_route_is_not_blamed_on_it(world):
+    known(world)
+    text = on_backup(world, FAR, (60, "resume"), (100, "pair", "udp", VPN), (1500, "fall_back"), leave=2000)
+    assert "No known cause" in text
+    text = on_backup(world, FAR + 9000, (60, "resume"), (100, "pair", "udp", VPN), (1500, "resume"), (1510, "resume"), leave=2000, pid="PA_3")
+    assert "No known cause" in text
+    text = later(world, FAR + 18000, (1, "pair", "udp", VPN), (300, "resume"), (330, "resume"), (3000, "to_backup"), leave=3600, pid="PA_4")
+    assert "No known cause" in text
+    text = later(world, FAR + 27000, (1, "pair", "udp", VPN), (300, "resume"), (3000, "to_backup"), leave=3600, pid="PA_5")
+    assert USUAL_CUT in text                                # one reconnect is a hiccup
+
+
+def test_a_call_cut_on_tcp_is_not_said_to_be_on_udp(world):
+    known(world)
+    text = later(world, FAR, (1, "active", "tcp"), (300, "to_backup", ("tcp", VPN)))
+    assert "was cut once" in text and "UDP" not in text
+
+
+@pytest.mark.parametrize("device,blamed", [(("Firefox", "Mac OS X"), True), (("Safari", "iOS"), False)])
+def test_a_rejoin_that_lands_on_the_backup_route(world, device, blamed):
+    """The old route goes bad, you rejoin, and the server puts you on the relay without having said so before."""
+    known(world)
+    world.join(FAR, *device, pid="PA_2")
+    world.pair(FAR + 1, "udp", VPN, pid="PA_2")
+    world.late(FAR + 280, 5, pid="PA_2")
+    world.leave(FAR + 290, 289, pid="PA_2")
+    text = on_backup(world, FAR + 300, pid="PA_3")
+    assert ("the call came back on the backup route, which is slower, because its usual route had been cut or blocked." in text) == blamed
+    assert ("No known cause" in text) != blamed             # another device's trouble is its own
 
 
 def test_the_vpn_is_not_blamed_when_its_route_was_cut(world):
