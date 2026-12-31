@@ -953,7 +953,8 @@ class Handler(BaseHTTPRequestHandler):
         """Voice input (bridge/dictation.py). GET is `body` False; the recording to write out is
         read here. Through the node port: one of the owner's own devices at admin may read the
         limits and record on this machine's key, and nothing else, whatever its level. A recording
-        made here goes to the machine its chat runs on (bridge/dictation_node.py)."""
+        made here, or on the phone for a chat here (`session`), goes to the machine its chat runs on
+        (bridge/dictation_node.py); one made on another machine brings `as` and stays on this one."""
         from bridge import dictation as d, dictation_node
         verb, via = path[len("/local/dictation"):].strip("/"), _via(self)
         if via and not (_owner_admin(via) and (body is False and not verb or verb in ("start", "finish", "transcribe"))):
@@ -974,7 +975,7 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(urlparse(self.path).query)
                 rid, clean = (q.get("id") or [""])[0], q.get("clean") == ["1"]
                 pcm = self.rfile.read(n)
-                if not via:
+                if not via or "." in rid:
                     return self._json(dictation_node.transcribe(rid, pcm, clean))
                 try:
                     how = d.how(json.loads((q.get("as") or ["{}"])[0]))
@@ -985,11 +986,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise d.DictationError("bad", "Expected an object", 400)
             if verb == "start":
                 clean, edit = body.get("clean") is True, body.get("edit") is True
-                if not via:
-                    return self._json(dictation_node.start(body.get("session"), clean, edit))
+                if not via or "as" not in body and _via_owns(via, body.get("session")):
+                    return self._json(dictation_node.start(body.get("session"), clean, edit, bool(via), via and body.get("id") or ""))
                 return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True, edit=edit))
             if verb == "finish":
-                return self._json({"usage": (d if via else dictation_node).finish(body.get("id"), body.get("seconds"))})
+                far = via and "." not in str(body.get("id"))
+                return self._json({"usage": (d if far else dictation_node).finish(body.get("id"), body.get("seconds"))})
             if verb == "test":
                 return self._json(d.test())
             if verb == "key":
