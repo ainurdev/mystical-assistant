@@ -342,7 +342,7 @@ def test_defer_uses_reset_time_and_persists_or_probes_when_unknown():
         when, first = d
         assert first is True
         assert abs(when - (time.time() + 3600 + limits.RESET_BUFFER)) < 5
-        assert limits._fire_at == when and limits._timer is not None
+        assert limits._fire_at <= when and limits._timer is not None
         with open(limits._path()) as f:
             data = json.load(f)
         assert data["s-1"]["chat_id"] == CHAT and data["s-1"]["cwd"] == "/tmp/proj"
@@ -473,7 +473,7 @@ def test_runner_parks_a_limit_killed_turn_then_consults_the_ladder(monkeypatch):
     monkeypatch.setattr(config, "AUTO_RESUME", True)
     assert runner._maybe_auto_resume(job, "/tmp/lim", "opus", None) is True
     assert deferred == [((s["id"], CHAT, "/tmp/lim", "opus", None),
-                         {"slot": None, "reset_at": None})]
+                         {"slot": None, "reset_at": None, "out_of": None})]
     assert len(calls) == 1, "ladder was never consulted"
     assert calls[0][0]["id"] == s["id"] and calls[0][1] == CHAT and calls[0][2]["model"] == "opus"
     assert len(notes) == 1 and "usage limit" in notes[0]

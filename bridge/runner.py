@@ -2593,7 +2593,7 @@ def _maybe_auto_resume(job: "Job", cwd: str, model: str | None,
         if not _resumable(job, sess):
             return False                          # died before init — nothing to resume
         d = limits.defer(sid, job.chat_id, cwd, model, effort,
-                         slot=job.account_slot, reset_at=_refused_reset(job))
+                         slot=job.account_slot, reset_at=_refused_reset(job), out_of=out_of)
         if d is None:
             return False                          # kept failing past resets — stay stopped
         when, first = d

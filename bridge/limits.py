@@ -31,6 +31,8 @@ timer is armed for the earliest due entry; when it fires, every session whose
 wait is up resumes with a nudge, and it is armed again for the rest. A resume
 that dies the same way lands right back here — self-healing, capped per session
 at MAX_TRIES for a limit and at the length of SERVER_BACKOFF for a server error.
+At least every LOOK, those still waiting for a limit go to the ladder again
+(bridge/ladder.py): another login may have room long before their own does.
 """
 
 import json
@@ -46,6 +48,7 @@ from bridge import accounts, config, state, usage
 RESET_BUFFER = 90.0     # fire a bit after the advertised reset
 RETRY_UNKNOWN = 1800.0  # reset time unknown (stale/absent usage data): probe again
 MAX_TRIES = 12          # consecutive limit-deferred resumes per session before giving up
+LOOK = 1800.0           # the timer's longest sleep: another login may have room by then
 
 # Waits before the 1st…6th retry of a server-error turn; running out = give up.
 SERVER_BACKOFF = (0.0, 60.0, 300.0, 600.0, 900.0, 1800.0)
@@ -233,6 +236,7 @@ def _save_locked() -> None:
 
 def _arm_locked(target: float) -> None:
     global _timer, _fire_at
+    target = min(target, time.time() + LOOK)
     if _timer is not None and _fire_at is not None and _fire_at <= target:
         return
     if _timer is not None:
@@ -280,6 +284,7 @@ def offer(session_id: str, rungs: "list | None", why: "str | None" = None) -> bo
             return False
         e["offer"] = rungs or None
         e["why"] = why if rungs else None
+        e["asked"] = True
         _save_locked()
     return True
 
@@ -291,22 +296,23 @@ def _tries_locked(session_id: str) -> int:
 
 def _park_locked(session_id: str, chat_id: int, cwd, model, effort,
                  tries: int, at: float, kind: str,
-                 slot: "int | None" = None) -> None:
+                 slot: "int | None" = None, out_of: "str | None" = None) -> None:
     _pending[session_id] = {"chat_id": chat_id, "cwd": cwd, "model": model,
                             "effort": effort, "tries": tries, "since": time.time(),
-                            "at": at, "kind": kind, "slot": slot}
+                            "at": at, "kind": kind, "slot": slot, "out_of": out_of}
     _save_locked()
     _arm_locked(at)
 
 
 def defer(session_id: str, chat_id: int, cwd: "str | None",
           model: "str | None" = None, effort: "str | None" = None,
-          slot: "int | None" = None, reset_at: "float | None" = None):
+          slot: "int | None" = None, reset_at: "float | None" = None,
+          out_of: "str | None" = None):
     """Park a limit-killed session for resume at reset. Returns (fire_at, first)
     — first is True on the episode's first defer (callers notify only then) —
     or None when the session exhausted MAX_TRIES (caller reports a plain error).
     reset_at is the reset Claude Code reported with the refusal (epoch s); the
-    meter is read only without one."""
+    meter is read only without one. out_of: the ladder's, for a later look."""
     now = time.time()
     with _lock:
         tries = _tries_locked(session_id)
@@ -315,7 +321,7 @@ def defer(session_id: str, chat_id: int, cwd: "str | None",
         reset = reset_at if reset_at and reset_at > now else _reset_epoch(now, slot)
         target = (reset + RESET_BUFFER) if reset else (now + RETRY_UNKNOWN)
         _park_locked(session_id, chat_id, cwd, model, effort, tries, target,
-                     "limit", slot)
+                     "limit", slot, out_of)
     return target, tries == 1
 
 
@@ -407,7 +413,7 @@ def _fire(run=None, notify=None) -> None:
     """Resume the deferred sessions whose own wait is up, re-arming for any left.
     One lost connection used to bring back every session that waited for a limit
     too: each died on it again, and after MAX_TRIES it was given up before its
-    reset. run/notify are injectable for tests."""
+    reset. Those only look for another login. run/notify are injectable for tests."""
     global _timer, _fire_at, _offline
     _offline = bool(_pending) and not online()      # outside the lock: a lookup can take seconds
     if state.shutting_down:                         # after it: a stop can come meanwhile
@@ -427,10 +433,11 @@ def _fire(run=None, notify=None) -> None:
         entries = {k: v for k, v in _pending.items() if v.get("at", 0) <= now + 1}
         for k in entries:
             _pending.pop(k, None)
+        waiting = {k: dict(v) for k, v in _pending.items() if v.get("kind", "limit") == "limit"}
         _save_locked()
         if _pending:
             _arm_locked(min(e.get("at", now) for e in _pending.values()))
-    if not entries:
+    if not entries and not waiting:
         return
     if run is None:
         from bridge import runner  # lazy: runner imports limits
@@ -438,7 +445,7 @@ def _fire(run=None, notify=None) -> None:
     if notify is None:
         from bridge import telegram
         notify = telegram.send
-    from bridge import profiles, store, wakes   # lazy, like runner above
+    from bridge import ladder, profiles, store, wakes   # lazy, like runner above
     for sid, e in entries.items():
         if not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
             continue
@@ -470,6 +477,17 @@ def _fire(run=None, notify=None) -> None:
                     notify(e["chat_id"], "🔄 Usage limit reset — resuming your session.", silent=True)
             except Exception:  # noqa: BLE001
                 pass
+    for sid, e in waiting.items():
+        sess = store.get_session(sid)
+        if not sess or not config.is_owner(e.get("chat_id")) or wakes.cut_since(sid, e.get("since")):
+            continue
+        try:
+            if ladder.escalate(sess, e["chat_id"], dead_slot=e.get("slot"), model=e.get("model"),
+                               effort=e.get("effort"), out_of=e.get("out_of"), waiting=e, run=run, notify=notify) \
+                    and wakes.cut_since(sid, e.get("since")):
+                wakes.clear(sid)     # its task was cancelled while this moved it
+        except Exception as ex:  # noqa: BLE001
+            print(f"[limits] no look at another login for {sid}: {ex}", file=sys.stderr)
 
 
 def boot() -> None:

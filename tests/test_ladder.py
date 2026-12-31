@@ -277,6 +277,38 @@ def test_ask_still_offers_an_account_kept_out_of_auto_switch_without_a_why():
         restore()
 
 
+def test_a_chat_that_waits_goes_to_a_login_that_has_room_again(monkeypatch):
+    """The ladder is asked when a turn dies. Its login was out for the week and the other one for two
+    hours: with nothing asking again, the chat sat still for days beside a login with room (2026-12-31)."""
+    from bridge import config, limits, notices
+    monkeypatch.setattr(config, "ALLOWED_CHAT_IDS", {CHAT})
+    used, runs, asked = {1: 100, 2: 100}, _Rec(), []
+    restore = _logins(used)
+    monkeypatch.setattr(notices, "emit", lambda kind, sid, **k: kind == "limit_choice" and asked.append(sid))
+    parks = {}
+    for policy in ("auto", "ask", "wait"):
+        s = _session(policy)
+        limits.defer(s["id"], CHAT, None, slot=1, reset_at=time.time() + 84 * 3600)
+        parks[policy] = s["id"]
+
+    def look():
+        limits._fire(run=runs, notify=_Rec())
+        return [(kw["session_id"], kw["account_slot"]) for _a, kw in runs.calls]
+    try:
+        assert look() == [] and not asked                       # both are out
+        assert limits._fire_at - time.time() <= limits.LOOK     # it looks again long before the reset
+        monkeypatch.setitem(used, 2, None)
+        assert look() == []                                     # a meter that won't read is no reason to spend a turn
+        monkeypatch.setitem(used, 2, 5)
+        assert look() == look() == [(parks["auto"], 2)]         # moved, once
+        assert asked == [parks["ask"]]                          # asked, once
+        assert set(limits.parked()) == {parks["ask"], parks["wait"]}
+    finally:
+        restore()
+        for sid in parks.values():
+            limits.cancel(sid)
+
+
 def test_the_nudges_say_what_the_dashboard_reads():
     """The chat draws these turns as a receipt, not as your words, by matching
     their wording (dashboard lib/limit.ts limitNudge). Reword one, reword both."""
