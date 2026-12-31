@@ -6,6 +6,7 @@ Rivendell's log read, Telegram's send and this Mac's Firefox are the fakes; the 
 import json
 import os
 import re
+import threading
 import time
 import types
 from contextlib import closing
@@ -420,6 +421,45 @@ def test_the_investigate_tap_starts_one_session_with_the_timeline(world, monkeyp
     tick(world, T0 + 1000)
     data = only(world)[1]["inline_keyboard"][0][0]["callback_data"]
     for _ in range(2):
-        dispatch._call_review_callback({"id": "c"}, 555, 1, data)
+        dispatch.handle_callback({"id": "c", "data": data, "message": {"message_id": 1, "chat": {"id": 555}}})
+        for th in [x for x in threading.enumerate() if x.name.startswith("Thread-")]:
+            th.join(5)
     assert len(started) == 1 and started[0][0].endswith("proj") and "Timeline" in started[0][1]
     assert said == ["Starting…", "Already started, or too old."]
+
+
+def test_the_loop_outlives_an_odd_line_and_says_only_what_kind(monkeypatch, capsys):
+    looks = []
+
+    def look():
+        looks.append(1)
+        raise ValueError(f"odd line from {WIFI}")
+
+    def nap(s):
+        if len(looks) == 2:
+            raise SystemExit
+    monkeypatch.setattr(callreview, "tick", look)
+    monkeypatch.setattr(callreview.time, "sleep", nap)
+    with pytest.raises(SystemExit):
+        callreview._loop()
+    err = capsys.readouterr().err
+    assert len(looks) == 2 and "ValueError" in err and not IP.search(err)
+
+
+def test_the_bridge_starts_it_and_every_surface_names_it():
+    """Wiring no other test runs: the entry point, and the words each surface keeps by hand."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def text(*path):
+        with open(os.path.join(root, *path), encoding="utf-8") as f:
+            return f.read()
+    assert "callreview.boot()" in text("claude_telegram_bridge.py")
+    hud = ("bridge", "dashboard", "web", "src", "components", "hud")
+    rows = text(*hud, "SettingsModal.tsx").split("const NOTIFY_ROWS")[1].split("const SOUND_OPTS")[0]
+    groups = text("shared", "automations", "words.ts").split("NOTICE_GROUPS")[1].split("};")[0]
+    for g in notices.DEFAULTS:
+        assert f'["{g}",' in rows, f"Settings has no row for {g}"
+        assert re.search(rf"\b{g}: ", groups), f"the phone has no word for {g}"
+    bell = text(*hud, "Notifications.tsx")
+    for kind in ("call_lag", "call_blind"):
+        assert f'{kind}: "warn"' in bell and f'kind === "{kind}"' in bell
