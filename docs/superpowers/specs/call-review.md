@@ -48,7 +48,7 @@ Seven days of calls of a minute or more, to 2026-12-31, by participant session:
    Firefox on this machine, check `media.peerconnection.ice.default_address_only` is still true in the
    Firefox Workspaces profile's `user.js`, and that Firefox started after that file was written. The
    advice follows: put the setting back, restart Firefox, or say that the fix is in place and didn't help.
-3. **Slow route left over:** the call began on TCP with no UDP first, soon after a call that fell back.
+3. **Slow route left over:** the call began on TCP with no UDP first, within an hour of leaving a call that fell back.
 4. **Slow VPN:** stayed on UDP through the VPN with audio over 2 s late.
 5. None: say so, with the button.
 

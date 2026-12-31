@@ -26,7 +26,7 @@ Quiet hours hold the review whole and it goes out as they end, rather than as a 
 digest, which would cut the advice off and has no button.
 
 shortcut: a server that dies mid-call logs no leaving, so that stay counts only if you join the room
-again, and a stay of over OPEN_MAX_S is taken for one of those; read the container's restarts if
+again, up to its last line in the log, and a stay of over OPEN_MAX_S is taken for one of those; read the container's restarts if
 either ever matters.
 
 Stdlib only.
@@ -51,7 +51,7 @@ MIN_CALL_S = 60
 LATE_S = 2.0
 RESUMES = 2
 OPEN_MAX_S = 24 * 3600   # an open stay older than this lost its leaving
-BEFORE_S = 3600          # how far back a fallback can have left its slow route behind
+BEFORE_S = 3600          # how long after a call that fell back its slow route can still be there
 NEAR_S = 60
 BLIND_S, BLIND_TRIES = 86400, 12
 KEEP = 20
@@ -93,6 +93,10 @@ _KINDS = {"starting RTC session": "join", "participant closing": "leave", "resum
           "received sender report, clock skew against media path": "late"}
 
 
+def _at(line: dict) -> float:
+    return datetime.fromisoformat(line["timestamp"].replace("Z", "+00:00")).timestamp()
+
+
 def _events(lines: list) -> list:
     """The lines that matter, small and in order: {at, kind, who, pid, room, …}."""
     out = []
@@ -101,7 +105,7 @@ def _events(lines: list) -> list:
         kind = _KINDS.get(p.get("msg")) if isinstance(p, dict) else None
         if not kind or not p.get("participantID"):
             continue
-        e = {"at": datetime.fromisoformat(ln["timestamp"].replace("Z", "+00:00")).timestamp(), "kind": kind,
+        e = {"at": _at(ln), "kind": kind,
              "who": p.get("participant"), "pid": p["participantID"], "room": p.get("room") or ""}
         if kind == "join":
             client = (p.get("participantInit") or {}).get("Client") or {}
@@ -124,8 +128,9 @@ def _events(lines: list) -> list:
     return sorted(out, key=lambda e: e["at"])
 
 
-def _calls(events: list, me: str, now: float) -> list:
-    """Your calls, first ended first: {room, start, end, pids}, one still going ending now. Rejoins within OFF_S are one call."""
+def _calls(events: list, me: str, now: float, last=dict) -> list:
+    """Your calls, first ended first: {room, start, end, pids}, one still going ending now. Rejoins within OFF_S
+    are one call. `last()` gives each stay's last line, asked only for a stay whose leaving was never logged."""
     stays: dict = {}
     for e in events:
         if e["who"] != me or e["kind"] not in ("join", "leave"):
@@ -136,9 +141,12 @@ def _calls(events: list, me: str, now: float) -> list:
             s["end"] = e["at"]
     out: list = []
     ordered = sorted(stays.values(), key=lambda s: s["start"])
+    lines = None
     for i, s in enumerate(ordered):
-        if s["end"] is None:     # one identity is in a room once: joining again ended this stay, logged or not
-            s["end"] = next((n["start"] for n in ordered[i + 1:] if n["room"] == s["room"]), None)
+        again = next((n["start"] for n in ordered[i + 1:] if n["room"] == s["room"]), None)
+        if s["end"] is None and again is not None:   # one identity is in a room once: joining again means this stay ended
+            lines = last() if lines is None else lines
+            s["end"] = min(again, max(s["start"], lines.get(s["pid"], again)))
         if s["end"] is None and now - s["start"] > OPEN_MAX_S:
             continue
         end = now if s["end"] is None else s["end"]
@@ -169,7 +177,8 @@ def _learn(known: dict, events: list) -> None:
             cut.discard(pid)
         elif e["kind"] == "pair" and e["proto"] == "tcp" and pid in cut and _on_this_mac(devices.get(pid)):
             direct = udp.get(pid)
-            if direct and direct != e["addr"]:
+            # Going against what is known (the VPN dropped, say), it teaches nothing.
+            if direct and direct != e["addr"] and known.get(direct) != "vpn" and known.get(e["addr"]) != "direct":
                 known.setdefault(e["addr"], "vpn")
                 known.setdefault(direct, "direct")
 
@@ -297,7 +306,7 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
     cut = [e for e in mine if e["pid"] == pid]
     device = next(((e["browser"], e["os"]) for e in mine
                    if e["pid"] == (pid or first_bad["pid"]) and (e.get("browser") or e.get("os"))), None)
-    before = [e for e in events if e["who"] == me and call["start"] - BEFORE_S <= e["at"] < call["start"]]
+    before = [e for e in events if e["pid"] in call["before"]]
     others = [e for e in events if e["who"] != me and e["kind"] in ("resume", "tcp")]
     hops = _hops(mine, known)
     found = _cause(call, mine, before, others, hops, onset, cut, device)
@@ -348,9 +357,12 @@ def _look(cfg: dict, state: dict, now: float) -> None:
     from bridge import rivendell
     me = str(cfg["identity"])
 
-    def ask(search: str, since: float) -> list:
+    def lines(search: str, since: float) -> list:
         hours = min(MAX_HOURS, max(1, math.ceil((now - since) / 3600) + 1))
-        return _events(rivendell.service_logs(str(cfg["service_id"]), search, hours, str(cfg.get("instance") or "")))
+        return rivendell.service_logs(str(cfg["service_id"]), search, hours, str(cfg.get("instance") or ""))
+
+    def ask(search: str, since: float) -> list:
+        return _events(lines(search, since))
 
     known = state.setdefault("known", {})
     if "done" not in state:      # the first look: learn the addresses from the past week, review none of it
@@ -362,11 +374,24 @@ def _look(cfg: dict, state: dict, now: float) -> None:
     since = state.get("ok") or state["done"]
     # Both as far back: a joining whose leaving is out of reach reads as a call still going.
     seen = [e for q in ("participant closing", "starting RTC session") for e in ask(q, since - OPEN_MAX_S)]
-    for call in _calls(seen, me, now):
+
+    def last() -> dict:
+        out: dict = {}
+        for ln in lines(me, since - OPEN_MAX_S):
+            pid = ln["payload"].get("participantID") if isinstance(ln.get("payload"), dict) else None
+            if pid:
+                out[pid] = max(out.get(pid, 0), _at(ln))
+        return out
+
+    calls = _calls(seen, me, now, last)
+    for call in calls:
         if call["end"] <= state["done"] or now - call["end"] < OFF_S:
             continue
         if call["end"] - call["start"] >= MIN_CALL_S:
-            back = call["start"] - BEFORE_S
+            # What you left within the hour before: a slow route can be left over from it.
+            earlier = [c for c in calls if c["start"] < call["start"] and call["start"] - BEFORE_S <= c["end"] <= call["start"]]
+            call["before"] = [pid for c in earlier for pid in c["pids"]]
+            back = min(c["start"] for c in [call, *earlier])
             mine = [e for e in ask(me, back) if e["who"] == me]
             rest = [e for q in ("setting ICE config", "resuming RTC session") for e in ask(q, call["start"]) if e["who"] != me]
             _learn(known, mine)
@@ -374,7 +399,7 @@ def _look(cfg: dict, state: dict, now: float) -> None:
             if got:
                 _tell(cfg, state, call, got, now)
         state["done"] = call["end"]
-    waiting = [c["start"] for c in _calls(seen, me, now) if c["end"] > state["done"]]
+    waiting = [c["start"] for c in calls if c["end"] > state["done"]]
     state["ok"] = min([now, *waiting])     # a call still going keeps the searches reaching back to it
 
 

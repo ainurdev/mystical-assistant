@@ -272,7 +272,8 @@ def _defaults() -> dict:
             "away_min": _AWAY_MIN}
 
 
-def prefs() -> dict:
+def prefs(full: bool = False) -> dict:
+    """What each group may do. `full` keeps a group whose feature isn't set up here: a save needs it."""
     try:
         raw = json.loads(store.get_setting(_KEY) or "{}")
     except (ValueError, TypeError):
@@ -283,15 +284,15 @@ def prefs() -> dict:
     if "v" not in raw and p["events"]["team"]["tg"] == "away":
         p["events"]["team"]["tg"] = "always"
     from bridge import callreview    # lazy: it imports this module
-    if not callreview.on():
+    if not full and not callreview.on():
         p["events"].pop("calls")     # nobody's calls are watched here: no row for them in Settings, on any surface
     return p
 
 
 def set_prefs(patch: dict) -> dict:
-    p = _merge(prefs(), patch if isinstance(patch, dict) else {})
+    p = _merge(prefs(full=True), patch if isinstance(patch, dict) else {})
     store.set_setting(_KEY, json.dumps({**p, "v": 2}))
-    return p
+    return prefs()
 
 
 # --- routing ----------------------------------------------------------------------

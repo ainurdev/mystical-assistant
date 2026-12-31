@@ -668,11 +668,69 @@ def test_the_device_that_was_cut_is_the_one_named_and_advised(world, monkeypatch
     monkeypatch.setattr(callreview, "firefox_fix", lambda start: callreview._FIX.update(at=f"fix at {round(start - FAR)}") or "at")
     world.join(FAR, *first, pid="PA_2")
     world.pair(FAR + 1, "udp", VPN, pid="PA_2")
+    world.late(FAR + 500, 3, pid="PA_2")                    # not the worst of it
     world.leave(FAR + 1100, 1099, pid="PA_2")
     cut(world, t=FAR + 1200, leave=600, pid="PA_3", browser=second[0], os_=second[1])
     tick(world, FAR + 3000)
     text = only(world)[0]
     assert text.split("\n")[1].endswith(f"· {head}") and words in text.split("What to do:")[1]
+
+
+def test_a_lesson_that_contradicts_a_known_address_teaches_nothing(world):
+    known(world)
+    text = later(world, FAR, (1, "pair", "udp", VPN), (11, "fall_back"), (12, "pair", "tcp", CAFE))     # the VPN dropped
+    assert "UDP, through the VPN, then TCP. I can't tell" in text
+    text = later(world, FAR + 9000, (1, "pair", "udp", "192.0.2.45"), (11, "fall_back"), (12, "pair", "tcp", WIFI), pid="PA_3")
+    assert "UDP, then TCP, direct. I can't tell" in text
+
+
+def test_a_stay_the_server_never_closed_ends_at_its_last_line_not_hours_later(world):
+    arm(world)
+    world.join(T0)
+    world.pair(T0 + 1, "udp", WIFI)
+    world.fall_back(T0 + 11)
+    world.add(T0 + 1200, "some other line")                 # the server died here
+    world.add(T0 + 600, "a line out of order")
+    world.lines.append({"timestamp": world.lines[-1]["timestamp"], "payload": f"plain words about {ME}"})
+    world.join(T0 + 8 * 3600, pid="PA_2")                   # a good call that evening
+    world.leave(T0 + 8 * 3600 + 600, 599, pid="PA_2")
+    for i in range(110):
+        tick(world, T0 + i * 300)
+    assert "(20 min)" in only(world)[0]
+
+
+def test_a_stay_the_server_never_closed_and_a_quick_rejoin_are_one_call(world):
+    arm(world)
+    world.join(T0)
+    world.fall_back(T0 + 11)
+    world.add(T0 + 1200, "some other line")
+    world.join(T0 + 1260, pid="PA_2")
+    world.leave(T0 + 1800, 539, pid="PA_2")
+    tick(world, T0 + 3000)
+    assert "(30 min)" in only(world)[0]
+
+
+def test_the_slow_route_is_left_over_from_a_long_call_too(world):
+    arm(world)
+    cut(world, leave=2 * 3600)                              # it fell back in its first minute
+    tick(world, T0 + 7200 + 301)
+    assert "left over" in later(world, T0 + 7200 + 360, (0, "fall_back"), (1, "pair", "tcp", VPN))
+
+
+def test_nothing_is_left_over_from_a_call_you_are_still_in(world):
+    known(world)
+    cut(world, t=FAR, leave=3000, pid="PA_2", room="attic")
+    assert "left over" not in later(world, FAR + 600, (0, "fall_back"), (1, "pair", "tcp", VPN), pid="PA_3")
+
+
+def test_a_choice_outlives_turning_the_feature_off(world, tmp_path):
+    notices.set_prefs({"events": {"calls": {"tg": "off"}}})
+    cfg = (tmp_path / "call_review.json").read_text()
+    (tmp_path / "call_review.json").unlink()
+    assert "calls" not in notices.set_prefs({"away_min": 10})["events"]
+    (tmp_path / "call_review.json").write_text(cfg)
+    p = notices.prefs()
+    assert p["events"]["calls"]["tg"] == "off" and p["away_min"] == 10
 
 
 # --- the edges the tests above fake ------------------------------------------------
