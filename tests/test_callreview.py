@@ -27,6 +27,7 @@ class Log:
 
     def __init__(self):
         self.lines, self.now, self.asked, self.down = [], T0, [], None
+        self.hours, self.where, self.on_read = 0, None, lambda: None
 
     def add(self, at, msg, who=ME, pid="PA_1", room="den", **more):
         stamp = datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
@@ -55,6 +56,8 @@ class Log:
 
     def read(self, service_id, search, hours, instance=""):
         self.asked.append(search)
+        self.hours, self.where = hours, (service_id, instance)
+        self.on_read()
         if self.down:
             raise rivendell.TasksError("unreachable", self.down)
         since = self.now - hours * 3600
@@ -76,9 +79,9 @@ def world(monkeypatch, tmp_path):
     os.makedirs(tmp_path / "proj")
     (tmp_path / "call_review.json").write_text(json.dumps({"service_id": "svc", "identity": ME, "project": "proj"}))
     monkeypatch.setattr(rivendell, "service_logs", log.read)
-    monkeypatch.setattr(telegram, "send", lambda chat, text, kb=None, **k: sent.append((text, kb)) or {"message_id": 1})
+    monkeypatch.setattr(telegram, "send", lambda chat, text, kb=None, **k: sent.append((text, kb)) or log.how.append(k) or {"message_id": 1})
     monkeypatch.setattr(callreview, "firefox_fix", lambda start: "unsure")
-    log.sent = sent
+    log.sent, log.how = sent, []
     yield log
 
 
@@ -352,10 +355,20 @@ def test_a_day_without_the_log_is_said_once_and_a_night_asleep_is_not(world):
     assert world.sent == []
     for i in range(1, 40):
         tick(world, T0 + 90000 + i * 300)
-    assert "can't read" in only(world)[0]
+    assert "can't read" in only(world)[0] and "Settings, Integrations" in world.sent[0][0]    # the page's name in the menu
     world.down = None
     tick(world, T0 + 110000)
     assert len(world.sent) == 1
+
+
+def test_a_day_of_looks_that_break_on_an_odd_line_is_said_too(world, capsys):
+    arm(world)
+    world.add(T0, "participant closing", sessionDuration=f"from {WIFI}")
+    for i in range(300):
+        tick(world, T0 + i * 300)
+    assert "can't read" in only(world)[0]
+    err = capsys.readouterr().err
+    assert err.count("ValueError") == 1 and not IP.search(err)
 
 
 def test_a_call_missed_while_the_log_was_down_is_still_reviewed(world):
@@ -382,6 +395,231 @@ def test_without_its_settings_nothing_runs(world, tmp_path):
     assert "calls" not in notices.prefs()["events"]         # and Settings has no row for it
 
 
+# --- each limit, just past it -------------------------------------------------------
+
+def known(log):
+    """A short cut call and its review: from here on the VPN's address and the way around it are known."""
+    arm(log)
+    cut(log, leave=120)
+    tick(log, T0 + 500)
+    log.sent.clear()
+
+
+def later(log, t, *events, pid="PA_2", leave=600, look=1000, **k):
+    """One more call at `t`; `events` are (seconds in, method, args…). Its review, or None."""
+    log.join(t, pid=pid, **k)
+    for after, what, *args in events:
+        getattr(log, what)(t + after, *args, pid=pid)
+    log.leave(t + leave, leave - 1, pid=pid)
+    before = len(log.sent)
+    tick(log, t + leave + look)
+    return log.sent[-1][0] if len(log.sent) > before else None
+
+
+FAR = T0 + 9000
+
+
+def test_just_past_a_limit_is_laggy(world):
+    arm(world)
+    assert "2 s late" in later(world, T0, (30, "late", 2.1), leave=61)
+
+
+def test_a_fallback_over_an_hour_ago_left_nothing_behind(world):
+    known(world)
+    assert "No known cause" in later(world, T0 + 3 * 3600, (0, "fall_back"), (1, "pair", "tcp", VPN))
+
+
+def test_a_call_that_began_on_udp_is_not_on_a_left_over_route(world):
+    known(world)
+    assert "left over" not in later(world, T0 + 1200, (1, "pair", "udp", VPN), (60, "resume"), (90, "resume"))
+
+
+@pytest.mark.parametrize("room,after,blamed", [("den", 50, True), ("den", 300, False), ("attic", 50, False)])
+def test_only_the_same_room_in_the_same_minute_is_the_servers_fault(world, room, after, blamed):
+    arm(world)
+    cut(world)
+    world.resume(T0 + 11 + after, who=HER, pid="PA_9", room=room)
+    tick(world, T0 + 3000)
+    assert ("server's side" in only(world)[0]) == blamed
+
+
+def test_a_fallback_without_a_cut_is_not_the_wifi_bug(world):
+    known(world)
+    world.add(FAR + 11, "setting ICE config", pid="PA_2", iceConfig={"preferenceSubscriber": "ICT_TCP"})
+    assert "No known cause" in later(world, FAR, (1, "pair", "udp", WIFI), (12, "pair", "tcp", VPN))
+
+
+def test_late_sound_outside_the_vpn_is_not_blamed_on_it(world):
+    known(world)
+    assert "No known cause" in later(world, FAR, (1, "pair", "udp", WIFI), (60, "late", 5))
+
+
+def test_another_browser_is_told_to_join_from_firefox_and_teaches_no_address(world):
+    arm(world)
+    cut(world, browser="Chrome")
+    tick(world, T0 + 3000)
+    assert "can't tell" in only(world)[0]
+    cut(world, t=FAR, leave=120, pid="PA_2")                # Firefox teaches them
+    tick(world, FAR + 500)
+    assert "join from Firefox" in later(world, FAR + 5000, (1, "pair", "udp", WIFI), (11, "fall_back"),
+                                        (12, "pair", "tcp", VPN), pid="PA_3", browser="Chrome")
+
+
+def test_only_a_cut_teaches_an_address_and_the_first_lesson_stays(world):
+    known(world)
+    text = later(world, FAR, (1, "pair", "udp", CAFE), (11, "fall_back"), (12, "pair", "tcp", CAFE))    # the same way, over TCP
+    assert "UDP, then TCP. I can't tell" in text
+    text = later(world, FAR + 9000, (1, "pair", "udp", WIFI), (11, "fall_back"), (12, "pair", "tcp", WIFI), (13, "pair", "udp", CAFE),
+                 (14, "pair", "tcp", "192.0.2.45"), pid="PA_3")                                          # back on UDP: no longer cut
+    assert "UDP, direct, then TCP, direct, then UDP, and 1 more switch. I can't tell" in text
+    text = later(world, FAR + 18000, (1, "pair", "udp", VPN), (11, "fall_back"), (12, "pair", "tcp", WIFI), pid="PA_4")
+    assert "UDP, through the VPN, then TCP, direct" in text
+
+
+def test_the_head_the_route_and_when_it_ended(world):
+    known(world)
+    text = later(world, FAR, (1, "pair", "udp", VPN), (2, "pair", "udp", VPN), (30, "resume"), (60, "resume"), leave=1200)
+    assert text.split("\n")[1].endswith("(20 min) · Firefox on Mac")
+    assert "Route: UDP, through the VPN\n" in text
+    assert f"last at {datetime.fromtimestamp(FAR + 60).strftime('%H:%M')}" in text
+    assert "until the end" in later(world, FAR + 9000, (30, "resume"), (1100, "resume"), leave=1200, pid="PA_3")
+    assert "until the end" in later(world, FAR + 18000, (30, "fall_back"), (31, "pair", "tcp", VPN), leave=1200, pid="PA_4")
+
+
+def test_the_timeline_keeps_to_what_got_worse_and_to_120_lines(world):
+    arm(world)
+    later(world, T0, (1, "pair", "udp", CAFE), *[(10 + i, "late", 3 + i / 100) for i in range(50)], (70, "late", 9),
+          *[(100 + i, "resume") for i in range(130)])
+    prompt = callreview.take(world.sent[0][1]["inline_keyboard"][0][0]["callback_data"][3:])["prompt"]
+    assert re.findall(r"sound (\S+) s late", prompt) == ["3.0", "9.0"]
+    assert "on UDP, route not known" in prompt
+    assert prompt.count("reconnected") == 116 and "… 15 more" in prompt     # joined, on UDP, late twice, 130 of these, left
+
+
+def test_a_late_closing_of_an_old_stay_does_not_shorten_the_call(world):
+    arm(world)
+    cut(world, leave=1200)
+    world.join(T0 + 550, pid="PA_2")
+    world.leave(T0 + 580, 29, pid="PA_2")
+    tick(world, T0 + 1600)
+    assert "(20 min)" in only(world)[0]
+
+
+# --- looking and telling ------------------------------------------------------------
+
+def test_it_reads_a_week_first_then_a_day_back_even_past_a_stay_that_never_closed(world, tmp_path):
+    (tmp_path / "call_review.json").write_text(json.dumps({"service_id": "svc", "identity": ME, "instance": "two"}))
+    arm(world)
+    assert (world.hours, world.where) == (168, ("svc", "two"))
+    world.join(T0)                                          # its leaving is never logged
+    for i in range(80):
+        tick(world, T0 + i * 3600)
+    assert world.hours <= 26
+    tick(world, T0 + 30 * 86400)
+    assert world.hours == 168
+
+
+def test_a_call_of_days_with_short_breaks_is_one_call(world):
+    arm(world)
+    for i in range(4):
+        world.join(T0 + i * 72000, pid=f"PA_{i}")
+        world.resume(T0 + i * 72000 + 60, pid=f"PA_{i}")
+        world.leave(T0 + (i + 1) * 72000 - 60, 71900, pid=f"PA_{i}")
+    for i in range(82):
+        tick(world, T0 + i * 3600)
+    assert "4 reconnects" in only(world)[0]
+
+
+def test_a_button_tapped_during_a_look_stays_used(world):
+    arm(world)
+    phone_call(world)
+    tick(world, T0 + 1000)
+    token = only(world)[1]["inline_keyboard"][0][0]["callback_data"][3:]
+    world.on_read = lambda: callreview.take(token)
+    tick(world, T0 + 1300)
+    assert callreview.take(token) is None
+
+
+def test_the_twenty_newest_buttons_work(world):
+    arm(world)
+    for i in range(21):
+        later(world, T0 + i * 3000, (60, "resume"), (90, "resume"), pid=f"PA_{i}")
+    cases = [callreview.take(kb["inline_keyboard"][0][0]["callback_data"][3:]) for _, kb in world.sent]
+    assert cases[0] is None and len([c for c in cases if c]) == 20
+
+
+def test_no_button_without_a_project_folder(world, tmp_path):
+    os.rmdir(tmp_path / "proj")
+    arm(world)
+    phone_call(world)
+    tick(world, T0 + 1000)
+    text, kb = only(world)
+    assert kb is None and "Tap" not in text
+
+
+def test_a_message_telegram_refuses_for_a_day_is_dropped(world, monkeypatch):
+    ok = telegram.send
+    monkeypatch.setattr(telegram, "send", lambda *a, **k: None)
+    arm(world)
+    cut(world)
+    tick(world, T0 + 3000)
+    tick(world, T0 + 3000 + 86400)
+    monkeypatch.setattr(telegram, "send", ok)
+    tick(world, T0 + 3300 + 86400)
+    assert world.sent == []
+
+
+def test_without_a_bot_only_the_bell_has_it(world, monkeypatch):
+    monkeypatch.setattr(config, "TOKEN", "")
+    arm(world)
+    cut(world)
+    tick(world, T0 + 3000)
+    assert world.sent == [] and len(notices.feed()) == 1
+
+
+def test_it_reaches_telegram_from_a_dashboard_too_as_plain_words(world, monkeypatch):
+    monkeypatch.setattr(notices, "away", lambda *a, **k: False)
+    arm(world)
+    cut(world)
+    tick(world, T0 + 3000)
+    only(world)
+    assert world.how == [{"markdown": False}]               # a room's name is an outside word
+
+
+def test_only_you_can_read_the_file_with_the_addresses(world, tmp_path):
+    known(world)
+    path = tmp_path / "call_review_state.json"
+    assert WIFI in path.read_text() and path.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_day_without_the_log_starts_over_once_it_answers(world, capsys):
+    arm(world)
+    for hour in range(40):
+        world.down = None if hour == 20 else "unreachable"
+        for m in range(12):
+            tick(world, T0 + hour * 3600 + m * 300)
+    assert world.sent == []
+    assert capsys.readouterr().err.count("can't read") == 2
+
+
+def test_the_quiet_digest_outlives_turning_the_feature_off(world, tmp_path):
+    notices.emit("call_lag", "call:PA_1", title="den")
+    assert len(notices.held(0, time.time() + 60)) == 1
+    (tmp_path / "call_review.json").unlink()
+    assert notices.held(0, time.time() + 60) == []
+
+
+def test_boot_starts_one_loop(monkeypatch):
+    ran = []
+    monkeypatch.setattr(callreview, "_started", False)
+    monkeypatch.setattr(callreview, "_loop", lambda: ran.append(1))
+    callreview.boot()
+    callreview.boot()
+    for th in [x for x in threading.enumerate() if x.name == "callreview"]:
+        th.join(5)
+    assert ran == [1]
+
+
 # --- the edges the tests above fake ------------------------------------------------
 
 @pytest.mark.parametrize("pref,began,want", [
@@ -404,18 +642,23 @@ def test_firefox_fix(monkeypatch, tmp_path, pref, began, want):
 def test_service_logs_reads_every_page_from_the_first_link(monkeypatch):
     pages = {None: {"lines": [1, 2], "olderPageToken": "p2"}, "p2": {"lines": [3]}}
     monkeypatch.setattr(rivendell, "_workers", {"one": "W"})
-    monkeypatch.setattr(rivendell, "_tool", lambda w, name, args: pages[args.get("pageToken")])
+    asked = []
+    monkeypatch.setattr(rivendell, "_tool", lambda w, name, args: asked.append((w, name, args)) or pages[args.get("pageToken")])
     assert rivendell.service_logs("svc", "x", 2) == [1, 2, 3]
+    assert asked[0] == ("W", "get_service_logs", {"serviceId": "svc", "search": "x", "sinceHours": "2", "limit": "1000"})
+    pages["p2"]["olderPageToken"] = "p2"                    # a log that never ends
+    assert len(rivendell.service_logs("svc", "x", 2)) == 11
     monkeypatch.setattr(rivendell, "_workers", {})
     with pytest.raises(rivendell.TasksError):
         rivendell.service_logs("svc", "x", 2)
 
 
 def test_the_investigate_tap_starts_one_session_with_the_timeline(world, monkeypatch):
-    started, said = [], []
+    started, said, bare = [], [], []
     monkeypatch.setattr(dispatch, "answer_cb", lambda cid, text="": said.append(text))
-    monkeypatch.setattr(dispatch, "edit_markup", lambda *a: None)
-    monkeypatch.setattr(dispatch.tglive, "start", lambda chat, sess, prompt, **k: started.append((sess["cwd"], prompt)))
+    monkeypatch.setattr(dispatch, "edit_markup", lambda *a: bare.append(a))
+    monkeypatch.setattr(dispatch.tgtopics, "thread_for", lambda chat, sid: 77)
+    monkeypatch.setattr(dispatch.tglive, "start", lambda chat, sess, prompt, **k: started.append((sess["cwd"], prompt, sess["title"], k)))
     arm(world)
     phone_call(world)
     tick(world, T0 + 1000)
@@ -425,6 +668,8 @@ def test_the_investigate_tap_starts_one_session_with_the_timeline(world, monkeyp
         for th in [x for x in threading.enumerate() if x.name.startswith("Thread-")]:
             th.join(5)
     assert len(started) == 1 and started[0][0].endswith("proj") and "Timeline" in started[0][1]
+    assert started[0][2] == "Laggy call: den · 10 min" and started[0][3] == {"thread": 77}
+    assert bare == [(555, 1, None)]                         # the button goes with the tap
     assert said == ["Starting…", "Already started, or too old."]
 
 

@@ -125,7 +125,7 @@ def _events(lines: list) -> list:
 
 
 def _calls(events: list, me: str, now: float) -> list:
-    """Your calls, first ended first: {room, start, end, pids, open}. Rejoins within OFF_S are one call."""
+    """Your calls, first ended first: {room, start, end, pids}, one still going ending now. Rejoins within OFF_S are one call."""
     stays: dict = {}
     for e in events:
         if e["who"] != me or e["kind"] not in ("join", "leave"):
@@ -146,9 +146,8 @@ def _calls(events: list, me: str, now: float) -> list:
         if last and s["start"] - last["end"] <= OFF_S:
             last["end"] = max(last["end"], end)
             last["pids"].append(s["pid"])
-            last["open"] = last["open"] or s["end"] is None
         else:
-            out.append({"room": s["room"], "start": s["start"], "end": end, "pids": [s["pid"]], "open": s["end"] is None})
+            out.append({"room": s["room"], "start": s["start"], "end": end, "pids": [s["pid"]]})
     return sorted(out, key=lambda c: c["end"])
 
 
@@ -350,7 +349,7 @@ def _look(cfg: dict, state: dict, now: float) -> None:
     # Both as far back: a joining whose leaving is out of reach reads as a call still going.
     seen = [e for q in ("participant closing", "starting RTC session") for e in ask(q, since - OPEN_MAX_S)]
     for call in _calls(seen, me, now):
-        if call["open"] or call["end"] <= state["done"] or now - call["end"] < OFF_S:
+        if call["end"] <= state["done"] or now - call["end"] < OFF_S:
             continue
         if call["end"] - call["start"] >= MIN_CALL_S:
             back = call["start"] - BEFORE_S
@@ -416,7 +415,7 @@ def _blind(state: dict, now: float, why: str) -> None:
         print(f"[callreview] can't read the call log: {why}", file=sys.stderr)
     if not b["told"] and b["tries"] >= BLIND_TRIES and now - b["since"] >= BLIND_S:
         b["told"] = True
-        body = "For a day I can't read the call server's log, so a laggy call goes unnoticed. Check the Rivendell link in Settings, Plugins."
+        body = "For a day I can't read the call server's log, so a laggy call goes unnoticed. Check the Rivendell link in Settings, Integrations."
         _queue(state, now, "call_blind", "call-review", "Call reviews", body, f"📞 Call reviews are off. {body}")
 
 
@@ -451,6 +450,8 @@ def tick(now: "float | None" = None) -> None:
         state.pop("blind", None)
     except rivendell.TasksError as e:
         _blind(state, now, e.code)       # its code, never its words: they can name an address
+    except Exception as e:  # noqa: BLE001 - a line this can't read blinds it as much as a dead link does
+        _blind(state, now, type(e).__name__)
     save()
     _deliver(state, now, save)
 
