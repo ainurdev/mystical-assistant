@@ -300,7 +300,7 @@ def _once_up(events: list) -> list:
     for e in events:
         if e["kind"] == "active" or e.get("first"):       # a stay is up from its first such line, whatever it says later
             up.setdefault(e["pid"], e["at"] if e.get("first") else 0)
-    return [e for e in events if e["kind"] not in ("tcp", "tls", "resume") or e["at"] >= up.get(e["pid"], 0)]
+    return [e for e in events if e["at"] >= up.get(e["pid"], 0) or not (e["kind"] in ("tcp", "tls", "resume") or e.get("proto") == "relay")]
 
 
 def _backup(mine: list) -> tuple:
@@ -328,11 +328,15 @@ def _route(hops: list) -> str:
     return said + ("" if all(via or p == "RELAY" for p, via in hops) else ". I can't tell if it went through the VPN")
 
 
+def _devices(mine: list) -> dict:
+    return {e["pid"]: (e["browser"], e["os"]) for e in mine if e.get("browser") or e.get("os")}
+
+
 def _cut_stay(mine: list, known: dict) -> "tuple | None":
     """(stay, when) its direct UDP was cut, if the call then carried on over TCP inside the VPN. In that order: a
     slow route left over can move to Wi-Fi later. The TCP can come in the next stay, as a cut can make the browser
     rejoin, but only at once and on the same device: a call can also move from a phone to the Mac."""
-    devices = {e["pid"]: (e["browser"], e["os"]) for e in mine if e.get("browser") or e.get("os")}
+    devices = _devices(mine)
     pid, short, at = "", False, None                 # the stay on direct UDP, and what has happened to it
     for e in mine:
         if e["kind"] == "join":
@@ -376,7 +380,7 @@ def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset
         return ("the VPN was slow: the call kept its good route, but the sound came late.",
                 "Try another VPN server before your next call.", False)
 
-    devices = {e["pid"]: (e["browser"], e["os"]) for e in mine if e.get("browser") or e.get("os")}
+    devices = _devices(mine)
 
     def explained(e: dict) -> bool:                  # the old route goes bad shortly before you are off it
         return any(e["pid"] == pid and start <= e["at"] <= end for pid, start, end in spans) or any(
@@ -388,7 +392,7 @@ def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset
         if not moves:
             began = "started" if first[0] == "RELAY" else "came back"
             what = f"the call {began} on the backup route, which is slower, because its usual route had been cut or blocked."
-        elif _saved(mine, moves):
+        elif _saved(mine, moves) < math.inf:
             what = "the call's usual route was cut, so it moved to the backup route, which is slower."
         else:
             what = "the call's usual route was cut, and the log doesn't show the backup route taking over."
@@ -397,9 +401,13 @@ def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset
     return None
 
 
-def _saved(mine: list, moves: list) -> bool:
-    """Did the call carry on over the backup route after it was last cut?"""
-    return any(e["kind"] == "pair" and e["proto"] == "relay" and e["at"] >= moves[-1]["at"] for e in mine)
+def _saved(mine: list, moves: list) -> float:
+    """Seconds from the last cut until the backup route carried the call, endless if it never did. A rejoin
+    counts only at once and on the same device: later, it is you coming back to a call that was lost."""
+    cut, devices = moves[-1], _devices(mine)
+    took = [e["at"] - cut["at"] for e in mine if e["kind"] == "pair" and e["proto"] == "relay" and e["at"] >= cut["at"]
+            and (e["pid"] == cut["pid"] or (e["at"] - cut["at"] <= NEAR_S and devices.get(e["pid"]) == devices.get(cut["pid"])))]
+    return min(took, default=math.inf)
 
 
 def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
@@ -435,7 +443,7 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
         numbers.append(f"moved to the backup route {_count(len(moves), 'time')}")
     head = f"{call['room']} · {_day(call['start'])}, {_clock(call['start'])} to {_clock(call['end'])} ({long})" + (f" · {on}" if on else "")
     title = f"{call['room']} · {_day(call['start'])} · {long}"
-    if len(moves) == 1 and not (fell or late or len(resumes) >= RESUMES) and _saved(mine, moves) and found is not _SERVER:
+    if len(moves) == 1 and not (fell or late or len(resumes) >= RESUMES) and _saved(mine, moves) <= NEAR_S and found is not _SERVER:
         said = (f"The usual route was cut at {_clock(onset)}, {_long(max(0, onset - call['start']))} in, and the backup route "
                 "saved the call. It may have frozen for up to a minute.")
         return {"title": title, "text": f"📞 Your Osanwe call was cut once\n{head}\n\n{said}", "body": said, "dig": False, "prompt": ""}

@@ -821,6 +821,31 @@ def test_a_cut_the_backup_route_did_not_save_is_not_called_saved(world):
     assert "saved" not in text and "Likely cause: the call's usual route was cut, and the log doesn't show the backup route taking over." in text
 
 
+@pytest.mark.parametrize("back,device,saved", [
+    (20, ("Firefox", "Mac OS X"), True), (240, ("Firefox", "Mac OS X"), False), (20, ("Safari", "iOS"), False)])
+def test_only_a_quick_rejoin_on_the_same_device_was_saved(world, back, device, saved):
+    known(world)
+    world.join(FAR, pid="PA_2")
+    world.pair(FAR + 1, "udp", VPN, pid="PA_2")
+    world.tls(FAR + 600, pid="PA_2")
+    world.resume(FAR + 600, pid="PA_2")
+    world.leave(FAR + 610, 609, pid="PA_2")
+    t = FAR + 610 + back
+    world.join(t, *device, pid="PA_3")
+    world.tls(t, pid="PA_3")
+    world.active(t + 1, "turn", pid="PA_3")
+    world.leave(t + 600, 599, pid="PA_3")
+    tick(world, t + 1000)
+    text = only(world)[0]
+    assert ("saved" in text) == saved and ("the log doesn't show the backup route taking over" in text) != saved
+
+
+def test_a_move_that_took_longer_than_a_minute_is_not_said_to_take_one(world):
+    known(world)
+    text = later(world, FAR, (1, "pair", "udp", VPN), (52, "tls"), (150, "relay"))
+    assert "up to a minute" not in text and USUAL_CUT in text
+
+
 def test_a_move_the_browser_made_by_itself_is_a_move_too(world):
     known(world)
     assert "the backup route saved the call" in later(world, FAR, (1, "pair", "udp", VPN), (52, "relay"))
@@ -863,6 +888,7 @@ def test_a_network_that_never_let_udp_through_cut_nothing(world):
     known(world)
     assert later(world, FAR, (12, "tls"), (12, "resume"), (14, "active", "turn"), leave=900) is None
     assert later(world, FAR + 9000, (10, "fall_back"), (10, "resume"), (20, "tls"), (20, "resume"), (22, "active", "turn"), leave=900, pid="PA_3") is None
+    assert later(world, FAR + 13000, (12, "tls"), (12, "resume"), (13.8, "relay"), (14, "active", "turn"), leave=900, pid="PA_5") is None
     # Nor is it a drop when someone else joins that way as your call is cut.
     t = FAR + 18000
     world.join(t + 20, who=HER, pid="PA_9")
@@ -891,7 +917,7 @@ def test_the_route_before_a_rejoin_on_the_backup_route_is_named(world):
         for what, after, *args in first:
             getattr(world, what)(t + after, *args, pid=pid)
         world.leave(t + 900, 899, pid=pid)
-        text = on_backup(world, t + 960, *second, pid=f"PA_{i}b")
+        text = on_backup(world, t + 930, *second, pid=f"PA_{i}b")
         assert "Route: UDP, then the backup route. I can't tell" in text and said in text
 
 

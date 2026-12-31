@@ -20,7 +20,8 @@ took, the numbers, the likely cause and what to do. A good call sends nothing.
   `resuming RTC session`, or audio over 2 s late (`clock skew against media path`, `diffFirst` over
   the track's clock rate).
 - **Moved to the backup route** (TURN over TLS on 443, `ICT_TLS`, live since 2026-12-31) after the call
-  began: always told. One such cut, saved by that route and with no other sign, gets a short review: when,
+  began: always told. One such cut, saved by that route within a minute (a rejoin on the same device counts) and with
+  no other sign, gets a short review: when,
   how far in, and that it may have frozen for up to a minute. The log shows only a reconnect, but on
   2026-12-31 the browser measured about half a minute of frozen video. Anything more gets the full review.
   A good call that *starts* on the backup route sends nothing.
