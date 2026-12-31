@@ -105,7 +105,10 @@ def overview(via: "str | None") -> dict:
     if remotes:
         with ThreadPoolExecutor(max_workers=min(8, len(remotes))) as ex:
             ups = list(ex.map(lambda r: node_client.online(r["id"]), remotes))
+        # An answer just taken may have changed its name or level (node_client.learn).
+        now = {r["id"]: r for r in node_trust.remotes()}
         for r, up in zip(remotes, ups):
+            r.update(now.get(r["id"]) or {})
             r["online"] = up
             if not up and (why := node_client.refused(r["id"])):
                 r["refused_why"], r["refused"] = why  # it answers, and says no

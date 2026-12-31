@@ -844,6 +844,41 @@ def test_the_level_a_node_gives_us_follows_it_and_a_refusal_stays_offline(monkey
     assert node_client.online("homelab") is False  # not the cached "answered"
 
 
+def test_a_node_is_called_what_it_calls_itself(monkeypatch):
+    _homelab()
+    said = {"level": "run", "name": "  The   attic "}
+    monkeypatch.setattr(node_client, "call_json", lambda *a, **k: said)
+    assert node_client.online("homelab")
+    assert node_trust.remote("homelab")["name"] == "The attic"
+    # No usable name in the answer: the one it had stays.
+    for name in ("", "   ", None, 7):
+        said["name"] = name
+        node_client.forget("homelab")
+        assert node_client.online("homelab")
+        assert node_trust.remote("homelab")["name"] == "The attic"
+
+
+def test_a_rename_made_from_here_shows_on_the_next_look(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from bridge.dashboard import server
+
+    _homelab()
+    names = {"name": "homelab"}
+    monkeypatch.setattr(node_client, "call_json", lambda *a, **k: dict(names))
+    assert node_client.online("homelab")
+
+    def call(node, method, path, body=b"", **k):
+        names["name"] = json.loads(body)["name"]
+        return 200, b"{}", "application/json"
+
+    monkeypatch.setattr(node_client, "call", call)
+    monkeypatch.setattr(server, "_via", lambda h: None)
+    server.Handler._nodes(MagicMock(), "POST", "/local/nodes/homelab/api/nodes", {},  # noqa: SLF001
+                          {"action": "rename", "name": "attic"}, CHAT)
+    assert node_api.overview(None)["remotes"][0]["name"] == "attic"
+
+
 def _following(monkeypatch, api, node="homelab"):
     monkeypatch.setattr(node_client, "api", api)
     monkeypatch.setattr(node_run, "POLL_FAST", 0.01)

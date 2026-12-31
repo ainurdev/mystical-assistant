@@ -1,0 +1,92 @@
+"""The host's own readings (bridge/sysinfo.py), without psutil: the CPU between two counters,
+memory, the disk your home is on, and a temperature only where there is a sensor.
+Run: python -m pytest tests/test_sysinfo.py -q"""
+
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from bridge import sysinfo
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    monkeypatch.setattr(sysinfo, "_HAVE", False)
+    monkeypatch.setattr(sysinfo, "_cpu", None)
+    monkeypatch.setattr(sysinfo, "_temp", None)
+
+
+@pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="no counters of our own there")
+def test_this_machine_is_measured_without_psutil():
+    got = sysinfo.host_stats()
+    assert got["available"] is True
+    assert 0 <= got["cpu"] <= 100
+    assert 0 < got["mem_used"] <= got["mem_total"] and 0 < got["mem_pct"] <= 100
+    assert 0 < got["disk_free"] <= got["disk_total"] and 0 <= got["disk_pct"] <= 100
+    assert got["temp"] is None or 0 < got["temp"] < 130
+
+
+def test_cpu_is_the_share_since_the_last_look_whichever_thread_asks(monkeypatch):
+    # psutil keeps its last sample per thread, and the dashboard answers each request in a
+    # new one: every read but the first said 0.
+    now = [100.0]
+    ticks = iter([(0, 0), (10, 100), (85, 200)])
+    monkeypatch.setattr(sysinfo, "_ticks", lambda: next(ticks))
+    monkeypatch.setattr(sysinfo.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sysinfo.time, "monotonic", lambda: now[0])
+    seen = []
+
+    def look():
+        t = threading.Thread(target=lambda: seen.append(sysinfo.host_stats()["cpu"]))
+        t.start()
+        t.join()
+
+    look()
+    look()              # at the same moment: the same answer, no zero-length sample
+    now[0] += 5
+    look()
+    assert seen == [10, 10, 75]
+
+
+def test_what_cant_be_measured_is_none_not_zero(monkeypatch):
+    monkeypatch.setattr(sysinfo, "_ticks", lambda: None)
+    monkeypatch.setattr(sysinfo, "_memory", lambda: (8 * 1024 ** 3, 25))
+    monkeypatch.setattr(sysinfo, "_disk", lambda: None)
+    monkeypatch.setattr(sysinfo, "_read_temp", lambda: None)
+    got = sysinfo.host_stats()
+    assert (got["cpu"], got["disk_free"], got["disk_pct"], got["temp"]) == (None, None, None, None)
+    assert (got["available"], got["mem_used"], got["mem_total"], got["mem_pct"]) == (True, 2.0, 8.0, 25)
+    monkeypatch.setattr(sysinfo, "_memory", lambda: None)
+    assert sysinfo.host_stats()["available"] is False
+
+
+def test_linux_reads_the_processors_sensor_not_the_disks(monkeypatch, tmp_path):
+    def sensor(rel, **files):
+        d = tmp_path / rel
+        d.mkdir(parents=True)
+        for k, v in files.items():
+            (d / k).write_text(v + "\n")
+
+    monkeypatch.setattr(sysinfo, "_SYS", str(tmp_path))
+    assert sysinfo._linux_temp() is None                                   # noqa: SLF001
+    sensor("thermal/cooling_device0", type="Processor", cur_state="0")      # WSL has only these
+    sensor("hwmon/hwmon0", name="nvme", temp1_input="71000")
+    assert sysinfo._linux_temp() is None                                   # noqa: SLF001
+    sensor("thermal/thermal_zone0", type="x86_pkg_temp", temp="48000")
+    assert sysinfo._linux_temp() == 48                                     # noqa: SLF001
+    sensor("hwmon/hwmon1", name="coretemp", temp1_input="52400", temp2_input="50000")
+    assert sysinfo._linux_temp() == 52.4                                   # noqa: SLF001
+
+
+@pytest.mark.parametrize("said", [
+    subprocess.CompletedProcess([], 0, "", ""), subprocess.CompletedProcess([], -11, "", ""),
+    subprocess.CompletedProcess([], 0, "nonsense", ""), subprocess.TimeoutExpired("x", 3), OSError("gone")])
+def test_a_mac_probe_that_fails_or_crashes_is_no_reading(monkeypatch, said):
+    def run(*_a, **_k):
+        if isinstance(said, Exception):
+            raise said
+        return said
+    monkeypatch.setattr(sysinfo.subprocess, "run", run)
+    assert sysinfo._mac_temp() is None                                     # noqa: SLF001

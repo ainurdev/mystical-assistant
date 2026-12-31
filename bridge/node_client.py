@@ -443,7 +443,8 @@ def online(node: str, max_age: float = 20) -> bool:
     # The level that node gives us now: it's changed there (Settings ▸ Nodes on the
     # node), never here, and the MACHINE menu offers only the nodes that say admin.
     # Its network for this device and its addresses come along, for a move between them
-    # (node_api's remote_connection); an older node sends neither.
+    # (node_api's remote_connection); an older node sends neither. So does its name: a node
+    # is called what it calls itself, on every machine paired with it.
     learn(node, info)
     if at.get("before"):
         node_trust.remote_answered(node, at)
@@ -455,6 +456,8 @@ def learn(node: str, info: dict) -> None:
     new = {}
     if info.get("level") in node_trust.LEVELS:
         new["level"] = info["level"]
+    if isinstance(info.get("name"), str) and (name := node_trust.clean_name(info["name"])):
+        new["name"] = name
     if info.get("network") in node_trust.NETWORKS:
         new["network"] = info["network"]
     if isinstance(info.get("addresses"), dict):

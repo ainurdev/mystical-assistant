@@ -91,13 +91,18 @@ def _load(node: str) -> "dict | None":
     return got
 
 
+def _vitals(ld: dict) -> str:
+    cpu = "not measured" if ld.get("cpu") is None else f"{ld['cpu']}%"
+    ram = f"{ld['mem_used']}/{ld['mem_total']} GB ({ld['mem_pct']}%)" if ld.get("mem_total") else "not measured"
+    return f"CPU {cpu}, RAM {ram}, load {ld['load']}"
+
+
 def describe(m: dict) -> str:
     """One line for list_agents."""
     if not m["online"]:
         return f"{m['name']}: offline"
     ld = m.get("load")
-    vit = (f"CPU {ld['cpu']}%, RAM {ld['mem_used']}/{ld['mem_total']} GB ({ld['mem_pct']}%), load {ld['load']}"
-           if ld else "load unknown")
+    vit = _vitals(ld) if ld else "load unknown"
     can = "readers and writers" if m["level"] in WORK_LEVELS else "readers only"
     return f"{m['name']}: online, {vit}; {can}"
 
@@ -107,7 +112,7 @@ def here_load() -> str:
     ld = sysinfo.host_stats()
     if not ld.get("available"):
         return ""
-    return f"This machine: CPU {ld['cpu']}%, RAM {ld['mem_used']}/{ld['mem_total']} GB ({ld['mem_pct']}%), load {ld['load']}"
+    return f"This machine: {_vitals(ld)}"
 
 
 def find(wanted: str) -> "dict | None":
