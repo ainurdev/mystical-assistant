@@ -251,18 +251,29 @@ def _route(hops: list) -> str:
     return said + ("" if all(via for _, via in hops) else ". I can't tell if it went through the VPN")
 
 
-def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset: float, device) -> "tuple | None":
+def _cut_stay(mine: list, known: dict) -> str:
+    """The stay whose direct UDP was cut and that carried on over TCP inside the VPN, or "". One stay
+    is one device: a call can move from a phone to the Mac."""
+    for pid in dict.fromkeys(e["pid"] for e in mine):
+        its = [e for e in mine if e["pid"] == pid]
+        hops, kinds = _hops(its, known), {e["kind"] for e in its}
+        if {"tcp", "short"} <= kinds and ("UDP", "direct") in hops and ("TCP", "vpn") in hops:
+            return pid
+    return ""
+
+
+def _cause(call: dict, mine: list, before: list, others: list, hops: list, onset: float, cut: list, device) -> "tuple | None":
     """(what, what to do, worth investigating) by the first signature that fits, or None."""
     if any(e["room"] == call["room"] and abs(e["at"] - onset) <= NEAR_S for e in others):
         return ("trouble on the server's side: someone else in the room dropped in the same minute.",
                 "Nothing on your side. If it repeats, look at the call server.", False)
     first = hops[0] if hops else ("", "")
     fell = any(e["kind"] == "tcp" for e in mine)
-    if fell and ("UDP", "direct") in hops and ("TCP", "vpn") in hops and any(e["kind"] == "short" for e in mine):
+    if cut:
         what = "the direct Wi-Fi path was cut, so the call fell back to TCP inside the VPN."
         if not _on_this_mac(device):
             return (what, "If this was your Mac, join from Firefox: a setting there prevents this. Other apps have none.", False)
-        state = firefox_fix(call["start"])
+        state = firefox_fix(min(e["at"] for e in cut))
         return (what, _FIX[state], state == "failed")
     if first[0] == "TCP" and any(e["kind"] == "tcp" for e in before):
         return ("the slow route was left over from your call before this one.",
@@ -281,12 +292,15 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
     fell = [e for e in mine if e["kind"] == "tcp"]
     if not (fell or late or len(resumes) >= RESUMES):
         return None
-    onset = min(e["at"] for e in fell + late + (resumes if len(resumes) >= RESUMES else []))
-    device = next(((e["browser"], e["os"]) for e in mine if e.get("browser") or e.get("os")), None)
+    first_bad = min(fell + late + (resumes if len(resumes) >= RESUMES else []), key=lambda e: e["at"])
+    onset, pid = first_bad["at"], _cut_stay(mine, known)
+    cut = [e for e in mine if e["pid"] == pid]
+    device = next(((e["browser"], e["os"]) for e in mine
+                   if e["pid"] == (pid or first_bad["pid"]) and (e.get("browser") or e.get("os"))), None)
     before = [e for e in events if e["who"] == me and call["start"] - BEFORE_S <= e["at"] < call["start"]]
     others = [e for e in events if e["who"] != me and e["kind"] in ("resume", "tcp")]
     hops = _hops(mine, known)
-    found = _cause(call, mine, before, others, hops, onset, device)
+    found = _cause(call, mine, before, others, hops, onset, cut, device)
     what, do, dig = found or ("No known cause matches.", "Nothing I know of yet.", True)
 
     long = _long(call["end"] - call["start"])
@@ -396,8 +410,8 @@ def _deliver(state: dict, now: float, save) -> None:
     for m in list(state.get("unsent") or []):
         if (bell := m.pop("bell", None)):
             save()
-            # meta quiet: the digest leaves it out, as it comes whole when quiet hours end.
-            notices.emit(bell["kind"], bell["subject"], title=bell["title"], body=bell["body"], meta={"quiet": True})
+            # meta whole: the digest leaves it out, as it comes whole when quiet hours end.
+            notices.emit(bell["kind"], bell["subject"], title=bell["title"], body=bell["body"], meta={"whole": True})
         if notices.quiet():
             continue
         if config.TOKEN and notices.telegram_ok(m["kind"]):
@@ -448,6 +462,8 @@ def tick(now: "float | None" = None) -> None:
     try:
         _look(cfg, state, now)
         state.pop("blind", None)
+        # A warning still waiting (quiet hours, no network) is no longer true.
+        state["unsent"] = [m for m in state.get("unsent") or [] if m["kind"] != "call_blind"]
     except rivendell.TasksError as e:
         _blind(state, now, e.code)       # its code, never its words: they can name an address
     except Exception as e:  # noqa: BLE001 - a line this can't read blinds it as much as a dead link does

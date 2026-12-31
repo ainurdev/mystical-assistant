@@ -496,6 +496,22 @@ def test_the_timeline_keeps_to_what_got_worse_and_to_120_lines(world):
     assert prompt.count("reconnected") == 116 and "… 15 more" in prompt     # joined, on UDP, late twice, 130 of these, left
 
 
+def test_with_no_known_cause_the_device_named_is_the_one_that_dropped(world):
+    known(world)
+    world.join(FAR, "Safari", "iOS", pid="PA_2")
+    world.leave(FAR + 600, 599, pid="PA_2")
+    text = later(world, FAR + 700, (60, "resume"), (90, "resume"), pid="PA_3")
+    assert text.split("\n")[1].endswith("(22 min) · Firefox on Mac")
+
+
+def test_a_wifi_stay_and_a_vpn_stay_do_not_add_up_to_a_cut(world):
+    known(world)
+    world.join(FAR, pid="PA_2")
+    world.pair(FAR + 1, "udp", WIFI, pid="PA_2")
+    world.leave(FAR + 600, 599, pid="PA_2")
+    assert "No known cause" in later(world, FAR + 700, (1, "fall_back"), (2, "pair", "tcp", VPN), pid="PA_3")
+
+
 def test_a_late_closing_of_an_old_stay_does_not_shorten_the_call(world):
     arm(world)
     cut(world, leave=1200)
@@ -618,6 +634,45 @@ def test_boot_starts_one_loop(monkeypatch):
     for th in [x for x in threading.enumerate() if x.name == "callreview"]:
         th.join(5)
     assert ran == [1]
+
+
+def test_the_digest_leaves_it_out_but_pop_up_and_sound_still_follow_settings(world):
+    arm(world)
+    cut(world)
+    tick(world, T0 + 3000)
+    row, = notices.feed()
+    assert notices.held(0, T0 * 2) == []
+    assert "quiet" not in row["meta"]                       # the dashboard never pops or chimes a row marked quiet
+
+
+def test_a_log_that_answers_again_takes_back_the_unsent_warning(world, monkeypatch):
+    ok = telegram.send
+    monkeypatch.setattr(telegram, "send", lambda *a, **k: None)     # offline: neither answers
+    arm(world)
+    world.down = "unreachable"
+    for i in range(290):
+        tick(world, T0 + i * 300)
+    monkeypatch.setattr(telegram, "send", ok)
+    world.down = None
+    tick(world, T0 + 290 * 300)
+    assert world.sent == []
+
+
+@pytest.mark.parametrize("first,second,words,head", [
+    (("Safari", "iOS"), ("Firefox", "Mac OS X"), "fix at 1200", "Firefox on Mac"),
+    (("Firefox", "Mac OS X"), ("Chrome", "Mac OS X"), "join from Firefox", "Chrome on Mac")])
+def test_the_device_that_was_cut_is_the_one_named_and_advised(world, monkeypatch, first, second, words, head):
+    """Two devices within five minutes are one call; only the second is cut."""
+    known(world)
+    monkeypatch.setitem(callreview._FIX, "at", "")
+    monkeypatch.setattr(callreview, "firefox_fix", lambda start: callreview._FIX.update(at=f"fix at {round(start - FAR)}") or "at")
+    world.join(FAR, *first, pid="PA_2")
+    world.pair(FAR + 1, "udp", VPN, pid="PA_2")
+    world.leave(FAR + 1100, 1099, pid="PA_2")
+    cut(world, t=FAR + 1200, leave=600, pid="PA_3", browser=second[0], os_=second[1])
+    tick(world, FAR + 3000)
+    text = only(world)[0]
+    assert text.split("\n")[1].endswith(f"· {head}") and words in text.split("What to do:")[1]
 
 
 # --- the edges the tests above fake ------------------------------------------------

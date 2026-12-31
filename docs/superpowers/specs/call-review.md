@@ -24,6 +24,7 @@ took, the numbers, the likely cause and what to do. A good call sends nothing.
 - **No known cause:** the message says so and carries an Investigate button, which starts a session
   with the call's timeline in its first message. Nothing starts without the tap.
 - **Can't read the logs for a day:** one message says so, so silence always means good calls.
+  Once a look works again, a warning that has not gone out yet is dropped.
 - **No IP address** in the message, the feed row, the bridge's log or the Investigate prompt.
 
 ## Why these limits

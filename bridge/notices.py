@@ -341,13 +341,13 @@ def telegram_ok(kind: str, now: "float | None" = None) -> bool:
 def held(since: float, until: float, p: "dict | None" = None) -> list:
     """The feed rows quiet hours kept off Telegram, oldest first: the kinds
     whose route would have sent them. A NEEDS YOU they let through was sent,
-    and an ask's own echo never is."""
+    and an ask's own echo never is. Neither is one its sender delivers whole (callreview.py)."""
     p = p or prefs()
     out = []
     for r in reversed(store.list_notices(since, LIMIT)):
         group, tier, _ = CATALOG.get(r["kind"], (None, "", ""))
         if (group in p["events"] and r["at"] <= until and p["events"][group]["tg"] != "off"
-                and not r["meta"].get("quiet") and not (tier == "needs" and p["quiet"]["needs"])):
+                and not r["meta"].get("quiet") and not r["meta"].get("whole") and not (tier == "needs" and p["quiet"]["needs"])):
             out.append(r)
     return out
 
