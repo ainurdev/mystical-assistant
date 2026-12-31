@@ -6,6 +6,8 @@ export interface DictationSettings {
   /** null is no limit. */
   monthly_minutes: number | null; daily_minutes: number | null; max_seconds: number | null;
   leave_out_fillers: boolean; clean_up: boolean;
+  /** Voice messages to the Telegram bot become prompts. Missing on a bridge from before it. */
+  telegram?: boolean;
   auto_send: boolean; voice_questions: boolean; voice_permissions: boolean;
   push_to_talk: string | null;
 }

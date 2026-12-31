@@ -247,13 +247,13 @@ def _send(chat_id: int, text: str, reply_markup: dict | None = None, markdown: b
 
 
 def edit(chat_id: int, message_id: int, text: str, reply_markup: dict | None = None,
-         *, html: bool = False):
-    """Rewrite a message the bot sent. html=True: `text` is Telegram HTML (its
+         *, html: bool = False) -> bool:
+    """Rewrite a message the bot sent; False when refused. html=True: `text` is Telegram HTML (its
     outside words escaped by the caller); otherwise it shows as typed."""
-    tg("editMessageText", chat_id=chat_id, message_id=message_id, text=text,
-       parse_mode="HTML" if html else None,
-       reply_markup=json.dumps(reply_markup) if reply_markup else None,
-       disable_web_page_preview="true")
+    return bool(tg("editMessageText", chat_id=chat_id, message_id=message_id, text=text,
+                   parse_mode="HTML" if html else None,
+                   reply_markup=json.dumps(reply_markup) if reply_markup else None,
+                   disable_web_page_preview="true"))
 
 
 def edit_markup(chat_id: int, message_id: int, reply_markup: "dict | None"):

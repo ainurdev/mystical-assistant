@@ -4493,6 +4493,12 @@ def answer_option(token: str, i: int) -> "str | None":
     return _answer(token, [opts[i]]) if 0 <= i < len(opts) else None
 
 
+def is_ask(message_id: int) -> bool:
+    """Is this message one of those pings?"""
+    with _asks_lock:
+        return message_id in _ask_msgs
+
+
 def answer_reply(message_id: int, text: str) -> "str | bool | None":
     """A text reply to a NEEDS YOU ping: a free answer to its question, for when
     no option fits or there were none. None when `message_id` isn't one of

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Gauge, KeyRound, Mic, Network, ShieldAlert } from "lucide-react";
+import { Gauge, KeyRound, Mic, Network, Send, ShieldAlert } from "lucide-react";
 import { api, type DictationNode, type DictationSettings, type DictationSpent, type DictationState } from "../../api";
 import { queryClient, settings } from "../../lib/queries";
 import { chord } from "../../lib/chord";
@@ -37,7 +37,7 @@ export function VoiceSettings() {
     try { put(await api.setDictation(set, confirm)); return true; }
     catch (e) { setError((e as Error).message); return false; }
   };
-  const flip = (k: "enabled" | "live" | "leave_out_fillers" | "clean_up" | "auto_send") => <Switch on={d.settings[k]} onClick={() => void save({ [k]: !d.settings[k] })} label={LABEL[k]} />;
+  const flip = (k: "enabled" | "live" | "leave_out_fillers" | "clean_up" | "telegram" | "auto_send") => <Switch on={!!d.settings[k]} onClick={() => void save({ [k]: !d.settings[k] })} label={LABEL[k]} />;
   const risky = (k: "voice_questions" | "voice_permissions") => (
     <Switch on={d.settings[k]} label={LABEL[k]} onClick={() => {
       if (d.settings[k]) { void save({ [k]: false }); return; }
@@ -53,7 +53,7 @@ export function VoiceSettings() {
 
       <Section title="RECORDING" icon={Mic} top desc="Hold the microphone in the message box, talk, let go. Drag up to keep it recording, left to cancel.">
         <div style={CARD}>
-          <Row first label="VOICE INPUT" desc="Off, the microphone leaves the message box.">{flip("enabled")}</Row>
+          <Row first label="VOICE INPUT" desc="Off, the microphone leaves the message box and Telegram voice messages aren't written out.">{flip("enabled")}</Row>
           <Row label="LIVE TRANSCRIPTION" desc={`On, the words appear while you speak (${usd(d.prices.live)} an hour). Off, the whole recording is written out when you finish (${usd(d.prices.batch)} an hour).`}
             info={<>On, the sound goes from this page straight to ElevenLabs, with a pass good for one recording. Off, it stays in this page's memory until you finish, then goes through this computer's bridge to ElevenLabs. Prices are ElevenLabs' list prices of {d.prices.as_of}; yours can differ.</>}>{flip("live")}</Row>
           <Row label="LANGUAGE" desc="Naming the language you speak is more accurate than detecting it.">
@@ -64,12 +64,24 @@ export function VoiceSettings() {
           <Row label="LEAVE OUT FILLER WORDS" desc="Sounds like “uh”, “um” and “hmm” stay out of the message box. Words with a meaning, like “so” or “you know”, always stay."
             info={<>With live transcription on, Mystical takes the sounds out itself. With it off, ElevenLabs does it too and also drops false starts. “Um” and “er” are real words in other languages, so they go from English only. A voice that gives permission is always matched on every word it said.</>}>{flip("leave_out_fillers")}</Row>
           <Row label="CLEAN UP AFTER RECORDING" desc={`When you finish, ElevenLabs edits what you said: false starts and repeated words go, punctuation and slips are fixed. It rewrites words and is experimental there, and costs ${usd(d.prices.clean_up)} an hour more. You can go back to your original words.`}
-            info={<>Only for the message box. Names, code, commands and numbers should stay exactly as you said them, but it is an AI edit, so read it before you send. If it fails, your own words stay and nothing is sent by itself. ElevenLabs counts at least ten seconds for each stretch it edits, so many short ones cost more than the estimate.</>}>{flip("clean_up")}</Row>
+            info={<>For the message box and for Telegram voice messages, where the bot shows the edited words it runs. Names, code, commands and numbers should stay exactly as you said them, but it is an AI edit, so read it before you send. If it fails, your own words stay and nothing is sent by itself. ElevenLabs counts at least ten seconds for each stretch it edits, so many short ones cost more than the estimate.</>}>{flip("clean_up")}</Row>
           <TalkKeys keys={s.push_to_talk} save={save} />
           <Words d={d} save={save} />
           <p className="ma-set-note">What you say goes to ElevenLabs to be written out, on your account and under its terms. Mystical keeps no sound and no text of it, only how long you spoke. The words stay in your draft.</p>
         </div>
       </Section>
+
+      {s.telegram !== undefined && (
+        <Section title="TELEGRAM" icon={Send} top desc="The language, your words, filler words and clean-up above count here too.">
+          <div style={CARD}>
+            <Row first label="VOICE MESSAGES AS PROMPTS" desc={`On, a voice message to the bot is written out, shown in the chat and run at once, like a typed message. Off, it stays a sound file that goes with the next message.${d.key_set ? "" : " It needs an ElevenLabs key."}`}
+              info={<>It counts as the recording of a whole file, whatever Live transcription says ({usd(d.prices.batch)} an hour). Spoken words never run a bot command and never answer a permission card. They answer a question only with “Use voice to answer questions” on, and after a tap on what was heard. The sound isn't kept once it is written out.</>}>{flip("telegram")}</Row>
+            <p className="ma-set-note">Everyone who can write to the bot can do this, teammates too. {d.nodes
+              ? "It uses the key and limits of the machine the chat runs on, and this computer's when that machine has no key or can't be used. So a teammate's voice message in a chat on this computer counts against your key and limits here."
+              : "Chats run on this computer, so their voice messages count against your key and limits here."}</p>
+          </div>
+        </Section>
+      )}
 
       <Section title="LIMITS" icon={Gauge} top desc="For this computer's key, checked before each recording on it starts, for both ways of transcribing together. A recording that never reported its end counts in full.">
         <div style={CARD}>
@@ -87,7 +99,7 @@ export function VoiceSettings() {
       <Section title="WHAT A VOICE MAY DO" icon={ShieldAlert} top desc="All off to start with: finishing a recording leaves the words in the box for you to read.">
         <div style={CARD}>
           <Row first label="AUTO-SEND" desc="Finishing a recording sends the message, along with anything already in the box. You get a second to stop it. A cancelled, cut off or empty recording is never sent.">{flip("auto_send")}</Row>
-          <Row label="USE VOICE TO ANSWER QUESTIONS" desc="A microphone on question cards. It fills in what you said, and you still press the button.">{risky("voice_questions")}</Row>
+          <Row label="USE VOICE TO ANSWER QUESTIONS" desc="A microphone on question cards. It fills in what you said, and you still press the button. On Telegram, a voice reply to a question shows what it heard with a button to send it.">{risky("voice_questions")}</Row>
           {s.voice_questions && <Warn>{WARN.voice_questions.text}</Warn>}
           <Row label="USE VOICE TO GIVE PERMISSION" desc={"A microphone on permission cards. Only a whole “allow”, “allow once”, “yes, allow it”, “deny” or the like counts, for that one request. Anything lasting stays a click."}>{risky("voice_permissions")}</Row>
           {s.voice_permissions && <Warn>{WARN.voice_permissions.text}</Warn>}
@@ -98,7 +110,7 @@ export function VoiceSettings() {
 }
 
 const LABEL = {
-  enabled: "Voice input", live: "Live transcription", leave_out_fillers: "Leave out filler words", clean_up: "Clean up after recording", auto_send: "Auto-send",
+  enabled: "Voice input", live: "Live transcription", leave_out_fillers: "Leave out filler words", clean_up: "Clean up after recording", telegram: "Telegram voice messages", auto_send: "Auto-send",
   voice_questions: "Use voice to answer questions", voice_permissions: "Use voice to give permission",
 };
 const Warn = ({ children }: { children: ReactNode }) => <div className="vs-warn"><ShieldAlert size={14} strokeWidth={1.8} aria-hidden /><span>{children}</span></div>;
