@@ -46,7 +46,7 @@ from bridge import (acp_agents, acp_setup, agents, attribution, browser, config,
                     rivendell_instances, rivendell_video, runner, selfupdate,
                     share,
                     shell, skills, state, store, sysinfo, tabs, team, terminals, titler,
-                    weather, workspaces, wsutil)
+                    weather, workspaces, wsl, wsutil)
 from bridge.miniapp.server import (_SERVABLE, _pre_title, _qs_int, _save_images,
                                    _session_brief,
                                    normalize_model_effort,
@@ -3001,7 +3001,8 @@ class Handler(BaseHTTPRequestHandler):
             if real is None:
                 return self._json({"error": "no such file in the workspace"}, 404)
             subprocess.Popen(_reveal_argv(real), start_new_session=True, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=wsl.windows_env())    # Explorer, in WSL, needs a socket to Windows
             return self._json({"ok": True})
         if path == "/local/github/issue":
             abs_p = _abs_project(body.get("project"))

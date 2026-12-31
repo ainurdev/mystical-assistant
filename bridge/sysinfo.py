@@ -22,6 +22,8 @@ import sys
 import threading
 import time
 
+from bridge import wsl
+
 try:
     import psutil  # type: ignore
     _HAVE = True
@@ -37,9 +39,10 @@ _temp_lock = threading.Lock()   # its own: a Mac's slow sensor holds nobody's CP
 
 CPU_S = 1.0         # looks closer together than this share one answer
 OLD_S = 30.0        # a sample older than this would answer with an average of hours: take a new one
-TEMP_S = 15.0       # a Mac's takes a process of its own
+TEMP_S = 15.0       # a Mac's takes a process of its own, and so does Windows'
+TEMP_KEEP_S = 60.0  # a look that gets nothing shows the last good one this long, then none
 _cpu: "tuple[float, tuple, float | None] | None" = None    # (at, (busy, total), percent)
-_temp: "tuple[float, float | None] | None" = None          # (at, °C)
+_temp: "tuple[float, float | None, float] | None" = None   # (looked at, °C shown, when it was last measured)
 
 GB = 1024 ** 3
 _SYS = "/sys/class"
@@ -153,7 +156,13 @@ def _mac_temp() -> "float | None":
 
 
 def _read_temp() -> "float | None":
-    return _mac_temp() if sys.platform == "darwin" else _linux_temp() if sys.platform == "linux" else None
+    if sys.platform == "darwin":
+        return _mac_temp()
+    if sys.platform != "linux":
+        return None
+    # WSL 2's kernel has no sensors; Windows, around it, has (bridge/wsl.py).
+    got = _linux_temp()
+    return wsl.windows_temp() if got is None and wsl.is_wsl() else got
 
 
 def _try(read):
@@ -194,11 +203,20 @@ def _cpu_percent() -> "float | None":
 
 
 def _temperature() -> "float | None":
+    """°C, looked for at most every TEMP_S. A look that finds nothing (a sensor that stops
+    answering for a moment) shows the last good reading for TEMP_KEEP_S, so the number doesn't
+    blink out; after that the machine has none."""
     global _temp
     with _temp_lock:
-        if not _temp or time.monotonic() - _temp[0] >= TEMP_S:
+        now = time.monotonic()
+        if not _temp or now - _temp[0] >= TEMP_S:
             got = _try(_read_temp)
-            _temp = (time.monotonic(), got)
+            if got is not None:
+                _temp = (now, got, now)
+            elif _temp and _temp[1] is not None and now - _temp[2] < TEMP_KEEP_S:
+                _temp = (now, _temp[1], _temp[2])
+            else:
+                _temp = (now, None, now)
         return _temp[1]
 
 

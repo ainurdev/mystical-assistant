@@ -45,6 +45,8 @@ import re
 import shutil
 import subprocess
 
+from bridge import wsl
+
 UNIT = "mystical-assistant.service"
 CMD_NAME = "mystical-assistant.cmd"
 # The native-Linux counterpart of the .cmd's second half: every desktop honours
@@ -60,7 +62,7 @@ _TRAY_AUTOSTART = os.path.expanduser("~/.config/autostart/mystical-tray.desktop"
 _APPS_DIR = os.path.expanduser("~/.local/share/applications")
 _OLD_LAUNCHER = "mystical-assistant.desktop"
 # Windows exes aren't on a WSL PATH; this one is on every Windows 10/11.
-_POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+_POWERSHELL = wsl.POWERSHELL
 _UNIT_DIR = os.path.expanduser("~/.config/systemd/user")
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -548,7 +550,8 @@ def launch_tray() -> None:
     # A tray started from inside a bridge session lives in the bridge unit's
     # cgroup and goes down with its next restart; the login entry's doesn't.
     subprocess.Popen(argv, cwd=cwd, start_new_session=True, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     env=wsl.windows_env() if win else None)    # a service has no socket to Windows
 
 
 def refresh_launcher() -> bool:

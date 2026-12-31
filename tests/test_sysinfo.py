@@ -116,3 +116,38 @@ def test_a_mac_probe_that_fails_or_crashes_is_no_reading(monkeypatch, said):
         return said
     monkeypatch.setattr(sysinfo.subprocess, "run", run)
     assert sysinfo._mac_temp() is None                                     # noqa: SLF001
+
+
+# ------- inside WSL: Windows has the sensor ----------------------------------------
+
+def test_inside_wsl_windows_is_asked_only_when_linux_has_no_sensor(monkeypatch):
+    from bridge import wsl
+    asked = []
+    monkeypatch.setattr(sysinfo.sys, "platform", "linux")
+    monkeypatch.setattr(wsl, "windows_temp", lambda: asked.append(1) or 61.0)
+    monkeypatch.setattr(wsl, "is_wsl", lambda: True)
+    monkeypatch.setattr(sysinfo, "_linux_temp", lambda: None)
+    assert sysinfo._read_temp() == 61.0 and asked == [1]                   # noqa: SLF001
+    monkeypatch.setattr(sysinfo, "_linux_temp", lambda: 48.0)               # a sensor of its own comes first
+    assert sysinfo._read_temp() == 48.0 and asked == [1]                   # noqa: SLF001
+    monkeypatch.setattr(sysinfo, "_linux_temp", lambda: None)
+    monkeypatch.setattr(wsl, "is_wsl", lambda: False)                       # a Linux with no sensor has none
+    assert sysinfo._read_temp() is None and asked == [1]                   # noqa: SLF001
+
+
+def test_a_reading_that_fails_is_kept_for_a_minute_then_given_up(monkeypatch):
+    now = [1000.0]
+    answers = iter([50.0, None, None, None, 48.0])
+    monkeypatch.setattr(sysinfo.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(sysinfo, "_read_temp", lambda: next(answers))
+
+    def look(after):
+        now[0] += after
+        return sysinfo._temperature()                                      # noqa: SLF001
+
+    assert look(0) == 50.0
+    assert look(10) == 50.0                       # within 15 s: nothing asked again
+    assert look(10) == 50.0                       # asked, and silent: the last good one stays
+    assert look(30) == 50.0                       # 50 s since it was good
+    assert look(30) is None                       # 80 s: it is no longer true
+    assert look(20) == 48.0                       # and the next good one is shown at once

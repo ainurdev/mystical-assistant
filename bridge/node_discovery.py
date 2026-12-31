@@ -34,7 +34,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from bridge import node_client, node_trust
+from bridge import node_client, node_trust, wsl
 
 MDNS_ADDR = "224.0.0.251"
 MDNS_PORT = 5353
@@ -311,7 +311,8 @@ def tailscale_peers(run=subprocess.run, cli: "str | None" = "") -> "list[dict]":
     if not cli:
         return []
     try:
-        r = run([cli, "status", "--json"], capture_output=True, text=True, timeout=5)
+        r = run([cli, "status", "--json"], capture_output=True, text=True, timeout=5,
+                 env=wsl.windows_env())   # tailscale.exe, in WSL, needs a socket to Windows
         data = json.loads(r.stdout or "{}")
     except (OSError, ValueError, subprocess.SubprocessError):
         return []

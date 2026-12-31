@@ -188,3 +188,17 @@ def test_explaining_reads_the_message_with_no_tools(model):
     assert kw["skip_pack"] is True
     ct.explain({"text": "idempotency key", "context": "Each retry sends an idempotency key."}, 1, "/p")
     assert len(model) == 1
+
+
+def test_a_windows_opener_is_started_with_a_socket_to_windows(monkeypatch):
+    seen = {}
+
+    class P:
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(cf, "_scoped", lambda cmd: cmd)
+    monkeypatch.setattr(cf.subprocess, "Popen", lambda cmd, **kw: seen.update(kw) or P())
+    monkeypatch.setattr(cf.wsl, "windows_env", lambda env=None: {**(env or {}), "WSL_INTEROP": "/run/WSL/11_interop"})
+    assert cf._spawn(["explorer.exe", r"C:\x"]) is None
+    assert seen["env"]["WSL_INTEROP"] == "/run/WSL/11_interop"

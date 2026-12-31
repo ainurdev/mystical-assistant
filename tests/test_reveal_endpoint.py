@@ -84,6 +84,7 @@ def test_the_route_starts_the_file_manager_without_a_shell_or_nothing(monkeypatc
     assert box["code"] == 200 and box["obj"] == {"ok": True}
     [(argv, kw)] = box["spawned"]
     assert argv == ["open", "-R", os.path.realpath(p)] and not kw.get("shell")
+    assert "env" in kw                                  # Explorer in WSL needs a socket to Windows
     h, box = _handler(monkeypatch)                  # a refused path starts nothing
     h._post_api("/local/files/reveal", {"path": _file(tempfile.mkdtemp(), "x.png")})
     assert box["code"] == 404 and box["spawned"] == []
