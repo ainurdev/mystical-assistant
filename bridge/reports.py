@@ -396,8 +396,8 @@ def _secrets() -> list:
     """Every secret the bridge holds, longest first so a longer one that holds
     a shorter one goes whole. Claude logins' OAuth tokens are read from the
     Keychain only on demand, so they are caught by their sk-ant- shape instead."""
-    from bridge import rivendell_instances
-    held = {config.DASH_TOKEN, config.TOKEN, config.RIVENDELL_TOKEN}
+    from bridge import dictation, rivendell_instances
+    held = {*dictation.secrets(), config.DASH_TOKEN, config.TOKEN, config.RIVENDELL_TOKEN}
     held |= {i.get("token") for i in rivendell_instances.raw_instances()}
     held |= {v for k, v in os.environ.items() if _SECRET_ENV.search(k)}
     return sorted((s for s in held if s and len(s) >= 8), key=len, reverse=True)

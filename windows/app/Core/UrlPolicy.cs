@@ -34,6 +34,10 @@ public static class UrlPolicy
         return url.Host is "127.0.0.1" or "localhost" or "::1" or "[::1]";
     }
 
+    /// Whether a page may use the microphone (talking into the message box): the
+    /// dashboard's own origin only, so not a dev server framed in it.
+    public static bool MayHear(Uri? url, Uri? origin) => url is not null && SameOrigin(url, origin);
+
     /// The dashboard opened on one session: `?s=` is the dashboard's own deep
     /// link (router.tsx turns it into `#/s/<id>`), `skipboot` skips the intro a reload would replay.
     public static Uri Session(Uri dashboard, string sessionId)

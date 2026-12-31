@@ -128,7 +128,8 @@ export function NativeTips() {
       el?.removeAttribute("aria-describedby");
       setTip(null);
       el = t;
-      if (!t || KEEP.has(t.tagName)) return;
+      // data-notip: being held (the microphone), where a tip would cover what the hand drags to
+      if (!t || KEEP.has(t.tagName) || t.hasAttribute("data-notip")) return;
       const raw = t.getAttribute("title");
       if (raw) {
         t.dataset.tip = raw;

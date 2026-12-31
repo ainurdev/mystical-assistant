@@ -76,6 +76,8 @@ plistlib.dump({
     "NSHumanReadableCopyright": "MIT · mystical//assistant " + version,
     # The dashboard is plain http on loopback.
     "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+    # Without this line macOS ends the app the moment it asks for the microphone.
+    "NSMicrophoneUsageDescription": "Mystical listens while you record a message by voice.",
     "MysticalRepo": repo,
     "MysticalPath": path,
     "MysticalVersion": version,

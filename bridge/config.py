@@ -372,6 +372,10 @@ WHISPER_MODEL = os.path.expanduser(
 # $HOME (outside the repo), git-ignored, mode 600.
 BRIDGE_DB = os.path.expanduser(os.environ.get("BRIDGE_DB", "~/.bridge_state/bridge.db"))
 
+# Voice input (bridge/dictation.py): ElevenLabs' address. Its data-residency plans have their own
+# (https://api.eu.residency.elevenlabs.io). The key is not here: it's added in Settings ▸ Voice.
+ELEVENLABS_API = os.environ.get("ELEVENLABS_API") or "https://api.elevenlabs.io"
+
 # --- Desktop dashboard (localhost-only, NEVER tunneled) ----------------------
 # A second HTTP server bound to 127.0.0.1 that is a full-parity Claude client +
 # live log viewer. Because any web page can POST to 127.0.0.1, requests are gated

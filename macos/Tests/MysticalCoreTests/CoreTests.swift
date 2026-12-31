@@ -100,6 +100,18 @@ let origin = URL(string: "http://127.0.0.1:8790")!
     #expect(URLPolicy.decide(URL(string: "http://localhost:5173/"), origin: origin, mainFrame: false, newWindow: false) == .inView)
 }
 
+@Test func onlyTheDashboardMayUseTheMicrophone() {
+    let page = URL(string: "http://localhost:8790")
+    #expect(URLPolicy.mayHear(page, origin: origin, mainFrame: true, soundOnly: true))
+    #expect(!URLPolicy.mayHear(page, origin: origin, mainFrame: true, soundOnly: false))
+    #expect(!URLPolicy.mayHear(page, origin: origin, mainFrame: false, soundOnly: true))
+    for u in ["http://localhost:5173", "https://localhost:8790", "https://example.com"] {
+        #expect(!URLPolicy.mayHear(URL(string: u), origin: origin, mainFrame: true, soundOnly: true), "\(u)")
+    }
+    #expect(!URLPolicy.mayHear(nil, origin: origin, mainFrame: true, soundOnly: true))
+    #expect(!URLPolicy.mayHear(page, origin: nil, mainFrame: true, soundOnly: true))
+}
+
 @Test func oddSchemesNeverEscape() {
     #expect(URLPolicy.decide(URL(string: "blob:http://127.0.0.1:8790/1"), origin: origin, mainFrame: true, newWindow: false) == .inView)
     #expect(URLPolicy.decide(URL(string: "file:///etc/passwd"), origin: origin, mainFrame: true, newWindow: false) == .ignore)

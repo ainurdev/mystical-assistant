@@ -377,6 +377,20 @@ CREATE TABLE IF NOT EXISTS retro_holds (
   at     REAL NOT NULL
 );
 
+-- Seconds of voice input, one row per recording (bridge/dictation.py): what it was let in for,
+-- what it still holds of that, what it used. Never a word or a sound of it.
+CREATE TABLE IF NOT EXISTS dictation (
+  id       TEXT PRIMARY KEY,
+  started  REAL NOT NULL,
+  day      TEXT NOT NULL,
+  mode     TEXT NOT NULL,
+  keyterms INTEGER NOT NULL DEFAULT 0,
+  granted  REAL NOT NULL,
+  held     REAL NOT NULL,
+  used     REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_dictation_day ON dictation(day);
+
 """
 
 

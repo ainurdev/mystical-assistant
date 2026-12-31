@@ -1,0 +1,83 @@
+/* The microphone (components/Voice.tsx): its button, the strip above the text, and spoken words
+   that aren't settled yet. */
+.cm-heard { color: var(--txm); font-style: italic; text-decoration: underline dotted color-mix(in srgb, var(--acc) 60%, transparent); text-underline-offset: 3px; }
+
+.vc-mic { position: relative; display: inline-flex; flex: none; transform: translateX(calc(var(--cancel, 0) * -14px)); }
+.vc-btn { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.vc-btn.act-glyph:hover:not(:disabled) { color: var(--acc); border-color: color-mix(in srgb, var(--acc) 55%, transparent); }
+.vc-btn:disabled { opacity: .4; cursor: not-allowed; }
+.vc-btn[data-at="pressed"], .vc-btn[data-at="holding"], [data-fam] .vc-btn[data-at="holding"] { color: var(--acc-on); background: var(--err); border-color: var(--err); }
+.vc-btn[data-at="holding"] { box-shadow: 0 0 0 5px color-mix(in srgb, var(--err) 22%, transparent); }
+/* while it records, Finish is the one filled key: Send would only finish it too */
+.vc-mic[data-locked] ~ .act-pri, [data-fam] .vc-mic[data-locked] ~ .act-pri { background: transparent; box-shadow: none; color: var(--txd); border-color: color-mix(in srgb, var(--acc) 20%, transparent); }
+.vc-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+/* where to drag to: it fills as the hand gets there */
+.vc-lock { position: absolute; left: 50%; bottom: calc(100% + 12px); z-index: 40; width: 30px; height: 50px; transform: translate(-50%, calc(var(--lock) * -4px));
+           display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; border-radius: 15px; color: var(--txb); pointer-events: none;
+           border: 1px solid color-mix(in srgb, var(--acc) 45%, transparent);
+           background: linear-gradient(to top, color-mix(in srgb, var(--acc) 38%, var(--panel3)) calc(var(--lock) * 100%), var(--panel3) calc(var(--lock) * 100%));
+           box-shadow: 0 4px 14px var(--shadow-pop, rgba(0,0,0,.35)); animation: vc-in .14s ease-out; }
+.vc-lock[data-near] { border-color: var(--acc); }
+
+.vc-strip { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 36px; padding: 4px 12px; overflow: hidden; box-sizing: border-box;
+            border: 1px solid color-mix(in srgb, var(--acc) 18%, transparent); border-radius: var(--f-rad-s, 0); background: var(--panel2);
+            margin-bottom: 6px; font-family: var(--ui-font, inherit); font-size: var(--t11); color: var(--txm); }
+.vc-strip[data-voice="holding"], .vc-strip[data-voice="locked"] { border-color: color-mix(in srgb, var(--err) 45%, transparent); }
+.vc-say { flex: 1 1 180px; min-width: 0; }
+.vc-say b { color: var(--txb); font-weight: 600; }
+.vc-say i { font-style: normal; color: var(--txl); margin: 0 7px; }
+.vc-say.err { color: var(--err); }
+.vc-say.warn, .vc-near { color: var(--warn); }
+.vc-strip kbd { font: inherit; font-size: var(--t9); padding: 1px 4px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 3px; color: var(--txd); }
+.vc-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--err); animation: vc-blink 1.2s ease-in-out infinite; }
+.vc-dot.wait { background: var(--acc); }
+.vc-clock { flex: none; min-width: 34px; font-variant-numeric: tabular-nums; color: var(--txb); }
+.vc-level { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 16px; }
+.vc-level i { width: 2px; border-radius: 1px; background: var(--acc); height: calc(3px + var(--level) * 13px); transition: height .1s linear; }
+.vc-level i:nth-child(2n+1) { height: calc(3px + var(--level) * 7px); }
+.vc-act { appearance: none; cursor: pointer; flex: none; font: inherit; color: var(--txb); padding: 3px 9px; border-radius: var(--f-rad-s, 0);
+          border: 1px solid color-mix(in srgb, var(--acc) 30%, transparent); background: transparent; }
+.vc-act:hover { border-color: var(--acc); }
+.vc-act:focus-visible, .vc-x:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.vc-x { appearance: none; cursor: pointer; flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--txd); }
+/* the second in which auto-send can still be stopped */
+.vc-fuse { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--acc); transform-origin: left; transform: scaleX(0); animation: vc-fuse 1s linear; }
+@keyframes vc-blink { 50% { opacity: .35; } }
+@keyframes vc-in { from { opacity: 0; } }
+@keyframes vc-fuse { from { transform: none; } }
+@media (pointer: coarse) { .vc-btn.act-glyph { width: 40px; height: 40px; } .vc-act { min-height: 36px; } .vc-x { width: 36px; height: 36px; } }
+@media (prefers-reduced-motion: reduce) {
+  .vc-dot, .vc-lock, .vc-fuse { animation: none; }
+  .vc-level i { transition: none; }
+  .vc-mic { transform: none; }
+}
+
+/* SETTINGS ▸ Voice (components/hud/VoiceSettings.tsx) */
+.vs-form { display: flex; gap: 8px; margin-top: 11px; }
+.vs-form .ma-input { flex: 1; min-width: 0; }
+.vs-key, .vs-num { font-size: var(--t10); color: var(--txm); font-variant-numeric: tabular-nums; }
+.vs-ok { margin-top: 9px; font-size: var(--t10); color: var(--ok); }
+.vs-how { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--acc) 10%, transparent); font-size: var(--t95); line-height: 1.7; color: var(--txd); }
+.vs-how b { color: var(--txm); font-weight: 600; }
+.vs-how ol { margin: 4px 0 0; padding-left: 18px; list-style: decimal; }
+.vs-bar { width: 130px; height: 6px; flex: none; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--acc) 14%, transparent); --tone: var(--acc); }
+.vs-bar i { display: block; height: 100%; background: var(--tone); }
+.vs-bar[data-tone="warn"] { --tone: var(--warn); }
+.vs-bar[data-tone="err"] { --tone: var(--err); }
+.vs-cap, .vs-none { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t10); color: var(--txm); }
+.vs-cap .ma-input { width: 84px; }
+.vs-none { cursor: pointer; }
+.vs-none input { accent-color: var(--acc); }
+.vs-keys { display: inline-flex; gap: 3px; }
+.vs-keys kbd { font: inherit; font-size: var(--t10); padding: 2px 7px; border-radius: 4px; color: var(--txb); border: 1px solid color-mix(in srgb, var(--acc) 30%, transparent); }
+.vs-words { display: block; width: 100%; box-sizing: border-box; margin: 8px 0 6px; resize: vertical; line-height: 1.6; }
+.vs-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.vs-foot [data-over] { color: var(--err); }
+.vs-warn { display: flex; gap: 8px; margin-top: 9px; padding: 8px 10px; font-size: var(--t10); line-height: 1.6; color: var(--warn);
+           border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); border-radius: var(--f-rad-s, 0); }
+.vs-warn svg { flex: none; margin-top: 2px; }
+
+/* a card's own microphone (components/CardVoice.tsx) */
+.vc-card { margin-top: 11px; font-size: var(--t11); color: var(--txm); }
+.vc-cardline { display: flex; align-items: center; gap: 10px; }
+.vc-cardline .vc-act kbd { font: inherit; font-size: var(--t9); color: var(--txd); }

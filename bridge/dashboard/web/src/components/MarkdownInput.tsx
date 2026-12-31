@@ -9,6 +9,7 @@ import { insertNewlineContinueMarkup, markdown, markdownLanguage } from "@codemi
 import { tags as t } from "@lezer/highlight";
 import { drawnAtCaret, dropSpot, fillSpot, holdSpot, imageEmbeds, openEmbed, setImageScope, textPics, viewPic, type TextPic } from "../lib/cmembeds";
 import { minimalChange } from "../lib/embeds";
+import * as spoken from "../lib/cmdictation";
 import { registerEditor } from "../lib/editorctx";
 import { leadCommand } from "../lib/slash";
 import { isDiskPath, rank, wordAt, type Symbol } from "../lib/completewords";
@@ -55,6 +56,10 @@ export type MarkdownInputHandle = {
   dropSpot(id: number): void;
   /** The pictures drawn in the text, in order, for the viewer. */
   pics(): TextPic[];
+  /** The text as it is now, ahead of the value the next render brings. */
+  text(): string;
+  /** Spoken words (lib/cmdictation): they come in at the end of the text and settle there. */
+  voice: { begin(): void; partial(text: string): void; settle(text: string): void; end(): void; cancel(): void };
 };
 
 const mdHighlight = HighlightStyle.define([
@@ -339,6 +344,7 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
           cmdDeco,
           ghostDeco,
           images.current.of([]),
+          spoken.dictation,
           mdTheme,
           EditorView.updateListener.of((u) => {
             for (const tr of u.transactions) for (const e of tr.effects) {
@@ -435,6 +441,14 @@ export const MarkdownInput = forwardRef<MarkdownInputHandle, Props>(function Mar
     fillSpot: (id, markdown) => { if (viewRef.current) fillSpot(viewRef.current, id, markdown); },
     dropSpot: (id) => { if (viewRef.current) dropSpot(viewRef.current, id); },
     pics: () => (viewRef.current ? textPics(viewRef.current.state) : []),
+    text: () => viewRef.current?.state.doc.toString() ?? "",
+    voice: {
+      begin: () => { const v = viewRef.current; v?.dispatch(spoken.begin(v.state)); },
+      partial: (t) => { const v = viewRef.current, s = v && spoken.partial(v.state, t); if (s) v.dispatch(s); },
+      settle: (t) => { if (viewRef.current) spoken.settle(viewRef.current, t); },
+      end: () => viewRef.current?.dispatch(spoken.end()),
+      cancel: () => { if (viewRef.current) spoken.cancel(viewRef.current); },
+    },
     setSelectionRange: (from, to) => {
       const view = viewRef.current;
       if (!view) return;

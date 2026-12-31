@@ -28,7 +28,7 @@ import type {
   DashState, EnrichedSession, EnvSetting, FileContent, FlowSettings, GitBadge, GitCommit, GitLedger, GitStatus,
   GraphInstall, GraphState, GrepHit, HostStats, Integration, Lesson, McpInfo, MoveFile, MoveJob, MovePlan, MoveRead, MessagePin,
   NextBoard, Notice, NoticePrefs, Place, PluginsInfo, PrStatus, ProjectSettings, ProjectsListing, QueueSnapshot,
-  RepoImages, RivendellInstance, RunningInfo, Saver, SessionBrief, SkillsInfo, SlashCommand, SpinCards, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
+  RepoImages, RivendellInstance, RunningInfo, Saver, DictationAccount, DictationState, SessionBrief, SkillsInfo, SlashCommand, SpinCards, ButlerBoard, ButlerPin, RetroView, StartupState, TelegramHold,
   StorageScan, TermList, Transcript, UpdateInfo, UsageInfo, VideoTools, WorkspaceSet, Worktree,
 } from "../api.ts";
 import type { InspectParams, Inspection, Receipt, TaskCheckouts } from "./gitinspect.ts";
@@ -227,6 +227,9 @@ export const settings = {
   // A POST (`action: status`), polled only while that sign-in runs (AgentRow passes its queryFn).
   acpLogin: read<AcpLogin, { agent: string; account: string }>("/local/acp/login", { ms: 2000 }),
   savers: read<{ savers: Saver[] }>("/local/savers"),
+  // SETTINGS ▸ Voice, and the microphone in the message box.
+  dictation: read<DictationState>("/local/dictation"),
+  dictationAccount: read<{ account: DictationAccount | null }>("/local/dictation/account"),
   council: read<CouncilSettings>("/local/council/settings"),
   movePlan: read<MovePlan>("/local/move/plan"),
   moveFiles: read<{ files: MoveFile[] }>("/local/move/files"),
@@ -380,6 +383,10 @@ export const CHANGES: Record<string, string[]> = {
   "/local/acp/test": [main.acpAgents.route],
   "/local/policy/default": [main.accounts.route],
   "/local/savers": [settings.savers.route],
+  "/local/dictation": [settings.dictation.route],
+  "/local/dictation/start": [settings.dictation.route],
+  "/local/dictation/key": [settings.dictation.route, settings.dictationAccount.route],
+  "/local/dictation/test": [settings.dictationAccount.route],
   "/local/council/settings": [settings.council.route],
   // Not the plan: it runs git over every repo (seconds), and only an import changes what it lists.
   "/local/move/*": [settings.moveFiles.route, settings.moveRead.route, settings.moveJobs.route],

@@ -56,6 +56,13 @@ Check(Decide("http://localhost:5173/", mainFrame: false) == NavigationTarget.InV
 Check(Decide("blob:http://127.0.0.1:8790/1") == NavigationTarget.InView, "url: blob stays in view");
 Check(Decide("file:///etc/passwd") == NavigationTarget.Ignore && Decide(null) == NavigationTarget.Ignore,
       "url: odd schemes never escape");
+Check(UrlPolicy.MayHear(new Uri("http://localhost:8790/"), origin)
+      && !UrlPolicy.MayHear(new Uri("http://localhost:5173/"), origin)
+      && !UrlPolicy.MayHear(new Uri("https://localhost:8790/"), origin)
+      && !UrlPolicy.MayHear(new Uri("https://example.com/"), origin)
+      && !UrlPolicy.MayHear(null, origin)
+      && !UrlPolicy.MayHear(new Uri("http://localhost:8790/"), null),
+      "url: only the dashboard may use the microphone");
 var session = UrlPolicy.Session(new Uri("http://127.0.0.1:8790/?token=abc&s=old"), "new");
 Check(session.Query == "?token=abc&s=new&skipboot", "url: a session link replaces any earlier one and keeps the token");
 var withToken = new Uri("http://127.0.0.1:8790/?token=abc");

@@ -1636,6 +1636,25 @@ export interface AiFeature {
   enabled: boolean;
   parent?: string; // a sub-switch: the key it sits under, drawn and obeyed only while that one is on
 }
+/** Voice to text (bridge/dictation.py). The key itself never comes back, only that there is one. */
+export interface DictationSettings {
+  enabled: boolean; live: boolean; language: string; vocabulary: string[];
+  /** null is no limit. */
+  monthly_minutes: number | null; daily_minutes: number | null; max_seconds: number | null;
+  auto_send: boolean; voice_questions: boolean; voice_permissions: boolean;
+  push_to_talk: string | null;
+}
+export interface DictationSpent { seconds: number; held: number; cap_seconds: number | null; cost: number; warn: boolean }
+export interface DictationState {
+  settings: DictationSettings; defaults: DictationSettings; key_set: boolean; key_hint?: string;
+  usage: { today: DictationSpent; month: DictationSpent; room_seconds: number; bound_by: string; blocked: "daily" | "monthly" | null };
+  languages: { id: string; label: string }[];
+  prices: { live: number; batch: number; keyterms: number; as_of: string };
+  rate: number; ceiling_seconds: number;
+  vocabulary_max: { terms: number; term_chars: number; all_chars: number };
+}
+export interface DictationAccount { used: number; limit: number; resets?: number | null; tier: string }
+
 /** One Saver (bridge/savers.py): a switch of Claude Code's own that makes a turn
  *  cheaper. TRIAL puts it on every other new session and scores both halves on
  *  their first turn; `trial` is the latest one's result (null when none ran).
@@ -2620,6 +2639,33 @@ export const api = {
     }),
   /** One change, `{reset: flow}` or `{presets}`; answers with every setting. */
   setFlows: (body: FlowChange) => req<FlowSettings>("/local/flows", { method: "POST", body }),
+  /** `confirm`: the switches whose warning was accepted. */
+  setDictation: (set: Partial<DictationSettings>, confirm: string[] = []) =>
+    req<DictationState>("/local/dictation", { method: "POST", body: { set, confirm } }),
+  setDictationKey: (key: string | null) => req<DictationState>("/local/dictation/key", { method: "POST", body: { key } }),
+  testDictation: () => req<{ ok: true; account: DictationAccount | null }>("/local/dictation/test", { method: "POST", body: {} }),
+  dictationStart: () =>
+    req<{ id: string; mode: "live" | "batch"; max_seconds: number; bound_by: string; url?: string }>("/local/dictation/start", { method: "POST", body: {} }),
+  /** keepalive: also as the page goes away. */
+  dictationFinish: async (id: string, seconds: number) => {
+    const r = await fetch("/local/dictation/finish", { method: "POST", keepalive: true, body: JSON.stringify({ id, seconds }),
+      headers: { "Content-Type": "application/json", "X-Dash-Token": TOKEN } });
+    // 404: the bridge knows no such recording, so there is nothing left to report.
+    if (!r.ok && r.status !== 404) throw new Error(`HTTP ${r.status}`);
+  },
+  /** A finished recording, PCM16 at 16 kHz, to be written out. */
+  dictationTranscribe: async (id: string, pcm: Int16Array, signal?: AbortSignal): Promise<{ text: string; seconds: number }> => {
+    let r: Response;
+    try {
+      r = await fetch(`/local/dictation/transcribe?id=${encodeURIComponent(id)}`, { method: "POST", signal, body: pcm as Int16Array<ArrayBuffer>,
+        headers: { "Content-Type": "application/octet-stream", "X-Dash-Token": TOKEN } });
+    } catch {
+      throw new Error("Couldn't reach Mystical on this computer.");
+    }
+    const d = (await r.json().catch(() => ({}))) as { text?: string; seconds?: number; error?: string; code?: string };
+    if (!r.ok || typeof d.text !== "string") throw Object.assign(new Error(d.error || `HTTP ${r.status}`), { status: r.status, data: d });
+    return { text: d.text, seconds: d.seconds ?? 0 };
+  },
   setSaver: (key: string, mode: Saver["mode"]) =>
     req<{ ok: boolean; savers: Saver[] }>("/local/savers", {
       method: "POST",
