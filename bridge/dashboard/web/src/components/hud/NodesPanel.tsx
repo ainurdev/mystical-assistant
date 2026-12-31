@@ -205,7 +205,7 @@ function PeerRow({ p, first, own, cf, act, onNetwork, onRenew }: {
       void act({ action: "peer_access", id: p.id, manage: true });
   }
   return (
-    <Row first={first} label={p.name.toUpperCase()}
+    <Row first={first} label={<bdi>{p.name}</bdi>}
       desc={[p.you ? "This device" : guest ? "A guest's: runs chats, nothing more" : "Yours", chats, p.network === "off" ? OFF_SAYS : p.network === "cloudflare" && !cf?.on ? "Can't get in: Cloudflare Tunnel is off here" : "", seen].filter(Boolean).join(" · ")}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8, minWidth: 0 }}>
         {own && (
@@ -310,7 +310,7 @@ function Remotes({ info, act, onOpenNode }: { info: NodesInfo; act: Act; onOpenN
       <div style={CARD}>
         {info.remotes.map((r, i) => (
           <div key={r.id}>
-            <Row first={i === 0} label={r.name.toUpperCase()}
+            <Row first={i === 0} label={<bdi>{r.name}</bdi>}
               desc={`${state(r)} · ${at(r)}${r.level ? ` · ${LEVEL_LABEL[r.level]}` : ""}`}>
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, minWidth: 0 }}>
               {r.level === "admin" && <MiniBtn disabled={!r.online} onClick={() => onOpenNode(r.id)}>SETTINGS</MiniBtn>}
