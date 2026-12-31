@@ -25,6 +25,8 @@ const SILENT_MS = 5000;
 /** How long nobody has to touch a recording's note before another page may end it. */
 export const QUIET_MS = 60_000;
 const ALIVE_MS = 15_000;
+/** How long Telegram gets to say it is back on screen, after the phone's question about the microphone. */
+export const AWAY_MS = 2000;
 
 /** opening: the phone may be asking you. writing: its words are coming. stuck: it waits for Try again. */
 export type Phase = "off" | "opening" | "recording" | "writing" | "stuck";
@@ -39,6 +41,8 @@ export interface Deps {
   canRecord(): boolean;
   /** The page is out of sight. */
   hidden(): boolean;
+  /** Telegram says the app is minimized or another tab is in front. */
+  inactive(): boolean;
   mic(hear: (pcm: Int16Array, level: number) => void, gone: () => void): Promise<{ close(): void }>;
   newId(): string;
   start(id: string): Promise<LetIn>;
@@ -60,6 +64,7 @@ const WORDS = {
   unplugged: "The microphone went away. The words so far are in the box.",
   limit: "This recording reached its limit. Its words are in the box.",
   app: "Recording stopped, because you left the app. Its words are in the box.",
+  covered: "Recording stopped, because something covered the message box. Its words are in the box.",
   hidden: "The app was out of sight when the microphone opened, so nothing was recorded. Press it again.",
   page: "Recording stopped, because you left the chat. Its words are in the box.",
   moved: "The words from the other chat are waiting in its message box.",
@@ -67,7 +72,7 @@ const WORDS = {
   no_key: "Voice input needs your own ElevenLabs API key. Add it in the dashboard's Settings ▸ Voice.",
   off: "Voice input is off. Turn it on in the dashboard's Settings ▸ Voice.",
 };
-type Why = "finished" | "limit" | "unplugged" | "app" | "page" | "moved";
+type Why = "finished" | "limit" | "unplugged" | "app" | "page" | "covered" | "moved";
 
 export function micWords(e: unknown): string {
   const name = (e as { name?: string } | null)?.name ?? "";
@@ -163,6 +168,7 @@ export class Voice {
     }
     this.phase = "recording";
     this.wait(t, SILENT_MS, () => { if (!t.seconds && this.phase === "recording") this.end(t, WORDS.silent, "err"); });
+    this.wait(t, AWAY_MS, () => { if (this.deps.inactive()) this.gone("app"); });
     this.changed();
     try {
       await this.letIn(t);
@@ -285,7 +291,7 @@ export class Voice {
       if (!text) { this.end(t, "No words were heard."); return; }
       this.deps.land(t.session, text);
       this.end(t, this.away ? WORDS.moved : why !== "finished" && why !== "moved" ? WORDS[why]
-        : r.edited === null ? "The clean-up didn't work this time, so the words are as you said them." : "", "info", this.away || why === "limit");
+        : r.edited === null ? "The clean-up didn't work this time, so the words are as you said them." : "", "info", this.away || why === "limit" || why === "covered");
     } catch (e) {
       if (this.take === t) this.stick(e);
     }
@@ -310,7 +316,7 @@ export class Voice {
   /** You went out of sight of it, so it stops: nothing may record where you can't see that it does.
    *  One still opening ends with the chat's page. Not with the app: the phone's own question about
    *  the microphone can hide it, so listen() looks again once that is answered. */
-  gone(why: "app" | "page") {
+  gone(why: "app" | "page" | "covered") {
     if (!this.take) return;
     if (this.phase === "recording") this.stop(this.take, why);
     else if (this.phase === "opening" && why === "page") this.end(this.take);
@@ -381,13 +387,29 @@ export class Waiting {
   }
 }
 
+/** A draft before and after spoken words were put behind it. */
+export interface Put { before: string; after: string }
+
 /** The draft once `sent` went out: what came behind it meanwhile stays, and so does a draft that is no
- *  longer the one that was sent. */
-export function afterSend(now: string, sent: string): string {
+ *  longer the one that was sent. `puts` tells the words that landed without a space (Chinese, behind
+ *  an "@") from your own typing, which looks the same. */
+export function afterSend(now: string, sent: string, puts: readonly Put[] = []): string {
+  const put = puts.find((p) => p.before.trim() === sent.trim() && now.startsWith(p.after));
+  if (put) return now.slice(put.before.length).trimStart();
   const all = now.trimStart(), was = sent.trim();
   if (!all.startsWith(was)) return now;
   const rest = all.slice(was.length);
   return !rest.trim() ? "" : /^\s/.test(rest) ? rest.trimStart() : now;
+}
+
+/** The stored note of open recordings. Anything in it that isn't a time is left out: rubbish there
+ *  must not keep the microphone from starting. */
+export function notesIn(raw: string | null): Record<string, number> {
+  try {
+    const all: unknown = JSON.parse(raw ?? "{}");
+    if (!all || typeof all !== "object" || Array.isArray(all)) return {};
+    return Object.fromEntries(Object.entries(all).filter((e): e is [string, number] => typeof e[1] === "number"));
+  } catch { return {}; }
 }
 
 /** Recordings another page left open, by when each was last touched. */

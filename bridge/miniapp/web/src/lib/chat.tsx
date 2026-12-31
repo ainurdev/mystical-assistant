@@ -35,8 +35,9 @@ import { spendingSlot } from "./accounts";
 import { useExperimental, withHelperFields } from "./multi";
 import { withName } from "../components/ImageLightbox";
 import { sameChat, type OpenChat } from "./pasted";
-import { Voice, Waiting, afterSend } from "./voice";
+import { Voice, Waiting, afterSend, type Put } from "./voice";
 import { phoneDeps } from "./voicedeps";
+import { onTelegramAway } from "./telegram";
 
 export interface Attachment {
   id: string;
@@ -336,6 +337,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // Spoken words that aren't in a draft yet; `landed` goes up when some came.
   const [waiting] = useState(() => new Waiting(() => localStorage));
   const [landed, setLanded] = useState(0);
+  const putsRef = useRef<Put[]>([]);      // where they went since the last send, for clearSent
   const [voice] = useState(() => new Voice({ ...phoneDeps, land: (session, text) => { waiting.add(session, text); setLanded((n) => n + 1); } }));
   const [imgErr, setImgErr] = useState<string | null>(null);
   const [draftAttachments, setDraftAttachments] = useState<Attachment[]>([]);
@@ -836,7 +838,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }
 
   // Words can land in the box while a request is out: only what was sent goes.
-  const clearSent = (sent: string) => setDraft((d) => afterSend(d, sent));
+  const clearSent = (sent: string) => {
+    const puts = putsRef.current;
+    putsRef.current = [];
+    setDraft((d) => afterSend(d, sent, puts));
+  };
   function clearDraft(sent: string) {
     clearSent(sent);
     setDraftAttachments([]);
@@ -979,9 +985,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const hidden = () => { if (document.hidden) voice.gone("app"); };
     document.addEventListener("visibilitychange", hidden);
+    const undo = onTelegramAway(() => voice.gone("app"));
     window.addEventListener("pagehide", voice.close);
     return () => {
       document.removeEventListener("visibilitychange", hidden);
+      undo();
       window.removeEventListener("pagehide", voice.close);
     };
   }, [voice]);
@@ -991,6 +999,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const got = settled ? waiting.take(sessionId, draftRef.current) : null;
     if (got === null) return;
+    putsRef.current.push({ before: draftRef.current, after: got });
     draftRef.current = got;
     setDraft(got);
     requestAnimationFrame(() => { if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight; });

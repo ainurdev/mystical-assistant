@@ -5,7 +5,7 @@
 import assert from "node:assert";
 import { test } from "node:test";
 import { RATE } from "../../../../../shared/dictation/recorder.ts";
-import { QUIET_MS, TAIL_MS, Voice, Waiting, afterSend, leftOpen, type Deps, type LetIn, type VoiceState } from "./voice.ts";
+import { QUIET_MS, TAIL_MS, Voice, Waiting, AWAY_MS, afterSend, leftOpen, notesIn, type Deps, type LetIn, type VoiceState } from "./voice.ts";
 
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const sound = (s: number) => new Int16Array(Math.round(RATE * s)).fill(7);
@@ -18,13 +18,14 @@ function rig(over: { denied?: string; start?: (id: string) => Promise<LetIn>; no
     sent: [] as [string, number][], notes: {} as Record<string, number>, landed: [] as [string, string][], n: 0,
     timers: new Map<number, [number, () => void]>(),
     answer: async (): Promise<{ text: string; edited?: string | null }> => ({ text: "Fix the page." }),
-    finishFails: false as boolean | string, hidden: false,
+    finishFails: false as boolean | string, hidden: false, inactive: false,
     pass(ms: number) { for (const [k, [t, fn]] of [...w.timers]) if (t <= ms) { w.timers.delete(k); fn(); } },
   };
   let ids = 0;
   const deps: Deps = {
     canRecord: () => !over.noMic,
     hidden: () => w.hidden,
+    inactive: () => w.inactive,
     async mic(hear, gone) {
       w.opened++;
       if (over.denied) throw Object.assign(new Error("x"), { name: over.denied });
@@ -359,6 +360,73 @@ test("sending takes out what was sent and leaves what came meanwhile", () => {
   assert.equal(afterSend("fix it Then test it.", "fix it"), "Then test it.");
   assert.equal(afterSend("fix its tests", "fix it"), "fix its tests", "changed: all of it stays");
   assert.equal(afterSend("something else", "fix it"), "something else");
+});
+
+test("words that landed without a space stay, and what was sent before them goes", () => {
+  const put = (before: string, text: string) => {
+    const at = shelf();
+    const w = new Waiting(() => at);
+    w.add("A", text);
+    return { before, after: w.take("A", before)! };
+  };
+  const zh = put("修复登录页面", "然后运行测试");
+  assert.equal(zh.after, "修复登录页面然后运行测试", "no space between them");
+  assert.equal(afterSend(zh.after, "修复登录页面", [zh]), "然后运行测试");
+  const at = put("look at @", "the login page");
+  assert.equal(afterSend(at.after, "look at @", [at]), "the login page");
+  assert.equal(afterSend(at.after + " now", "look at @", [at]), "the login page now", "and what you typed behind them");
+  const two = put(zh.after, "再提交");
+  assert.equal(afterSend(two.after, "修复登录页面", [zh, two]), "然后运行测试再提交");
+  assert.equal(afterSend("look at @them", "look at @", [at]), "look at @them", "your own edit is no landing");
+  assert.equal(afterSend("修复登录页面吧", "修复登录页面", [zh]), "修复登录页面吧");
+});
+
+test("rubbish in the open-recordings note reads as none", () => {
+  for (const raw of [null, "", "{", "null", "7", '"x"', "true", "[1,2]", '{"a":null}', '{"a":"1"}', '{"a":{}}'])
+    assert.deepEqual(notesIn(raw), {}, String(raw));
+  assert.deepEqual(notesIn('{"a":5,"b":"x","c":7}'), { a: 5, c: 7 }, "one bad entry doesn't lose the others");
+  const n = notesIn("null");
+  n.x = 1;
+  assert.deepEqual(n, { x: 1 }, "and a new one can be noted");
+});
+
+test("rubbish where the waiting words are kept doesn't stop new ones", () => {
+  for (const raw of ["{", "null", "7", '"x"', "{}", "[1,null,[],\"x\"]", '[{"session":"A"},{"session":1,"text":"x"},{"session":"A","text":{}}]']) {
+    const at = shelf();
+    at.setItem("miniapp:voice-waiting:v1", raw);
+    const w = new Waiting(() => at);
+    assert.equal(w.take("A", "draft"), null, raw);
+    w.add("A", "words");
+    assert.equal(w.take("A", "draft"), "draft words", raw);
+  }
+});
+
+test("a covered message box stops it, and says so until read", async () => {
+  const { w, v } = await speaking();
+  v.gone("covered");
+  assert.equal(w.micOpen, 0);
+  await tick();
+  assert.deepEqual(w.landed, [["A", "Fix the page."]]);
+  assert.match(v.note!.text, /covered/);
+  w.pass(6000);
+  assert.ok(v.note, "you may still be under what covers it");
+});
+
+test("Telegram put away while the microphone opened: it looks again a moment later", async () => {
+  for (const back of [false, true]) {
+    const { w, v } = rig();
+    v.press(OK);
+    w.inactive = true;
+    v.gone("app");                // the phone's own question may be what did it
+    await tick();
+    assert.equal(v.phase, "recording", "not ended while opening");
+    w.hear(sound(1), 0.5);
+    if (back) w.inactive = false;
+    w.pass(AWAY_MS);
+    await tick();
+    assert.equal(w.micOpen, back ? 1 : 0);
+    assert.deepEqual(w.landed, back ? [] : [["A", "Fix the page."]]);
+  }
 });
 
 test("leaving the app or the chat page stops it and keeps what it has", async () => {

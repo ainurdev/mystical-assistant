@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Mic, X } from "lucide-react";
 import { api, ApiError } from "../lib/api";
@@ -64,10 +64,41 @@ export function MicButton({ off }: { off: boolean }) {
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const BOUND: Record<string, string> = { daily: "of today's limit", monthly: "of this month's limit" };
 
+/** Whether something lies over the strip. Asked of the page itself, so a new sheet or full-screen view
+ *  needs no wiring here. All of three points across it have to be covered: a small bubble over one
+ *  end leaves the rest to see. */
+function covered(strip: HTMLElement): boolean {
+  const r = strip.getBoundingClientRect(), bar = strip.closest(".mcomp");
+  if (!r.width || !r.height) return true;             // taken off the screen by what is shown instead
+  return [0.1, 0.5, 0.9].every((x) => {
+    const hit = document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2);
+    // Nothing: that point is outside the window (a keyboard sliding in). The page itself: an open
+    // menu takes the presses from all but itself, so it isn't over this point.
+    if (!hit || hit === document.documentElement || hit === document.body) return false;
+    // A layer drawn from inside the bar still covers it.
+    for (let el: Element | null = hit; el; el = el.parentElement) {
+      if (el === bar) return false;
+      if (getComputedStyle(el).position === "fixed") return true;
+    }
+    return true;
+  });
+}
+
 /** What is going on, above the text. Nothing while nothing is. */
 export function VoiceStrip() {
   const voice = useVoice(), { phase, note, remaining } = voice;
   const usage = useQueryClient().getQueryData<VoiceState>(KEY)?.usage;
+  const strip = useRef<HTMLDivElement>(null), recording = phase === "recording";
+  // Nothing may record where you can't see that it does. Twice in a row, so a passing one is let by.
+  useEffect(() => {
+    if (!recording) return;
+    let misses = 0;
+    const t = setInterval(() => {
+      misses = strip.current && covered(strip.current) ? misses + 1 : 0;
+      if (misses > 1) voice.gone("covered");
+    }, 500);
+    return () => clearInterval(t);
+  }, [recording, voice]);
   const near = usage && ([["today", "today"], ["month", "this month"]] as const).find(([k]) => usage[k].warn);
   const cancel = <button type="button" className="vc-act" onClick={voice.cancel}>Cancel</button>;
   let body = null, spoken = "";
@@ -108,6 +139,6 @@ export function VoiceStrip() {
   }
   return (<>
     <span className="sr-only" role={phase === "stuck" || note?.tone === "err" ? "alert" : "status"}>{spoken}</span>
-    {body && <div className="vc-strip" data-voice={phase === "off" ? "note" : phase}>{body}</div>}
+    {body && <div ref={strip} className="vc-strip" data-voice={phase === "off" ? "note" : phase}>{body}</div>}
   </>);
 }

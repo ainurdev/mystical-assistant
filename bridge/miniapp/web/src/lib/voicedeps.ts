@@ -2,12 +2,13 @@
    note of which recordings are open, for a page that never came back. */
 
 import { api } from "./api";
+import { telegramInactive } from "./telegram";
 import { RATE, downsampler } from "../../../../../shared/dictation/recorder.ts";
-import { QUIET_MS, leftOpen, type Deps } from "./voice";
+import { QUIET_MS, leftOpen, notesIn, type Deps } from "./voice";
 
 const OPEN_KEY = "miniapp:voice-open:v1";
 function notes(): Record<string, number> {
-  try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? "{}") as Record<string, number>; } catch { return {}; }
+  try { return notesIn(localStorage.getItem(OPEN_KEY)); } catch { return {}; }
 }
 const note: Deps["note"] = (id, open) => {
   const n = notes();
@@ -83,6 +84,7 @@ export const phoneDeps: Omit<Deps, "land"> = {
   mic, note,
   canRecord: () => !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== "undefined",
   hidden: () => document.hidden,
+  inactive: telegramInactive,
   newId: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""),
   start: (id) => api.dictationStart(id),
   finish: (id) => api.dictationFinish(id),

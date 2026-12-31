@@ -15,6 +15,10 @@ export interface TelegramWebApp {
   requestFullscreen?: () => void;
   checkHomeScreenStatus?: (cb: (status: string) => void) => void;
   addToHomeScreen?: () => void;
+  /** Bot API 8.0: false while the app is minimized or another tab is in front. */
+  isActive?: boolean;
+  onEvent?: (event: string, cb: () => void) => void;
+  offEvent?: (event: string, cb: () => void) => void;
 }
 
 declare global {
@@ -57,6 +61,17 @@ export function initTelegram() {
 }
 
 const HOME_ASKED = "tg-home-asked";
+
+/** Telegram says this app isn't the one on screen. A client before Bot API 8.0 never says so. */
+export const telegramInactive = (): boolean => getWebApp()?.isActive === false;
+
+/** Run `cb` when Telegram minimizes the app or puts another tab in front, which needn't hide the page;
+ *  returns the undo. */
+export function onTelegramAway(cb: () => void): () => void {
+  const wa = getWebApp();
+  wa?.onEvent?.("deactivated", cb);
+  return () => wa?.offEvent?.("deactivated", cb);
+}
 
 /** Show Telegram's back arrow while `cb` is the way back; returns the undo. A
  *  client too old for BackButton just keeps the in-app one. */
