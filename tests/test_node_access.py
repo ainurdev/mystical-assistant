@@ -816,46 +816,66 @@ def test_a_node_that_cant_be_reached_is_offline_at_once(gondor, line):
     assert node_client.online(gondor.id) is False
 
 
-def test_a_page_never_waits_on_a_silent_node(gondor, line, monkeypatch):
-    from unittest.mock import MagicMock
+def _settled(busy):
+    end = time.time() + 30
+    while busy and time.time() < end:
+        time.sleep(0.02)
+    assert not busy
 
-    from bridge import agent_tree, node_mirror
-    from bridge.dashboard import server
 
-    nid = gondor.id
-    s = store.create_session(CHAT, "@gondor/x", origin=f"mirror:{nid}")
-    synced, told = [], []
-    monkeypatch.setattr(node_mirror, "sync", lambda s: synced.append(1))
-    monkeypatch.setattr(node_client, "api", lambda *a, **k: told.append(1) or {"trees": {}})
-    monkeypatch.setattr(server, "_via", lambda h: None)
+def test_the_sidebars_tree_never_waits_on_a_silent_node(gondor, line, monkeypatch):
+    from bridge import agent_tree
+
+    nid, asked = gondor.id, []
+    monkeypatch.setattr(node_client, "api", lambda *a, **k: asked.append(1) or {"trees": {}})
 
     def read():
-        """The chat opened and the sidebar's tree read: how often each asked the node, and the time."""
-        synced.clear(), told.clear()
+        """How often the tree asked the node."""
+        asked.clear()
         at = time.monotonic()
-        server.Handler._get_api(MagicMock(), f"/local/sessions/{s['id']}", {})  # noqa: SLF001
-        agent_tree._node_trees(nid, [(s["id"], "there")])  # noqa: SLF001
-        return len(synced), len(told), time.monotonic() - at
-
-    def settled():
-        end = time.time() + 10
-        while node_client._asking and time.time() < end:  # noqa: SLF001
-            time.sleep(0.02)
+        agent_tree._node_trees(nid, [("here", "there")])  # noqa: SLF001
+        assert time.monotonic() - at < 5, "a look at a silent node takes 10 s"
+        return len(asked)
 
     # Not asked yet: this read goes without it, and the next one has it.
     line.late = None
-    assert read()[:2] == (0, 0)
+    assert read() == 0
     line.late = 0.0
-    settled()
-    assert read()[:2] == (1, 1)
-    # Its last answer was late: not asked again while someone waits.
+    _settled(node_client._asking)  # noqa: SLF001
+    assert read() == 1
+    # Its last answer was late, or good but long ago: not asked while someone waits.
     node_client._mark(nid, False, slow=True)  # noqa: SLF001
-    assert node_client.online(nid) and read()[:2] == (0, 0)
-    # What we know is old and the node takes the connection and says nothing: no wait for that.
+    assert node_client.online(nid) and read() == 0
     line.late = None
-    with node_client._online_lock:  # noqa: SLF001
-        when, up, heard = node_client._online[nid]  # noqa: SLF001
-        node_client._online[nid] = (when - 30, up, heard - 30)  # noqa: SLF001
-    assert read()[2] < 5, "a look at a silent node takes 10 s"
+    long_ago = time.time() - 3600
+    monkeypatch.setitem(node_client._online, nid, (long_ago, True, long_ago))  # noqa: SLF001
+    assert read() == 0
     line.late = 0.0
-    settled()
+    _settled(node_client._asking)  # noqa: SLF001
+
+
+def test_opening_a_nodes_chat_waits_for_a_slow_node_and_not_for_a_silent_one(gondor, line, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from bridge import node_mirror
+    from bridge.dashboard import server
+
+    s = store.create_session(CHAT, "@gondor/x", origin=f"mirror:{gondor.id}")
+    synced = []
+    monkeypatch.setattr(node_mirror, "sync", lambda s: synced.append(1))
+    monkeypatch.setattr(server, "_via", lambda h: None)
+
+    def opened():
+        at = time.monotonic()
+        server.Handler._get_api(MagicMock(), f"/local/sessions/{s['id']}", {})  # noqa: SLF001
+        return time.monotonic() - at
+
+    line.late = 1.0
+    opened()
+    assert synced == [1], "what the node added is on the page"
+    line.late = None
+    node_client.forget(gondor.id)
+    assert opened() < 9, "5 s, where the look alone takes 10"
+    assert opened() < 4, "and a page that reads again meanwhile waits for none of it"
+    line.late = 0.0
+    _settled(node_mirror._catching)  # noqa: SLF001
