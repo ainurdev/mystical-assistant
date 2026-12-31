@@ -1543,6 +1543,11 @@ def test_the_tailscale_cli_is_found_where_macos_and_windows_keep_it_and_its_peer
 
     got = node_discovery.tailscale_peers(run=lambda *a, **k: R(), cli="tailscale")
     assert got == [{"host": "100.64.0.2", "label": "mini"}]
+    # tailscale.exe on a bridge in WSL runs through a socket to Windows, which a service has none of.
+    seen = {}
+    monkeypatch.setattr(node_discovery.wsl, "windows_env", lambda env=None: {"WSL_INTEROP": "/run/WSL/11_interop"})
+    node_discovery.tailscale_peers(run=lambda *a, **k: seen.update(k) or R(), cli="tailscale.exe")
+    assert seen["env"] == {"WSL_INTEROP": "/run/WSL/11_interop"}
 
 
 def test_wsl_and_macos_say_what_stops_the_node_port(monkeypatch):

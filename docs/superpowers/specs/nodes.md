@@ -228,6 +228,11 @@ Nodes ▸ NAME there). Each machine leads with a ring that fills with how **Busy
 that doesn't answer has a red ring with a cross. Hovering, focusing or tapping one opens its
 card (CPU, memory, disk, temperature), and All opens a table of every machine
 (`NodeVitals.tsx`, `lib/nodevitals.ts`; the numbers are `bridge/sysinfo.py`'s).
+Where the temperature comes from: a Mac's through `bridge/mac_temp.py`, a Linux's from its
+processor's own sensor, and a Mystical in WSL, whose kernel has no sensors, from Windows' thermal
+zone (`bridge/wsl.py`; the hottest zone, which sits near the processor and can read a few degrees
+off its own). The last good reading stays up to a minute when one look finds nothing. A machine
+with none shows "No sensor".
 Which one a window is on is that window's (`localStorage` `hud-node-scope`), like its
 workspace.
 

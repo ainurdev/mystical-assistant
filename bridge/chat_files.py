@@ -32,7 +32,7 @@ import subprocess
 import threading
 import time
 
-from bridge import chat_images, config
+from bridge import chat_images, config, wsl
 
 MAX_REFS = 200
 _RUNS = {"app", "appimage", "bat", "bash", "cmd", "com", "command", "csh", "deb", "desktop", "dmg", "exe", "fish",
@@ -161,7 +161,8 @@ def _command(real: str) -> "list | None":
         if shutil.which("wslview"):
             return ["wslview", real]
         try:
-            win = subprocess.run(["wslpath", "-w", real], capture_output=True, text=True, timeout=5).stdout.strip()
+            win = subprocess.run(["wslpath", "-w", real], capture_output=True, text=True, timeout=5,
+                                 env=wsl.windows_env()).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return None
         return ["explorer.exe", win] if win else None
@@ -194,7 +195,8 @@ def _spawn(cmd: list) -> "str | None":
     """Start it, and wait briefly to hear if it failed. An opener that's still going is fine."""
     try:
         p = subprocess.Popen(_scoped(cmd), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, env=_desktop_env(), start_new_session=True)
+                             stderr=subprocess.DEVNULL, env=wsl.windows_env(_desktop_env()),   # explorer.exe needs a socket to Windows
+                             start_new_session=True)
     except OSError as e:
         return f"Couldn't start {cmd[0]}: {e}"
     try:
