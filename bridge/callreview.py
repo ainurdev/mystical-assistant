@@ -53,7 +53,7 @@ RESUMES = 2
 OPEN_MAX_S = 24 * 3600   # an open stay older than this lost its leaving
 BEFORE_S = 3600          # how long after a call that fell back its slow route can still be there
 NEAR_S = 60
-BLIND_S, BLIND_TRIES = 86400, 12
+DAY_S, DAY_TRIES = 86400, 12     # failing for a day is this long and this many tries: a sleep is neither
 KEEP = 20
 MAX_HOURS = 168          # Rivendell reads a week back at most
 PREF = "media.peerconnection.ice.default_address_only"
@@ -230,6 +230,11 @@ def _clock(at: float) -> str:
     return datetime.fromtimestamp(at).strftime("%H:%M")
 
 
+def _day(at: float) -> str:
+    d = datetime.fromtimestamp(at)
+    return f"{d:%a} {d.day} {d:%b}"
+
+
 def _long(s: float) -> str:
     return f"{round(s)} s" if s < 90 else f"{round(s / 60)} min"
 
@@ -319,7 +324,7 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
     numbers = [_count(len(resumes), "reconnect")] + ([f"sound up to {round(max(e['s'] for e in late))} s late"] if late else [])
     if fell:
         numbers.append(f"fell back to TCP {_count(len(fell), 'time')}")
-    head = f"{call['room']} · {_clock(call['start'])} to {_clock(call['end'])} ({long})" + (f" · {on}" if on else "")
+    head = f"{call['room']} · {_day(call['start'])}, {_clock(call['start'])} to {_clock(call['end'])} ({long})" + (f" · {on}" if on else "")
     text = "\n".join([
         "📞 Your Osanwe call lagged", head, "",
         f"When: from {_clock(onset)}, {_long(max(0, onset - call['start']))} in, " + ("until the end" if ended_bad else f"last at {_clock(last_bad)}"),
@@ -327,7 +332,7 @@ def _review(call: dict, events: list, me: str, known: dict) -> "dict | None":
         f"Numbers: {' · '.join(numbers)}", "",
         f"Likely cause: {what}", "",
         f"What to do: {do}"])
-    return {"title": f"{call['room']} · {long}", "text": text, "body": f"{what[:1].upper()}{what[1:]} {do}",
+    return {"title": f"{call['room']} · {_day(call['start'])} · {long}", "text": text, "body": f"{what[:1].upper()}{what[1:]} {do}",
             "dig": dig, "prompt": _prompt(text, mine, known)}
 
 
@@ -444,7 +449,8 @@ def _deliver(state: dict, now: float, save) -> None:
             continue
         if config.TOKEN and notices.telegram_ok(m["kind"]):
             if not telegram.send(config.DASH_CHAT_ID, m["text"], m["keys"], markdown=False):
-                if now - m.setdefault("refused", now) < 86400:
+                m["tries"] = m.get("tries", 0) + 1
+                if now - m.setdefault("refused", now) < DAY_S or m["tries"] < DAY_TRIES:
                     save()
                     continue
         state["unsent"].remove(m)
@@ -457,7 +463,7 @@ def _blind(state: dict, now: float, why: str) -> None:
     b["tries"] += 1
     if b["tries"] == 1:
         print(f"[callreview] can't read the call log: {why}", file=sys.stderr)
-    if not b["told"] and b["tries"] >= BLIND_TRIES and now - b["since"] >= BLIND_S:
+    if not b["told"] and b["tries"] >= DAY_TRIES and now - b["since"] >= DAY_S:
         b["told"] = True
         body = "For a day I can't read the call server's log, so a laggy call goes unnoticed. Check the Rivendell link in Settings, Integrations."
         _queue(state, "call_blind", "call-review", "Call reviews", body, f"📞 Call reviews are off. {body}")

@@ -162,6 +162,7 @@ def _call_review_callback(cb: dict, chat_id: int, msg_id: int, data: str) -> Non
     if not case:
         answer_cb(cb["id"], "Already started, or too old.")
         return
+    state.active[chat_id] = case["cwd"]      # as in _next_callback: what is typed next goes to this session
     session = store.create_session(chat_id, rel(case["cwd"]), origin="bot", cwd=case["cwd"],
                                    profile_id=profiles.project_default(rel(case["cwd"])))
     store.set_subject_title(session["id"], case["title"])

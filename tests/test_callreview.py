@@ -335,14 +335,15 @@ def test_a_fallback_that_stayed_off_the_vpn_is_not_blamed_on_it(world):
     assert "No known cause" in world.sent[-1][0]
 
 
-def test_a_message_telegram_refused_goes_out_at_the_next_look(world, monkeypatch):
+def test_a_message_telegram_refused_goes_out_once_it_can(world, monkeypatch):
     ok = telegram.send
     arm(world)
     cut(world)
     monkeypatch.setattr(telegram, "send", lambda *a, **k: None)
-    tick(world, T0 + 3000)
+    for i in range(200):                                    # most of a day, many tries
+        tick(world, T0 + 3000 + i * 300)
     monkeypatch.setattr(telegram, "send", ok)
-    tick(world, T0 + 3300)
+    tick(world, T0 + 3000 + 200 * 300)
     only(world)
     assert len(notices.feed()) == 1
 
@@ -578,10 +579,10 @@ def test_a_message_telegram_refuses_for_a_day_is_dropped(world, monkeypatch):
     monkeypatch.setattr(telegram, "send", lambda *a, **k: None)
     arm(world)
     cut(world)
-    tick(world, T0 + 3000)
-    tick(world, T0 + 3000 + 86400)
+    for i in range(290):
+        tick(world, T0 + 3000 + i * 300)
     monkeypatch.setattr(telegram, "send", ok)
-    tick(world, T0 + 3300 + 86400)
+    tick(world, T0 + 3000 + 290 * 300)
     assert world.sent == []
 
 
@@ -733,6 +734,29 @@ def test_a_choice_outlives_turning_the_feature_off(world, tmp_path):
     assert p["events"]["calls"]["tg"] == "off" and p["away_min"] == 10
 
 
+def test_a_sleep_between_two_tries_is_not_a_day_of_them(world, monkeypatch):
+    ok = telegram.send
+    monkeypatch.setattr(telegram, "send", lambda *a, **k: None)
+    arm(world)
+    cut(world)
+    tick(world, T0 + 3000)
+    tick(world, T0 + 2 * 86400)                             # awake again, the network not up yet
+    monkeypatch.setattr(telegram, "send", ok)
+    tick(world, T0 + 2 * 86400 + 300)
+    only(world)
+
+
+def test_it_says_which_day_as_a_review_can_come_days_later(world):
+    arm(world)
+    phone_call(world)
+    tick(world, T0 + 3 * 86400)
+    day = f"{datetime.fromtimestamp(T0):%a} {datetime.fromtimestamp(T0).day} {datetime.fromtimestamp(T0):%b}"
+    text, kb = only(world)
+    assert text.split("\n")[1].startswith(f"den · {day}, {datetime.fromtimestamp(T0):%H:%M} to ")
+    case = callreview.take(kb["inline_keyboard"][0][0]["callback_data"][3:])
+    assert day in case["prompt"] and day in case["title"] and day in notices.feed()[0]["title"]
+
+
 def test_a_held_review_still_gets_its_day_of_tries(world, monkeypatch):
     ok, night = telegram.send, [True]
     monkeypatch.setattr(notices, "quiet", lambda *a, **k: night[0])
@@ -816,6 +840,7 @@ def test_service_logs_reads_every_page_from_the_first_link(monkeypatch):
 
 def test_the_investigate_tap_starts_one_session_with_the_timeline(world, monkeypatch):
     started, said, bare = [], [], []
+    monkeypatch.setattr(dispatch.state, "active", {})
     monkeypatch.setattr(dispatch, "answer_cb", lambda cid, text="": said.append(text))
     monkeypatch.setattr(dispatch, "edit_markup", lambda *a: bare.append(a))
     monkeypatch.setattr(dispatch.tgtopics, "thread_for", lambda chat, sid: 77)
@@ -824,12 +849,15 @@ def test_the_investigate_tap_starts_one_session_with_the_timeline(world, monkeyp
     phone_call(world)
     tick(world, T0 + 1000)
     data = only(world)[1]["inline_keyboard"][0][0]["callback_data"]
-    for _ in range(2):
+    for i in range(2):
+        dispatch.state.active[555] = "/other"
         dispatch.handle_callback({"id": "c", "data": data, "message": {"message_id": 1, "chat": {"id": 555}}})
         for th in [x for x in threading.enumerate() if x.name.startswith("Thread-")]:
             th.join(5)
+        # What you type next goes to the investigation; a tap that starts nothing moves nothing.
+        assert dispatch.state.active[555] == ("/other" if i else started[0][0])
     assert len(started) == 1 and started[0][0].endswith("proj") and "Timeline" in started[0][1]
-    assert started[0][2] == "Laggy call: den · 10 min" and started[0][3] == {"thread": 77}
+    assert started[0][2].startswith("Laggy call: den · ") and started[0][2].endswith(" · 10 min") and started[0][3] == {"thread": 77}
     assert bare == [(555, 1, None)]                         # the button goes with the tap
     assert said == ["Starting…", "Already started, or too old."]
 
