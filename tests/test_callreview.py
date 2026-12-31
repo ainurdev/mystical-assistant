@@ -405,12 +405,12 @@ def known(log):
     log.sent.clear()
 
 
-def later(log, t, *events, pid="PA_2", leave=600, look=1000, **k):
+def later(log, t, *events, pid="PA_2", leave=600, look=1000, room="den", **k):
     """One more call at `t`; `events` are (seconds in, method, args…). Its review, or None."""
-    log.join(t, pid=pid, **k)
+    log.join(t, pid=pid, room=room, **k)
     for after, what, *args in events:
-        getattr(log, what)(t + after, *args, pid=pid)
-    log.leave(t + leave, leave - 1, pid=pid)
+        getattr(log, what)(t + after, *args, pid=pid, room=room)
+    log.leave(t + leave, leave - 1, pid=pid, room=room)
     before = len(log.sent)
     tick(log, t + leave + look)
     return log.sent[-1][0] if len(log.sent) > before else None
@@ -731,6 +731,54 @@ def test_a_choice_outlives_turning_the_feature_off(world, tmp_path):
     (tmp_path / "call_review.json").write_text(cfg)
     p = notices.prefs()
     assert p["events"]["calls"]["tg"] == "off" and p["away_min"] == 10
+
+
+def test_a_held_review_still_gets_its_day_of_tries(world, monkeypatch):
+    ok, night = telegram.send, [True]
+    monkeypatch.setattr(notices, "quiet", lambda *a, **k: night[0])
+    arm(world)
+    cut(world)
+    tick(world, T0 + 3000)
+    night[0] = False                                        # the laptop slept through the weekend
+    monkeypatch.setattr(telegram, "send", lambda *a, **k: None)
+    tick(world, T0 + 3 * 86400)
+    tick(world, T0 + 3 * 86400 + 80000)
+    monkeypatch.setattr(telegram, "send", ok)
+    tick(world, T0 + 3 * 86400 + 80300)
+    only(world)
+
+
+def test_a_call_in_another_room_does_not_hide_one_the_server_never_closed(world):
+    arm(world)
+    world.join(T0)
+    world.fall_back(T0 + 11)
+    world.add(T0 + 1200, "some other line")                 # the server died here
+    later(world, T0 + 3000, pid="PA_2", room="attic")
+    assert world.sent == []
+    world.join(T0 + 9000, pid="PA_3")
+    world.leave(T0 + 9600, 599, pid="PA_3")
+    tick(world, T0 + 10000)
+    tick(world, T0 + 10300)
+    assert "den" in only(world)[0] and "(20 min)" in world.sent[0][0]
+
+
+def test_a_call_is_not_reviewed_again_as_its_joinings_age_out_of_reach(world):
+    """A leaving counts from seconds after the joining, so two stays can change order a day later."""
+    arm(world)
+    cut(world, leave=1200)
+    world.join(T0 + 5, pid="PA_2")
+    world.leave(T0 + 30, 20, pid="PA_2")
+    for i in range(6, 330):
+        tick(world, T0 + i * 300)
+    only(world)
+
+
+def test_the_list_of_finished_calls_does_not_grow_for_ever(world, tmp_path):
+    arm(world)
+    for day in range(12):
+        later(world, T0 + day * 86400, pid=f"PA_{day}")
+    done = json.loads((tmp_path / "call_review_state.json").read_text())["done"]
+    assert "PA_11" in done and "PA_1" not in done
 
 
 # --- the edges the tests above fake ------------------------------------------------

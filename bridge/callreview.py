@@ -365,13 +365,13 @@ def _look(cfg: dict, state: dict, now: float) -> None:
         return _events(lines(search, since))
 
     known = state.setdefault("known", {})
-    if "done" not in state:      # the first look: learn the addresses from the past week, review none of it
+    if "armed" not in state:      # the first look: learn the addresses from the past week, review none of it
         week = now - MAX_HOURS * 3600
         found = [e for q in ("starting RTC session", "setting ICE config", "ice reconnected or switched pair") for e in ask(q, week)]
         _learn(known, sorted((e for e in found if e["who"] == me), key=lambda e: e["at"]))
-        state["done"] = now
+        state["armed"] = now
         return
-    since = state.get("ok") or state["done"]
+    since = state.get("ok") or state["armed"]
     # Both as far back: a joining whose leaving is out of reach reads as a call still going.
     seen = [e for q in ("participant closing", "starting RTC session") for e in ask(q, since - OPEN_MAX_S)]
 
@@ -384,8 +384,11 @@ def _look(cfg: dict, state: dict, now: float) -> None:
         return out
 
     calls = _calls(seen, me, now, last)
-    for call in calls:
-        if call["end"] <= state["done"] or now - call["end"] < OFF_S:
+    # By stay, not by a time: one the server never closed gets its end later, behind calls already looked at.
+    done = state["done"] = {pid: end for pid, end in (state.get("done") or {}).items() if now - end < MAX_HOURS * 3600}
+    todo = [c for c in calls if c["end"] > state["armed"] and c["pids"][-1] not in done]
+    for call in todo:
+        if now - call["end"] < OFF_S:
             continue
         if call["end"] - call["start"] >= MIN_CALL_S:
             # What you left within the hour before: a slow route can be left over from it.
@@ -397,13 +400,13 @@ def _look(cfg: dict, state: dict, now: float) -> None:
             _learn(known, mine)
             got = _review(call, mine + rest, me, known)
             if got:
-                _tell(cfg, state, call, got, now)
-        state["done"] = call["end"]
-    waiting = [c["start"] for c in calls if c["end"] > state["done"]]
+                _tell(cfg, state, call, got)
+        done.update(dict.fromkeys(call["pids"], call["end"]))
+    waiting = [c["start"] for c in todo if c["pids"][-1] not in done]
     state["ok"] = min([now, *waiting])     # a call still going keeps the searches reaching back to it
 
 
-def _tell(cfg: dict, state: dict, call: dict, got: dict, now: float) -> None:
+def _tell(cfg: dict, state: dict, call: dict, got: dict) -> None:
     text, keys, cwd = got["text"], None, _project(cfg)
     if got["dig"] and cwd:
         token = uuid.uuid4().hex[:10]
@@ -413,11 +416,11 @@ def _tell(cfg: dict, state: dict, call: dict, got: dict, now: float) -> None:
             del cases[old]
         text += " Tap Investigate to have an agent look into it."
         keys = {"inline_keyboard": [[{"text": "Investigate", "callback_data": f"cr:{token}"}]]}
-    _queue(state, now, "call_lag", f"call:{call['pids'][-1]}", got["title"], got["body"], text, keys)
+    _queue(state, "call_lag", f"call:{call['pids'][-1]}", got["title"], got["body"], text, keys)
 
 
-def _queue(state: dict, now: float, kind: str, subject: str, title: str, body: str, text: str, keys: "dict | None" = None) -> None:
-    state.setdefault("unsent", []).append({"at": now, "bell": {"kind": kind, "subject": subject, "title": title, "body": body},
+def _queue(state: dict, kind: str, subject: str, title: str, body: str, text: str, keys: "dict | None" = None) -> None:
+    state.setdefault("unsent", []).append({"bell": {"kind": kind, "subject": subject, "title": title, "body": body},
                                            "kind": kind, "text": text, "keys": keys})
 
 
@@ -430,7 +433,7 @@ def _project(cfg: dict) -> str:
 
 def _deliver(state: dict, now: float, save) -> None:
     """The bell, then Telegram, for what waits. `save` runs before each, so a tap finds its case and a
-    restart rings no bell twice. Quiet hours hold a message; one Telegram refused is tried for a day."""
+    restart rings no bell twice. Quiet hours hold a message; one Telegram refused is tried for a day from then."""
     from bridge import telegram
     for m in list(state.get("unsent") or []):
         if (bell := m.pop("bell", None)):
@@ -440,8 +443,10 @@ def _deliver(state: dict, now: float, save) -> None:
         if notices.quiet():
             continue
         if config.TOKEN and notices.telegram_ok(m["kind"]):
-            if not telegram.send(config.DASH_CHAT_ID, m["text"], m["keys"], markdown=False) and now - m["at"] < 86400:
-                continue
+            if not telegram.send(config.DASH_CHAT_ID, m["text"], m["keys"], markdown=False):
+                if now - m.setdefault("refused", now) < 86400:
+                    save()
+                    continue
         state["unsent"].remove(m)
         save()
 
@@ -455,7 +460,7 @@ def _blind(state: dict, now: float, why: str) -> None:
     if not b["told"] and b["tries"] >= BLIND_TRIES and now - b["since"] >= BLIND_S:
         b["told"] = True
         body = "For a day I can't read the call server's log, so a laggy call goes unnoticed. Check the Rivendell link in Settings, Integrations."
-        _queue(state, now, "call_blind", "call-review", "Call reviews", body, f"📞 Call reviews are off. {body}")
+        _queue(state, "call_blind", "call-review", "Call reviews", body, f"📞 Call reviews are off. {body}")
 
 
 def on() -> bool:
