@@ -1,6 +1,6 @@
-/* Leaves hesitation sounds (uh, um, er, hmm) out of dictated text. The page's copy of
+/* Leaves hesitation sounds (uh, um, er, hmm) out of dictated text. The dashboard's and the phone app's copy of
    bridge/fillers.py, whose docstring says what the rules are and why there are two; both pass
-   bridge/dashboard/web/src/lib/fillers.cases.json. Imports nothing, so the phone app can take it as it is. */
+   fillers.cases.json. */
 
 const SOUND = /(^|[\s—–])(uh+m*|hm+|ehm+|um+|er|erm+)(?=([,.;:!?…]*)(?:[\s—–]|$))/gi;
 const ENGLISH_ONLY = /^(?:um+|er|erm+)$/i;
@@ -17,14 +17,14 @@ const PLAIN = /^\p{L}+(?=$|[\s,;:!?]|'|’|\.(?:\s|$))/u;
 /** `chosen` is the language setting, `heard` what the service detected. */
 export function english(text: string, chosen = "auto", heard?: string | null): boolean {
   if (chosen && chosen !== "auto" && chosen !== "mixed") return chosen === "en";
-  if ((heard && !["en", "eng"].includes(heard.toLowerCase().split("-")[0])) || OTHER.test(text)) return false;
+  if ((heard && !["en", "eng"].includes(heard.toLowerCase().split("-")[0]!)) || OTHER.test(text)) return false;
   // Nothing but sounds is no message in any language, short of one that was named.
   return !!heard || ENGLISH.test(text) || !text.replace(SOUND, "").replace(/[\s,.;:!…—–]/g, "");
 }
 
 /** Whether an edited transcript is still what was said (follows() in bridge/fillers.py). */
 export function follows(said: string, edited: string): boolean {
-  const [a, b] = [said, edited].map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""));
+  const [a, b] = [said, edited].map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")) as [string, string];
   if (!b || b.length > a.length * 1.3 + 10 || (a.length > 40 && b.length < a.length * 0.25)) return false;
   if (b.length < 4) return true;
   let same = 0;
@@ -39,7 +39,7 @@ function keep(before: string, word: string, marks: string, after: string, en: bo
   if (/^[,\s]*(?:huh|oh)\b/i.test(marks + after) || /\bmm+\s$/i.test(before)) return true;     // "uh huh", "uh oh", "mm hmm"
   if (/^\s+[=+*/<>|&(){}[\]\\]/.test(after)) return true;
   if (!ENGLISH_ONLY.test(word)) return /^h/i.test(word) && /\d\s$/.test(before);
-  return !en || /\d\s$/.test(before) || (isUpper(word[0]) && !marks && NAME.test(after));
+  return !en || /\d\s$/.test(before) || (isUpper(word[0]!) && !marks && NAME.test(after));
 }
 
 /** `text` without its hesitation sounds; as it came when there are none. */
@@ -50,7 +50,7 @@ export function leaveOut(text: string, chosen = "auto", heard?: string | null): 
     SOUND.lastIndex = at;
     const m = SOUND.exec(text);
     if (!m) return text;
-    const from = m.index + m[1].length, word = m[2], marks = m[3];
+    const from = m.index + m[1]!.length, word = m[2]!, marks = m[3]!;
     const before = text.slice(0, from), after = text.slice(from + word.length + marks.length);
     const head = before.trimEnd(), gap = before.slice(head.length);
     const starts = !head || ".!?…:;".includes(head.at(-1)!) || gap.includes("\n");
@@ -59,7 +59,7 @@ export function leaveOut(text: string, chosen = "auto", heard?: string | null): 
     if (starts) {
       // Its own sentence goes with its full stop; the next word takes over its capital.
       const w = PLAIN.exec(rest)?.[0];
-      if (isUpper(word[0]) && w && w === w.toLowerCase() && !(chosen === "tr" && rest[0] === "i")) rest = rest[0].toUpperCase() + rest.slice(1);
+      if (isUpper(word[0]!) && w && w === w.toLowerCase() && !(chosen === "tr" && rest[0] === "i")) rest = rest[0]!.toUpperCase() + rest.slice(1);
       text = rest ? before + rest : head;
       at = head.length;
       continue;

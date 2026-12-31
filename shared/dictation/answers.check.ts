@@ -1,10 +1,10 @@
-// Run: node --experimental-strip-types src/lib/voiceanswer.check.ts  (from web/)
+// Run: node --test shared/dictation/answers.check.ts
 //
 // What a voice can say on a card. The point is what must NOT count: a permission is never given by
 // a negated, mixed, longer or lasting phrase, and an unclear answer picks nothing.
 import assert from "node:assert";
 import { test } from "node:test";
-import { asksPermission, permissionAnswer, questionAnswer } from "./voiceanswer.ts";
+import { asksPermission, permissionAnswer, questionAnswer } from "./answers.ts";
 
 test("a whole phrase allows once or denies", () => {
   for (const t of ["Allow.", "allow", "Allow it.", "Allow once!", "Yes, allow it.", "ALLOW THIS"]) assert.equal(permissionAnswer(t), "allow", t);

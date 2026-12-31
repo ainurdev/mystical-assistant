@@ -16,6 +16,8 @@ export interface NativeNodeLink {
   request(id: string, method: string, path: string, body: string | null): Promise<{ status: number; body: string }>;
   /** Missing in an app built before it: then `link.bytes` is too, and the app says so. */
   bytes?(id: string, path: string, maxBytes: number): Promise<NativeBytes>;
+  /** Missing in an app built before it, as `bytes`. */
+  upload?(id: string, path: string, data: Uint8Array): Promise<{ status: number; body: string }>;
   disconnect(id: string | null): Promise<void>;
   forget(id: string): Promise<void>;
   forgetAll(): Promise<void>;
@@ -80,6 +82,10 @@ export function createNodeLink(native: NativeNodeLink): NodeLinkModule {
         return { status: got.status, body: parsed(got.body) };
       },
       ...(native.bytes ? { bytes: (req: BytesRequest) => bytes(native, req) } : {}),
+      ...(native.upload ? { async upload({ nodeId, path, bytes: data }: { nodeId: string; path: string; bytes: Uint8Array }) {
+        const got = await named(native.upload!(nodeId, path, data));
+        return { status: got.status, body: parsed(got.body) };
+      } } : {}),
     },
     pairing: {
       self: () => native.self(),

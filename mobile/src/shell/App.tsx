@@ -116,6 +116,8 @@ import { shield } from "./shield";
 import { shutOut } from "./work";
 import { watchStanding } from "./standing";
 import { createWaits, keepArrivals } from "./waits";
+import { createVoiceDesk, VoicePage, VoiceProvider } from "../voice";
+import { voiceLink } from "../data/voice.ts";
 
 /** How often the lists are read while the app is in front. */
 const EVERY_MS = 10_000;
@@ -141,7 +143,7 @@ function WithBackground({ client, desktops, desktop, chatId, children }: { clien
   return <BackgroundControls client={client} desktop={desktop} chatId={chatId} project={s?.project ?? null} may={!!s && accessNow(desktops, s) === "drive"} news={s ? `${s.turn.id}/${s.turn.state}/${s.turn.lingering}` : ""}>{children}</BackgroundControls>;
 }
 
-export function createApp({ node, streams, storage, picker, clipboard, share, tools, unreleased }: Parts) {
+export function createApp({ node, streams, storage, picker, clipboard, voice: hears, share, tools, unreleased }: Parts) {
   // One wrapped connection under everything: nothing below keeps `node.link` itself, or a prompt
   // could leave without its chat's folder being looked at.
   // `checks` listens right on the native link, so a request the app itself refuses isn't news of a desktop.
@@ -271,6 +273,14 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
   const showFound: ShowMessage = (m, said) => { if (last.chat?.machine === m.nodeId && last.chat.id === m.chatId) jumps.ask(m, said); };
   /** One passage of an answer, explained or translated by its desktop. Nothing of it is kept past its page. */
   const aside = createChatAside({ link, blocksOf });
+  /** Voice input. Its own few requests have a way of their own (data/voice.ts). */
+  const voice = hears ? createVoiceDesk({ ...hears, link: voiceLink(quiet), storage, sessions, computers: () => desktops.data().machines, may: (id) => desktops.level(id) === "admin" && !access.barred(id), front: () => AppState.currentState === "active", openSettings: () => void Linking.openSettings().catch(() => {}) }) : null;
+  void voice?.sweep();
+  /** Off the screen nothing needs a connection, except a recording that goes on there. It is let go of when that is over. */
+  const hangUp = (): void => {
+    const go = () => { if (AppState.currentState !== "active") { checks.cut(); void node.disconnect?.().catch(() => {}); } };
+    if (voice) voice.whenIdle(go); else go();
+  };
   /** What was read before a desktop took access away, lowered it or stopped being the paired one counts for nothing. */
   const reach = new Map<string, AccessNow>(), endTools = (id: string, may: AccessNow) => { aside.forget(id); wording.forget(id); endTeam(id); teamDesk.leave(id); if (may === "ended") pinned.suspend(id); };
   const levels = new Map<string, Level | null>();
@@ -279,7 +289,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
   desktops.subscribe(() => {
     for (const { id } of desktops.data().machines) { const now = desktops.level(id); if (levels.get(id) !== now) { levels.set(id, now); docs.saw(id, now); boards.saw(id, now); views.saw(id, now); setups.saw(id, now); }
       const may = accessAt(desktops, id), had = reach.get(id);
-      if (had !== may) { reach.set(id, may); endTools(id, may); if (had && (may === "ended" || (had !== "unknown" && may !== "admin" && may !== "unknown"))) butlers.lowered(id); sessions.heardAccess(id, may === "ended" ? desktops.contact(id).problem : null, !!had && had !== "unknown" && may === "work", had === "work" && may === "admin"); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); controls.transcripts.leave(id); if (may !== "work") placed.unname(id); } }
+      if (had !== may) { reach.set(id, may); endTools(id, may); if (may !== "admin" && may !== "unknown") voice?.shut(id); if (had && (may === "ended" || (had !== "unknown" && may !== "admin" && may !== "unknown"))) butlers.lowered(id); sessions.heardAccess(id, may === "ended" ? desktops.contact(id).problem : null, !!had && had !== "unknown" && may === "work", had === "work" && may === "admin"); if (may !== "admin" && may !== "unknown") { manage.leave(id); copyMove.clear(id); controls.transcripts.leave(id); if (may !== "work") placed.unname(id); } }
       autos.saw(id);
       flows.saw(id);
       rivendell.saw(id);
@@ -343,6 +353,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
   });
   const fresh = (id: string | null) => {
     links.forget(id);
+    voice?.shut(id);
     placed.forget(id);
     boards.forget(id);
     pictures.forget(id);
@@ -429,6 +440,9 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
     const settingsAt = (id: string, spot: SettingsStart["spot"]) => { setThere({ id, spot }); nav.closeSheets(); nav.openSheet({ k: "settings" }); };
     // Unpaired, its page goes for good: paired again, nothing opens by itself.
     useEffect(() => { if (git && !data.machines.some((m) => m.id === git.nodeId)) setGit(null); }, [git, data.machines]);
+    /** How voice input is set on a desktop: read there, never changed from here. */
+    const [voiceOn, setVoiceOn] = useState<{ nodeId: string } | null>(null), voiceOf = useMemo(() => voice && { desk: voice, onSettings: (nodeId: string) => setVoiceOn({ nodeId }) }, []);
+    useEffect(() => { if (voiceOn && !data.loading && !data.machines.some((m) => m.id === voiceOn.nodeId)) setVoiceOn(null); }, [voiceOn, data]);
     const [compacts, setCompacts] = useState<{ nodeId: string; chatId: string } | null>(null);
     // A desktop that is paired again doesn't open the page of before.
     useEffect(() => { if (compacts && !data.loading && !data.machines.some((m) => m.id === compacts.nodeId)) setCompacts(null); }, [compacts, data]);
@@ -456,7 +470,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
     const closeAgent = () => { setAgent((a) => a && { ...a, on: false }); setLimitSeq((n) => n + 1); };
     // Also for a page that failed: its stand-in is no Modal and can't hold links back itself. Every page in `over` belongs in these two.
     // The palette asks the same at a press: nothing it opens may come up under one of them.
-    const paged = archived || checking || stands(managing) || stands(copying) || stands(git) || stands(compacts) || [limit, queueOf].some((p) => isOpen(p) && stands(p));
+    const paged = archived || checking || stands(managing) || stands(copying) || stands(git) || stands(compacts) || stands(voiceOn) || [limit, queueOf].some((p) => isOpen(p) && stands(p));
     // Named inside the hold: contract/chatLinks/source.ts reads there that each of these pages has one.
     let covered = false;
     useHold(covered = paged || (!!notes.machine && notes.on) || panels.on || [agent, profiles, next, sharing].some((p) => !!p?.on && stands(p)));
@@ -504,9 +518,10 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
         if (state === "background") notices.rest();
         if (state === "background") lessons.suspend();
         if (state === "background") rivendell.tasks.book.suspend();
-        if (state === "background") checks.cut();
-        if (state === "background") void node.disconnect?.().catch(() => {});
+        if (state === "background") hangUp();
         if (state !== "active") return;
+        voice?.whenIdle(null);
+        void voice?.sweep();
         void desktops.refresh();
         timer = setInterval(() => void desktops.refresh(), EVERY_MS);
       };
@@ -558,11 +573,11 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
       setLook(l);
     };
     /** Codes, keys, access, reviews and rules are read without anything over them. */
-    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || !!compacts || !!limit || !!next?.on || linkUp || !!sharing?.on || panels.on || top === "notifications";
+    const plain = vault === "broken" || top === "pairing" || top === "machine" || !!agent?.on || !!profiles?.on || !!managing || !!copying || archived || !!git || notes.on || checking || !!compacts || !!voiceOn || !!limit || !!next?.on || linkUp || !!sharing?.on || panels.on || top === "notifications";
     return (
       <SafeAreaProvider>
         <AppearanceProvider value={marks}><TileCtx.Provider value={ProjectMark}>
-        <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}>
+        <SessionsProvider sessions={sessions}><ButlersProvider butlers={butlers}><VoiceProvider value={voiceOf}>
           <ThemeEffects theme={theme} effects={effects} plain={plain} covered={!!top}>
           <ButlerShell controls={controls} nav={nav} theme={theme} fonts={fonts} data={{ ...data, chats: withStars(data.chats, manage.stars) }} prefs={prefs} onPrefs={setPrefs} details={TABS}
             onSearch={found.onSearch} transcripts={found.transcripts} cleared={cleared} kept={start}
@@ -592,6 +607,8 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
                 back={{ label: "Close", onPress: notes.close }} draw={() => (<ReleaseNotesPage link={link} machine={notes.machine!} level={desktops.level(notes.machine!.id)} open={notes.on} onClose={notes.close} />)} />}
               {compacts && paired(compacts.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[compacts.nodeId, "compact", compacts.chatId]} look={lookOf({ theme })} desktop={nameAt(compacts.nodeId)}
                 back={{ label: "Close", onPress: () => setCompacts(null) }} draw={() => (<AutoCompactPage compact={compact} {...compacts} desktop={nameAt(compacts.nodeId)} barred={access.barred(compacts.nodeId)} onClose={() => setCompacts(null)} />)} />}
+              {voice && voiceOn && paired(voiceOn.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[voiceOn.nodeId, "voice"]} look={lookOf({ theme })} desktop={nameAt(voiceOn.nodeId)}
+                back={{ label: "Close", onPress: () => setVoiceOn(null) }} draw={() => (<VoicePage desk={voice} nodeId={voiceOn.nodeId} desktop={nameAt(voiceOn.nodeId)} onClose={() => setVoiceOn(null)} />)} />}
               {limit && isOpen(limit) && paired(limit.nodeId) && <ScreenRecovery kind="page" shape="cover" at={[limit.nodeId, "limit", limit.chatId]} look={lookOf({ theme })} desktop={nameAt(limit.nodeId)}
                 back={{ label: "Close", onPress: () => setLimit(null) }} draw={() => (<LimitPage limits={limits} {...limit} desktop={nameAt(limit.nodeId)} barred={access.locked(limit.nodeId)} onClose={() => setLimit(null)}
                 links={{ onReviewLogin: (c) => setAgent({ ...c, start: null, on: true }), onQueue: setQueueOf, onUsage: () => nav.openDetail("usage"),
@@ -749,6 +766,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
               settings: () => <SettingsHub look={look} onLook={wear} effects={<EffectsGroup family={family} effects={effects} onEffects={setEffects} />} machines={data.machines} book={settings} tools={tools?.()} start={there} onStarted={() => setThere(null)}
                 links={{ connection, profiles: (id) => setProfiles({ nodeId: id, on: true }), more: [
                   { key: "tools", label: "Agent Tools", sub: "Servers, skills, rules", onOpen: (id) => panels.open({ k: "tools", nodeId: id }) },
+                  ...(voice ? [{ key: "voice", label: "Voice input", sub: "How it is set there, and what is used", onOpen: (id: string) => setVoiceOn({ nodeId: id }) }] : []),
                   { key: "plugins", label: "Plugins", sub: "Only on the desktop", onOpen: (id) => panels.open({ k: "plugins", nodeId: id }) },
                   { key: "providers", label: "Providers and accounts", sub: "Logins, and turning one off", onOpen: (id) => panels.open({ k: "providers", nodeId: id }) },
                 ] }}
@@ -764,7 +782,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
                 </>} />,
             }} />
           </ThemeEffects>
-        </ButlersProvider></SessionsProvider>
+        </VoiceProvider></ButlersProvider></SessionsProvider>
         </TileCtx.Provider></AppearanceProvider>
       </SafeAreaProvider>
     );
@@ -775,7 +793,7 @@ export function createApp({ node, streams, storage, picker, clipboard, share, to
     return (
       <AppRecovery draw={() => <App />} look={() => lookOf(dressed && { theme: dressed })}
         atHome={() => !last.chat && !last.sheets.length} onHome={() => { last = HOME; }} onPlainLook={() => { standard = true; }}
-        onAppState={(now) => { if (now === "active") sessions.resume(); else { lessons.suspend(); rivendell.tasks.book.suspend(); void sessions.suspend(); notices.rest(); checks.cut(); void node.disconnect?.().catch(() => {}); } }} />
+        onAppState={(now) => { if (now === "active") sessions.resume(); else { lessons.suspend(); rivendell.tasks.book.suspend(); void sessions.suspend(); notices.rest(); hangUp(); } }} />
     );
   };
 }

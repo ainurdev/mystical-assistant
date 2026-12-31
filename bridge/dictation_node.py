@@ -29,8 +29,11 @@ key, its limits, and whether voice input is on there.
 a second try go to the same machine without anything remembered here: a bridge that restarts
 in between, or a page that reports late (lib/micdeps.ts sweep), still finds it.
 
-One hop: a device that records through the node port gets this machine's key and nothing further
-(the phone app, on the desktop it is paired with), and it names no node.
+The phone app records the same way (`far`): it names the chat, and the machine it is paired with
+decides here, as for its own dashboard, so a chat that runs on another machine uses that one's key.
+One hop all the same: a machine that asks for another's chat sends how to record (`as`) and no chat,
+and gets this machine's key and nothing further. Where nobody here has a key the phone asks the other
+computers it is paired with itself (shared/dictation/keys.ts), and only for that reason.
 
 A sound file with its length told first (`need`, Telegram's voice messages in bridge/tgvoice.py) goes the
 same way. A machine from before that says so (no `files` in its state) and counts as too old.
@@ -76,12 +79,12 @@ def _name(node: str) -> str:
     return str((node_trust.remote(node) or {}).get("name") or "") or node[:8]
 
 
-def _away(name: str) -> str:
-    return f"{name} doesn't answer, so this uses this computer's ElevenLabs key."
+def _away(name: str, here: str = "this computer") -> str:
+    return f"{name} doesn't answer, so this uses {here}'s ElevenLabs key."
 
 
-def _old(name: str) -> str:
-    return f"{name} runs an older Mystical, so this uses this computer's ElevenLabs key."
+def _old(name: str, here: str = "this computer") -> str:
+    return f"{name} runs an older Mystical, so this uses {here}'s ElevenLabs key."
 
 
 def _refused(name: str, got: dict) -> d.DictationError:
@@ -104,9 +107,9 @@ def _refused(name: str, got: dict) -> d.DictationError:
     return d.DictationError(code, words[:300], {"limit": 429, "gone": 404}.get(code, 409), where=name)
 
 
-def whose(session_id, file: bool = False) -> Place:
-    """The machine whose key a recording for this chat runs on (`file`: a sound file). Raises when that machine has a key
-    and says no."""
+def whose(session_id, here: str = "this computer", file: bool = False) -> Place:
+    """The machine whose key a recording for this chat runs on (`file`: a sound file). Raises when that
+    machine has a key and says no. `here`: what a note calls this machine."""
     node = node_of(session_id)
     r = node_trust.remote(node) if node else None
     # The level that machine gives us, as it last said. It checks again itself.
@@ -114,14 +117,14 @@ def whose(session_id, file: bool = False) -> Place:
         return Place()
     name = _name(node)
     if not node_client.online(node):
-        return Place(note=_away(name))
+        return Place(note=_away(name, here))
     status, got = _ask(node, "GET", timeout=5)
     if status == 403:
         return Place()
     if status == 404 or status == 200 and not got.get("files" if file else "lends"):
-        return Place(note=_old(name))
+        return Place(note=_old(name, here))
     if status != 200:
-        return Place(note=_away(name))
+        return Place(note=_away(name, here))
     if not got.get("key_set"):
         return Place()
     if not (got.get("settings") or {}).get("enabled"):
@@ -134,35 +137,39 @@ def _how() -> dict:
     return {k: s[k] for k in d.HOW}
 
 
-def start(session_id=None, clean: bool = False, edit: bool = False, need: float = 0) -> dict:
+def start(session_id=None, clean: bool = False, edit: bool = False, far: bool = False,
+          rid: str = "", need: float = 0) -> dict:
     """Let a recording for this chat in: dictation.start(), on the key that whose() picks. With
-    `where` ({id, name}) and that machine's `usage` when it isn't this one's, or a `note`."""
+    `where` ({id, name}) and that machine's `usage` when it isn't this one's, or a `note`. `far`: for
+    the phone app, which reads this elsewhere and whose upload has to fit the node port. `rid`: the id
+    it picked, so that it can end one whose answer got lost."""
+    here = node_trust.node_name() if far else "this computer"
     if not d.settings()["enabled"]:
         return d.start(clean)                               # refuses, in its own words
-    at = whose(session_id, bool(need))
+    at = whose(session_id, here, bool(need))
     if at.node:
-        rid = uuid.uuid4().hex
-        status, got = _ask(at.node, "POST", "start", {"clean": clean, "edit": edit, "as": _how(), "id": rid,
+        there = uuid.uuid4().hex
+        status, got = _ask(at.node, "POST", "start", {"clean": clean, "edit": edit, "as": _how(), "id": there,
                                                        **({"seconds": need} if need else {})})
-        if status == 200 and got.get("id") == rid:
+        if status == 200 and got.get("id") == there:
             out = {k: got[k] for k in ("mode", "max_seconds", "bound_by", "sample_rate", "url", "leave_out", "clean_up") if k in got}
-            return {**out, "id": f"{at.node}.{rid}", "where": {"id": at.node, "name": at.name}, "usage": at.usage}
+            return {**out, "id": f"{at.node}.{there}", "where": {"id": at.node, "name": at.name}, "usage": at.usage}
         if status == 0:
             # It may have let it in and be holding the time.
-            threading.Thread(target=_ask, args=(at.node, "POST", "finish", {"id": rid, "seconds": 0}), daemon=True).start()
-            at = Place(note=_away(at.name))
+            threading.Thread(target=_ask, args=(at.node, "POST", "finish", {"id": there, "seconds": 0}), daemon=True).start()
+            at = Place(note=_away(at.name, here))
         elif status == 403 or got.get("code") == "no_key":  # changed since it was asked
             at = Place()
         else:
             raise _refused(at.name, got)
     try:
-        out = d.start(clean, edit=edit, need=need)
+        out = d.start(clean, rid=rid, edit=edit, lent=far, need=need)
     except d.DictationError as e:
         node = node_of(session_id)
         if e.code != "no_key" or not node_trust.remote(node):
             raise
-        words = f"Neither {_name(node)}, where this chat runs, nor this computer has an ElevenLabs key to use."
-        raise d.DictationError("no_key", f"{at.note and at.note.split(',')[0] + '. '}{words} Add one in Settings ▸ Voice.",
+        words = f"Neither {_name(node)}, where this chat runs, nor {here} has an ElevenLabs key to use."
+        raise d.DictationError("no_key", f"{at.note and at.note.split(',')[0] + '. '}{words} Add one in Settings ▸ Voice{far and f' on {here}' or ''}.",
                                e.status) from None
     return {**out, "note": at.note} if at.note else out
 

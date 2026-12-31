@@ -234,6 +234,23 @@ def test_a_chat_that_runs_here_asks_nobody(arda, fake, monkeypatch):  # noqa: F8
     assert refused(dn.start, chat(arda.id)).code == "off"       # off here is off, whatever the node says
 
 
+def test_the_phone_gets_the_same_answer_with_this_machines_name(arda, fake):  # noqa: F811
+    _join(arda, "lan", manage=True)
+    node_trust.set_name("Gondor")
+    sid = chat(arda.id)
+    r = dn.start(sid, True, far=True)
+    assert r["where"]["name"] == "Arda" and not fake.asked
+    dn.finish(r["id"], 0)
+    d.save({"live": False, "max_seconds": None, "daily_minutes": None})
+    assert dn.start(chat(""), far=True)["max_seconds"] == d.LENT_S     # its upload has to fit
+    arda.p.kill()
+    arda.p.wait(5)
+    assert "so this uses Gondor's ElevenLabs key" in dn.start(sid, far=True)["note"]
+    d.set_key(None)
+    e = refused(dn.start, sid, far=True)
+    assert e.code == "no_key" and "nor Gondor has" in str(e) and "this computer" not in str(e)
+
+
 def test_clean_up_goes_along_and_is_paid_there(arda, fake):  # noqa: F811
     _join(arda, "lan", manage=True)
     sid = chat(arda.id)

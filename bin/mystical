@@ -164,13 +164,14 @@ web_build() {   # $1 = "force" to build even when a bundle looks current
   # dist/ is generated and git-ignored, so a fresh clone or a pull that touched
   # the UI would leave a missing/stale bundle. Build only when a source is newer
   # than the bundle — a no-op on an unchanged checkout.
-  local e name dir dist
+  local e name dir dist also
   for e in "${WEB_DIRS[@]}"; do
     name="${e%%:*}"; dir="$REPO/${e#*:}"
     dist="$dir/dist/index.html"
+    also=; [ "$name" = dashboard ] && also="$REPO/shared/dictation"   # what it shares with the phone app
     if [ "${1:-}" != force ] && [ -f "$dist" ] && \
        [ -z "$(find "$dir/src" "$dir/public" "$dir/index.html" "$dir/package.json" \
-                    "$dir/package-lock.json" "$dir/vite.config.ts" \
+                    "$dir/package-lock.json" "$dir/vite.config.ts" ${also:+"$also"} \
                     -newer "$dist" 2>/dev/null | head -n1)" ]; then
       continue
     fi

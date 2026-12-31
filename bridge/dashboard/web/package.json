@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "check": "tsc -b && node --import ./tools/strict-assert.mjs --test 'src/**/*.check.ts' 'tools/*.check.mjs'",
+    "check": "tsc -b && node --import ./tools/strict-assert.mjs --test 'src/**/*.check.ts' 'tools/*.check.mjs' '../../../shared/dictation/*.check.ts'",
     "preview": "vite preview"
   },
   "dependencies": {

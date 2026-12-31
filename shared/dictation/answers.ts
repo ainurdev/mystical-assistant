@@ -7,7 +7,17 @@
    A question takes one of its options when the words name that one and nothing more. Anything else
    goes in the free text for you to read, and words that name several options pick none. */
 
-import { optionKey } from "./qpreview.ts";
+// Claude letters its own labels ("A · TOKEN"); that letter wins over the position.
+const KEY = /^([A-D]|[1-4])\s*[·.):—–-]\s*/;
+const REC = /\s*\(Recommended\)\s*$/i;
+
+/** An option's key, the name to print beside it, and whether Claude recommends
+ *  it. Display only: the answer still sends the label exactly as asked. */
+export function optionKey(label: string, i: number): { key: string; name: string; rec: boolean } {
+  const m = KEY.exec(label);
+  const name = label.slice(m ? m[0].length : 0).replace(REC, "").trim();
+  return { key: m ? m[1]! : "ABCD"[i] ?? String(i + 1), name: name || label, rec: REC.test(label) };
+}
 
 const ALLOW = new Set(["allow", "allow it", "allow this", "allow once", "allow it once", "allow this once", "yes allow", "yes allow it", "yes allow this", "yes allow once"]);
 const DENY = new Set(["deny", "deny it", "deny this", "no deny", "no deny it", "do not allow", "do not allow it", "do not allow this", "don't allow", "don't allow it", "don't allow this"]);
@@ -42,7 +52,7 @@ export function questionAnswer(heard: string, q: Q): Heard {
   const bare = t.replace(/^(?:the |option |number |answer |the option )+/, "").replace(/ (?:one|option|answer)$/, "");
   const whole = opts.filter((o, i) => o.say && (o.say === t || o.say === bare) || o.key.toLowerCase() === bare || bare === ORDER[i] || bare === String(i + 1)
     || (bare === COUNT[i] && t !== COUNT[i]));
-  if (whole.length === 1) return { pick: [whole[0].label] };
+  if (whole.length === 1) return { pick: [whole[0]!.label] };
   // Options named somewhere in it, the longest name first, so "dark blue" isn't also "blue".
   let rest = ` ${t} `;
   const named: string[] = [];

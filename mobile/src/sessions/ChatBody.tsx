@@ -19,6 +19,7 @@ import { Glyph, TAP } from "./glyph";
 import { ActivityGone, BetweenTurns, useActivity, type ActivityFrom } from "../butlerActivity";
 import type { EventRowViewProps } from "../eventRows";
 import { Plain } from "../themeEffects/stage";
+import { MicButton, useBoxVoice, useVoice, VoiceStrip } from "../voice";
 import { Transcript } from "./Transcript";
 
 /** A card that can't be drawn is said to be there, and the next one is drawn anew. */
@@ -138,7 +139,7 @@ function draftNote(now: Snapshot, desktop: string): string {
 }
 
 function Composer({ session, now, desktop, bottom, extras, onSend, keys, away, onFocus, room }: { /** On a short screen, beside a card: what it may take. */ room: ShortRoom | null; /** How much the keyboard covers. */ keys: number; /** Another field is typed in and there is no room for this one: it is as it was once the keyboard goes. */ away: boolean; onFocus: () => void; onSend: () => void; session: ChatSession; now: Snapshot; desktop: string; bottom: number; extras?: ChatExtras }) {
-  const { c, theme, face, scale, height } = useLook();
+  const { c, theme, face, scale, height } = useLook(), voices = useVoice();
   const [focus, setFocus] = useState(false), [asking, setAsking] = useState(false);
   const live = now.turn.state === "live", adding = live && !now.turn.lingering, text = now.draft.text, box = useSuggestBox(text);
   const [sel, setSel] = useState<{ start: number; end: number } | undefined>(undefined), at = useRef<{ start: number; end: number } | null>(null);
@@ -165,8 +166,14 @@ function Composer({ session, now, desktop, bottom, extras, onSend, keys, away, o
     setAsking(true);
     void extras.stop(now, plain).finally(() => setAsking(false));
   };
+  // Words spoken go behind what is in the box. While they come, Send ends the recording instead, and nothing leaves before they are all there.
+  const waitsForYou = docked || !!now.asked || !!now.held;
+  const send0 = useRef(() => {});
+  const voice = useBoxVoice(session, now.nodeId, now.chatId, online, { asked: () => waitsForYou, ready: () => ready, send: () => send0.current() }), speaks = !!voice && voice.mic.stage() !== "off" && voice.mic.stage() !== "stuck";
+  useEffect(() => { if (waitsForYou) voice?.dontSend(); }, [waitsForYou, voice]);
   // A mode nobody can name needs its own yes, and so does an editor at the chat: not only a line above the field.
-  const send = () => { const words = firstReview(now, desktop), leave = () => { onSend(); go(); }; if (words) askFirst(desktop, words, leave); else leave(); };
+  const send = () => { if (voice?.speaking()) return; voice?.dontSend(); const words = firstReview(now, desktop), leave = () => { onSend(); go(); }; if (words) askFirst(desktop, words, leave); else leave(); };
+  useEffect(() => { send0.current = send; });
   const how = [now.chat?.model, now.mode.now || !now.mode.id ? mode.label : `Started in ${mode.label}`].filter(Boolean).join(", ");
   const writable = now.busy !== "send" && now.busy !== "add" && !queueing;
   const field = (
@@ -193,6 +200,7 @@ function Composer({ session, now, desktop, bottom, extras, onSend, keys, away, o
       {extras?.suggest?.(now, session, box)}
       <View style={{ flexShrink: 1, borderWidth: 1, borderColor: edge, borderTopColor: docked ? c.line : edge, borderRadius: theme.radius.l, ...(docked ? { borderTopLeftRadius: 0, borderTopRightRadius: 0 } : {}), backgroundColor: c.panel }}>
         {!!note && docked && <Txt size={13} lead={1.35} color={now.draft.unsure ? c.warn : c.txm} style={{ paddingHorizontal: 14, paddingTop: 9 }}>{note}</Txt>}
+        {voice && <VoiceStrip mic={voice.mic} sending={voice.sending} onDontSend={voice.dontSend} onSettings={() => voices?.onSettings(now.nodeId)} />}
         {extras?.field?.(now, session, caret)}
         {extras?.box ? extras.box(now, field, writable) : field}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 6, paddingHorizontal: 4, paddingBottom: 4 }}>
@@ -207,11 +215,12 @@ function Composer({ session, now, desktop, bottom, extras, onSend, keys, away, o
               <Glyph name="square" size={15} color={c.err} /><Txt size={14} w="600" color={c.err}>{now.turn.stopping ? "Stopping…" : "Stop"}</Txt>
             </Tap>
           )}
-          {live && queue && !now.noQueue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready || !!now.draft.unsure} onPress={() => void session.queue(queue, { shown: now.mode.key })} />}
+          {live && queue && !now.noQueue && <Button label={queueing ? "Queueing…" : "Queue"} disabled={!ready || speaks || !!now.draft.unsure} onPress={() => void session.queue(queue, { shown: now.mode.key })} />}
+          {voice && <MicButton lift mic={voice.mic} what="your message" sends={!!voices?.desk.settings(now.nodeId)?.auto_send && !waitsForYou} off={writable ? undefined : "Your message is on its way."} />}
           <Tap label={now.busy === "send" || now.busy === "add" ? `Sending to ${desktop}` : now.draft.unsure ? `Look for it on ${desktop}${now.draft.unsure.steer ? "" : ", then send"}` : adding ? `Add to the work on ${desktop}` : `Send to ${desktop}`}
-            disabled={!ready} onPress={send} down={{ opacity: 0.8 }}
-            style={{ width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m, borderWidth: ready ? 0 : 1, borderColor: c.line2, backgroundColor: ready ? c.acc : "transparent" }}>
-            <Glyph name="arrow-up" size={21} color={ready ? c["acc-on"] : c.txd} />
+            disabled={!ready || speaks} onPress={send} down={{ opacity: 0.8 }}
+            style={{ width: TAP, height: TAP, alignItems: "center", justifyContent: "center", borderRadius: theme.radius.m, borderWidth: ready && !speaks ? 0 : 1, borderColor: c.line2, backgroundColor: ready && !speaks ? c.acc : "transparent" }}>
+            <Glyph name="arrow-up" size={21} color={ready && !speaks ? c["acc-on"] : c.txd} />
           </Tap>
         </View>
       </View>

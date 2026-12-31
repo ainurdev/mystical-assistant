@@ -48,6 +48,11 @@ export interface NodeLink {
    * signature and codes as `request`. Without it the app says files can't be shown yet.
    */
   bytes?(req: { nodeId: string; path: string; maxBytes: number }): Promise<LinkBytes>;
+  /**
+   * Optional: a POST whose body is these bytes as they are, a recording's sound. The same endpoint,
+   * pin, signature and codes as `request`, with time for a long answer. A desktop may take 64 MB.
+   */
+  upload?(req: { nodeId: string; path: string; bytes: Uint8Array }): Promise<LinkResponse>;
 }
 
 /**

@@ -40,6 +40,11 @@ public final class NodeLinkModule: Module {
       return ["status": 200, "contentType": r.contentType ?? "", "base64": r.body.base64EncodedString()]
     }
 
+    AsyncFunction("upload") { (id: String, path: String, data: Data) async throws -> [String: Any] in
+      let reply = try await said { try await link.upload(id, path: path, data: data) }
+      return ["status": reply.status, "body": String(decoding: reply.body, as: UTF8.self)]
+    }
+
     // A terminal's stream (src/terminals.ts). These four return at once: the network has threads
     // of its own. "onTerminal" says only that there is something to take.
     Events("onTerminal")

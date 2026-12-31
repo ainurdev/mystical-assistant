@@ -59,6 +59,8 @@ export function quietLink(link: NodeLink, unreleased = false): NodeLink {
     return COUNCIL.test(r.path) && !REVIEW.test(r.path) ? { ...got, body: bareCouncil(got.status, got.body) } : got;
   } };
   if (link.bytes) made.bytes = (r) => (refused(r.path, "GET", unreleased) ? off() : link.bytes!(r));
+  // A recording's sound, for its words, and nothing else.
+  if (link.upload) made.upload = (r) => (/^\/node\/api\/dictation\/transcribe\?/.test(r.path) ? link.upload!(r) : off());
   return made;
 }
 

@@ -57,5 +57,7 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  // shared/dictation, the logic the phone app has too, lies outside this folder.
+  server: { fs: { allow: [".", "../../../shared"] } },
   build: { outDir: "dist", sourcemap: "hidden" },
 });

@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["VoiceMicModule"] },
+  "android": { "modules": ["expo.modules.voicemic.VoiceMicModule"] }
+}

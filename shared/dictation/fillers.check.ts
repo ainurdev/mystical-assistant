@@ -1,4 +1,4 @@
-// Run: node --experimental-strip-types src/lib/fillers.check.ts  (from web/)
+// Run: node --test shared/dictation/fillers.check.ts
 //
 // The page's copy of the filler rules against the cases it shares with bridge/fillers.py.
 import assert from "node:assert";

@@ -345,6 +345,21 @@ final class NodeLinkCheck: XCTestCase {
     await fails(.wrongMachine) { try await link.bytes(mine, path: "/node/api/attachment", maxBytes: 9) }
   }
 
+  func testARecordingArrivesAsItIs() async throws {
+    let id = try await paired("sound")
+    let link = link!
+    let sound = Data((0..<400_001).map { UInt8(truncatingIfNeeded: $0 * 7) })
+    func sent() async throws {
+      let r = try await link.upload(id, path: "/node/api/sound?id=a&clean=1", data: sound)
+      XCTAssertEqual(r.status, 200)
+      XCTAssertEqual(try object(r.body)["sha256"] as? String, NodeProtocol.sha256(sound))
+    }
+    try await sent()
+    _ = try await link.move(id, network: "cloudflare", address: address(route("sound")), port: nil)
+    try await sent()
+    await fails(.notSent) { try await link.upload(id, path: "/local/dictation", data: sound) }
+  }
+
   func testATunnelThatFailsWaitsAndThenStops() async throws {
     let (link, code) = (link!, code)
     let untrusted = client(.default)

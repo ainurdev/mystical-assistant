@@ -83,6 +83,29 @@ def test_through_the_node_port(ask, monkeypatch, peer, may):
     assert d.state()["key_set"] and not d.settings()["voice_permissions"]
 
 
+def test_a_phone_names_its_chat_and_a_machine_says_how(ask, monkeypatch):
+    from bridge import dictation_node as dn, store
+    monkeypatch.setattr(node_trust, "peer", lambda _id: {"id": "dev", "network": "both", "kind": "mine", "level": "admin"})
+    via = {"X-Mystical-Via-Node": "dev"}
+    mine = store.create_session(config.DASH_CHAT_ID, "/p", origin="dashboard")["id"]
+    far = store.create_session(config.DASH_CHAT_ID, "/p", origin="mirror:other")["id"]
+    seen = []
+    real = dn.start
+    monkeypatch.setattr(dn, "start", lambda *a, **kw: seen.append((a, kw)) or real(*a, **kw))
+    got = ask("POST", "/start", {"session": mine, "clean": True, "id": "b" * 32}, **via)[1]
+    assert got["mode"] == "live" and got["id"] == "b" * 32 and seen == [((mine, True, False, True, "b" * 32), {})]
+    # Another machine's way of recording, no chat, and a chat that is another machine's: this key, one hop.
+    for body in ({"session": mine, "as": {"live": False}}, {}, {"session": far}, {"session": "nope"}):
+        assert ask("POST", "/start", body, **via)[0] == 200
+    assert len(seen) == 1
+    # One let in on another machine ends and is written out there.
+    monkeypatch.setattr(dn, "finish", lambda rid, s: seen.append((rid, s)) or {})
+    monkeypatch.setattr(dn, "transcribe", lambda rid, raw, clean: seen.append((rid, len(raw), clean)) or {"text": "There."})
+    assert ask("POST", "/finish", {"id": "n1.abc", "seconds": 2}, **via)[0] == 200
+    assert ask("POST", "/transcribe?id=n1.abc&clean=1", pcm(1), **via)[1]["text"] == "There."
+    assert seen[1:] == [("n1.abc", 2), ("n1.abc", 32000, True)]
+
+
 def test_the_lower_levels_dont_reach_it():
     for level in ("run", "work"):
         for method, sub in (("GET", "dictation"), ("POST", "dictation"), ("POST", "dictation/start"), ("POST", "dictation/key")):

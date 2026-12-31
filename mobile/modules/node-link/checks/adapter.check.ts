@@ -103,6 +103,15 @@ test('what native rejects with is what the client reads', async () => {
   assert.deepEqual(await link.request({ nodeId: 'x', method: 'GET', path: '/node/info' }), { status: 502, body: null });
 });
 
+test('a recording goes out as its bytes, and an app without upload says so', async () => {
+  const calls: unknown[][] = [];
+  const { link } = createNodeLink({ upload: async (...a: unknown[]) => { calls.push(a); return { status: 200, body: '{"text":"Hi."}' }; } } as unknown as NativeNodeLink);
+  const sound = new Uint8Array([1, 2, 255]);
+  assert.deepEqual(await link.upload!({ nodeId: 'x', path: '/node/api/dictation/transcribe?id=r', bytes: sound }), { status: 200, body: { text: 'Hi.' } });
+  assert.deepEqual(calls, [['x', '/node/api/dictation/transcribe?id=r', sound]]);
+  assert.equal(createNodeLink({} as NativeNodeLink).link.upload, undefined);
+});
+
 test('a picture goes through as base64, and an app without bytes says so', async () => {
   const calls: unknown[][] = [];
   const answers: Awaited<ReturnType<NonNullable<NativeNodeLink['bytes']>>>[] = [

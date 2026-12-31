@@ -223,7 +223,7 @@ import { useStableFn } from "./lib/stablefn";
 import { boardIn, chatIn, closeAll, closeOthers, closeRight, closeTab, dropPlace, forward, hasTab, isDriven, landing, lastTab, neighbour, noteClosed, notePlace, noteShown, moveBefore, openShown, pinTab, prune, putBack, reopen, tabOf, unpinTab, isLive, type Tab, type TabOp } from "./lib/maintabs";
 import { changeTabs, closedTabs, seenTabs, setClosedTabs, setSeenTabs, setTabPlaces, tabPlaces, tabsNow, useMainTabs, useTabBriefs, useTabPlaces } from "./lib/maintabsstore";
 import { rowView } from "./lib/lanes";
-import { behind } from "./lib/spokenspace";
+import { behind } from "../../../../shared/dictation/spacing.ts";
 import { TabStrip } from "./components/hud/TabStrip";
 
 
