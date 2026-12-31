@@ -25,11 +25,13 @@ _RESUMED_RE = re.compile(r'"resumedAgentId"\s*:\s*"([A-Za-z0-9_]+)"')
 
 def _follow(path: str, cache: dict, blank, take) -> "dict | None":
     """`take(state, record)` for each record of a transcript, its state kept in `cache`: a look
-    reads only the lines the file gained since the last, and one that gained none is a stat. A
+    reads only the lines the file gained since the last, and one that gained none is a stat.
+    The CLI takes a half-streamed answer back by cutting the file and writing on in it, so the
+    end of what was read is compared first: when that moved, the file is read again whole. A
     chat at work writes all the time and a long one is hundreds of MB: read whole at each change,
     a look at 15 of them took up to 0.3 s of processor time (2026-12-30). None: no such file."""
     with _follow_lock:
-        st = cache.setdefault(path, {"lock": threading.Lock(), "ino": None, "off": 0})
+        st = cache.setdefault(path, {"lock": threading.Lock(), "ino": None, "off": 0, "end": b""})
     with st["lock"]:
         try:
             now = os.stat(path)              # under the lock: an older size would look like a new file
@@ -37,12 +39,15 @@ def _follow(path: str, cache: dict, blank, take) -> "dict | None":
             cache.pop(path, None)
             return None
         if now.st_ino != st["ino"] or now.st_size < st["off"]:       # the first look, or written anew
-            st.update(blank(), ino=now.st_ino, off=0)
+            st.update(blank(), ino=now.st_ino, off=0, end=b"")
         st["mtime"] = now.st_mtime
         if now.st_size > st["off"]:
             try:
                 with open(path, "rb") as fh:
-                    fh.seek(st["off"])
+                    fh.seek(st["off"] - len(st["end"]))
+                    if fh.read(len(st["end"])) != st["end"]:
+                        st.update(blank(), off=0, end=b"")
+                        fh.seek(0)
                     for line in fh:
                         try:
                             rec = json.loads(line.decode("utf-8", "replace"))
@@ -51,6 +56,7 @@ def _follow(path: str, cache: dict, blank, take) -> "dict | None":
                                 break                                 # half written: the next look's
                             rec = None
                         st["off"] += len(line)
+                        st["end"] = (st["end"] + line[-200:])[-200:]
                         if isinstance(rec, dict):
                             take(st, rec)
             except OSError:
@@ -135,7 +141,7 @@ def _finished_marks(session: dict) -> set[str]:
     st = _follow(main, _completed_cache, lambda: {"done": set()}, _mark) if main else None
     with _follow_lock:
         for k in list(_completed_cache)[:-64]:
-            _completed_cache.pop(k)
+            _completed_cache.pop(k, None)     # a look at a file that's gone drops its own
     return st["done"] if st else set()
 
 
