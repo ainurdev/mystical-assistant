@@ -36,10 +36,11 @@ REFUSALS = {       # REST answers in their documented shape, echoing the key as 
 class Fake(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port=0, says=("Hello there.",)):
+    def __init__(self, port=0, says=("Hello there.",), good=GOOD):
         super().__init__(("127.0.0.1", port), _H)
         self.says, self.fail, self.language = list(says), {}, "en"
         self.tokens, self.asked, self.batches, self.sockets = {}, [], [], []
+        self.good = good           # the one key it takes: another machine's has its own
         self.pace = 0.35           # seconds of audio per partial word
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
 
@@ -74,7 +75,7 @@ class _H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return True
-        if not f and self.headers.get("xi-api-key") != GOOD:
+        if not f and self.headers.get("xi-api-key") != self.server.good:
             f = "bad_key"
         if f:
             self._out(*REFUSALS[f])

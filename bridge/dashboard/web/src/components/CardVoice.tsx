@@ -12,7 +12,7 @@ import { permissionAnswer } from "../lib/voiceanswer";
 
 const GONE = "The card changed while you spoke, so nothing was answered.";
 
-function useCardMic(id: string, heard: (text: string) => string, clean: boolean) {
+function useCardMic(id: string, heard: (text: string) => string, session: string | null, clean: boolean) {
   const [words, setWords] = useState("");
   const [said, setSaid] = useState("");
   const now = useRef(id);
@@ -34,33 +34,33 @@ function useCardMic(id: string, heard: (text: string) => string, clean: boolean)
       if (e.why !== "finished") { setSaid("The recording was cut off, so nothing was answered."); return; }
       if (e.text) setSaid(`Heard “${e.text}”. ${heard(e.text)}`);
     },
-  }, { stopsAway: true, clean });     // away from the window you can't see the card, so there it stops
+  }, { stopsAway: true, clean, session });     // away from the window you can't see the card, so there it stops
   return { mic, words, said, setSaid, now };
 }
 
 /** A question card's: `onHeard` fills the answer in and says what it did. */
-export function QuestionVoice({ id, onHeard, off }: { id: string; onHeard: (text: string) => string; off?: boolean }) {
+export function QuestionVoice({ id, session, onHeard, off }: { id: string; session: string | null; onHeard: (text: string) => string; off?: boolean }) {
   const on = useDictation()?.settings;
-  return on?.enabled && on.voice_questions ? <QuestionMic id={id} onHeard={onHeard} off={off} /> : null;
+  return on?.enabled && on.voice_questions ? <QuestionMic id={id} session={session} onHeard={onHeard} off={off} /> : null;
 }
-function QuestionMic({ id, onHeard, off }: { id: string; onHeard: (text: string) => string; off?: boolean }) {
-  const { mic, words, said } = useCardMic(id, onHeard, true);
+function QuestionMic({ id, session, onHeard, off }: { id: string; session: string | null; onHeard: (text: string) => string; off?: boolean }) {
+  const { mic, words, said } = useCardMic(id, onHeard, session, true);
   return <CardStrip mic={mic} words={words} said={said} off={off} what="your answer" ask="Say an option, or your own answer. You still press the button." warn="Any voice it hears can answer." />;
 }
 
 /** A permission card's. `act` is the click's own handler: Allow (this once) or Deny. */
-export function PermissionVoice({ id, act, off }: { id: string; act: (which: "allow" | "deny") => void; off?: boolean }) {
+export function PermissionVoice({ id, session, act, off }: { id: string; session: string | null; act: (which: "allow" | "deny") => void; off?: boolean }) {
   const on = useDictation()?.settings;
-  return on?.enabled && on.voice_permissions ? <PermissionMic id={id} act={act} off={off} /> : null;
+  return on?.enabled && on.voice_permissions ? <PermissionMic id={id} session={session} act={act} off={off} /> : null;
 }
-function PermissionMic({ id, act, off }: { id: string; act: (which: "allow" | "deny") => void; off?: boolean }) {
+function PermissionMic({ id, session, act, off }: { id: string; session: string | null; act: (which: "allow" | "deny") => void; off?: boolean }) {
   const [due, setDue] = useState<{ which: "allow" | "deny"; id: string } | null>(null);
   const { mic, words, said, setSaid, now } = useCardMic(id, (text) => {
     const which = permissionAnswer(text);
     if (!which) return "Only “allow” or “deny” on its own counts, so nothing was answered.";
     setDue({ which, id: now.current });
     return which === "allow" ? "Allowing this once…" : "Denying…";
-  }, false);     // every word as it was said: a tidied phrase could allow what an unclear one didn't
+  }, session, false);     // every word as it was said: a tidied phrase could allow what an unclear one didn't
   const go = useRef(act);
   go.current = act;
   const stage = useMicStage(mic);

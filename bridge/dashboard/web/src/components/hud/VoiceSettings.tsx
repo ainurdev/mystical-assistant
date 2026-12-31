@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Gauge, KeyRound, Mic, ShieldAlert } from "lucide-react";
-import { api, type DictationSettings, type DictationSpent, type DictationState } from "../../api";
+import { Gauge, KeyRound, Mic, Network, ShieldAlert } from "lucide-react";
+import { api, type DictationNode, type DictationSettings, type DictationSpent, type DictationState } from "../../api";
 import { queryClient, settings } from "../../lib/queries";
 import { chord } from "../../lib/chord";
 import { capsOf, isMac } from "../../lib/shortcuts";
@@ -49,6 +49,7 @@ export function VoiceSettings() {
     <div className="vs">
       {error && <div className="ma-set-err" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
       <KeySection d={d} />
+      {d.nodes && <OtherKeys />}
 
       <Section title="RECORDING" icon={Mic} top desc="Hold the microphone in the message box, talk, let go. Drag up to keep it recording, left to cancel.">
         <div style={CARD}>
@@ -68,7 +69,7 @@ export function VoiceSettings() {
         </div>
       </Section>
 
-      <Section title="LIMITS" icon={Gauge} top desc="Checked on this computer before each recording starts, for both ways of transcribing together. A recording that never reported its end counts in full.">
+      <Section title="LIMITS" icon={Gauge} top desc="For this computer's key, checked before each recording on it starts, for both ways of transcribing together. A recording that never reported its end counts in full.">
         <div style={CARD}>
           <Meter label="TODAY" u={d.usage.today} first />
           <Meter label="THIS MONTH" u={d.usage.month} />
@@ -123,7 +124,7 @@ function KeySection({ d }: { d: DictationState }) {
   const remove = () => void askConfirm("Remove the ElevenLabs key? Voice input stops until you add one. The key itself keeps working in ElevenLabs until you delete it there.", { ok: "Remove", danger: true })
     .then((yes) => { if (yes) void run("remove", async () => { put(await api.setDictationKey(null)); return "Removed."; }); });
   return (
-    <Section title="ELEVENLABS KEY" icon={KeyRound} desc="Voice input runs on your own ElevenLabs account. The key stays on this computer and never reaches a browser.">
+    <Section title="ELEVENLABS KEY" icon={KeyRound} desc="This computer's own key, on your own ElevenLabs account. It never leaves this computer and never reaches a browser.">
       <div style={CARD}>
         <Row first label="API KEY" desc={d.key_set ? undefined : "None yet, so the microphone can't record."}>
           {d.key_set && <>
@@ -151,6 +152,26 @@ function KeySection({ d }: { d: DictationState }) {
             <li>Set a credit quota on it. That is the limit that holds even if the key leaks.</li>
           </ol>
         </div>
+      </div>
+    </Section>
+  );
+}
+
+const KEY_OF: Record<DictationNode["key"], string> = {
+  own: "its own key", off: "its own key, but voice input is off there", none: "no key, so chats there use this computer's",
+  no_access: "this computer's key: it doesn't give this one full access", old: "this computer's key, until Mystical is updated there",
+  away: "doesn't answer now, so chats there use this computer's key",
+};
+/** What a chat on each paired machine records with. Their keys are set on them, never from here. */
+function OtherKeys() {
+  const q = useQuery({ ...settings.dictationNodes(), retry: false });
+  const nodes = q.data?.nodes;
+  return (
+    <Section title="YOUR OTHER MACHINES" icon={Network} top desc="A chat that runs on another machine uses that machine's key and limits, and this computer's key when it has none. How you record, and what a voice may do, is always set here.">
+      <div style={CARD}>
+        {!nodes ? <div className="ma-set-note" role="status">{q.error ? q.error.message : "asking them…"}</div>
+          : nodes.map((n, i) => <Row key={n.id} first={!i} label={n.name}><span className="vs-num">{KEY_OF[n.key]}</span></Row>)}
+        <p className="ma-set-note">To set a key on one of them, open Mystical on that machine and go to Settings ▸ Voice there. A key never travels between machines.</p>
       </div>
     </Section>
   );

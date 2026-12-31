@@ -5,7 +5,7 @@ export interface ButlerUpdates {
 }
 
 import type { RowOp } from "./lib/queuerow";
-import type { StartAnswer } from "./lib/voicerec.ts";
+import type { RecordingFor, StartAnswer } from "./lib/voicerec.ts";
 import type { Origin, RecCards } from "./lib/recs.ts";
 import type { DataEv } from "./lib/dataview";
 import { viaNode, type FoundNode, type NodeRemote, type NodesInfo } from "./lib/nodes.ts";
@@ -1649,12 +1649,16 @@ export interface DictationSettings {
 export interface DictationSpent { seconds: number; held: number; cap_seconds: number | null; cost: number; warn: boolean }
 export interface DictationState {
   settings: DictationSettings; defaults: DictationSettings; key_set: boolean; key_hint?: string;
+  /** Other machines are paired: a chat on one may have a key where this machine has none. */
+  nodes?: boolean;
   usage: { today: DictationSpent; month: DictationSpent; room_seconds: number; bound_by: string; blocked: "daily" | "monthly" | null };
   languages: { id: string; label: string }[];
   prices: { live: number; batch: number; keyterms: number; as_of: string };
   rate: number; ceiling_seconds: number;
   vocabulary_max: { terms: number; term_chars: number; all_chars: number };
 }
+/** A paired machine, and what a chat on it records with (bridge/dictation_node.py others). */
+export interface DictationNode { id: string; name: string; key: "own" | "off" | "none" | "no_access" | "old" | "away" }
 export interface DictationAccount { used: number; limit: number; resets?: number | null; tier: string }
 
 /** One Saver (bridge/savers.py): a switch of Claude Code's own that makes a turn
@@ -2647,8 +2651,9 @@ export const api = {
   setDictationKey: (key: string | null) => req<DictationState>("/local/dictation/key", { method: "POST", body: { key } }),
   testDictation: () => req<{ ok: true; account: DictationAccount | null }>("/local/dictation/test", { method: "POST", body: {} }),
   /** `clean`: the words may be tidied as the settings say. Without it every word comes as it was said. */
-  dictationStart: (clean: boolean) =>
-    req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean } }),
+  dictationStart: ({ clean, session }: RecordingFor) =>
+    req<StartAnswer>("/local/dictation/start", { method: "POST", body: { clean, session } }),
+  dictationNodes: () => req<{ nodes: DictationNode[] }>("/local/dictation/nodes"),
   /** keepalive: also as the page goes away. */
   dictationFinish: async (id: string, seconds: number) => {
     const r = await fetch("/local/dictation/finish", { method: "POST", keepalive: true, body: JSON.stringify({ id, seconds }),

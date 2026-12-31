@@ -36,6 +36,8 @@ export class Mic {
   stopsAway = false;
   /** Its words may be tidied (lib/voicerec). Off where what was really said decides. */
   clean = false;
+  /** The chat it is made in: that chat's machine decides whose key (bridge/dictation_node.py). */
+  session: string | null = null;
   private deps: Deps;
   private timer = 0;
   private noteTimer = 0;
@@ -95,7 +97,8 @@ export class Mic {
     }
     const why = this.to.refuses?.();
     if (why) { this.say(why); return false; }
-    if (this.state && !this.state.key_set) { this.say("Voice input needs your own ElevenLabs API key.", "info", true); return false; }
+    // With other machines paired the bridge says it: the chat's own may have a key.
+    if (this.state && !this.state.key_set && !this.state.nodes) { this.say("Voice input needs your own ElevenLabs API key.", "info", true); return false; }
     if (!navigator.mediaDevices?.getUserMedia) { this.say("This window can't use a microphone.", "err"); return false; }
     if (!micAllowed()) { void this.ask(); return false; }
     return true;
@@ -130,7 +133,7 @@ export class Mic {
       settled: (t) => { if (this.sink) this.late = this.late ? `${this.late} ${t}` : t; else this.to.settled(t); },
       changed: () => { if (this.rec === rec) this.changed(); },
       ended: (e) => { if (this.rec === rec) this.ended(e); },
-    }, this.clean);
+    }, { clean: this.clean, session: this.session });
     this.rec = rec;
     void rec.arm();
   }

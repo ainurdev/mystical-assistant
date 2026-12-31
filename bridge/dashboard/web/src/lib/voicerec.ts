@@ -16,6 +16,7 @@
 
    Everything it touches comes in as `deps`, so voicerec.check.ts runs it without a browser. */
 
+import type { DictationState } from "../api.ts";
 import { english, leaveOut } from "./fillers.ts";
 
 export const RATE = 16000;
@@ -28,7 +29,12 @@ export type Phase = "off" | "armed" | "recording" | "settling" | "writing" | "st
 export interface End { why: EndWhy; text: string; mode: "live" | "batch" | null; code?: string; message?: string }
 
 export interface StartAnswer { id: string; mode: "live" | "batch"; max_seconds: number; bound_by: string; url?: string;
-  /** Live: leave hesitation sounds out, in this language (a setting's value). */ leave_out?: string }
+  /** Live: leave hesitation sounds out, in this language (a setting's value). */ leave_out?: string;
+  /** Another machine's key is used, because the chat runs there (bridge/dictation_node.py), and its spent time. */
+  where?: { id: string; name: string }; usage?: DictationState["usage"];
+  /** Why it is this machine's key all the same. */ note?: string }
+/** What a recording is for: the chat it is made in, and whether its words may be tidied. */
+export interface RecordingFor { clean: boolean; session: string | null }
 export interface Mic { close(): void }
 export interface SocketLike {
   send(s: string): void; close(): void;
@@ -36,7 +42,7 @@ export interface SocketLike {
 }
 export interface Deps {
   mic(hear: (pcm: Int16Array, level: number) => void, gone: () => void): Promise<Mic>;
-  start(clean: boolean): Promise<StartAnswer>;
+  start(of: RecordingFor): Promise<StartAnswer>;
   finish(id: string, seconds: number): Promise<unknown>;
   transcribe(id: string, pcm: Int16Array, clean: boolean, signal: AbortSignal): Promise<{ text: string }>;
   socket(url: string): SocketLike;
@@ -114,6 +120,10 @@ export class Recorder {
   boundBy = "";
   level = 0;
   message = "";
+  /** The other machine whose key this runs on, its spent time, or why it isn't that one. */
+  where = "";
+  usage: DictationState["usage"] | undefined;
+  note = "";
   text = "";               // settled words of this recording
   private raw = "";        // the same, as they came
   private partial = "";    // as it came
@@ -135,8 +145,8 @@ export class Recorder {
 
   private deps: Deps;
   private to: Hears;
-  private clean: boolean;
-  constructor(deps: Deps, to: Hears, clean = false) { this.deps = deps; this.to = to; this.clean = clean; }
+  private of: RecordingFor;
+  constructor(deps: Deps, to: Hears, of: RecordingFor = { clean: false, session: null }) { this.deps = deps; this.to = to; this.of = of; }
 
   /** Open the microphone and keep what it hears. Nothing is asked of the bridge yet. */
   async arm(): Promise<void> {
@@ -160,7 +170,7 @@ export class Recorder {
     this.to.changed();
     let r: StartAnswer;
     try {
-      r = await this.deps.start(this.clean);
+      r = await this.deps.start(this.of);
     } catch (e) {
       const d = (e as { data?: { code?: string } }).data;
       this.fail(d?.code === "limit" ? "limit" : "failed", (e as Error).message, d?.code);
@@ -169,7 +179,10 @@ export class Recorder {
     if (this.over) { void this.deps.finish(r.id, 0).catch(() => {}); return; }
     this.id = r.id;
     this.mode = r.mode;
-    this.leaveOut = this.clean ? r.leave_out : undefined;
+    this.where = r.where?.name ?? "";
+    this.usage = r.usage;
+    this.note = r.note ?? "";
+    this.leaveOut = this.of.clean ? r.leave_out : undefined;
     this.max = r.max_seconds;
     this.boundBy = r.bound_by;
     this.deps.note(r.id, 0);
@@ -330,7 +343,7 @@ export class Recorder {
     const alive = () => { this.wait(20_000, () => { this.deps.note(id, this.seconds); alive(); }); };
     if (!this.timers.size) alive();
     try {
-      const r = await this.deps.transcribe(id, pcm, this.clean, this.abort.signal);
+      const r = await this.deps.transcribe(id, pcm, this.of.clean, this.abort.signal);
       if (this.over) return;
       this.take(r.text);
       this.end(this.closing!);

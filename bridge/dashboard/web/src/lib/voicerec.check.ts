@@ -27,8 +27,8 @@ function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: o
       w.hear = hear; w.gone = gone; w.micOpen++;
       return { close() { w.micOpen--; } };
     },
-    async start(clean) {
-      w.started++; w.asked.push(clean);
+    async start(of) {
+      w.started++; w.asked.push(of.clean);
       if (over.refuse) throw Object.assign(new Error(over.refuse.message), { data: over.refuse.data });
       return { id: "r1", mode: "live", max_seconds: 60, bound_by: "recording", url: "ws://x", ...over };
     },
@@ -42,7 +42,7 @@ function rig(over: Partial<StartAnswer> & { refuse?: { message: string; data?: o
     note(id, s) { if (s === null) delete w.notes[id]; else w.notes[id] = s; },
     after(ms, fn) { const k = w.n++; w.timers.set(k, [ms, fn]); return () => { w.timers.delete(k); }; },
   };
-  const rec = new Recorder(deps, { partial: (t) => w.partial.push(t), settled: (t) => w.settled.push(t), ended: (e) => w.ends.push(e), changed() {} }, over.clean);
+  const rec = new Recorder(deps, { partial: (t) => w.partial.push(t), settled: (t) => w.settled.push(t), ended: (e) => w.ends.push(e), changed() {} }, { clean: !!over.clean, session: "s1" });
   return { w, rec };
 }
 /** Let go, and the last syllable's moment with it. */
@@ -319,4 +319,11 @@ test("48 kHz becomes 16 kHz the same whatever the pieces", () => {
   assert.equal(whole.length, 1600);
   assert.deepEqual(parts, [...whole]);
   assert.equal(downsampler(44100)(new Float32Array(44100)).length, 16000);
+});
+
+test("it says which chat it is for, and whose key and time it runs on", async () => {
+  const usage = { today: {}, month: {} } as never;
+  const { rec } = await speaking({ where: { id: "n1", name: "Arda" }, usage });
+  assert.deepEqual([rec.where, rec.usage, rec.note], ["Arda", usage, ""]);
+  assert.equal((await speaking({ note: "Arda doesn't answer." })).rec.note, "Arda doesn't answer.");
 });

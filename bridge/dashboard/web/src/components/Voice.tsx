@@ -21,11 +21,12 @@ export function useDictation() {
 let once = false;
 
 /** One microphone for `to`. It lives as long as the component, and lets go with it. */
-export function useMic(to: MicTarget, { stopsAway = false, clean = false } = {}): Mic {
+export function useMic(to: MicTarget, { stopsAway = false, clean = false, session = null as string | null } = {}): Mic {
   const mic = useMemo(() => new Mic(to, browserDeps), []);   // eslint-disable-line react-hooks/exhaustive-deps
   mic.to = to;
   mic.stopsAway = stopsAway;
   mic.clean = clean;
+  mic.session = session;
   mic.state = useDictation() ?? null;
   useEffect(() => {
     if (!once) { once = true; void watchPermission(); void sweep(); }
@@ -160,8 +161,9 @@ export function VoiceStrip({ mic, sending, onStopSending, card = false }: {
   const { rec, note, hold } = mic, stage = mic.stage();
   const on = stage === "on" && hold.at !== "pressed";
   const left = rec?.left ?? null;
-  const near = mic.state && !card ? ([["today", "today"], ["month", "this month"]] as const).find(([k]) => mic.state!.usage[k].warn) : undefined;
-  const spent = near && mic.state!.usage[near[0]];
+  const usage = rec?.usage ?? mic.state?.usage;     // of the machine whose key it is
+  const near = usage && !card ? ([["today", "today"], ["month", "this month"]] as const).find(([k]) => usage[k].warn) : undefined;
+  const spent = near && usage?.[near[0]];
   const spoken = sending ? "Sending. Press Escape to stop it." : on ? (hold.at === "locked" ? "Recording. Enter on Finish ends it, Escape cancels." : "Recording") : stage === "after" ? "Writing out your words"
     : stage === "stuck" ? rec?.message ?? "" : note?.text ?? "";
   let body = null;
@@ -180,6 +182,7 @@ export function VoiceStrip({ mic, sending, onStopSending, card = false }: {
         : hold.at === "holding" && hold.by === "key" ? <span className="vc-say">Let go to finish<i>·</i><kbd>↑</kbd> keep recording<i>·</i><kbd>Esc</kbd> cancel</span>
         : <span className="vc-say vc-slide">Let go to finish<i>·</i>↑ keep recording<i>·</i>← cancel</span>}
       {spent && <span className="vc-near">{Math.floor(spent.seconds / 60)} of {Math.round((spent.cap_seconds ?? 0) / 60)} min used {near![1]}</span>}
+      {rec?.where ? <span className="vc-key">on {rec.where}'s key</span> : rec?.note ? <span className="vc-key">{rec.note}</span> : null}
       {hold.at === "locked" && <button type="button" className="vc-act" onClick={mic.cancel}>Cancel <kbd>Esc</kbd></button>}
     </>);
   } else if (stage === "after") {

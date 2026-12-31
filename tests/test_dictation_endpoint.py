@@ -74,6 +74,7 @@ def test_through_the_node_port(ask, monkeypatch, peer, may):
     if may:
         assert ask("POST", "/finish", {"id": got["id"], "seconds": 0}, **via)[0] == 200
     # the key and every setting stay with this machine, whoever asks
+    assert ask("GET", "/nodes", **via)[0] == 403
     for path, body in (("/key", {"key": "x" * 30}), ("/key", {"key": None}), ("/test", {}),
                        ("", {"set": {"auto_send": True}}),
                        ("", {"set": {"voice_permissions": True}, "confirm": ["voice_permissions"]})):

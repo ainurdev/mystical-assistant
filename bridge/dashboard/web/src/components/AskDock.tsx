@@ -165,7 +165,7 @@ export function AskDock({ d, session, draft, setDraft, files, onRespond, onAnswe
       {d.kind === "question" && d.questions[0]?.computer
         ? <ComputerDock key={key} d={d} onRespond={onRespond} bind={bind} />
         : d.kind === "question"
-        ? <QuestionDock key={key} d={d} draft={draft} setDraft={setDraft} files={files} onRespond={onRespond} bind={bind} />
+        ? <QuestionDock key={key} d={d} session={session} draft={draft} setDraft={setDraft} files={files} onRespond={onRespond} bind={bind} />
         : d.kind === "permission"
           ? <PermissionDock key={key} d={d} session={session} draft={draft} setDraft={setDraft} files={files} onRespond={onRespond} onSteer={onSteer} bind={bind} />
           : d.kind === "secret"
@@ -179,8 +179,9 @@ export function AskDock({ d, session, draft, setDraft, files, onRespond, onAnswe
 
 /* ── a question (AskUserQuestion): one or several, one pick or many, pictures ── */
 
-function QuestionDock({ d, draft, setDraft, files, onRespond, bind }: {
+function QuestionDock({ d, session, draft, setDraft, files, onRespond, bind }: {
   d: Extract<Docked, { kind: "question" }>;
+  session: string | null;
   draft: string;
   setDraft: (text: string) => void;
   files: string[];
@@ -364,7 +365,7 @@ function QuestionDock({ d, draft, setDraft, files, onRespond, bind }: {
           )}
         {texts && <TextPreview q={q} texts={texts} picked={picked[0]} />}
         {q.multiSelect && <p className="ad-hint">Pick any — they all go back together.</p>}
-        {!qs.some(asksPermission) && <QuestionVoice id={JSON.stringify([rid, page, qs])} onHeard={spoken} off={sending} />}
+        {!qs.some(asksPermission) && <QuestionVoice session={session} id={JSON.stringify([rid, page, qs])} onHeard={spoken} off={sending} />}
         {failed && <p ref={err} className="ad-err">That didn't reach the bridge. Try again.</p>}
       </div>
     </>
@@ -684,7 +685,7 @@ function PermissionDock({ d, session, draft, setDraft, files, onRespond, onSteer
           <span className="ad-aside">{plan ? "nothing has changed yet" : "or type below to deny it and say what to do instead"}</span>
         </div>
         {/* A plan's approval starts a whole build, so that stays a click. */}
-        {!plan && <PermissionVoice id={JSON.stringify([d.requestId, d.tool, d.summary, d.detail, d.target, d.command])} off={!!sending} act={(w) => void answer(w)} />}
+        {!plan && <PermissionVoice session={session} id={JSON.stringify([d.requestId, d.tool, d.summary, d.detail, d.target, d.command])} off={!!sending} act={(w) => void answer(w)} />}
         {failed && <p className="ad-err">That didn't reach the bridge. Try again.</p>}
       </div>
     </>

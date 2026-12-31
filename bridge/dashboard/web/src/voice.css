@@ -28,6 +28,7 @@
 .vc-say i { font-style: normal; color: var(--txl); margin: 0 7px; }
 .vc-say.err { color: var(--err); }
 .vc-say.warn, .vc-near { color: var(--warn); }
+.vc-key { color: var(--txd); }
 .vc-strip kbd { font: inherit; font-size: var(--t9); padding: 1px 4px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 3px; color: var(--txd); }
 .vc-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--err); animation: vc-blink 1.2s ease-in-out infinite; }
 .vc-dot.wait { background: var(--acc); }

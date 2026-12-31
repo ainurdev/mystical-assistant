@@ -33,11 +33,13 @@ A live recording's length is the browser's word, held to what it was granted and
 clock here. A client that lies could spend a granted length twice over at most, on its
 own user's key.
 
-**Whose key and caps:** this machine's, for whoever sits at this dashboard, also while the
-chat itself runs on a paired desktop: speech becomes words here and only words go there.
-One of the owner's own devices at admin (the phone app, later) may record against this
-machine's key and caps through the node port; it can't read or change the key or a setting
-(dashboard/server.py _dictation). No key ever goes from one machine to another.
+**Whose key and caps:** those of the machine the chat's turns run on, if it has a key and this
+one is the owner's own device at admin there; else this machine's (bridge/dictation_node.py
+decides, and says why). This module only ever spends its own machine's key and counts in its own
+ledger. The owner's own devices at admin may record against them through the node port: another
+desktop for a chat that runs here, and the phone app. They bring how to record (HOW) and can't
+read or change the key or a setting (dashboard/server.py _dictation). No key ever goes from one
+machine to another; a single-use token, a batch recording's sound and its words do.
 
 **The switches that let a voice answer** (auto_send, voice_questions, voice_permissions)
 start off, and the last two need `confirm`. They are not a wall against an agent: any
@@ -100,6 +102,10 @@ DEFAULTS = {
     "push_to_talk": "Control+Alt+V",
 }
 CONFIRM = ("voice_questions", "voice_permissions")
+# How to record, which a machine recording on this one's key brings along. Never a limit, whether
+# voice input is on, or what a voice may do: those hold where they are set.
+HOW = ("live", "language", "vocabulary", "leave_out_fillers")
+LENT_S = 1800                   # a batch upload through the node port has to fit its MAX_BODY
 _BOUNDS = {"monthly_minutes": (1, 60000), "daily_minutes": (1, 1440), "max_seconds": (10, CEILING_S)}
 
 _KEYS = re.compile(r"(?:(?:Control|Ctrl)\+(?:Shift\+)?(?:Alt\+)?|(?:Shift\+)?Alt\+)(?:[!-~]|[A-Z][A-Za-z]{1,15}|F\d{1,2})|(?:Shift\+)?F\d{1,2}")
@@ -264,6 +270,14 @@ def set_key(key) -> None:
         _account.clear()
 
 
+def how(raw) -> dict:
+    """HOW as another machine sent it, each as strictly as a saved one."""
+    try:
+        return {k: _clean(k, raw[k]) for k in HOW if k in raw} if isinstance(raw, dict) else {}
+    except ValueError as e:
+        raise DictationError("bad", str(e), 400) from None
+
+
 # --- the ledger ----------------------------------------------------------------------
 
 def _now() -> float:
@@ -301,15 +315,17 @@ def _capped(why: str, s: dict) -> DictationError:
                           "Raise the limit in Settings ▸ Voice.", 429, limit=why)
 
 
-def _hold(mode: str, keyterms: bool, s: dict) -> "tuple[str, int, str]":
+def _hold(mode: str, keyterms: bool, s: dict, rid: str = "", most: float = CEILING_S) -> "tuple[str, int, str]":
     """Let one recording in: its id, how many seconds it may take, which limit set that."""
-    rid, day = uuid.uuid4().hex, _day()
+    rid, day = rid or uuid.uuid4().hex, _day()
     with closing(store._connect()) as c:                     # noqa: SLF001 - its table is in store's schema
         c.execute("BEGIN IMMEDIATE")
         try:
             room, why = _room(_sums(c, day), s)
             if room < MIN_S:
                 raise _capped(why, s)
+            if room > most:
+                room, why = most, "recording"
             c.execute("INSERT INTO dictation(id, started, day, mode, keyterms, granted, held, used)"
                       " VALUES(?,?,?,?,?,?,?,0)", (rid, _now(), day, mode, int(keyterms), int(room), int(room)))
             c.execute("COMMIT")
@@ -386,7 +402,9 @@ def state(private: bool = True) -> dict:
     """What a client shows. `private`: this dashboard itself, which also gets the key's last
     four characters, as Settings shows for the bot token."""
     s, k = settings(), _key()
-    out = {"settings": s, "defaults": DEFAULTS, "key_set": bool(k), "usage": usage(s),
+    from bridge import node_trust
+    # `lends`: it can record for another machine (dictation_node); `nodes`: a chat may run on one, whose key counts.
+    out = {"lends": True, "nodes": bool(private and node_trust.remotes()), "settings": s, "defaults": DEFAULTS, "key_set": bool(k), "usage": usage(s),
            "languages": [{"id": i, "label": n} for i, n in LANGUAGES.items()],
            "prices": PRICES, "rate": rate("live" if s["live"] else "batch", bool(s["vocabulary"])),
            "ceiling_seconds": CEILING_S,
@@ -489,8 +507,8 @@ def _call(method: str, path: str, key: str, data: "bytes | None" = None, ctype: 
     return out
 
 
-def _ready() -> "tuple[dict, str]":
-    s, k = settings(), _key()
+def _ready(how: "dict | None" = None) -> "tuple[dict, str]":
+    s, k = {**settings(), **(how or {})}, _key()
     if not s["enabled"]:
         raise DictationError("off", "Voice input is off. Turn it on in Settings ▸ Voice.")
     if not k:
@@ -522,13 +540,16 @@ def _socket_url(token: str, s: dict) -> str:
     return "ws" + _base()[4:] + "/v1/speech-to-text/realtime?" + urllib.parse.urlencode(q)
 
 
-def start(clean: bool = False) -> dict:
+def start(clean: bool = False, how: "dict | None" = None, rid: str = "", lent: bool = False) -> dict:
     """Let a recording in. Live: with the address its audio goes to. Batch: record up to
     max_seconds, then transcribe(). `clean`: its words may be tidied by the settings; live
-    then says so with `leave_out`, the language the client's own copy of the rules needs."""
-    s, key = _ready()
+    then says so with `leave_out`, the language the client's own copy of the rules needs. For another machine (`lent`): recorded its way
+    (`how`), under the id it picked, so that it can end one whose answer got lost."""
+    s, key = _ready(how)
+    if rid and (not re.fullmatch(r"[0-9a-f]{32}", str(rid)) or _row(rid)):
+        raise DictationError("bad", "That isn't an id for a recording", 400)
     mode = "live" if s["live"] else "batch"
-    rid, seconds, why = _hold(mode, bool(s["vocabulary"]), s)
+    rid, seconds, why = _hold(mode, bool(s["vocabulary"]), s, rid, LENT_S if lent and mode == "batch" else CEILING_S)
     out = {"id": rid, "mode": mode, "max_seconds": seconds, "bound_by": why, "sample_rate": RATE}
     if mode == "live":
         if clean and s["leave_out_fillers"]:
@@ -545,10 +566,10 @@ def seconds_of(n_bytes: int) -> float:
     return n_bytes / BYTES_PER_S
 
 
-def transcribe(rid, pcm: bytes, clean: bool = False) -> dict:
+def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None) -> dict:
     """Write out a finished recording (PCM16 mono at RATE). Held to the length it was let in for,
-    by counting its bytes. After a failure the same recording may be sent again. `clean` as in start()."""
-    s, key = _ready()
+    by counting its bytes. After a failure the same recording may be sent again. `clean` and `how` as in start()."""
+    s, key = _ready(how)
     clean = clean and s["leave_out_fillers"]
     r = _row(rid)
     if not r or r["mode"] != "batch":

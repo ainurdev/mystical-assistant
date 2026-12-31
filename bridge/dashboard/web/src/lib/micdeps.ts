@@ -20,7 +20,7 @@ const note: Deps["note"] = (id, seconds) => {
 /** Report the recordings a crashed or closed page never did, so their time stops being held. */
 export async function sweep(): Promise<void> {
   for (const { id, seconds } of leftOpen(notes(), Date.now())) {
-    try { await api.dictationFinish(id, seconds); note(id, null); } catch { return; }
+    try { await api.dictationFinish(id, seconds); note(id, null); } catch { /* the next page says it: one machine away doesn't hold up the rest */ }
   }
 }
 
@@ -70,7 +70,7 @@ const mic: Deps["mic"] = async (hear, gone) => {
 
 export const browserDeps: Deps = {
   mic, note,
-  start: (clean) => api.dictationStart(clean),
+  start: (of) => api.dictationStart(of),
   finish: (id, s) => api.dictationFinish(id, s),
   transcribe: (id, pcm, clean, signal) => api.dictationTranscribe(id, pcm, clean, signal),
   socket: (url) => new WebSocket(url) as SocketLike,
