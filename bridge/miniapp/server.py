@@ -561,6 +561,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not got:
                         return self._json({"error": "not found"}, 404)
                     return self._send_bytes(got[0], 200, got[1], cache="private, max-age=3600")
+                if path == "/api/dictation":
+                    return self._api_dictation("", None)
                 if (multi := multi_api.get(path[len("/api/"):], qs, chat_id)) is not None:
                     return self._json(*multi)
                 if path == "/api/agents":
@@ -627,9 +629,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "unauthorized"}, 401)
             if (owner := integrations.route_owner(path)) and not integrations.installed(owner):
                 return self._json({"error": "not installed"}, 404)
+            if path == "/api/dictation/transcribe":
+                return self._api_dictation("transcribe", None)      # a recording's bytes, not JSON
             body = self._read_json()
             if body is None:
                 return self._json({"error": "bad json"}, 400)
+            if path in ("/api/dictation/start", "/api/dictation/finish"):
+                return self._api_dictation(path[len("/api/dictation/"):], body)
             if path == "/api/git-level":
                 return self._api_git_level(chat_id, str(body.get("session") or ""), body)
             if path == "/api/hooks":
@@ -1081,6 +1087,41 @@ class Handler(BaseHTTPRequestHandler):
                 butler.sync_levels(sid)        # a Butler's pick holds for its tasks
             node_run.push_git_level()          # a turn on a paired node holds it from its next command
         return self._json({**gitlevel.state(sid, project), "project_key": project})
+
+    def _api_dictation(self, verb: str, body):
+        """Voice input (bridge/dictation.py) for the message box, in the shapes of the
+        dashboard's routes. This computer's key and limits, whatever machine the chat runs on,
+        and always batch: the user's live setting is the dashboard's. No verb "" but the read,
+        so neither the key nor a setting can be changed from a phone, and the state is the one
+        without the key's last characters."""
+        from bridge import dictation as d
+        try:
+            if not verb:
+                return self._json(d.state(private=False))
+            if verb == "transcribe":
+                size = self.headers.get("Content-Length") or ""
+                n = int(size) if size.isascii() and size.isdigit() else 0
+                if not 0 < n <= (d.LENT_S + 1) * d.BYTES_PER_S:
+                    self.close_connection = True
+                    raise d.DictationError("too_long", "That recording is empty or too long.", 413)
+                q = parse_qs(urlparse(self.path).query)
+                pcm = self.rfile.read(n)
+                if len(pcm) != n:       # a phone's connection broke: half a recording isn't one
+                    raise d.DictationError("cut", "Only part of the recording arrived.", 400)
+                got = d.transcribe((q.get("id") or [""])[0], pcm, q.get("clean") == ["1"])
+                return self._json({**got, "usage": d.usage()})
+            if not isinstance(body, dict):
+                raise d.DictationError("bad", "Expected an object", 400)
+            rid = body.get("id") or ""
+            if verb == "finish":
+                return self._json({"usage": d.finish(rid, body.get("seconds"))})
+            if not isinstance(rid, str):
+                raise d.DictationError("bad", "That isn't an id for a recording", 400)
+            # `lent` holds one recording to LENT_S: more wouldn't fit an upload through the tunnel (100 MB).
+            return self._json(d.start(body.get("clean") is True, {"live": False}, rid, lent=True,
+                                      edit=body.get("edit") is True))
+        except d.DictationError as e:
+            return self._json(e.body(), e.status)
 
     def _owned_session(self, chat_id: int, sid: str):
         s = store.get_session(sid) if sid else None
