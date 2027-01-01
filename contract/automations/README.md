@@ -12,7 +12,7 @@ asks for one thing at a time.
 
 ## In the app
 
-`mobile/src/shell/autos.ts` makes one desk for the app and one client for each desktop, over the app's one guarded connection. `shell/Autos.tsx` is the tab: the open chat's desktop, narrowed to its project.
+`mobile/src/shell/autos.ts` makes one desk for the app and one client for each desktop, over the app's one guarded connection. `shell/AutosTab.tsx` is the tab: the open chat's desktop, narrowed to its project.
 
 1. **What this phone may see** is what any part of the app heard last (`desktops.contact`), not only what these requests heard. A refusal, a desktop that isn't paired, another machine or address, or less than `admin` shuts the client: it asks nothing, and an answer on its way is dropped. A write whose answer was dropped counts as unanswered.
 2. **Drafts** go when access is lowered or the phone is taken off the list (`desk.withdraw`). Trouble with the address or the clock only hides them. What is still unanswered stays through both, so it can't be sent twice. Unpairing or pairing anew ends all of it (`forget`).

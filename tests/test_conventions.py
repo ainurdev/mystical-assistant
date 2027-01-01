@@ -11,6 +11,7 @@ import ast
 import builtins
 import io
 import os
+import subprocess
 
 import pytest
 
@@ -233,6 +234,56 @@ def test_the_annotation_check_catches_what_it_should():
                "try:\n    from a import Job\nexcept ImportError:\n    Job = None\ndef f() -> Job: pass\n",
                "class A:\n    class B: pass\n    def f(self) -> B: pass\n", "def f(a: int): pass\nint = 1\n"):
         assert names(ok) == [], ok
+
+
+# --- file names: none that a Mac or Windows, which ignore case, takes for another ---
+
+IMPORTED_WITHOUT_EXTENSION = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+
+
+def _case_clashes(paths):
+    """Groups of paths that differ only by case. A folder counts too, and so do Work.tsx and
+    work.ts: `import "./work"` finds either one where the file system ignores case."""
+    seen = {}
+    for path in paths:
+        parts = path.split("/")
+        for n in range(1, len(parts) + 1):
+            name = "/".join(parts[:n])
+            seen.setdefault(name.lower(), {})[name] = name
+        stem, ext = os.path.splitext(path)
+        if ext in IMPORTED_WITHOUT_EXTENSION:
+            seen.setdefault(("import", stem.lower()), {}).setdefault(stem, path)
+    return sorted(sorted(names.values()) for names in seen.values() if len(names) > 1)
+
+
+def _our_files(root):
+    """What git tracks or would add. .githooks/pre-push runs the suite in an export without
+    .git, which holds tracked files only: there, every file."""
+    if os.path.exists(os.path.join(root, ".git")):
+        out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             cwd=root, capture_output=True, check=True)
+        # The index still has a file that was moved and not staged yet.
+        return [p for p in os.fsdecode(out.stdout).split("\0") if p and os.path.lexists(os.path.join(root, p))]
+    found = []
+    for d, dirs, names in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in ("node_modules", "__pycache__")]
+        found += [os.path.relpath(os.path.join(d, name), root).replace(os.sep, "/") for name in names]
+    return found
+
+
+def test_no_two_files_differ_only_by_case():
+    clashes = _case_clashes(_our_files(os.path.dirname(TESTS)))
+    assert not clashes, (
+        "These differ only by case, so on a Mac an import finds the wrong one and tsc fails:\n"
+        + "\n".join("  " + "  ".join(c) for c in clashes)
+        + "\nRename one of each, like team.ts beside TeamTab.tsx.")
+
+
+def test_the_case_check_catches_what_it_should():
+    assert _case_clashes(["a/Work.tsx", "a/work.ts"]) == [["a/Work.tsx", "a/work.ts"]]
+    assert _case_clashes(["README.md", "readme.md"]) == [["README.md", "readme.md"]]
+    assert _case_clashes(["Lib/a.py", "lib/b.py"]) == [["Lib", "lib"]]
+    assert not _case_clashes(["a/work.ts", "a/work.check.ts", "a/work.tsx", "b/Work.tsx", "a/Work.md"])
 
 
 # A limit of this many seconds or more, written as a plain number, is a hang guard: it passes.

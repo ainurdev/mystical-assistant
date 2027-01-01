@@ -7,7 +7,7 @@ import type { ChatContext } from "../sidebar";
 import { TeamDetail } from "../team";
 import { accessAt } from "./latest";
 import { teamPlace } from "./team";
-import { Closed } from "./Work";
+import { Closed } from "./WorkTabs";
 
 export function TeamTab({ on, at, desktops, client, desk, begin, onBegun, onOpenChat }: { on: boolean; at: ChatContext; desktops: Desktops; client: TeamClient; desk: Desk; begin?: Ask | null; onBegun?: () => void; onOpenChat: (chatId: string) => void }) {
   const { machine: nodeId, id } = at.ref, open = useChatSession(nodeId, id);
