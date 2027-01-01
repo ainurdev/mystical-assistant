@@ -143,6 +143,7 @@ import atexit  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import time  # noqa: E402
 import uuid  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
@@ -200,6 +201,9 @@ class BuiltSet:
         os.makedirs(self.folder)
         for n, blocked in graph.items():
             _write(self.folder, n, f"T{n}", blocked or "None")
+            # A file's own time comes from a coarser clock, up to 12 ms behind time.time(): written just
+            # after a second ticks over, it looks older than the flow above, and the set isn't found.
+            os.utime(self.path(n), (time.time(),) * 2)
         self.starts, self.adds, self.kinds = [], [], []
         self.refuse = self.no_turn = False     # the run is refused (busy) / no turn row (cut before it)
         real_add = git.worktree_add

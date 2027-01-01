@@ -39,7 +39,7 @@ def _template(tmp_path_factory):
     """The remote and the checkout, built once per module; each test copies them."""
     root = tmp_path_factory.mktemp("taskcheck")
     remote = str(root / "remote.git")
-    subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True)
     d = str(root / "app")
     make_repo(d, remote)
     git(d, "checkout", "-q", "-b", "fix/login")
