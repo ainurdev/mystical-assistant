@@ -533,7 +533,7 @@ export class Recorder {
       if (this.over) return;
       this.take(r.text);
       if (r.edited !== undefined && this.parts.length) this.parts[0]!.edited = r.edited;
-      if (this.closing === "limit") this.message = WORDS.limit!;
+      if (this.closing === "limit" && this.keeps) this.message = WORDS.limit!;
       this.end(this.closing!);
     } catch (e) {
       if (!this.over) this.stick(e);

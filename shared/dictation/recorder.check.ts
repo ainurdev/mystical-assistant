@@ -435,6 +435,15 @@ test("an answer to the start that got lost may hold the time: that goes first, a
   assert.deepEqual(w.notes, { lost1: 0 }, "it may still get there, after its end");
 });
 
+test("a card's recording that reaches its limit doesn't say its words are in a box", async () => {
+  for (const edit of [false, true]) {
+    const { w } = await speaking({ mode: "batch", url: undefined, edit, max_seconds: 10 });
+    w.hear(sound(10), 0.2);
+    await tick();
+    assert.deepEqual([w.ends[0]!.why, !!w.ends[0]!.message], ["limit", edit]);
+  }
+});
+
 test("a card's Try again never pays a second time: it could answer nothing", async () => {
   const { w, rec } = await speaking({ mode: "batch", url: undefined });
   w.hear(sound(2), 0.2);
