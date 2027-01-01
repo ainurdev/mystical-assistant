@@ -1161,7 +1161,7 @@ def _went_elsewhere(job) -> bool:
     return target is not None and target.why() is not None
 
 
-def _held_back(session: dict, chat_id, job_id: "str | None", sent_by: "str | None", kept, why: str) -> Job:
+def _held_back(session: dict, chat_id, job_id: "str | None", sent_by: "str | None", kept, why: str) -> "Job":
     """A start by itself that is refused (run_target.Kept) while an answered turn's process is up for a command
     or a helper. Making it a turn would end that for nothing, so it is none: the reason goes into the turn
     that is up, on the queue's row and on the bell."""
