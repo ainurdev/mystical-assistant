@@ -39,7 +39,7 @@ export function MicButton({ off }: { off: boolean }) {
   useEffect(() => () => voice.gone("page"), [voice]);
   // Spent time and what is left of a limit move with each recording.
   // sweep: at the start for what a crashed page left, and after each for one that couldn't be ended.
-  useEffect(() => { if (idle) { void qc.invalidateQueries({ queryKey: KEY }); void sweep(); } }, [idle, qc]);
+  useEffect(() => { if (idle) { void qc.invalidateQueries({ queryKey: KEY }); void sweep(() => voice.holds); } }, [idle, qc]);
   return (
     <button
       type="button"

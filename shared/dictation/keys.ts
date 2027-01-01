@@ -30,8 +30,9 @@ const howOf = (s: DictationSettings) => Object.fromEntries(HOW.map((k) => [k, s[
 
 /** Refused in words for a person, with the code a client acts on (as the dashboard's requests throw it). */
 export class VoiceRefused extends Error {
-  readonly data: { code: string };
-  constructor(code: string, message: string) { super(message); this.data = { code }; }
+  /** `maybe`: a recording that may have been let in, unheard. */
+  readonly data: { code: string; maybe?: string };
+  constructor(code: string, message: string, maybe?: string) { super(message); this.data = { code, ...(maybe && { maybe }) }; }
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -46,6 +47,8 @@ function words(code: string, body: Record<string, unknown>, name: string): strin
   const at = typeof body.where === "string" && body.where ? body.where.slice(0, 60) : name;     // the machine the chat runs on
   if (code === "limit") {
     const when = { daily: " for today", monthly: " for this month" }[String(body.limit)] ?? "";
+    // Some is left, but less than a recording that is already made.
+    if (typeof body.left === "number") return `This recording is longer than what is left of the voice input limit${when} on ${at}. You can raise it in Settings ▸ Voice there.`;
     return `The voice input limit${when} on ${at} is used up. You can raise it in Settings ▸ Voice there.`;
   }
   if (code === "off") return `Voice input is off on ${at}. Turn it on in Settings ▸ Voice there.`;
@@ -96,8 +99,9 @@ export function createVoiceLine({ link, computers, note, newId = hex }: VoiceLin
     try { got = await link.request({ nodeId, method: "POST", path: "/node/api/dictation/start", body: { ...body, id } }); }
     catch (e) {
       // It may have been let in, and is held to its whole length till somebody ends it.
-      if (linkCode(e) !== "not_sent") note(`${nodeId}|${id}`, 0);
-      throw new VoiceRefused("away", `${name} can't be reached, so nothing is being recorded.`);
+      const maybe = linkCode(e) !== "not_sent" ? `${nodeId}|${id}` : undefined;
+      if (maybe) note(maybe, 0);
+      throw new VoiceRefused("away", `${name} can't be reached.`, maybe);
     }
     const b = isObject(got.body) ? got.body : {};
     if (got.status === 200 && typeof b.id === "string" && typeof b.max_seconds === "number" && (b.mode === "batch" || (b.mode === "live" && typeof b.url === "string"))) return b as unknown as StartAnswer;
@@ -109,10 +113,10 @@ export function createVoiceLine({ link, computers, note, newId = hex }: VoiceLin
 
   return {
     state,
-    async start(home, { clean, edit, session }, settings) {
-      const several = computers().length > 1;
+    async start(home, { clean, edit, session, seconds }, settings) {
+      const several = computers().length > 1, whole = seconds ? { seconds } : {};
       const named = (r: StartAnswer, id: string): StartAnswer => ({ ...r, id: `${id}|${r.id}`, ...(several && !r.where && { where: { id, name: nameOf(id) } }) });
-      try { return named(await ask(home, { clean, edit, session }), home); }
+      try { return named(await ask(home, { clean, edit, session, ...whole }), home); }
       catch (e) { if (!(e instanceof VoiceRefused) || e.data.code !== "no_key") throw e; }
       for (const { id } of computers()) {
         if (id === home) continue;
@@ -120,7 +124,7 @@ export function createVoiceLine({ link, computers, note, newId = hex }: VoiceLin
         if (!s.ok || !s.state.lends || !s.state.key_set || !s.state.settings.enabled) continue;
         const how = howOf(settings);
         try {
-          const r = named(await ask(id, { clean, edit, as: how }), id);
+          const r = named(await ask(id, { clean, edit, as: how, ...whole }), id);
           lent.set(r.id, how);
           return { ...r, usage: s.state.usage };
         } catch (e) { if (!(e instanceof VoiceRefused) || !["no_key", "off", "access"].includes(e.data.code)) throw e; }     // changed since it was asked

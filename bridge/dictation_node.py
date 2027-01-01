@@ -27,7 +27,11 @@ key, its limits, and whether voice input is on there.
 
 **Picked once.** A recording on a node is named "<node>.<its id there>", so its end, its upload and
 a second try go to the same machine without anything remembered here: a bridge that restarts
-in between, or a page that reports late (lib/micdeps.ts sweep), still finds it.
+in between, or a page that reports late (lib/micdeps.ts sweep), still finds it. Only a start whose
+answer never got back leaves its client with no more than the id it picked itself: `_picked` says
+where that one went.
+shortcut: `_picked` is in memory, so a restart right after a lost answer leaves that hold standing, as
+with a crashed tab (dictation.py).
 
 The phone app records the same way (`far`): it names the chat, and the machine it is paired with
 decides here, as for its own dashboard, so a chat that runs on another machine uses that one's key.
@@ -35,8 +39,8 @@ One hop all the same: a machine that asks for another's chat sends how to record
 and gets this machine's key and nothing further. Where nobody here has a key the phone asks the other
 computers it is paired with itself (shared/dictation/keys.ts), and only for that reason.
 
-A sound file with its length told first (`need`, Telegram's voice messages in bridge/tgvoice.py) goes the
-same way. A machine from before that says so (no `files` in its state) and counts as too old.
+A recording with its length told first (`need`: Telegram's voice messages in bridge/tgvoice.py, and one
+a page or phone still has whole after its start failed) goes the same way. A machine from before that says so (no `files` in its state) and counts as too old.
 """
 
 import json
@@ -47,6 +51,9 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 from bridge import dictation as d, node_client, node_mirror, node_run, node_trust, store
+
+
+_picked: "dict[str, str]" = {}      # a client's own id -> "<node>.<its id there>", the latest hundred
 
 
 class Place(NamedTuple):
@@ -104,11 +111,12 @@ def _refused(name: str, got: dict) -> d.DictationError:
         words = f"{name}: {got.get('error')}"
     else:
         code, words = "refused", f"{name} refused the recording."
-    return d.DictationError(code, words[:300], {"limit": 429, "gone": 404}.get(code, 409), where=name)
+    return d.DictationError(code, words[:300], {"limit": 429, "gone": 404}.get(code, 409), where=name,
+                            **{k: got[k] for k, t in (("limit", str), ("left", int)) if type(got.get(k)) is t})
 
 
 def whose(session_id, here: str = "this computer", file: bool = False) -> Place:
-    """The machine whose key a recording for this chat runs on (`file`: a sound file). Raises when that
+    """The machine whose key a recording for this chat runs on (`file`: one with its length told first). Raises when that
     machine has a key and says no. `here`: what a note calls this machine."""
     node = node_of(session_id)
     r = node_trust.remote(node) if node else None
@@ -149,6 +157,10 @@ def start(session_id=None, clean: bool = False, edit: bool = False, far: bool = 
     at = whose(session_id, here, bool(need))
     if at.node:
         there = uuid.uuid4().hex
+        if isinstance(rid, str) and rid:
+            while len(_picked) >= 100:
+                _picked.pop(next(iter(_picked)), None)
+            _picked[rid] = f"{at.node}.{there}"
         status, got = _ask(at.node, "POST", "start", {"clean": clean, "edit": edit, "as": _how(), "id": there,
                                                        **({"seconds": need} if need else {})})
         if status == 200 and got.get("id") == there:
@@ -183,12 +195,14 @@ def _split(rid) -> "tuple[str, str]":
     return node, theirs
 
 
-def finish(rid, seconds) -> dict:
+def finish(rid, seconds, left: bool = False) -> dict:
     """dictation.finish() on the machine that let it in."""
+    if isinstance(rid, str) and not d._row(rid):         # noqa: SLF001 - one that fell back to this machine is here
+        rid = _picked.get(rid, rid)
     node, theirs = _split(rid)
     if not node:
-        return d.finish(rid, seconds)
-    status, got = _ask(node, "POST", "finish", {"id": theirs, "seconds": seconds})
+        return d.finish(rid, seconds, left)
+    status, got = _ask(node, "POST", "finish", {"id": theirs, "seconds": seconds, **({"left": True} if left else {})})
     if status == 200:
         return got.get("usage") or {}
     if status == 0:                             # the page says it again later

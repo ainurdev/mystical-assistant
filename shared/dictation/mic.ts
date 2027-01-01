@@ -7,7 +7,7 @@
    differs between a browser and a phone, asking to use the microphone, comes in as `Host`. */
 
 import { HOLD_MS, IDLE, step, type Hold, type HoldEvent } from "./gesture.ts";
-import { Recorder, micWords, type Deps, type End } from "./recorder.ts";
+import { KEPT, Recorder, inSettings, micWords, type Deps, type End } from "./recorder.ts";
 import type { DictationState } from "./types.ts";
 
 export interface MicTarget {
@@ -173,7 +173,12 @@ export class Mic {
     const rec: Recorder = new Recorder(this.deps, {
       partial: (t) => { if (!this.sink) this.to.partial(t); },
       settled: (t) => { if (this.sink) this.late = this.late ? `${this.late} ${t}` : t; else this.to.settled(t); },
-      changed: () => { if (this.rec === rec) this.changed(); },
+      changed: () => {
+        if (this.rec !== rec) return;
+        // It stopped by itself and waits: nobody holds or locks anything now, so no button says Finish.
+        if (rec.phase === "stuck") this.hold = IDLE;
+        this.changed();
+      },
       ended: (e) => { if (this.rec === rec) this.ended(e); },
     }, { clean: this.clean, edit: this.edit, session: this.session });
     this.rec = rec;
@@ -195,7 +200,7 @@ export class Mic {
       return;
     }
     // "Kept" only of words there were.
-    if (e.message) this.say(e.text ? e.message : e.message.replace(/ (The words so far are kept|Its words are in the box)\.$/, ""), e.why === "limit" || e.why === "interrupted" ? "info" : "err", ["limit", "no_key", "bad_key", "no_permission", "off"].includes(e.code ?? "") || e.why === "limit");
+    if (e.message) this.say(e.text ? e.message : e.message.replace(KEPT, "."), e.why === "limit" || e.why === "interrupted" ? "info" : "err", inSettings(e.code) || e.why === "limit");
     // A refusal stays on show till you've read it.
     if (e.message) { clearTimeout(this.noteTimer); this.mendable(e.code); }
     if (e.why === "finished" && !e.text) this.say("No words were heard.");
@@ -232,8 +237,7 @@ export class Mic {
     if (!r || this.sink) return false;
     if (was === "pressed") { r.drop(); return false; }
     this.sink = sink;
-    if (r.mode === "live") r.leave();
-    else r.finish("moved");
+    r.away();
     this.changed();
     return true;
   }

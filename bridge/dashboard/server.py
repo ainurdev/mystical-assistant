@@ -1070,6 +1070,9 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(urlparse(self.path).query)
                 rid, clean = (q.get("id") or [""])[0], q.get("clean") == ["1"]
                 pcm = self.rfile.read(n)
+                if len(pcm) != n:       # half a recording isn't one, and its words would be handed out as the whole's
+                    self.close_connection = True
+                    raise d.DictationError("cut", "Only part of the recording arrived.", 400)
                 if not via or "." in rid:
                     return self._json(dictation_node.transcribe(rid, pcm, clean))
                 try:
@@ -1082,12 +1085,12 @@ class Handler(BaseHTTPRequestHandler):
             if verb == "start":
                 clean, edit = body.get("clean") is True, body.get("edit") is True
                 if not via or "as" not in body and _via_owns(via, body.get("session")):
-                    return self._json(dictation_node.start(body.get("session"), clean, edit, bool(via), via and body.get("id") or ""))
+                    return self._json(dictation_node.start(body.get("session"), clean, edit, bool(via), body.get("id") or "",
+                                                              need=body.get("seconds") or 0))
                 return self._json(d.start(clean, d.how(body.get("as")), body.get("id") or "", lent=True, edit=edit,
                                           need=body.get("seconds") or 0))
             if verb == "finish":
-                far = via and "." not in str(body.get("id"))
-                return self._json({"usage": (d if far else dictation_node).finish(body.get("id"), body.get("seconds"))})
+                return self._json({"usage": dictation_node.finish(body.get("id"), body.get("seconds"), body.get("left") is True)})
             if verb == "test":
                 return self._json(d.test())
             if verb == "key":

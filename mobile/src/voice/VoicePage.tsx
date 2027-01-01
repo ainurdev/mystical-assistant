@@ -46,7 +46,7 @@ function Set({ d, desktop, others }: { d: DictationState; desktop: string; other
         <Row title="Give permission" value={onOff(s.voice_permissions)} sub="Only “allow” or “deny” for one request. Anything lasting stays a tap." />
       </Group>
       {!!risky && <Cares of={[`A voice may ${risky}. ${ANYONE}${s.voice_permissions ? " A permission can let an agent run commands or change files there." : ""}`]} />}
-      <Note>{`To change any of this, open Mystical on ${desktop} and go to Settings ▸ Voice. What you say goes to ElevenLabs to be written out, on your account there. Mystical keeps no sound and no text of it, only how long you spoke.`}</Note>
+      <Note>{`To change any of this, open Mystical on ${desktop} and go to Settings ▸ Voice. What you say goes to ElevenLabs to be written out, on your account there. Mystical saves no sound and no text of it, only how long you spoke.`}</Note>
     </>
   );
 }

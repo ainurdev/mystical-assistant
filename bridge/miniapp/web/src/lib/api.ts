@@ -1182,8 +1182,9 @@ export const api = {
   /** `id`: 32 hex digits, picked here, so that a recording whose answer got lost can still be ended. */
   dictationStart: (id: string) =>
     request<LetIn>("/api/dictation/start", { method: "POST", body: { id, clean: true, edit: true } }),
-  dictationFinish: (id: string) =>
-    request<unknown>("/api/dictation/finish", { method: "POST", body: { id, seconds: 0 }, keepalive: true }),
+  /** `left`: said for a page that seems gone; one that only slept still gets its words. */
+  dictationFinish: (id: string, left?: true) =>
+    request<unknown>("/api/dictation/finish", { method: "POST", body: { id, seconds: 0, left }, keepalive: true }),
   /** 16 kHz mono PCM. Its length is counted from the bytes there. */
   dictationTranscribe: (id: string, pcm: Int16Array<ArrayBuffer>, signal: AbortSignal) =>
     request<Written>(`/api/dictation/transcribe?id=${id}&clean=1`, { method: "POST", bytes: pcm, signal }),

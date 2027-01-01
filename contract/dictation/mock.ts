@@ -59,7 +59,7 @@ export class MockDictation {
       if (no) return { status: no.code === "limit" ? 429 : 409, body: { error: "made up", ...no } };
       const how = { ...this.state.settings, ...(b.as as Partial<DictationSettings> | undefined) };
       return { status: 200, body: {
-        id: typeof b.id === "string" ? b.id : `r${++this.n}`, mode: how.live ? "live" : "batch", ...(how.live && { url: `wss://voice.mock.invalid/?token=${MOCK_PASS}&edit=${how.clean_up && b.edit ? 1 : 0}` }),
+        id: typeof b.id === "string" ? b.id : `r${++this.n}`, mode: how.live && !b.seconds ? "live" : "batch", ...(how.live && !b.seconds && { url: `wss://voice.mock.invalid/?token=${MOCK_PASS}&edit=${how.clean_up && b.edit ? 1 : 0}` }),
         max_seconds: how.max_seconds ?? 3600, bound_by: "recording", clean_up: how.clean_up && !!b.edit, ...(how.leave_out_fillers && b.clean ? { leave_out: how.language } : {}),
       } };
     }

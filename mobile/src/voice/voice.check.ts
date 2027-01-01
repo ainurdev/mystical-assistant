@@ -26,12 +26,12 @@ async function setup(set: Partial<DictationSettings> = {}, draft = "", more: Par
   const world = createMockWorld(demoDesktops(), { latencyMs: 0 });
   world.pairNow(S, DEMO_PAIRING.studio.grant);
   world.desktop(S).setLevel("admin");
-  const voices = addDictation(world), kept = new Map<string, string>(), at = { may: true, front: true, asked: false, ready: true, sent: [] as string[], settings: 0 };
+  const voices = addDictation(world), kept = new Map<string, string>(), at = { may: true, front: true, asked: false, ready: true, sent: [] as string[], settings: 0, later: 0 };
   const storage: KeyValue = { getItem: async (k) => kept.get(k) ?? null, setItem: async (k, v) => { kept.set(k, v); }, removeItem: async (k) => { kept.delete(k); }, getAllKeys: async () => [...kept.keys()] };
   const mic = new MockMic(), c = chat(draft), session = c as unknown as ChatSession;
   voices.get(S)!.state = stateOf(set, more);
   const desk = createVoiceDesk({
-    mic, socket: (url) => new MockSocket(url), link: world.link, storage, computers: () => [{ id: S, name: "Studio" }], may: () => at.may, front: () => at.front, openSettings: () => { at.settings++; },
+    mic, socket: (url) => new MockSocket(url), link: world.link, storage, computers: () => [{ id: S, name: "Studio" }], may: () => at.may, front: () => at.front, openSettings: () => { at.settings++; }, now: () => Date.now() + at.later,
     sessions: { session: async () => session, release: () => {} },
   });
   const box = desk.box(S, "chat", session), close = box.open(session);
@@ -132,6 +132,47 @@ test("batch: a desktop that is away leaves the recording here to try again, also
   again.mic.retry();
   await rest(30);
   assert.equal(t.c.now.draft.text, t.voice.says);
+});
+
+test("the desktop's answer to the start is lost: what was said is still here, and Try again writes all of it out", async () => {
+  const t = await setup({ auto_send: true }, "Draft.");
+  t.world.lose("reply", (r) => r.path.endsWith("/start"));
+  t.box.mic.do({ t: "press", by: "pointer", x: 0, y: 0 });
+  await rest(20);
+  t.mic.talk(1500);                    // said while the desktop is still asked
+  await rest(300);
+  assert.match(stripOf(t.box.mic)!.text, /^Studio can't be reached\. The recording is still here\.$/);
+  assert.deepEqual([stripOf(t.box.mic)!.acts.map((a) => a.label), t.mic.isOpen], [["Try again", "Discard"], false]);
+  t.box.mic.do({ t: "release" });
+  t.box.mic.retry();
+  await rest(30);
+  assert.deepEqual([t.c.now.draft.text, t.voice.starts.at(-1)!.seconds, t.box.sending, t.at.sent], [`Draft. ${t.voice.says}`, 1, null, []]);
+});
+
+test("a limit in the way of what was already said: it waits, with the way to the setting beside Try again", async () => {
+  const t = await setup();
+  t.voice.refuse = { code: "limit", limit: "daily" };
+  t.box.mic.do({ t: "press", by: "pointer", x: 0, y: 0 });
+  await rest(20);
+  t.mic.talk(3000);
+  await rest(300);
+  assert.deepEqual([stripOf(t.box.mic)!.k, stripOf(t.box.mic)!.acts.map((a) => a.do)], ["stuck", ["retry", "cancel", "settings"]]);
+  t.box.mic.cancel();
+});
+
+test("a phone that slept with a recording waiting doesn't report it as left: its words may be kept for it there", async () => {
+  const t = await setup({ live: false });
+  await t.hold(900);
+  t.world.lose("reply", (r) => r.path.includes("/transcribe"));
+  t.box.mic.do({ t: "release" });
+  await rest(300);
+  assert.equal(t.box.mic.stage(), "stuck");
+  t.at.later = 4 * 60_000;
+  await t.desk.sweep();
+  assert.deepEqual(t.voice.finished, []);
+  t.box.mic.retry();
+  await rest(30);
+  assert.deepEqual([t.c.now.draft.text, t.voice.starts.length, t.voice.finished.length], [t.voice.says, 1, 1]);
 });
 
 test("leaving the chat: what was on show stays, and a batch one's words come after it", async () => {

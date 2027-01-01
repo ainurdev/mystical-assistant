@@ -66,14 +66,22 @@ go together at no double cost: leaving out fillers is free, and the original nee
 it is what stays when an edit fails. Prices have a floor the estimate leaves out: ElevenLabs counts
 ten seconds at least for each edited stretch.
 
-**A sound file whose length is told first** (`need`; Telegram's voice messages, bridge/tgvoice.py) is
-always batch, and is let in only if all of it fits every cap: that much is held, not the most a
-recording may take. The file goes to ElevenLabs as it came (OGG with Opus is on its list of formats,
+**A recording whose length is told first** (`need`) is always batch, and is let in only if all of it
+fits every cap: that much is held, not the most a recording may take. Telegram's voice messages come
+so (bridge/tgvoice.py), and one a client still has whole after its first start failed or let it in
+for less than it had grown to meanwhile (shared/dictation/recorder.ts). Telegram's file goes to ElevenLabs as it came (OGG with Opus is on its list of formats,
 read 2026-12-31), so nothing here needs ffmpeg. Its length is read from the OGG pages before it is
 sent, since the one told is the sender's word; what counts in the end is the length ElevenLabs says
 it wrote out, where it says one.
 
-Nothing spoken is kept: no audio and no text in the DB or on disk, only seconds.
+**An answer that got lost.** The words of a batch recording are paid for before their client has
+them, and the connection to it can break in between. So they stay in this process's memory for
+KEEP_S, and the same recording sent again gets them for nothing (`_words`). They go the moment the
+client reports the recording's end, which it does once it has them or doesn't want them. Not kept
+for a sound file: Telegram's reader (bridge/tgvoice.py) never asks twice. After a restart, or once
+KEEP_S is over, it is `done` as before, and the client says whether to pay for it anew.
+
+Nothing spoken is kept but for that: no audio and no text in the DB or on disk, only seconds.
 Stdlib only.
 """
 
@@ -132,6 +140,7 @@ CONFIRM = ("voice_questions", "voice_permissions")
 # voice input is on, or what a voice may do: those hold where they are set.
 HOW = ("live", "language", "vocabulary", "leave_out_fillers", "clean_up")
 LENT_S = 1800                   # a batch upload through the node port has to fit its MAX_BODY
+KEEP_S = 600                    # how long a lost answer can still be asked for
 _BOUNDS = {"monthly_minutes": (1, 60000), "daily_minutes": (1, 1440), "max_seconds": (10, CEILING_S)}
 
 _KEYS = re.compile(r"(?:(?:Control|Ctrl)\+(?:Shift\+)?(?:Alt\+)?|(?:Shift\+)?Alt\+)(?:[!-~]|[A-Z][A-Za-z]{1,15}|F\d{1,2})|(?:Shift\+)?F\d{1,2}")
@@ -151,7 +160,8 @@ LANGUAGES = {
 _lock = threading.RLock()       # the settings file
 _book = threading.Lock()        # which uploads run now, and which were cancelled meanwhile
 _running: "set[str]" = set()
-_dropped: "set[str]" = set()
+_dropped: "dict[str, bool]" = {}        # True: only by a page that took it for left
+_words: "dict[str, dict]" = {}  # written out, and its client hasn't said yet that it has them
 
 
 class DictationError(Exception):
@@ -394,9 +404,10 @@ def _settle(rid: str, add: float = 0.0, held: float = 0.0) -> None:
         c.execute("UPDATE dictation SET used=used+?, held=? WHERE id=?", (add, held, rid))
 
 
-def finish(rid, seconds) -> dict:
+def finish(rid, seconds, left: bool = False) -> dict:
     """A recording ended after `seconds` of audio sent; 0 for one cancelled before any went.
-    Safe to repeat: only one that still holds time is changed."""
+    Safe to repeat: only one that still holds time is changed. `left`: another page says it, of one that
+    looked left; if that one only slept it may still ask for its words, so they stay for KEEP_S."""
     r = _row(rid)
     if not r:
         raise DictationError("gone", "No such recording", 404)
@@ -404,8 +415,10 @@ def finish(rid, seconds) -> dict:
         raise DictationError("bad", "Give the seconds recorded", 400)
     with _book:
         if rid in _running:         # its upload is out: that settles it, whatever it costs
-            _dropped.add(rid)
+            _dropped[rid] = left and _dropped.get(rid, True)
             return usage()
+        if not left:
+            _words.pop(rid, None)
     if r["held"] > 0:
         # A batch recording costs only what is sent, and transcribe() counted that already.
         add = 0.0 if r["mode"] == "batch" else min(float(seconds), r["granted"], max(0.0, _now() - r["started"]) + 2)
@@ -595,8 +608,8 @@ def start(clean: bool = False, how: "dict | None" = None, rid: str = "", lent: b
     max_seconds, then transcribe(). `clean`: its words may be tidied by the settings; live
     then says so with `leave_out`, the language the client's own copy of the rules needs. `edit`: cleaned up afterwards too, if that is on;
     the answer's `clean_up` says it is. For another machine (`lent`): recorded its way
-    (`how`), under the id it picked, so that it can end one whose answer got lost. `need`: a sound file of that many
-    seconds, always batch."""
+    (`how`), under the id it picked, so that it can end one whose answer got lost. `need`: a recording that is over
+    and that many seconds long, always batch."""
     if need and (type(need) not in (int, float) or not 0 < need < 1e6):
         raise DictationError("bad", "Give the seconds recorded", 400)
     s, key = _ready({**(how or {}), "live": False} if need else how)
@@ -640,16 +653,26 @@ def ogg_seconds(data: bytes) -> "float | None":
     return max(0, end - skip) / 48000 if end and at == len(data) else None
 
 
+def _kept(rid) -> "dict | None":
+    with _book:
+        return dict(_words[rid]) if isinstance(rid, str) and rid in _words else None
+
+
 def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None, encoded: bool = False) -> dict:
     """Write out a finished recording (PCM16 mono at RATE). Held to the length it was let in for,
-    by counting its bytes. After a failure the same recording may be sent again. `clean` and `how` as in start(); one let in to be cleaned up has `edited`
+    by counting its bytes. After a failure the same recording may be sent again, and after a lost answer
+    it gets the same words, for nothing. `clean` and `how` as in start(); one let in to be cleaned up has `edited`
     too, None when that failed. `encoded`: a sound file as it is, let in with `need`."""
+    if kept := _kept(rid):                      # before any setting or limit: these are paid for
+        return kept
     s, key = _ready(how)
     clean = clean and s["leave_out_fillers"]
     r = _row(rid)
     if not r or r["mode"] != "batch":
         raise DictationError("gone", "No such recording", 404)
     if r["held"] <= 0:
+        if kept := _kept(rid):                  # its first upload ended just now
+            return kept
         raise DictationError("done", "That recording was already written out.")
     if encoded:     # one with no length to read counts as the length it was let in for
         n = ogg_seconds(pcm)
@@ -663,8 +686,10 @@ def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None, 
     with _book:
         if rid in _running:
             raise DictationError("running", "That recording is being written out already.")
+        if rid in _words:                       # ended since its row was read: never paid for twice
+            return dict(_words[rid])
         _running.add(rid)
-    add, held, done = 0.0, float(r["granted"]), False
+    add, held, done, words = 0.0, float(r["granted"]), False, None
     try:
         # A reply that got lost was counted: sending the same words again has to fit the caps too.
         if r["used"] > 0:
@@ -701,13 +726,19 @@ def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None, 
             e = got.get("edited_transcript")
             e = e.get("edited_text") if isinstance(e, dict) and e.get("kind") != "error" else None
             out["edited"] = tidy(e.strip()) or None if isinstance(e, str) and fillers.follows(said, e) else None
-        return {"text": text, "seconds": round(n, 1), **out}
+        words = {"text": text, "seconds": round(n, 1), **out}
+        return words
     finally:
         with _book:
             _running.discard(rid)
-            if rid in _dropped:                 # cancelled while it was out: nobody sends it again
-                _dropped.discard(rid)
+            dropped = _dropped.pop(rid, None)
+            if dropped is not None:             # ended while it was out: it holds nothing any more
                 held = 0.0
+            if words and not encoded and dropped is not False:      # False: cancelled, so nobody asks again
+                _words[rid] = words
+                forget = threading.Timer(KEEP_S, _words.pop, (rid, None))
+                forget.daemon = True
+                forget.start()
         if add or done or held != r["held"]:
             _settle(rid, add, held)
 

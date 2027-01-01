@@ -44,7 +44,11 @@ test("a question that gives permission isn't one a voice may answer", () => {
   assert.ok(asksPermission({ ...color, options: o("Allow", "Deny") }));
   assert.ok(asksPermission({ ...color, options: o("A) Yes, allow it", "Later") }));
   assert.ok(asksPermission({ ...color, options: o("Always allow", "Skip") }));
-  assert.ok(asksPermission({ ...color, options: o("Don't allow", "Skip") }));
+  for (const no of ["Don't", "Don’t", "Don‘t", "Donʼt", "Don`t", "Don´t", "Don＇t", "Dont", "DON’T", "No, don’t", "B · Don’t", "“Don’t"]) for (const verb of ["allow", "approve it", "grant access"]) {
+    assert.ok(asksPermission({ ...color, options: o("Skip", `${no} ${verb}`) }), `${no} ${verb}`);
+  }
+  for (const yes of ["Yes — allow it", "Yes: allow", "No - deny", "Always, allow", "Never allow", "Don’t ever allow", "I don’t allow", "OK, allow", "Yes, please allow", "Do not allow"]) assert.ok(asksPermission({ ...color, options: o("Skip", yes) }), yes);
+  assert.ok(!asksPermission({ ...color, options: o("Don’t cache it", "Yes — red") }));
   assert.ok(asksPermission({ ...color, header: "Access" }));
   assert.ok(asksPermission({ ...color, computer: {} }));
   assert.ok(!asksPermission(color));

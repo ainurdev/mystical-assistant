@@ -1114,7 +1114,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise d.DictationError("bad", "Expected an object", 400)
             rid = body.get("id") or ""
             if verb == "finish":
-                return self._json({"usage": d.finish(rid, body.get("seconds"))})
+                return self._json({"usage": d.finish(rid, body.get("seconds"), body.get("left") is True)})
             if not isinstance(rid, str):
                 raise d.DictationError("bad", "That isn't an id for a recording", 400)
             # `lent` holds one recording to LENT_S: more wouldn't fit an upload through the tunnel (100 MB).

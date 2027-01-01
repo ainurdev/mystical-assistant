@@ -59,8 +59,12 @@ def test_the_round_trip(ask, fake):  # noqa: F811
     code, out = ask("POST", f"/transcribe?id={r['id']}&clean=1", pcm(2))
     assert (code, out["text"], out["usage"]["today"]) == (200, "Hello there.", d.usage()["today"])
     assert (out["usage"]["today"]["seconds"], out["usage"]["today"]["held"]) == (2, 0)
+    # Another window takes a sleeping one for gone: the words stay for it, at no second price.
+    assert ask("POST", "/finish", {"id": r["id"], "seconds": 0, "left": True})[0] == 200
+    assert ask("POST", f"/transcribe?id={r['id']}&clean=1", pcm(2))[1]["text"] == "Hello there." and len(fake.batches) == 1
     code, out = ask("POST", "/finish", {"id": r["id"], "seconds": 0})
     assert code == 200 and out["usage"]["today"]["seconds"] == 2, "its end counts nothing twice"
+    assert ask("POST", f"/transcribe?id={r['id']}&clean=1", pcm(2))[1]["code"] == "done"
 
 
 def test_it_is_always_batch_and_leaves_the_live_setting_alone(ask, fake):  # noqa: F811

@@ -124,6 +124,8 @@ export class Voice {
   version = () => this.n;
   private changed() { this.n++; for (const fn of [...this.subs]) fn(); }
 
+  /** What the bridge knows the one that is still here by: not one that was left (sweep). */
+  get holds(): string | null { return this.take?.id ?? null; }
   get seconds() { return this.take?.seconds ?? 0; }
   /** Seconds it may still listen; null until the bridge let it in. */
   get remaining(): number | null { return this.take?.let ? this.take.let.max_seconds - this.take.seconds : null; }
@@ -277,8 +279,9 @@ export class Voice {
       try {
         r = await this.deps.transcribe(t.id!, pcm, t.abort.signal);
       } catch (e) {
-        // Its words were made and the answer got lost on the way: nobody has them any more, so
-        // your Try again pays for the same sound once more. Never by itself.
+        // Its words were made and the answer got lost on the way, longer ago than the bridge keeps
+        // them for that (dictation.py `_words`): nobody has them any more, so your Try again pays
+        // for the same sound once more. Never by itself.
         if (this.take !== t || !again || !["done", "gone"].includes(codeOf(e) ?? "")) throw e;
         this.deps.note(t.id!, false);
         t.id = t.let = null;
@@ -413,5 +416,5 @@ export function notesIn(raw: string | null): Record<string, number> {
 }
 
 /** Recordings another page left open, by when each was last touched. */
-export const leftOpen = (notes: Record<string, number>, now: number): string[] =>
-  Object.keys(notes).filter((id) => now - notes[id] > QUIET_MS);
+export const leftOpen = (notes: Record<string, number>, now: number, here: string | null = null): string[] =>
+  Object.keys(notes).filter((id) => id !== here && now - notes[id] > QUIET_MS);
