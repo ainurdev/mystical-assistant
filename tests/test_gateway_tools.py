@@ -1,5 +1,6 @@
 """The Mystical tools beyond the basics (bridge/gateway_tools.py)."""
 import base64
+import glob
 import json
 import os
 import shutil
@@ -457,7 +458,7 @@ def test_secret_replaces_and_refuses(tmp_path):
 # ---- drive_page --------------------------------------------------------------------
 
 def test_drive_page_clicks_and_reports_errors(tmp_path):
-    if not os.path.isdir(os.path.expanduser("~/.cache/ms-playwright")):
+    if not glob.glob(os.path.expanduser("~/.cache/ms-playwright/chromium_headless_shell-*")):
         pytest.skip("no headless chrome")
     import http.server
     page = (b"<!doctype html><title>t</title><button onclick=\"document.title='clicked';"
