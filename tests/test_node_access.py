@@ -471,12 +471,12 @@ def test_a_script_says_what_a_code_grants_and_edits_one_device(monkeypatch, caps
 _NODE = textwrap.dedent("""
     import json, os, sys, threading
     answers, sys.stdout = sys.stdout, sys.stderr   # the bridge logs from its threads: never into an answer's line
+    from tests import held_dash; held_dash.take()
     from bridge import node_api, node_peer, node_trust, store, terminals
-    from bridge.dashboard import server
     store.init()
     terminals.session_env = lambda: {}
     node_trust._address_toward = lambda target: None
-    server.start()
+    held_dash.start()
     node_trust.set_name("gondor")
     def listen(route):
         # The test is all on loopback, so each listener is told which network it is.
@@ -497,12 +497,9 @@ _NODE = textwrap.dedent("""
 
 class Node:
     def __init__(self, tmp):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            dash = s.getsockname()[1]
         home = tmp / "node"
         os.makedirs(home)
-        env = {**os.environ, **_NO_TUNNEL, "BRIDGE_DB": str(home / "bridge.db"), "DASH_PORT": str(dash),
+        env = {**os.environ, **_NO_TUNNEL, "BRIDGE_DB": str(home / "bridge.db"),
                "DASH_TOKEN": "t", "PYTHONPATH": REPO, "HOME": str(home), "SHELL": "/bin/sh"}
         self.err = open(home / "err", "w+")
         self.p = subprocess.Popen([sys.executable, "-c", _NODE], env=env, text=True, cwd=REPO,
@@ -533,6 +530,16 @@ def gondor(tmp_path):
     n = Node(tmp_path)
     yield n
     n.close()
+
+
+@pytest.fixture
+def dead():
+    """Two ports where nothing answers. Held, never listening: a connection is refused, and no parallel test can
+    be given one. Once closed, another test's node could take it and answer with its own certificate."""
+    with socket.socket() as a, socket.socket() as b:
+        for s in (a, b):
+            s.bind(("127.0.0.1", 0))
+        yield a.getsockname()[1], b.getsockname()[1]
 
 
 def _join(gondor, route, network=None, **grant):
@@ -609,7 +616,7 @@ def test_an_open_terminal_closes_when_its_device_loses_it(gondor):
         node_client.open_stream(gondor.id, f"/node/term/{tid}")
 
 
-def test_moving_to_another_network_and_back_keeps_the_pairing(gondor):
+def test_moving_to_another_network_and_back_keeps_the_pairing(gondor, dead):
     lan, ts = gondor.ports["lan"], gondor.ports["tailscale"]
     _join(gondor, "lan", level="work")
     me = node_trust.node_id()
@@ -635,18 +642,15 @@ def test_moving_to_another_network_and_back_keeps_the_pairing(gondor):
     assert gondor.do("node_trust.pending_revert()") is None, "confirmed over the new one"
     assert node_client.call_json(gondor.id, "GET", "/node/info")["network"] == "lan"
     # An address where nothing answers: the old one is put back, and the node undoes its side.
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        dead = s.getsockname()[1]
     with pytest.raises(ValueError, match="old address is back"):
-        move("tailscale", dead)
+        move("tailscale", dead[0])
     assert node_trust.remote(gondor.id)["port"] == lan
     assert gondor.do("bool(node_trust.revert_due(__import__('time').time() + 61))") is True
     assert gondor.do(f"node_trust.peer({me!r})['network']") == "lan"
     assert "before" not in node_trust.remote(gondor.id)
 
 
-def test_an_address_that_doesnt_answer_never_replaces_one_that_does(gondor, monkeypatch):
+def test_an_address_that_doesnt_answer_never_replaces_one_that_does(gondor, dead, monkeypatch):
     lan, nid = gondor.ports["lan"], gondor.id
     _join(gondor, "lan", level="work")
     was = node_trust.remote(nid)
@@ -662,12 +666,9 @@ def test_an_address_that_doesnt_answer_never_replaces_one_that_does(gondor, monk
     def move(port, action="remote_connection"):
         return act(action=action, host="127.0.0.1", port=port, transport="lan")
 
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        dead = s.getsockname()[1]
     # A typo, from this page and an older one: refused, and what works is as it was.
     for action in ("remote_connection", "remote_update"):
-        said, status = move(dead, action)
+        said, status = move(dead[0], action)
         assert status == 400 and "Nothing was changed" in said
         assert end(node_trust.remote(nid)) == end(was)
         assert "before" not in node_trust.remote(nid)
@@ -675,7 +676,7 @@ def test_an_address_that_doesnt_answer_never_replaces_one_that_does(gondor, monk
     real = node_client._connect
     monkeypatch.setattr(node_client, "_connect", lambda host, port, *a: (real(host, lan, *a)[0], "0" * 64))
     for action in ("remote_connection", "remote_update"):
-        assert "certificate" in move(dead, action)[0]
+        assert "certificate" in move(dead[0], action)[0]
         assert end(node_trust.remote(nid)) == end(was)
 
     # Asleep: the address can be set for later, says it isn't connected, and keeps the last good one.
@@ -683,7 +684,7 @@ def test_an_address_that_doesnt_answer_never_replaces_one_that_does(gondor, monk
         raise node_client.NodeError("unreachable")
 
     monkeypatch.setattr(node_client, "_connect", asleep)
-    for port in (dead, dead + 1):  # a second try keeps the one that worked, not the first try
+    for port in dead:  # a second try keeps the one that worked, not the first try
         said, status = move(port)
         assert status == 200 and "not connected" in said
         now = node_trust.remote(nid)
@@ -691,12 +692,12 @@ def test_an_address_that_doesnt_answer_never_replaces_one_that_does(gondor, monk
         assert (now["secret"], now["fingerprint"]) == (was["secret"], was["fingerprint"])
     monkeypatch.setattr(node_client, "_connect", real)
     assert node_client.online(nid, max_age=0) is False, "nothing falls back by itself"
-    assert node_trust.remote(nid)["port"] == dead + 1
+    assert node_trust.remote(nid)["port"] == dead[1]
     assert act(action="remote_connection", back=True) == ("gondor has its earlier address again.", 200)
     assert end(node_trust.remote(nid)) == end(was) and node_client.online(nid, max_age=0)
     assert act(action="remote_connection", back=True)[1] == 400
     # Once the machine answers at the new address there is nothing to go back to.
-    node_trust.update_remote(nid, before={**end(was), "port": dead, "cf_route": "x" * 43})
+    node_trust.update_remote(nid, before={**end(was), "port": dead[0], "cf_route": "x" * 43})
     assert "x" * 43 not in json.dumps(node_trust.remotes()), "a Cloudflare address stays private there too"
     assert node_client.online(nid, max_age=0) and "before" not in node_trust.remote(nid)
 
