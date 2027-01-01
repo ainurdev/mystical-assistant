@@ -684,6 +684,18 @@ CHANGES = {
 }
 
 
+def test_a_turn_is_ended_once_what_it_said_is_stored(quiet, monkeypatch):
+    """Ended first, a refused turn had no error for a moment: everywhere it read "a bridge restart cut this turn off"."""
+    w, real, ended, seen = quiet, store.append_event, store.finish_turn, []
+    monkeypatch.setattr(store, "append_event", lambda *a, **k: (time.sleep(0.2), real(*a, **k))[1])
+    sid = _held(w)
+    monkeypatch.setattr(store, "finish_turn", lambda tid, *a: (seen.append(str(store.events_of_turn(sid, tid))), ended(tid, *a)))
+    move(sid, "/shop", w.shop)
+    _follow(w, sid, "checks-passed")
+    ran(w)
+    assert "send a message to go on" in seen[-1]
+
+
 @pytest.mark.parametrize("change", CHANGES)
 @pytest.mark.parametrize("what", FOLLOWS)
 def test_what_follows_starts_nowhere_else(quiet, what, change):

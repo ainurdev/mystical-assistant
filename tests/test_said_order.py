@@ -100,6 +100,7 @@ def said_first(b, how):
         assert b.q.steer(b.sid, item) == (True, "steered")
         return
     if how == "restored":
+        store_events(b)
         b.load()
         runner._jobs.clear()
         state.release_run(b.sid)

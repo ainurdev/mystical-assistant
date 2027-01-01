@@ -1,6 +1,7 @@
 """What the composer completes from disk: paths and the names a project's code defines."""
 import os
 import subprocess
+import time
 
 from bridge import complete
 from bridge.dashboard import server as dash
@@ -48,7 +49,8 @@ def test_names_are_cached_until_the_index_changes(tmp_path):
     (tmp_path / "b.py").write_text("def second_one(): pass\n")
     assert [s["name"] for s in complete.symbols(r)] == ["first_one"], "same index, same answer"
     subprocess.run(["git", "-C", r, "add", "b.py"], check=True)
-    os.utime(os.path.join(r, ".git", "index"), None)
+    later = time.time() + 1    # both adds can land in one tick of the file clock (10 ms in WSL): then nothing says it changed
+    os.utime(os.path.join(r, ".git", "index"), (later, later))
     assert {s["name"] for s in complete.symbols(r)} == {"first_one", "second_one"}
 
 

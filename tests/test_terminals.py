@@ -107,9 +107,9 @@ def test_the_users_shell_starts_as_a_login_shell_in_the_folder_asked_without_our
     d.mkdir()
     tid, s = _open(d)
     _run(tid, s, 'echo "zero=$0 here=$(pwd) term=$TERM color=$COLORTERM"', "color=truecolor")
-    line = next(x for x in s.text().splitlines() if x.startswith("zero="))
-    assert line.startswith("zero=-sh "), "a login shell, so its profile runs"
-    assert f"here={os.path.realpath(d)} " in line and "term=xterm-256color" in line
+    # $0 is "-sh": a login shell, so its profile runs. Not looked for at the start of a line: a slow profile
+    # (Ubuntu's greeting) draws the prompt only after the command was typed, so "$ " comes right before it.
+    assert f"zero=-sh here={os.path.realpath(d)} term=xterm-256color color=truecolor" in s.text()
     # The bridge's own variables stay out of it.
     _run(tid, s, 'echo "tok=[$DASH_TOKEN] bot=[$TELEGRAM_BOT_TOKEN] unit=[$INVOCATION_ID] done-$((1+1))"', "done-2")
     assert "tok=[] bot=[] unit=[] done-2" in s.text()

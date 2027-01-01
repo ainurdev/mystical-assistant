@@ -5,6 +5,7 @@ call, the session's TodoWrite list, the recorder's own clock), and the runner is
 where they meet. These check the meeting, not the recorder — rec.mjs is exercised
 by recording a real page in test_clip_marks_round_trip below.
 """
+import glob
 import json
 import os
 import shutil
@@ -12,7 +13,7 @@ import subprocess
 
 import pytest
 
-from bridge import runner
+from bridge import runner, screenshot
 
 
 def _job(todos=None):
@@ -102,7 +103,23 @@ def test_record_result_carries_the_panel_only_when_it_claims_something(tmp_path,
     assert not j.clip_meta
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="the recorder is a node script")
+def _recorder_lacks() -> str:
+    """What rec.mjs needs that this machine hasn't got, or "" when it can record. Chrome is started here,
+    not only looked for: without its system libraries it is installed and still can't run."""
+    if not shutil.which("node"):
+        return "the recorder is a node script, and node isn't installed"
+    if subprocess.run(["node", "-e", "process.exit(typeof WebSocket === 'undefined' ? 1 : 0)"]).returncode:
+        return "the recorder needs node's own WebSocket: node 22 or newer"
+    pw = os.path.expanduser("~/.cache/ms-playwright")
+    chrome = screenshot._installed_chrome()
+    if not os.path.isabs(chrome) or not glob.glob(f"{pw}/ffmpeg-*/ffmpeg-*"):
+        return ("no Playwright headless Chrome with its ffmpeg in ~/.cache/ms-playwright: "
+                "PLAYWRIGHT_BROWSERS_PATH=~/.cache/ms-playwright npx playwright install --only-shell chromium")
+    ran = subprocess.run([chrome, "--version"], capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "LD_LIBRARY_PATH": f"{pw}:{os.environ.get('LD_LIBRARY_PATH', '')}"})
+    return f"Playwright's headless Chrome doesn't start here: {ran.stderr.strip()[:300]}" if ran.returncode else ""
+
+
 def test_clip_marks_round_trip(tmp_path, one_browser):
     """mark() in the step script comes back as a timestamped chapter.
 
@@ -110,6 +127,8 @@ def test_clip_marks_round_trip(tmp_path, one_browser):
     this asserts the spacing the steps asked for actually survives into the
     sidecar — a chapter list that drifts is worse than none.
     """
+    if lacks := _recorder_lacks():
+        pytest.skip(lacks)
     page = tmp_path / "p.html"
     page.write_text("<body style='background:#000'><h1 id=h>hi</h1>"
                     "<script>setInterval(()=>h.textContent=Date.now(),100)</script>")
