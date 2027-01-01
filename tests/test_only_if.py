@@ -8,6 +8,7 @@ Run: python -m pytest tests/test_only_if.py -q"""
 import json
 import os
 import sys
+import threading
 import time
 import uuid
 
@@ -509,6 +510,8 @@ def test_a_message_without_a_condition_is_carried_on_as_before(cut, how):
     assert "runs" not in store.held_turn(turn)
     got = _resumes(w, how, sid, turn, lambda: store.set_permission_mode(sid, "bypassPermissions"))
     assert got == [["bypassPermissions", "None", "ambient"]]
+    # Nor does a resume's timer outlive its run: it marked the ended turn declined a minute later, in the next test's database.
+    assert _until(lambda: not [t for t in threading.enumerate() if getattr(t, "function", None) is runner._resume_declined])  # noqa: SLF001
 
 
 @pytest.mark.parametrize("cause,change,runs", [(True, None, 1), (True, "looser", 0), (True, "tighter", 0), (False, "looser", 1)])

@@ -1385,6 +1385,7 @@ class Job:
         self.bg_cmds: dict[str, str] = {}      # tool_use id -> command, till its task starts
         self.bg_cap: float | None = None       # the agent's own wait limit (set_bg_cap); None = BG_WAIT_CAP
         self._interrupt_timer: threading.Timer | None = None
+        self._resume_timer: threading.Timer | None = None
         self._lock = threading.Lock()
         self._stdin_lock = threading.Lock()
 
@@ -4382,9 +4383,9 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
             # Nothing to deliver: the CLI picks the cut turn up on its own, or
             # goes idle (declined). RESUME_WAIT covers a CLI that says nothing.
             job.resume_state = "waiting"
-            watch = threading.Timer(RESUME_WAIT, _resume_declined, args=(job,))
-            watch.daemon = True
-            watch.start()
+            job._resume_timer = threading.Timer(RESUME_WAIT, _resume_declined, args=(job,))
+            job._resume_timer.daemon = True
+            job._resume_timer.start()
         else:
             # Deliver the prompt on stdin as a stream-json user message.
             wrote = job._write_stdin({"type": "user",
@@ -4460,6 +4461,8 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
     finally:
         if job._interrupt_timer:
             job._interrupt_timer.cancel()
+        if job._resume_timer:      # the run is over: a CLI that died silent is an error, not declined a minute later
+            job._resume_timer.cancel()
         # Never leave the finally with the child alive: the run slot is released
         # below, and a second --resume against a still-running claude would
         # corrupt its session transcript. Normal exits reaped already; this is
