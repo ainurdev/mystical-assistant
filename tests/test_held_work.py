@@ -491,6 +491,7 @@ def _helper(w, sid, brief="look around", write=False, name="Scout"):
 
 
 def _last(sid):
+    runner._drain_journal()  # noqa: SLF001 — what a turn said is written from another thread
     t = store.turns_of(sid)[-1]
     return t["status"], str(store.events_of_turn(sid, t["id"]))
 

@@ -11,6 +11,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -85,11 +86,11 @@ def answer(world, *lines):
 
 
 def wait():
-    for _ in range(200):
-        if logostyle.state()["state"] != "running":
-            return logostyle.state()
-        time.sleep(0.05)
-    raise AssertionError("the run never ended")
+    """Until the run's thread ends: the bell rings a moment after the state says so, else in the next test."""
+    for t in [t for t in threading.enumerate() if t.name == "logostyle"]:
+        t.join(20)
+        assert not t.is_alive(), "the run never ended"
+    return logostyle.state()
 
 
 def keys():

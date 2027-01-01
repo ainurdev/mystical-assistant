@@ -150,9 +150,10 @@ def phone(w, method, sub, body=None):
 
 
 def ran(w):
-    """Where agents really started, once every turn is over."""
+    """Where agents really started, once every turn is over and what it said is kept (that is written from another thread)."""
     for j in list(runner._jobs.values()):  # noqa: SLF001
         assert j.exited.wait(20), "a turn that doesn't end"
+    runner._drain_journal()  # noqa: SLF001
     if not os.path.exists(w.log):
         return []
     with open(w.log, encoding="utf-8") as f:

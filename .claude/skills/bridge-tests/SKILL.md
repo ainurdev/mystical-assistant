@@ -12,10 +12,9 @@ the list below, it's the machine. Otherwise it's you.
 
 ## Known to fail only when the machine is busy
 
-Both time real threads; both pass alone. `.githooks/pre-push` deselects them.
+It times real threads and passes alone. `.githooks/pre-push` deselects it.
 
 - `tests/test_rivendell_channel.py::test_a_question_nobody_answers_fails_the_run`
-- `tests/test_logostyle.py::test_a_failed_call_says_why_and_keeps_what_landed`
 
 ## Known to hang on macOS
 
