@@ -160,7 +160,7 @@ LANGUAGES = {
 _lock = threading.RLock()       # the settings file
 _book = threading.Lock()        # which uploads run now, and which were cancelled meanwhile
 _running: "set[str]" = set()
-_dropped: "set[str]" = set()
+_dropped: "dict[str, bool]" = {}        # True: only by a page that took it for left
 _words: "dict[str, dict]" = {}  # written out, and its client hasn't said yet that it has them
 
 
@@ -415,7 +415,7 @@ def finish(rid, seconds, left: bool = False) -> dict:
         raise DictationError("bad", "Give the seconds recorded", 400)
     with _book:
         if rid in _running:         # its upload is out: that settles it, whatever it costs
-            _dropped.add(rid)
+            _dropped[rid] = left and _dropped.get(rid, True)
             return usage()
         if not left:
             _words.pop(rid, None)
@@ -731,10 +731,10 @@ def transcribe(rid, pcm: bytes, clean: bool = False, how: "dict | None" = None, 
     finally:
         with _book:
             _running.discard(rid)
-            if rid in _dropped:                 # cancelled while it was out: nobody sends it again
-                _dropped.discard(rid)
+            dropped = _dropped.pop(rid, None)
+            if dropped is not None:             # ended while it was out: it holds nothing any more
                 held = 0.0
-            elif words and not encoded:
+            if words and not encoded and dropped is not False:      # False: cancelled, so nobody asks again
                 _words[rid] = words
                 forget = threading.Timer(KEEP_S, _words.pop, (rid, None))
                 forget.daemon = True

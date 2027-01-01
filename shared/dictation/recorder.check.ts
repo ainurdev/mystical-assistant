@@ -425,13 +425,25 @@ test("an answer to the start that got lost may hold the time: that goes first, a
   const { w, rec } = rig({ edit: true });
   await rec.arm();
   w.hear(sound(3), 0.2);
-  w.let = async () => { throw Object.assign(new Error("Studio can't be reached."), { data: { code: "away", maybe: "lost1" } }); };
+  w.let = async () => { w.notes.lost1 = 0; throw Object.assign(new Error("Studio can't be reached."), { data: { code: "away", maybe: "lost1" } }); };
   void rec.begin();
   await tick();
   w.let = async () => { assert.deepEqual(w.finished, [["lost1", 0]], "before it asks again"); return whole("r2")(); };
   rec.retry();
   await tick();
   assert.deepEqual([w.ends[0]!.text, w.finished.map(([id]) => id)], ["Whole thing.", ["lost1", "r2"]]);
+  assert.deepEqual(w.notes, { lost1: 0 }, "it may still get there, after its end");
+});
+
+test("a card's Try again never pays a second time: it could answer nothing", async () => {
+  const { w, rec } = await speaking({ mode: "batch", url: undefined });
+  w.hear(sound(2), 0.2);
+  w.batch = no("That recording was already written out.", "done");
+  letGo({ rec, w });
+  await tick();
+  rec.retry();
+  await tick();
+  assert.deepEqual([rec.phase, w.started, w.ids], ["stuck", 1, ["r1", "r1"]]);
 });
 
 test("at the very edge of what it was let in for, not a piece more is heard and all of it is written out", async () => {

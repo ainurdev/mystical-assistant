@@ -428,6 +428,30 @@ def test_words_nobody_asks_for_are_forgotten(fake, monkeypatch):
     assert refused(d.transcribe, r["id"], pcm(1)) == "done"
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_taken_for_left_while_it_is_written_out_its_words_stay_and_its_hold_goes(fake, fails):
+    d.save({"live": False})
+    r = d.start()
+    fake.fail = {"batch_wait": 0.4, **({"batch": "busy"} if fails else {})}
+
+    def upload():
+        try:
+            d.transcribe(r["id"], pcm(1))
+        except d.DictationError:
+            pass
+    t = threading.Thread(target=upload)
+    t.start()
+    while not fake.batches:
+        time.sleep(0.01)
+    d.finish(r["id"], 0, left=True)
+    t.join()
+    assert d.usage()["today"]["held"] == 0
+    if fails:
+        assert refused(d.transcribe, r["id"], pcm(1)) == "done" and d.usage()["today"]["seconds"] == 0
+    else:
+        assert d.transcribe(r["id"], pcm(1))["text"] == "Hello there." and len(fake.batches) == 1
+
+
 def test_words_of_a_cancelled_one_and_of_a_sound_file_arent_kept(fake):
     d.save({"live": False})
     r = d.start()

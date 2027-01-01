@@ -107,7 +107,7 @@ const WORDS: Record<string, string> = {
 /** Said of words, where there may be none. */
 export const KEPT = /\. (The words so far are kept|Its words are in the box)\.$/;
 /** What Settings ▸ Voice can do something about. */
-export const inSettings = (code?: string): boolean => ["limit", "no_key", "bad_key", "no_permission", "off"].includes(code ?? "");
+export const inSettings = (code?: string): boolean => ["limit", "too_long", "no_key", "bad_key", "no_permission", "off"].includes(code ?? "");
 const codeOf = (e: unknown) => (e as { data?: { code?: string } } | null)?.data?.code;
 const OF: Record<string, string> = { quota_exceeded: "no_credit", unaccepted_terms: "terms", rate_limited: "busy", resource_exhausted: "busy", queue_overflow: "busy" };
 
