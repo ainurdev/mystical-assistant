@@ -65,6 +65,9 @@ for _k in list(os.environ):
 # with their own local gateway and token.
 for _k in ("MYSTICAL_GIT_ASK", "MYSTICAL_HOOK_URL", "MYSTICAL_HOOK_TOKEN"):
     os.environ.pop(_k, None)
+# A chat on a second Claude account has that login's folder here. The tests start on the first: a push from
+# such a chat ran the suite with it, and test_only_if.py failed (2027-01-01).
+os.environ.pop("CLAUDE_CONFIG_DIR", None)
 # And a test whose own repo is missing (a typo, a failed init) must not climb out of the temp
 # root into whatever repo holds it: git stops discovery at the temp root's parent. Repos made
 # under the temp root still find themselves, from any folder inside them.
