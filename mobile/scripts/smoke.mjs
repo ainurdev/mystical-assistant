@@ -33,6 +33,8 @@ function find(words, chat) {
   see(/^About this chat$/);
 }
 const home = () => { back(); see(/^New chat$/); };
+/** Back when a press comes next: what slides away still lies over what it is for, and takes it. */
+const leave = () => { back(); pause(600); };
 
 find("One file", /^One file it named, /);
 tap(/^File named here: src\/basket\.ts:12$/);
@@ -60,6 +62,7 @@ see(/^Worktree, on fix\/rounding$/);
 tab("Git");
 see(/^A worktree of Shop, on Studio$/);
 tap(/^src\/basket\.ts, changed/);
+reach(/^Removed: /); // the changes, once they are read: they push the button down
 reach(/^Open file$/);
 tap(/^Open file$/);
 see(/^Studio \/ Shop \/ fix\/rounding$/); see(/^read at|read at /);
@@ -119,9 +122,10 @@ shot("load");
 reach(/^Check weather$/);
 must(!screen().some((e) => /Mocktown/.test(e.says)), "the weather is shown before a person asked for it");
 tap(/^Check weather$/);
+see(/Mocktown, Made-up Region|^Check weather again$/); // the answer: a scroll before it comes goes past its place
 reach(/Mocktown, Made-up Region/);
 shot("weather");
-back();
+leave();
 tap(/^Check the app/);
 see(/^Opening this page sends nothing\./);
 see(/^Studio, Works$/);
@@ -134,8 +138,10 @@ shot("support-summary");
 back();
 see(/^Check the app$/);
 back();
-see(/^Check the app/);
+see(/^Check the app, /); // the row in Settings: the page that closes is titled "Check the app" too
+pause(600);
 back();
+see(/^New chat$/);
 step("dev servers and computer use say what they know, a load and the weather are read on a tap, the app checks itself, and its summary is read before it is shared");
 
 tap(/^All desktops$/);
@@ -167,15 +173,15 @@ see(/^Wait for the reset$/); see(/It was there just now\./);
 shot("limit-review");
 tap(/^Cancel$/);
 see(/^Review keeping it stopped$/);
-back();
+leave();
 tap(/^About this chat$/);
 tap(/^May agents commit and push\?/);
 see(/^Agents and Git in this chat$/); see(/^What holds now: Ask each time/);
-back();
+leave();
 tap(/^When does this chat compact\?/);
 see(/^When this chat compacts$/); see(/^Set now: Not set/);
 shot("compact");
-back();
+leave();
 tab("Automations");
 see(/^New automation$/); see(/an automation doesn't: it runs in its project's main checkout/i);
 reach(/^Morning look/);
@@ -231,7 +237,7 @@ see(/^Send these words\?$/);
 tap(/^Ask Studio$/);
 see(/^A command that may fit$/); see(/grill-with-docs/);
 shot("command");
-back();
+leave();
 back();
 see(/^Build, step 3 of 8: Split into parts, waits$/);
 tab("Rivendell");
@@ -267,12 +273,12 @@ tab("Map");
 tap(/^Open the map$/);
 see(/^Close the map$/); see(/^Tax/);
 shot("map");
-back();
+leave();
 tab("Browser");
 see(/^Look at the tabs$/);
 must(!screen().some((e) => /Pretend shop/.test(e.says)), "the browser's tabs are shown before a person asked for them");
 tap(/^Look at the tabs$/); see(/^Look again$/);
-back();
+leave();
 tap(/^Actions and models$/);
 see(/^Next steps\. /); see(/^Files of this project\. /);
 shot("palette");
@@ -314,7 +320,7 @@ step("the first message waits for a yes to the desktop and its mode, and a no op
 
 tap(/^Send to Studio$/);
 see(/^You said: Say hello$/);
-back();
+leave();
 tap(/^Settings$/);
 const reads = reach(/^Contents of files asked for: /).says;
 if (!/: 2$/.test(reads)) throw new Error(`expected two files to be read, once each; got: ${reads}`);
