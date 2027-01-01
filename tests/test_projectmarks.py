@@ -8,8 +8,10 @@ Run: python -m pytest tests/test_projectmarks.py -v"""
 
 import base64
 import hashlib
+import os
 import struct
 import subprocess
+import time
 
 import pytest
 
@@ -289,6 +291,8 @@ def test_the_listing_asks_git_again_only_when_the_index_changes(base, monkeypatc
     assert len(calls) == 1
     (base / "app" / "public" / "apple-touch-icon.png").write_bytes(png(1))
     subprocess.run(["git", "-C", str(base / "app"), "add", "-A"], check=True)
+    later = time.time() + 1    # both adds can land in one tick of the file clock (10 ms in WSL): then nothing says it changed
+    os.utime(base / "app" / ".git" / "index", (later, later))
     assert len(projectmarks.repo_images(rel)) == 2 and len(calls) == 2
 
 
