@@ -150,10 +150,9 @@ def phone(w, method, sub, body=None):
 
 
 def ran(w):
-    """Where agents really started, once every turn is over and what it said is kept (that is written from another thread)."""
+    """Where agents really started, once every turn is over."""
     for j in list(runner._jobs.values()):  # noqa: SLF001
         assert j.exited.wait(20), "a turn that doesn't end"
-    runner._drain_journal()  # noqa: SLF001
     if not os.path.exists(w.log):
         return []
     with open(w.log, encoding="utf-8") as f:
@@ -683,6 +682,18 @@ CHANGES = {
     "phone lowered": lambda w, sid: w.phone.update(level="run"),
     "paired again": lambda w, sid: w.phone.update(paired=2.0),
 }
+
+
+def test_a_turn_is_ended_once_what_it_said_is_stored(quiet, monkeypatch):
+    """Ended first, a refused turn had no error for a moment: everywhere it read "a bridge restart cut this turn off"."""
+    w, real, ended, seen = quiet, store.append_event, store.finish_turn, []
+    monkeypatch.setattr(store, "append_event", lambda *a, **k: (time.sleep(0.2), real(*a, **k))[1])
+    sid = _held(w)
+    monkeypatch.setattr(store, "finish_turn", lambda tid, *a: (seen.append(str(store.events_of_turn(sid, tid))), ended(tid, *a)))
+    move(sid, "/shop", w.shop)
+    _follow(w, sid, "checks-passed")
+    ran(w)
+    assert "send a message to go on" in seen[-1]
 
 
 @pytest.mark.parametrize("change", CHANGES)

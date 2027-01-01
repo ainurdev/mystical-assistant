@@ -68,6 +68,14 @@ def _journal_worker() -> None:
         _journal_one(_journal_q.get())
 
 
+def _stored() -> None:
+    """Wait until everything said so far is stored. Never from the journal's own thread."""
+    try:
+        _drain_journal()
+    except TimeoutError:
+        print("[journal] still behind after 5 s: a turn is marked ended before all it said is stored", file=sys.stderr)
+
+
 def _ensure_journal_thread() -> None:
     global _journal_thread
     with _journal_lock:
@@ -84,7 +92,7 @@ def journal_then(fn) -> None:
 
 
 def _drain_journal() -> None:
-    """Wait until everything said so far is stored. Never from the journal's own thread."""
+    """Synchronously process any queued journal items (used by tests)."""
     if _journal_thread is not None and _journal_thread.is_alive():
         # A second reader could clear a follow cursor before the first saves it.
         # Wait behind all outstanding writes on the real reader when one exists.
@@ -2457,10 +2465,6 @@ def notify_woken(chat_id: int | None, session_id: str | None, body: str) -> None
 def _announce_end(job) -> None:
     """A turn that ended by itself: WAITING when it ended on WaitForSession (it
     wakes on its own), else DONE or FAILED; then wake whoever waited on it."""
-    try:
-        _drain_journal()    # a failure is named from its stored error: before that is written it reads as a restart's cut
-    except TimeoutError:
-        pass                # a slow disk: better a vague ping than none
     chat = None if job.tg_live else job.chat_id     # None: the bell only (_notify)
     from bridge import butler, goals  # local import: runner<->* cycle
     if butler.quiet_end(job):
@@ -4512,6 +4516,7 @@ def _run_streaming(job: Job, prompt: str, image_paths: list[str], cwd: str,
                 # stays 'running' so boot recovery finds it and tells the chat (recovery.STOPPED).
                 waiting = job.status == "done" and not job.interrupted and bool(cut_wait(job.events)) \
                     and _stopping(proc.returncode if proc is not None else None)
+                _stored()    # before the end is: an ended turn without its error reads as a restart's cut, anywhere it is shown
                 store.finish_turn(job.id, "running" if waiting else job.status, job.cost, job.elapsed)
                 savers.check_done()   # a trial that just got its sessions says so
                 if job.status == "error":

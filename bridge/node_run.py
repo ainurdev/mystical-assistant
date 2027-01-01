@@ -1454,6 +1454,7 @@ def _finish(job, runner) -> None:
         job.add({"type": "stopped"})
     sid = job.store_session_id
     try:
+        runner._stored()    # noqa: SLF001 — before the end is, as in _run_streaming
         store.finish_turn(job.id, job.status, job.cost, job.elapsed)
     except Exception as e:  # noqa: BLE001
         print(f"[node_run] finish_turn: {e!r}", file=sys.stderr)
