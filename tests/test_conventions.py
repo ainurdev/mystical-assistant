@@ -8,6 +8,7 @@ side effects it guards against. Add a check here only for a rule that has been b
 """
 
 import ast
+import builtins
 import io
 import os
 
@@ -114,24 +115,124 @@ def test_the_env_check_catches_what_it_should():
     assert not any(_writes_env(n) for n in _runs_at_import(ok))
 
 
-# --- pyflakes: no unused import, undefined name or lost value in our Python ---
-
-def test_our_python_is_clean_for_pyflakes():
-    """Zero, not a ratchet: the 15 it found on 2026-12-27 were cleared. bridge/_vendor isn't ours."""
-    api = pytest.importorskip("pyflakes.api", reason="pip install pyflakes into the test venv (CLAUDE.md)")
-    from pyflakes.reporter import Reporter
+def _bridge_modules():
+    """(path from the repo root, source) of our own Python. bridge/_vendor isn't ours."""
     root = os.path.dirname(TESTS)
-    out = io.StringIO()
     for d, dirs, names in os.walk(os.path.join(root, "bridge")):
         dirs[:] = [x for x in dirs if x not in ("_vendor", "node_modules", "__pycache__")]
         for name in sorted(names):
             if name.endswith(".py"):
                 path = os.path.join(d, name)
                 with open(path, encoding="utf-8") as f:
-                    api.check(f.read(), os.path.relpath(path, root), Reporter(out, out))
+                    yield os.path.relpath(path, root), f.read()
+
+
+# --- pyflakes: no unused import, undefined name or lost value in our Python ---
+
+def test_our_python_is_clean_for_pyflakes():
+    """Zero, not a ratchet: the 15 it found on 2026-12-27 were cleared."""
+    api = pytest.importorskip("pyflakes.api", reason="pip install pyflakes into the test venv (CLAUDE.md)")
+    from pyflakes.reporter import Reporter
+    out = io.StringIO()
+    for path, text in _bridge_modules():
+        api.check(text, path, Reporter(out, out))
     assert not out.getvalue(), (
         f"pyflakes:\n{out.getvalue()}Delete what is unused. An `e` it calls undefined is one a function made inside "
         "`except … as e` reads: bind its text to a name first, since Python drops `e` when the block ends.")
+
+
+# --- annotations: none names what the module defines further down ---
+
+def _binds(node):
+    """The names `node` gives a value in its own scope."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        return set()
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return {(a.asname or a.name).split(".")[0] for a in node.names}
+    own = {node.id} if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) else set()
+    if isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+        own = {node.name}
+    return own.union(*map(_binds, ast.iter_child_nodes(node)))
+
+
+def _early_annotations(tree):
+    """(line, name) of each annotation that names something its module or class binds only later, or quotes
+    just part of a `|`. Before Python 3.14 an annotation is evaluated where it stands, so the import fails."""
+    if any(isinstance(n, ast.ImportFrom) and n.module == "__future__" and any(a.name == "annotations" for a in n.names)
+           for n in tree.body):
+        return []
+    found = []
+
+    def look(annotation, bound, ever):
+        for n in ast.walk(annotation):        # a quoted one is a string, with no name in it
+            if isinstance(n, ast.Name) and n.id in ever - bound and not hasattr(builtins, n.id):
+                found.append((n.lineno, n.id))
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr):      # "Job" | None: a str has no |
+                found.extend((x.lineno, repr(x.value)) for x in (n.left, n.right)
+                             if isinstance(x, ast.Constant) and isinstance(x.value, str))
+
+    def run(stmts, bound, ever):
+        """In the order Python runs them. A branch counts as taken; a function's body runs later, so isn't read."""
+        for s in stmts:
+            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                own = {t.name for t in getattr(s, "type_params", [])}
+                args = [*s.args.posonlyargs, *s.args.args, *s.args.kwonlyargs, s.args.vararg, s.args.kwarg]
+                for annotation in [*(a.annotation for a in args if a), s.returns]:
+                    if annotation:
+                        look(annotation, bound | own, ever)
+            elif isinstance(s, ast.ClassDef):
+                own = {t.name for t in getattr(s, "type_params", [])}
+                run(s.body, bound | own, ever.union(*map(_binds, s.body)))
+            elif isinstance(s, ast.AnnAssign):
+                if s.value:
+                    bound |= _binds(s)
+                look(s.annotation, bound, ever)
+                continue
+            else:
+                blocks = []
+                for _, value in ast.iter_fields(s):
+                    for v in value if isinstance(value, list) else [value]:
+                        if isinstance(v, (ast.ExceptHandler, ast.match_case)):
+                            blocks.append((_binds(v.pattern) if isinstance(v, ast.match_case) else {v.name}, v.body))
+                        elif isinstance(v, ast.stmt):
+                            blocks.append((set(), [v]))
+                        elif isinstance(v, ast.AST):
+                            bound |= _binds(v)
+                for names, body in blocks:
+                    bound |= names
+                    run(body, bound, ever)
+            bound |= _binds(s)
+
+    run(tree.body, set(), set().union(*map(_binds, tree.body)))
+    return found
+
+
+def test_no_annotation_names_what_is_defined_further_down():
+    """master didn't start on Python 3.12 (2027-01-01): `-> Job`, 73 lines above `class Job`. Python 3.14 loads
+    that, so a push from a machine with it passed every check. This one reads the source: any Python finds it."""
+    bad = [f"{path}:{line}: {name}" for path, text in _bridge_modules() for line, name in _early_annotations(ast.parse(text))]
+    assert not bad, "quote each of these annotations whole, Python before 3.14 can't start with them:\n" + "\n".join(bad)
+
+
+def test_the_annotation_check_catches_what_it_should():
+    def names(src):
+        return [name for _, name in _early_annotations(ast.parse(src))]
+    later = "class Job: pass\n"
+    for bad in ("def f() -> Job: pass\n", "def f(a: list[Job]): pass\n", "def f(*a: Job): pass\n", "def f(*, k: Job = None): pass\n",
+                "async def f(**k: Job): pass\n", "x: Job\n", "class A:\n    x: Job = None\n", "class A:\n    def f(self) -> Job: pass\n",
+                "if 1:\n    def f() -> Job: pass\n", "try:\n    pass\nexcept E:\n    def f() -> Job: pass\n"):
+        assert names(bad + later) == ["Job"], bad
+    assert names("class Job:\n    def copy(self) -> Job: pass\n") == ["Job"]        # bound once its body has run
+    assert names("class A:\n    def f(self) -> B: pass\n    class B: pass\n") == ["B"]
+    assert names("def f() -> 'Job' | None: pass\n" + later) == ["'Job'"]
+    for ok in ("def f() -> 'Job': pass\n" + later, "def f() -> 'list[Job] | None': pass\n" + later, later + "def f() -> Job: pass\n",
+               "from __future__ import annotations\ndef f() -> Job: pass\n" + later,
+               "def g():\n    def f() -> Job: pass\n" + later,                        # runs when g is called
+               "try:\n    from a import Job\nexcept ImportError:\n    Job = None\ndef f() -> Job: pass\n",
+               "class A:\n    class B: pass\n    def f(self) -> B: pass\n", "def f(a: int): pass\nint = 1\n"):
+        assert names(ok) == [], ok
 
 
 # A limit of this many seconds or more, written as a plain number, is a hang guard: it passes.
